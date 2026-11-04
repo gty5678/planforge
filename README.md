@@ -1,6 +1,42 @@
-# Planforge
+<div align="center">
+  <h1>Planforge · 工程计划横道图</h1>
+  <p>基于 C++20、Qt 6.12.0 和 SQLite 的单机施工进度计划软件。</p>
+  <p>
+    <a href="https://isocpp.org/"><img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&amp;logoColor=white" alt="C++20"></a>
+    <a href="https://www.qt.io/"><img src="https://img.shields.io/badge/Qt-6.12.0-41CD52?logo=qt&amp;logoColor=white" alt="Qt 6.12.0"></a>
+    <a href="https://www.sqlite.org/"><img src="https://img.shields.io/badge/SQLite-3-003B57?logo=sqlite&amp;logoColor=white" alt="SQLite"></a>
+    <a href="https://cmake.org/"><img src="https://img.shields.io/badge/CMake-Ninja-064F8C?logo=cmake&amp;logoColor=white" alt="CMake + Ninja"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="GPL v3"></a>
+  </p>
+</div>
 
-施工排程应用的 C++20 / Qt 6.12.0 迁移工程。目标为 Windows、macOS、Linux，统一使用 CMake + Ninja。
+本项目是 Python / PySide6 版工程计划横道图（MM）的 C++ 迁移工程。目标为 Windows、macOS、Linux，统一使用 CMake + Ninja。
+
+## 项目范围与排程模型
+
+围绕一个本地施工计划，提供任务树、工作日历、任务关系、事件/里程碑、班组与空间资源平衡、关键路径、横道图和时标网络图。当前不包括成本、基线和多项目管理。
+
+当前使用人工填写或模板给定的固定作业时长，再结合工艺、日历和资源约束计算日期；尚未根据工程量和班组生产率自动估算工期。
+
+- **任务实例**：持续执行，有开始和完成时间，可占用班组、设备和作业面容量。工期按分钟保存，1 工日 = 8 小时；区分工作日历与自然连续时间。
+- **事件实例**：零工期，用于图纸批准、材料到场、验收通过和作业面移交等事实。支持前序推导、预计发生、已实际发生和待发生；待发生事件阻断后续任务。
+- **汇总任务**：日期由后代任务汇总，不作为普通末级活动参与排程。
+- **作业模板**：由任务/事件步骤及关系构成，生成现场实例后参与排程。模板继承关系与项目手工关系分别维护。
+- **资源与空间**：班组按所需工种能力自动分配；设备、作业面和路径按容量参与平衡。资源竞争形成的先后顺序属于计算结果，不写成固定工艺关系。
+- **输入与结果**：任务定义与排程输出分离，计算日期、班组、时差和原因按排程历史版本保存。
+
+四种任务关系均保留，间隔可使用工作日或自然日：
+
+| 关系 | 含义 |
+| --- | --- |
+| FS | 前置任务完成后，后续任务开始。 |
+| SS | 前置任务开始后，后续任务可以开始。 |
+| FF | 前置任务完成后，后续任务才能完成。 |
+| SF | 前置任务开始后，后续任务才能完成。 |
+
+现场事件可先设置为“待发生”以阻断后续施工，确认后改为“已实际发生”并填写时间，再重新排程。
+
+## 迁移状态
 
 **目前尚不能完全替代 MM。** 核心已迁移日历、分钟工期、四类关系、事件阻断、汇总日期、资源平衡、三种优化目标、关键路径及实际排班，85 个原版调用场景对照通过。主窗口现已接入实际 SQLite 与后台重排服务，提供任务/事件编辑、同级/子任务、分段/流水、层级拖放、历史版本、关系管理与搜索、项目设置、工作日历、工种颜色、资源能力、班组日历和实际排班。作业模板库和现场空间系统可管理步骤/衔接规则、节点、路段、日历及替代路线，并生成作业或分段物流实例。四页视图已提供横道图冻结栏、层级/缩放/关键路径、真实工作时段留白、时标网络图及完整 PNG 导出；仍需交互细节核对和三平台验收。完整状态见 [迁移计划](docs/MIGRATION.md)。原项目及其数据库保持原状。
 
@@ -93,3 +129,7 @@ cmake --install build/msvc-release --prefix out
 `ui_tests` 通过 Qt 离屏平台和临时数据库验证窗口行为；布局渲染在 `build/<配置名>/ui-renders`，不会进入版本控制。`planforge_smoke` 是手工窗口检查入口，使用独立临时项目，关闭后清理该测试项目；`planforge_large_smoke` 提供 1053 行、951 条关系的较大临时项目。两者不在 CTest 中自动运行，也不安装进发布包。
 
 排程新入口为 `SchedulingEngine::calculate(ScheduleModel, ScheduleOptions)`。资源决策只进入结果，不添加到用户工艺关系。`criticalPath` 与 `crewActualWorkIntervals` 供后续界面分析使用；分析班组驱动链时须提供已填充 `assignedCrew` 的任务（数据库历史任务读取会填充）。[排程对照样本](tests/fixtures/README.md)由 Python 参考测试采集，C++ 运行测试不需要 Python。
+
+## 开源协议
+
+本项目沿用 Python 版本的 GNU General Public License v3.0（GPL v3），协议全文见 [LICENSE](LICENSE)。
