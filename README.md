@@ -1,0 +1,95 @@
+# Planforge
+
+施工排程应用的 C++20 / Qt 6.12.0 迁移工程。目标为 Windows、macOS、Linux，统一使用 CMake + Ninja。
+
+**目前尚不能完全替代 MM。** 核心已迁移日历、分钟工期、四类关系、事件阻断、汇总日期、资源平衡、三种优化目标、关键路径及实际排班，85 个原版调用场景对照通过。主窗口现已接入实际 SQLite 与后台重排服务，提供任务/事件编辑、同级/子任务、分段/流水、层级拖放、历史版本、关系管理与搜索、项目设置、工作日历、工种颜色、资源能力、班组日历和实际排班。作业模板库和现场空间系统可管理步骤/衔接规则、节点、路段、日历及替代路线，并生成作业或分段物流实例。四页视图已提供横道图冻结栏、层级/缩放/关键路径、真实工作时段留白、时标网络图及完整 PNG 导出；仍需交互细节核对和三平台验收。完整状态见 [迁移计划](docs/MIGRATION.md)。原项目及其数据库保持原状。
+
+后续逐行检查修复了小数关系间隔、半分钟舍入、关键路径秒差、实际工时和最早开始日期等差异，新增 16 个参考调用。详见 [逐行对照记录](docs/LINE_REVIEW.md)。
+
+## 构建
+
+主窗口现额外提供“单代号时标网络图”页签，与“双代号时标网络图”并存。单代号用活动方框，双代号用事件圆圈和工作箭线；两者各有缩放、关键路径开关及 PNG 导出，使用同一份排程结果。
+
+网络图现按用户选择改为双代号时标图：圆圈事件编号、工作实箭线、关键线路粗红线，保留各施工段及四类搭接端点。图式含义、自由时差限制和导出说明见 [网络图样式](docs/NETWORK_STYLE.md)。
+
+按业务职责拆分的 14 个模块及各自证据、剩余差异和后续检查顺序，见 [分模块对比](docs/MODULE_PARITY.md)。
+
+2026-11-04 再次逐项核查发现并修正模板创建层级、关系循环校验与继承删除保护、任务名称补全、重复展开层级、空间双击、步骤工期单位、实际排班筛选和删除默认选择等差异。仍保留部分界面及存储扩展，不能宣称完全等价；逐项结论、证据和未验证项见 [功能复核](docs/PARITY_AUDIT.md)。
+
+安装 CMake 3.24+、Ninja、C++20 编译器及 Qt **6.12.0**（Core、Widgets、Sql、Concurrent、Test，含 QSQLITE 插件）。Windows 使用与 Qt 套件匹配的 MSVC 2022，在 x64 Native Tools 命令行运行。macOS 使用 AppleClang，Linux 使用 GCC/Clang。不要在同一个构建目录切换编译器。PNG 分条导出优先使用系统 zlib（Linux/macOS 需安装开发包）；找不到时使用该精确版本 Qt 套件提供的 ZlibPrivate。
+
+```sh
+cmake --preset msvc-debug -DCMAKE_PREFIX_PATH="你的Qt/6.12.0/msvc2022_64"
+cmake --build --preset msvc-debug
+ctest --preset msvc-debug
+```
+
+配置固定为以下四项，构建目录为 `build/<配置名>`。按宿主平台过滤，Windows 的 VS 配置下拉框只有 msvc-debug、msvc-release；可通过 CMAKE_PREFIX_PATH 或 Qt6_DIR 指定 Qt 套件。
+
+| 配置 | 平台 / 编译器 | 类型 |
+| --- | --- | --- |
+| msvc-debug | Windows / MSVC x64 | Debug |
+| msvc-release | Windows / MSVC x64 | Release |
+| macos | macOS / AppleClang | Release |
+| linux | Linux / GCC | Release |
+
+发布构建把上述命令中的 msvc-debug 换成 msvc-release；macOS/Linux 分别使用 macos/linux。所有配置均使用 Ninja，并有同名 build/test preset。三平台自动流程见 [.github/workflows/build.yml](.github/workflows/build.yml)，在项目上传到 GitHub 后才会执行；当前本地编写配置不算远端平台验收。Qt 安装参数参考 [install-qt-action 文档](https://github.com/jurplel/install-qt-action)。
+
+仅构建应用可使用 `cmake --preset msvc-release -B build/production -DBUILD_TESTING=OFF -DCMAKE_PREFIX_PATH="你的Qt套件"`、`cmake --build build/production`，随后 `cmake --install build/production --prefix out`。这不增加 VS 配置项，在独立目录关闭 BUILD_TESTING，不需要 QtTest；发布前仍应先完成 msvc-release 测试。当前旧版应用专用部署为 `dist/windows-x64-production/bin/planforge.exe`，包含 `vc_redist.x64.exe`；未安装匹配 VC++ 运行库的电脑需先安装该运行库。此结果尚未在干净 Windows 系统验证，也未签名。
+
+Windows 构建后会自动调用对应 Qt 套件的 windeployqt，将匹配 Debug/Release 的 DLL、Windows 平台与 SQLite 插件部署到程序旁；无需手动向 PATH 添加 Qt。测试构建另包含 offscreen 插件。需要禁用构建目录部署时可配置 `-DPLANFORGE_DEPLOY_BUILD_RUNTIME=OFF`。运行时指定 data-dir，例如从项目根目录运行：
+
+```sh
+# Windows（也可换成 msvc-release）
+build/msvc-debug/planforge.exe --data-dir "./data"
+# Linux
+build/linux/planforge --data-dir "./data"
+# macOS
+open build/macos/planforge.app --args --data-dir "$PWD/data"
+```
+
+默认数据库位于系统应用数据目录下的 `data/schedule.db`，状态栏显示完整路径；新任务会保存，退出后保留。可用 `planforge --database /path/to/schedule.db` 指定项目。开发或迁移验证时只指定独立测试库或旧库副本，避免未经完整验收就写入原业务库。
+
+也可用 `planforge --data-dir "数据目录"` 使用该目录中的 `schedule.db`，不存在时自动创建目录和数据库；相对路径以启动工作目录为准。此参数直接指向数据目录，不再追加一层 data，且不能与 `--database` 同时使用。
+
+在 Visual Studio 中打开此文件夹后，CMake 配置会在尚无自定义配置时生成 `.vs/launch.vs.json`。选择 msvc-debug 或 msvc-release，启动项选择 **planforge.exe**，F5 默认传入 `--data-dir "项目绝对路径/data"`，工作目录为项目根目录，使用 `planforge/data/schedule.db`。需要其他数据目录时编辑其中的 `"args": ["--data-dir", "你的数据目录"]`。已有 launch.vs.json 会保留；本机配置不进入版本控制，共享模板位于 `cmake/launch.vs.json.in`。
+
+从 Python 版本迁移数据时，复制整个 data 文件夹，使文件位于 `planforge/data/schedule.db`，再使用上述启动参数；不要多套一层 data/data。Python 当前默认库也是 schedule.db，目录中的旧 construction.db 不会自动作为当前项目打开。无参数启动仍使用系统应用数据目录，因此仅复制文件而未传参数可能看到另一个空项目。窗口状态栏显示当前数据库绝对路径，可据此确认打开的是哪一份。
+
+主窗口沿用 Python 版的配色、图标和布局：顶部“项目工具”依次提供项目设置、工种与颜色、作业模板库、施工资源、现场空间和工作日历；右侧为“重新排期”与项目预计完成卡片。任务操作位于任务表页内，保留原版三个页签、层级选择、图例和缩放控件。完成卡片与状态栏显示提前/延期及待排状态；排程历史选择位于状态栏。
+
+项目设置的“设置修改后”可选择自动重新排期或手动点击按钮。重排期间暂停编辑，失败时保留旧当前版本；手动保存后卡片标记“待重排”。选择任务后新增同级或子任务；点击空白或 Esc 可取消选择。任务表展示类型/事件状态、模板继承、噪音、工种、班组、工期、日期、原因和备注，汇总任务显示下级数量及混合工种。任务编辑提供工日/小时/分钟单位切换，1 工日固定为 480 分钟，换算后按整数分钟保存。修改施工段后，汇总的作业分钟数按下级重新汇总；已有计算日期时仍显示跨度自然日。仅含事件的汇总可为零合计工期，普通末级活动至少 5 分钟。
+
+顶部“作业模板库”提供作业模板、模板步骤、步骤关系、现场任务实例和模板衔接五页；当前模板选择与各页联动，实例页显示继承步骤数与计算日期。模板事件可设为待发生以阻断后续，生成实例后再记录实际发生时间。“现场空间”提供空间与作业面、节点、路段、容量、启停日期/事件、通行日历、路线步骤和替代路线；可直接新增/编辑空间，路径生成的空间在路段页维护。生成物流作业时按可用路线建立分段任务。施工资源分为“人员与班组”“设备”。班组日历默认开启“多选日期”，可跨月批量设为上班/休息或恢复项目日历；班组手动上班仍受项目施工日历约束，下表可双击定位修改日期。项目工作日历同样提供月历、日期编辑和已修改日期列表。管理窗口内的多次修改在关闭后统一触发一次重排；未修改则不重排。
+
+“约束关系”沿用页内新增/编辑、任务搜索、循环定位、多选及整组流水删除；“约束总览”支持文字查询和约束大类筛选；“工种与颜色”可在同一窗口新增、改名和选择颜色。界面迁移范围、两版截图与复现命令见 [界面对照](docs/UI_PARITY.md)。
+
+```sh
+cmake --install build/msvc-release --prefix out
+```
+
+安装阶段调用 Qt 部署脚本。发布前仍需在各平台验证插件、运行库、签名和打包；本机 Windows Debug 与 Release 的 9 个 CTest 程序均通过；本机 Release 部署结果为 `dist/windows-x64/bin/planforge.exe`。当前没有完成 macOS/Linux 真机构建认证。
+
+部署后执行 `cmake -DPLANFORGE_INSTALL_PREFIX="out的绝对路径" -P cmake/verify_deployment.cmake`，检查平台/SQLite 插件，并在移除开发套件环境变量后运行 `--version` 和 `--help`。Linux 需要图形会话，CI 使用 `xvfb-run -a` 运行此命令。三平台 CI 已加入此检查；本机 Windows 已通过，macOS/Linux 尚未执行。此检查不替代数据库读写、原生界面或干净系统验收。
+
+任务表、横道图和时标网络图分别在独立页签。横道图可单独展开/收起和筛选层级；滚轮缩放、Ctrl＋滚轮纵向滚动、Shift＋滚轮横向滚动，中键拖动平移，缩放滑块同步更新。横道图固定任务名称栏和日期栏；班组工作时段显示午休、休息日和每日工时限制留下的空档，汇总及自然连续活动保持连续跨度。网络图保留四类关系端点和间隔单位，归并分段关系并显示关键资源/开放事件驱动链。
+
+两个图表页均可导出当前比例下的完整日期范围，横道图采用当前层级和展开状态。PNG 分条渲染、压缩后原子写入，失败时保留已有文件；超宽图片会提示先缩小比例。
+
+本机数据库逐项核对见 [42 项数据库契约](docs/DATABASE_PARITY.md)，较大样本、约束验证与复现命令见 [性能记录](docs/PERFORMANCE.md)。当前本机已测 1000 和 5000 活动的三种策略及完整图片导出；5000 活动连续策略约需 9.9 分钟。macOS/Linux 待有环境后验收。
+
+原测试模块、当前证据和剩余验收范围见 [验收清单](docs/ACCEPTANCE.md)。
+
+## 分层
+
+`include/planforge` 定义领域输入和结果；`src/calendar.cpp` 与 `src/scheduler.cpp` 不依赖 Widgets；`src/window.cpp` 和 `src/ui` 提供 Widgets 界面。排程输出不写回任务定义。实际工作时段按排程版本保存在可空的 `task_schedule_results.productive_intervals` 输出列，避免仅凭起止日期重新猜测休息日；旧版本无记录时保留兼容回退，并在班组实际排班窗口标识为推算。时间使用 UTC 容器表示不带时区的工程民用时间，不依赖本机 DST。
+
+`planforge_storage` 使用 QtSql/SQLite，`Database::session()` 统一管理连接、外键、提交和异常回滚。测试使用构建目录下的独立临时数据库。新建库与旧库迁移由 C++ 执行，不需要 Python。测试样本生成方式见 [数据库对照样本](tests/fixtures/database/README.md)。
+
+`planforge_application` 提供 `SchedulingService::recalculate()`，负责重建模板实例关系、根据项目设置构造日历、运行排程器并发布历史版本。计算失败时保持原当前版本。Widgets 应通过此入口重排，避免在窗口中重复计算或自行连接 SQLite。
+
+`planforge_charts` 将图表准备、交互和绘图独立于窗口编排，预览与导出共用绘制代码。`chart_tests` 覆盖冻结栏、缩放锚点、实际工作时段、关键资源/事件驱动映射，以及 PNG 像素、完整尺寸和失败原子性。
+
+`ui_tests` 通过 Qt 离屏平台和临时数据库验证窗口行为；布局渲染在 `build/<配置名>/ui-renders`，不会进入版本控制。`planforge_smoke` 是手工窗口检查入口，使用独立临时项目，关闭后清理该测试项目；`planforge_large_smoke` 提供 1053 行、951 条关系的较大临时项目。两者不在 CTest 中自动运行，也不安装进发布包。
+
+排程新入口为 `SchedulingEngine::calculate(ScheduleModel, ScheduleOptions)`。资源决策只进入结果，不添加到用户工艺关系。`criticalPath` 与 `crewActualWorkIntervals` 供后续界面分析使用；分析班组驱动链时须提供已填充 `assignedCrew` 的任务（数据库历史任务读取会填充）。[排程对照样本](tests/fixtures/README.md)由 Python 参考测试采集，C++ 运行测试不需要 Python。

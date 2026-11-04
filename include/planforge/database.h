@@ -1,0 +1,127 @@
+#pragma once
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QVariantMap>
+#include <functional>
+#include "model.h"
+#include "project_settings.h"
+#include "templates.h"
+#include "paths.h"
+
+namespace pf {
+using Rows = QVector<QVariantMap>;
+// One short-lived connection per transaction: rollback on every exception.
+class DatabaseSession {
+public:
+    explicit DatabaseSession(const QString &path);
+    ~DatabaseSession();
+    DatabaseSession(const DatabaseSession &) = delete;
+    DatabaseSession &operator=(const DatabaseSession &) = delete;
+    QSqlQuery execute(const QString &sql, const QVariantList &parameters = {});
+    Rows rows(const QString &sql, const QVariantList &parameters = {});
+    void commit();
+private:
+    QString name_;
+    QSqlDatabase connection_;
+    bool committed_ = false;
+};
+struct StoredScheduleResult {
+    std::optional<Span> dates;
+    std::optional<int> crewId;
+    std::optional<double> totalFloat;
+    std::optional<double> freeFloat;
+    QString reason;
+    std::optional<QVector<Span>> productiveIntervals;
+};
+struct ConstraintRow {QString kind;QString category;QString subject;QString rule;QString status;};
+class Database {
+public:
+    explicit Database(QString path);
+    const QString &path() const { return path_; }
+    void session(const std::function<void(DatabaseSession &)> &operation) const;
+    QVariantMap settings() const;
+    ProjectSettings projectSettings() const;
+    void updateSettings(const ProjectSettings &settings);
+    QVector<CalendarException> calendarExceptions() const;
+    QMap<QDate,bool> calendarExceptionMap() const;
+    void saveCalendarException(QDate date,bool working,const QString &name = {});
+    void deleteCalendarException(QDate date);
+    QVector<TradeDefinition> trades() const;
+    void addTrade(QString name,QString color);
+    void updateTrade(const QString &oldName,QString name,QString color);
+    void deleteTrade(const QString &name);
+    QVector<ProcessTemplate> processTemplates() const;
+    int addProcessTemplate(ProcessTemplate process);
+    void updateProcessTemplate(int id,ProcessTemplate process);
+    void deleteProcessTemplate(int id);
+    QVector<Dependency> processTemplateDependencies() const;
+    int addProcessTemplateDependency(const Dependency &dependency);
+    void deleteProcessTemplateDependency(int id);
+    QVector<WorkTemplateStep> workTemplateSteps(int templateId) const;
+    int addWorkTemplateStep(WorkTemplateStep step);
+    void updateWorkTemplateStep(int id,WorkTemplateStep step);
+    void deleteWorkTemplateStep(int id);
+    QVector<Dependency> workTemplateStepDependencies(int templateId) const;
+    int addWorkTemplateStepDependency(int templateId,const Dependency &dependency);
+    void deleteWorkTemplateStepDependency(int id);
+    int createWorkTemplateInstance(int templateId,QString name,std::optional<int> parentId = std::nullopt,QDateTime constraintStart = {});
+    int syncWorkTemplateDependencies();
+    int syncProcessTemplateDependencies();
+    QVector<PathNode> pathNodes() const;
+    int addPathNode(PathNode node);
+    void updatePathNode(int id,PathNode node);
+    void deletePathNode(int id);
+    QVector<PathSegment> pathSegments() const;
+    int addPathSegment(PathSegment segment);
+    void updatePathSegment(int id,PathSegment segment);
+    void deletePathSegment(int id);
+    QVector<CalendarException> pathSegmentCalendarExceptions(int id) const;
+    void savePathSegmentCalendarException(int id,QDate date,bool available,const QString &name = {});
+    void deletePathSegmentCalendarException(int id,QDate date);
+    QVector<RouteTemplate> routeTemplates() const;
+    int addRouteTemplate(RouteTemplate route);
+    void updateRouteTemplate(int id,RouteTemplate route);
+    void deleteRouteTemplate(int id);
+    QVector<RouteStep> routeTemplateSteps(int id) const;
+    int addRouteTemplateStep(RouteStep step);
+    void deleteRouteTemplateStep(int id);
+    RouteInstance createRouteInstance(int routeId,QString name,std::optional<int> parentId = std::nullopt,QDateTime constraintStart = {});
+    QVector<Activity> tasks(std::optional<int> scheduleRunId = std::nullopt) const;
+    Rows taskRows() const;
+    std::optional<Activity> task(int id) const;
+    QVector<Activity> leafTasks() const;
+    QVector<Activity> directChildren(int parentId) const;
+    QVector<Activity> flowSummaries() const;
+    QVector<ConstraintRow> constraintOverview() const;
+    int addTask(Activity task, const QVector<int> &resourceIds = {});
+    void updateTask(int id, Activity task, std::optional<QVector<int>> resourceIds = std::nullopt, bool applyTradeToChildren = false);
+    void deleteTask(int id);
+    void moveTask(int id, std::optional<int> parentId, std::optional<int> beforeId = std::nullopt);
+    QVector<int> descendantIds(int id) const;
+    QVector<int> splitTask(int id, int segmentCount);
+    QVector<int> createFlowRelations(int predecessorSummaryId, int successorSummaryId, int minimumLag);
+    QVector<Dependency> dependencies() const;
+    int addDependency(const Dependency &dependency);
+    void updateDependency(int id, const Dependency &dependency);
+    void deleteDependencies(const QVector<int> &ids);
+    QVector<int> flowDependencyIds(int id) const;
+    QVector<Resource> resources(std::optional<ResourceType> type = std::nullopt) const;
+    QVector<Resource> spatialObjects() const;
+    QVector<Resource> operationalResources() const;
+    int addResource(Resource resource);
+    void updateResource(int id,Resource resource,bool replaceSkills = true);
+    void deleteResource(int id);
+    void saveCrewCalendarExceptions(int crewId,const QVector<QDate> &dates,bool working,const QString &name = {});
+    QVector<CalendarException> crewCalendarExceptions(int crewId) const;
+    void deleteCrewCalendarExceptions(int crewId,const QVector<QDate> &dates);
+    QMap<int,StoredScheduleResult> scheduleResults(std::optional<int> runId = std::nullopt) const;
+    Rows scheduleRuns() const;
+    std::optional<int> currentScheduleRunId() const;
+    void setCurrentScheduleRun(int id);
+    int saveSchedule(const QMap<int, StoredScheduleResult> &results,
+        QString name = {}, QString statusDate = {}, QString optimizationGoal = {});
+private:
+    void initialize();
+    QString path_;
+};
+}

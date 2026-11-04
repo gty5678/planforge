@@ -1,0 +1,22 @@
+#pragma once
+#include "calendar.h"
+
+namespace pf {
+struct Allocation { QDateTime start; QDateTime finish; double demand; int taskId; QVector<Span> productiveIntervals; };
+using Allocations = QMap<int, QVector<Allocation>>;
+struct ResourceSlot {
+    Span dates;
+    QSet<QString> delayed;
+    QSet<QString> calendarDelayed;
+    QSet<QString> overloaded;
+    QVector<Span> productiveIntervals;
+};
+bool usesWorkCalendar(const Activity &task,const WorkCalendar &calendar);
+Span finishForTask(const Activity &task,QDateTime start,const WorkCalendar &calendar);
+QDateTime startForFinish(const Activity &task,QDateTime finish,const WorkCalendar &calendar);
+QVector<Resource> taskResources(const Activity &task);
+WorkCalendar resourceCalendar(const WorkCalendar &calendar,const QVector<Resource> &resources,QSet<QString> *restrictedNames=nullptr);
+QVector<Allocation> capacityBlockers(const QVector<Allocation> &allocations,const Span &span,double demand,double capacity);
+ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &task,QDateTime logicalStart,
+    const QVector<Resource> &resources,const Allocations &allocations,const ScheduleOptions &options);
+}

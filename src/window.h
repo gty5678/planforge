@@ -1,0 +1,56 @@
+#pragma once
+#include <QMainWindow>
+#include <QFutureWatcher>
+#include <QSet>
+#include "planforge/application.h"
+class TaskTree;
+class GanttWidget;
+class NetworkWidget;
+class QComboBox;
+class QLabel;
+class QAction;
+struct CalculationOutcome {std::optional<pf::SavedSchedule> saved;QString error;};
+class Window:public QMainWindow {
+    Q_OBJECT
+public:
+    explicit Window(const QString &databasePath,QWidget *parent=nullptr);
+    ~Window() override;
+    void refresh();
+    bool busy() const{return watcher_->isRunning();}
+    pf::Database &database(){return database_;}
+public slots:
+    void recalculate();
+signals:
+    void scheduleFinished(bool success);
+private:
+    pf::Database database_;
+    QVector<pf::Activity> tasks_;
+    QVector<pf::Dependency> dependencies_;
+    pf::ScheduleResult result_;
+    TaskTree *tree_;
+    GanttWidget *chart_;
+    NetworkWidget *network_,*singleNetwork_;
+    QComboBox *history_,*depth_;
+    QLabel *finish_,*deadline_,*tradeLegend_;
+    QFutureWatcher<CalculationOutcome> *watcher_;
+    QVector<QAction*> allActions_,selectionActions_;
+    std::optional<int> focusAfter_;
+    QSet<int> expandAfter_;
+    bool refreshing_=false;
+    bool recalculateAgain_=false;
+    bool resultsDirty_=false;
+    std::optional<int> selectedId() const;
+    void afterChange(std::optional<int> focus = std::nullopt);
+    void updateActions();
+    void drawChart();
+    void exportChart(bool network,bool single=false);
+    void addTask(bool child);
+    void editTask();
+    void deleteTask();
+    void splitTask();
+    void createFlow();
+    void createFromTemplate();
+    void showConstraints();
+    void selectTask(int id);
+    void warn(const std::exception &error);
+};

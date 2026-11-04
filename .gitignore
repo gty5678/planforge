@@ -1,0 +1,72 @@
+# Build, deployment and local verification output
+/build/
+/out/
+/dist/
+/cmake-build-*/
+/build-local.cmd
+
+# In-source CMake / Ninja output
+/CMakeCache.txt
+/CMakeFiles/
+/cmake_install.cmake
+/install_manifest.txt
+/CTestTestfile.cmake
+/DartConfiguration.tcl
+/Testing/
+/build.ninja
+/rules.ninja
+/.ninja_deps
+/.ninja_log
+/Makefile
+/.qt/
+
+# Runtime project data (keep synthetic SQL/JSON fixtures tracked)
+/data/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+
+# Local IDE / toolchain settings; shared CMakePresets.json stays tracked
+/.vs/
+/.idea/
+CMakeUserPresets.json
+*.user
+*.user.*
+*.suo
+*.VC.db
+*.VC.opendb
+*.sdf
+*.opensdf
+ipch/
+
+# Compiler and linker products
+*.obj
+*.o
+*.pch
+*.pdb
+*.ilk
+*.idb
+*.exp
+*.lib
+*.a
+*.dll
+*.so
+*.so.*
+*.dylib
+*.exe
+*.dSYM/
+
+# Python reference tools
+__pycache__/
+*.py[cod]
+/.venv/
+
+# OS metadata
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini

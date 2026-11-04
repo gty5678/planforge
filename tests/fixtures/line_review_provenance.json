@@ -1,0 +1,9 @@
+{
+  "source_sha256": {
+    "scheduling/engine.py": "b44fa0f3ce5a7504ec262650cbfa0a15e5dfa4a8e55bdc3de0e30f4ac2b56aea",
+    "scheduling/timing.py": "4f00eac2aa90563253fde21b9ac1b5290915dfe3dc9a84dbc03bce0f25e95a1a",
+    "scheduling/critical_path.py": "29f1940d7d2837992fe565528e38951d96f6714534f41104a81a83fbaa77fe5c",
+    "work_calendar.py": "691987f96300951719c808076a6cc55ed5fe86d9efde534a75be31967a5a012b"
+  },
+  "cases": 16
+}

@@ -1,0 +1,40 @@
+#pragma once
+#include "calendar.h"
+#include <set>
+#include <tuple>
+namespace pf {
+struct ScheduleModel {
+    QVector<Activity> tasks;
+    QVector<Dependency> dependencies;
+    QDateTime projectStart;
+    WorkCalendar calendar;
+    std::optional<QVector<Resource>> availableResources;
+};
+class SchedulingEngine {
+public:
+    static ScheduleResult calculate(const ScheduleModel &model,const ScheduleOptions &options = {});
+    static ScheduleResult calculate(const QVector<Activity> &tasks,
+        const QVector<Dependency> &dependencies, QDateTime projectStart,
+        const WorkCalendar &calendar = {},
+        const std::optional<QVector<Resource>> &availableResources = std::nullopt,
+        const ScheduleOptions &options = {});
+};
+using ControlLink=std::tuple<int,int,QString>;
+struct CriticalPathResult {
+    QSet<int> taskIds;
+    std::set<ControlLink> processLinks;
+    std::set<ControlLink> drivingLinks;
+};
+CriticalPathResult criticalPath(const QVector<Activity> &tasks,const QVector<Dependency> &dependencies,
+    const ScheduleResult &schedule,const WorkCalendar &calendar = {},std::optional<double> crewMaxDailyHours = std::nullopt);
+struct CrewWorkInterval {
+    int taskId;
+    QString taskName;
+    ActivityType taskType;
+    QString location;
+    Span dates;
+    double hours;
+};
+QVector<CrewWorkInterval> crewActualWorkIntervals(const QVector<Activity> &tasks,const ScheduleResult &schedule,
+    const Resource &crew,const WorkCalendar &calendar,int maxConsecutiveDays = 0);
+}

@@ -1,0 +1,1070 @@
+{
+  "calendar_exceptions": {
+    "columns": {
+      "exception_date": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "is_working": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "crew_calendar_exceptions": {
+    "columns": {
+      "resource_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 1
+      },
+      "exception_date": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 2
+      },
+      "is_working": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "crew_skills": {
+    "columns": {
+      "resource_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 1
+      },
+      "trade": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 2
+      }
+    },
+    "rows": []
+  },
+  "dependencies": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "predecessor_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "successor_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "relation_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "lag_days": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "lag_unit": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'calendar_day'",
+        "pk": 0
+      },
+      "constraint_category": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'process'",
+        "pk": 0
+      },
+      "source_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'manual'",
+        "pk": 0
+      },
+      "template_relation_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "work_template_step_relation_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "path_nodes": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "node_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'junction'",
+        "pk": 0
+      },
+      "notes": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "path_segment_calendar_exceptions": {
+    "columns": {
+      "segment_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 1
+      },
+      "exception_date": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 2
+      },
+      "is_available": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "path_segments": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "from_node_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "to_node_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "direction": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'two_way'",
+        "pk": 0
+      },
+      "travel_minutes": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "10",
+        "pk": 0
+      },
+      "resource_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "is_workface": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "available_from": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "available_until": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "activation_event_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "deactivation_event_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "notes": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "process_template_dependencies": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "predecessor_template_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "successor_template_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "relation_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "lag_days": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "lag_unit": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'calendar_day'",
+        "pk": 0
+      },
+      "constraint_category": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'process'",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "process_templates": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "default_trade": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'杂工'",
+        "pk": 0
+      },
+      "notes": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      "created_at": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "CURRENT_TIMESTAMP",
+        "pk": 0
+      },
+      "updated_at": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "CURRENT_TIMESTAMP",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "resources": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "resource_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "capacity": {
+        "type": "REAL",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      "enabled": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      "notes": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      "created_at": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "CURRENT_TIMESTAMP",
+        "pk": 0
+      },
+      "updated_at": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "CURRENT_TIMESTAMP",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "route_template_steps": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "route_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "segment_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "sort_order": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "reverse_travel": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "duration_minutes": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "demand_amount": {
+        "type": "REAL",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "route_templates": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "default_trade": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'杂工'",
+        "pk": 0
+      },
+      "notes": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      "alternative_route_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "schedule_runs": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "created_at": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "CURRENT_TIMESTAMP",
+        "pk": 0
+      },
+      "status_date": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "optimization_goal": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "is_current": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "schedule_settings": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "plan_name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "project_start": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "weekend_working": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "ignore_noise_restrictions": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "work_sessions": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'08:00-12:00,13:00-17:00'",
+        "pk": 0
+      },
+      "required_finish": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "status_date": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "optimization_goal": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'stable'",
+        "pk": 0
+      },
+      "overtime_lunch": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "overtime_night": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "overtime_holiday": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "crew_max_daily_hours": {
+        "type": "REAL",
+        "notnull": 1,
+        "default": "8",
+        "pk": 0
+      },
+      "crew_max_consecutive_days": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "resource_leveling_mode": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'delay'",
+        "pk": 0
+      },
+      "auto_recalculate": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "id": 1,
+        "plan_name": "旧计划",
+        "project_start": "2026-09-01",
+        "weekend_working": 0,
+        "ignore_noise_restrictions": 0,
+        "work_sessions": "08:00-12:00,13:00-17:00",
+        "required_finish": null,
+        "status_date": null,
+        "optimization_goal": "stable",
+        "overtime_lunch": 0,
+        "overtime_night": 0,
+        "overtime_holiday": 0,
+        "crew_max_daily_hours": 8.0,
+        "crew_max_consecutive_days": 0,
+        "resource_leveling_mode": "delay",
+        "auto_recalculate": 1
+      }
+    ]
+  },
+  "task_resource_demands": {
+    "columns": {
+      "task_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 1
+      },
+      "resource_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 2
+      },
+      "demand_amount": {
+        "type": "REAL",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "task_schedule_results": {
+    "columns": {
+      "run_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 1
+      },
+      "task_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 2
+      },
+      "start": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "finish": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "crew_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "total_float": {
+        "type": "REAL",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "free_float": {
+        "type": "REAL",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "reason_code": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "tasks": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "parent_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "trade": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'杂工'",
+        "pk": 0
+      },
+      "duration": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      "duration_days": {
+        "type": "REAL",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "duration_minutes": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "task_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'work'",
+        "pk": 0
+      },
+      "event_status": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'derived'",
+        "pk": 0
+      },
+      "event_time": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "has_noise": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "calendar_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'working'",
+        "pk": 0
+      },
+      "priority": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "50",
+        "pk": 0
+      },
+      "constraint_start": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "sort_order": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "notes": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      "created_at": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "CURRENT_TIMESTAMP",
+        "pk": 0
+      },
+      "updated_at": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "CURRENT_TIMESTAMP",
+        "pk": 0
+      },
+      "process_template_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "work_template_step_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "template_instance_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "route_template_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "spatial_occupancy_mode": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'reduce'",
+        "pk": 0
+      },
+      "traffic_reduction": {
+        "type": "REAL",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "trade_definitions": {
+    "columns": {
+      "name": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "color": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "sort_order": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "name": "水电工",
+        "color": "#1976D2",
+        "sort_order": 2
+      },
+      {
+        "name": "安装工",
+        "color": "#2E8B57",
+        "sort_order": 5
+      },
+      {
+        "name": "杂工",
+        "color": "#78909C",
+        "sort_order": 0
+      },
+      {
+        "name": "木工",
+        "color": "#8D6E63",
+        "sort_order": 3
+      },
+      {
+        "name": "油漆工",
+        "color": "#8E5AA9",
+        "sort_order": 4
+      },
+      {
+        "name": "泥瓦工",
+        "color": "#C97838",
+        "sort_order": 1
+      }
+    ]
+  },
+  "work_template_step_dependencies": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "template_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "predecessor_step_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "successor_step_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "relation_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "lag_days": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "lag_unit": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'calendar_day'",
+        "pk": 0
+      },
+      "constraint_category": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'process'",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "work_template_steps": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "template_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "task_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'work'",
+        "pk": 0
+      },
+      "role": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'execution'",
+        "pk": 0
+      },
+      "default_trade": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'杂工'",
+        "pk": 0
+      },
+      "duration_minutes": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "480",
+        "pk": 0
+      },
+      "calendar_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'working'",
+        "pk": 0
+      },
+      "has_noise": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "event_status": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'derived'",
+        "pk": 0
+      },
+      "sort_order": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "notes": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      }
+    },
+    "rows": []
+  }
+}

@@ -1,0 +1,329 @@
+#include <QtTest>
+#include <QToolBar>
+#include <QLayout>
+#include <QDoubleSpinBox>
+#include <QCompleter>
+#include <QTabBar>
+#include "ui/project_dialog.h"
+#include "startup_options.h"
+#include <QAction>
+#include <QComboBox>
+#include "charts/gantt_widget.h"
+#include "charts/network_widget.h"
+#include <QTabWidget>
+#include <QDir>
+#include <QScrollBar>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QListWidget>
+#include <QCalendarWidget>
+#include <QTableWidget>
+#include <QInputDialog>
+#include <QMessageBox>
+#include <QTabWidget>
+#include <QSignalSpy>
+#include <QSpinBox>
+#include <QSlider>
+#include <QTemporaryDir>
+#include <QTimer>
+#include "window.h"
+#include "ui/task_tree.h"
+#include "ui/task_dialog.h"
+#include "ui/appearance.h"
+#include "ui/resource_dialogs.h"
+#include "ui/crew_calendar.h"
+#include <QCheckBox>
+#include <QLabel>
+#include "ui/relations_dialog.h"
+#include "ui/template_library.h"
+#include "ui/path_network.h"
+
+class UiTests:public QObject {
+    Q_OBJECT
+private slots:
+    void bothNetworkTabsKeepIndependentControlsAndShareHistory() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));auto settings=db.projectSettings();settings.autoRecalculate=false;db.updateSettings(settings);Window window(db.path());auto *tabs=window.findChild<QTabWidget*>("contentTabs");QCOMPARE(tabs->count(),4);QCOMPARE(tabs->tabText(2),QStringLiteral("双代号时标网络图"));QCOMPARE(tabs->tabText(3),QStringLiteral("单代号时标网络图"));auto *single=window.findChild<NetworkWidget*>("singleNetworkView"),*dual=window.findChild<NetworkWidget*>("networkView");QVERIFY(single);QVERIFY(dual);QCOMPARE(single->style(),NetworkWidget::Style::SingleNode);QCOMPARE(dual->style(),NetworkWidget::Style::DoubleArrow);window.findChild<QSlider*>("singleNetworkZoom")->setValue(220);QCOMPARE(single->dayWidth(),220.0);QCOMPARE(dual->dayWidth(),160.0);window.findChild<QSlider*>("networkZoom")->setValue(120);QCOMPARE(single->dayWidth(),220.0);QCOMPARE(dual->dayWidth(),120.0);QVERIFY(window.findChild<QCheckBox*>("singleNetworkCriticalPath"));QVERIFY(window.findChild<QAction*>("exportSingleNetwork"));QVERIFY(db.scheduleRuns().isEmpty());
+    }
+    void fractionalMinuteInputUsesPythonTiesToEven() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));TaskDialog dialog(db,{});auto *unit=dialog.findChild<QComboBox*>("durationUnit");auto *value=dialog.findChild<QDoubleSpinBox*>("durationValue");unit->setCurrentIndex(unit->findData(1));
+        for(const auto &[input,expected]:QVector<QPair<double,int>>{{5.5,6},{6.5,6},{7.5,8},{8.5,8}}){value->setValue(input);QCOMPARE(dialog.task().durationMinutes,expected);}
+        dialog.findChild<QLineEdit*>("taskName")->setText("输入校验");value->setValue(4.9);bool warned=false;QTimer::singleShot(0,&dialog,[&]{if(auto *box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){warned=true;box->accept();}});dialog.findChild<QPushButton*>("saveTask")->click();QCoreApplication::processEvents();QVERIFY(warned);QCOMPARE(dialog.result(),int(QDialog::Rejected));
+    }
+    void routeGeneratedRelationRemainsEditable() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));int a=db.addPathNode({0,"A"}),b=db.addPathNode({0,"B"}),c=db.addPathNode({0,"C"});pf::PathSegment segment;segment.name="AB";segment.fromNodeId=a;segment.toNodeId=b;int first=db.addPathSegment(segment);segment.name="BC";segment.fromNodeId=b;segment.toNodeId=c;int second=db.addPathSegment(segment);pf::RouteTemplate route;route.name="材料路线";int routeId=db.addRouteTemplate(route);db.addRouteTemplateStep({0,routeId,first,10});db.addRouteTemplateStep({0,routeId,second,10});db.createRouteInstance(routeId,"材料运输");auto relation=db.dependencies().first();QCOMPARE(relation.sourceType,QStringLiteral("route_template"));
+        RelationsDialog dialog(db);dialog.findChild<QTableWidget*>("relationsTable")->selectRow(0);bool blocked=false;QTimer::singleShot(0,&dialog,[&]{if(auto *box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){blocked=true;box->accept();}});dialog.findChild<QPushButton*>("editRelation")->click();QCoreApplication::processEvents();QVERIFY(!blocked);
+        dialog.findChild<QDoubleSpinBox*>("relationLag")->setValue(2);dialog.findChild<QPushButton*>("saveRelation")->click();QVERIFY(dialog.changed());auto saved=db.dependencies().first();QCOMPARE(saved.id,relation.id);QCOMPARE(saved.lagDays,2.0);QCOMPARE(saved.sourceType,QStringLiteral("route_template"));
+    }
+    void transportNameDefaultsToRouteAndBlankCancels() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));pf::RouteTemplate route;route.name="东侧运输路线";db.addRouteTemplate(route);PathNetworkDialog dialog(db);QString offered;
+        QTimer::singleShot(0,&dialog,[&]{auto *input=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());if(!input)return;offered=input->textValue();input->setTextValue("   ");QTimer::singleShot(0,&dialog,[]{if(auto *box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))box->accept();});input->accept();});dialog.findChild<QPushButton*>("createTransport")->click();QCoreApplication::processEvents();QCOMPARE(offered,route.name);QVERIFY(db.tasks().isEmpty());QVERIFY(!dialog.changed());
+    }
+    void templateCreationUsesSelectedParentAndSkipsEmptyTemplates_data() {
+        QTest::addColumn<bool>("automatic");QTest::newRow("manual")<<false;QTest::newRow("automatic")<<true;
+    }
+    void templateCreationUsesSelectedParentAndSkipsEmptyTemplates() {
+        QFETCH(bool,automatic);QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));auto settings=db.projectSettings();settings.autoRecalculate=automatic;db.updateSettings(settings);
+        pf::Activity task;task.name="施工范围";int parent=db.addTask(task);
+        pf::ProcessTemplate entry;entry.name="空模板";db.addProcessTemplate(entry);entry.name="标准作业";int templateId=db.addProcessTemplate(entry);pf::WorkTemplateStep step;step.templateId=templateId;step.name="施工步骤";db.addWorkTemplateStep(step);
+        Window window(db.path());if(automatic){QTRY_VERIFY_WITH_TIMEOUT(!db.scheduleRuns().isEmpty(),5000);QTRY_VERIFY_WITH_TIMEOUT(!window.busy(),5000);}auto *tree=window.findChild<TaskTree*>("taskTree");tree->setCurrentItem(tree->topLevelItem(0));
+        QStringList offered;
+        QTimer::singleShot(0,&window,[&]{auto *input=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());if(!input)return;auto *combo=input->findChild<QComboBox*>();if(combo)for(int i=0;i<combo->count();++i)offered.append(combo->itemText(i));input->setTextValue("标准作业");input->accept();QTimer::singleShot(0,&window,[]{auto *name=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());if(name){name->setTextValue("一层标准作业");name->accept();}});});
+        window.findChild<QAction*>("fromTemplate")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.busy(),5000);
+        QCOMPARE(offered,QStringList{"标准作业"});QCOMPARE(db.tasks().size(),3);
+        auto children=db.directChildren(parent);QCOMPARE(children.size(),1);QCOMPARE(children.first().name,QStringLiteral("一层标准作业"));QCOMPARE(children.first().processTemplateId,std::optional<int>(templateId));
+        QVERIFY(tree->topLevelItem(0)->isExpanded());QVERIFY(tree->topLevelItem(0)->child(0)->isExpanded());
+        QCOMPARE(tree->currentItem()->data(0,Qt::UserRole).toInt(),children.first().id);
+    }
+    void relationEditorRejectsCyclesBeforeSaving() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));pf::Activity task;task.name="A";int a=db.addTask(task);task.name="B";int b=db.addTask(task);task.name="C";int c=db.addTask(task);db.addDependency({a,b});int second=db.addDependency({b,c});
+        RelationsDialog dialog(db);auto *before=dialog.findChild<QComboBox*>("relationPredecessor"),*after=dialog.findChild<QComboBox*>("relationSuccessor");
+        before->setCurrentIndex(before->findData(c));after->setCurrentIndex(after->findData(a));bool warned=false;
+        auto dismiss=[&]{if(auto *box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){warned=box->text().contains("循环");box->accept();}};
+        QTimer::singleShot(0,&dialog,dismiss);dialog.findChild<QPushButton*>("saveRelation")->click();QCOMPARE(db.dependencies().size(),2);QVERIFY(warned);QVERIFY(!dialog.changed());
+        auto *table=dialog.findChild<QTableWidget*>("relationsTable");table->selectRow(1);dialog.findChild<QPushButton*>("editRelation")->click();after->setCurrentIndex(after->findData(a));warned=false;
+        QTimer::singleShot(0,&dialog,dismiss);dialog.findChild<QPushButton*>("saveRelation")->click();QVERIFY(warned);QCOMPARE(db.dependencies().last().id,second);QCOMPARE(db.dependencies().last().successor,c);
+        after->setCurrentIndex(after->findData(c));dialog.findChild<QPushButton*>("saveRelation")->click();QVERIFY(dialog.changed());QCOMPARE(db.dependencies().size(),2);
+    }
+    void relationSearchUsesTaskNamesAndOffersCompletion() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));pf::Activity task;task.name="墙面施工";int a=db.addTask(task);task.name="现场验收";int b=db.addTask(task);db.addDependency({a,b});RelationsDialog dialog(db);
+        auto *search=dialog.findChild<QLineEdit*>("relationsSearch");auto *table=dialog.findChild<QTableWidget*>("relationsTable");search->setText(" FS ");QVERIFY(table->isRowHidden(0));search->setText(" 墙面 ");QVERIFY(!table->isRowHidden(0));QVERIFY(search->completer());QCOMPARE(search->completer()->filterMode(),Qt::MatchContains);QCOMPARE(search->completer()->model()->rowCount(),2);
+    }
+    void relationBulkActionsProtectTemplateRulesAndRequireSingleEdit() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));pf::ProcessTemplate entry;entry.name="继承关系核对";int templateId=db.addProcessTemplate(entry);pf::WorkTemplateStep step;step.templateId=templateId;step.name="前置步骤";int a=db.addWorkTemplateStep(step);step.name="后续步骤";int b=db.addWorkTemplateStep(step);db.addWorkTemplateStepDependency(templateId,{a,b});db.createWorkTemplateInstance(templateId,"实例");db.syncWorkTemplateDependencies();pf::Activity task;task.name="手工前置";int x=db.addTask(task);task.name="手工后续";int y=db.addTask(task);db.addDependency({x,y});RelationsDialog dialog(db);auto *table=dialog.findChild<QTableWidget*>("relationsTable");QCOMPARE(table->rowCount(),2);table->selectAll();bool singleWarning=false;
+        QTimer::singleShot(0,&dialog,[&]{if(auto *box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){singleWarning=box->text().contains("只选择一行");box->accept();}});dialog.findChild<QPushButton*>("editRelation")->click();QCoreApplication::processEvents();QVERIFY(singleWarning);QCOMPARE(dialog.findChild<QPushButton*>("saveRelation")->text(),QStringLiteral("添加关系"));
+        bool inheritedWarning=false;QTimer::singleShot(0,&dialog,[&]{if(auto *box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){inheritedWarning=box->text().contains("模板");box->done(QMessageBox::Yes);}});dialog.findChild<QPushButton*>("deleteRelations")->click();QCoreApplication::processEvents();QVERIFY(inheritedWarning);QCOMPARE(db.dependencies().size(),2);QVERIFY(!dialog.changed());
+    }
+    void treeDepthCanBeAppliedAgainAfterManualExpansion() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));auto settings=db.projectSettings();settings.autoRecalculate=false;db.updateSettings(settings);pf::Activity task;task.name="父级";int parent=db.addTask(task);task.name="子级";task.parentId=parent;db.addTask(task);Window window(db.path());auto *tree=window.findChild<TaskTree*>("taskTree");auto *depth=window.findChild<QComboBox*>("treeDepth");
+        depth->setCurrentIndex(1);tree->topLevelItem(0)->setExpanded(true);depth->activated(1);QVERIFY(!tree->topLevelItem(0)->isExpanded());
+    }
+    void deleteConfirmationDefaultsToKeepingTheTask() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));auto settings=db.projectSettings();settings.autoRecalculate=false;db.updateSettings(settings);pf::Activity task;task.name="保留任务";int id=db.addTask(task);Window window(db.path());auto *tree=window.findChild<TaskTree*>("taskTree");tree->setCurrentItem(tree->topLevelItem(0));bool defaultsToNo=false;
+        QTimer::singleShot(0,&window,[&]{if(auto *box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){defaultsToNo=box->standardButton(box->defaultButton())==QMessageBox::No;QTest::keyClick(box,Qt::Key_Return);}});window.findChild<QAction*>("deleteTask")->trigger();QVERIFY(defaultsToNo);QVERIFY(db.task(id));
+    }
+    void spaceDoubleClickOpensTheResourceEditor() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));pf::Resource space;space.name="原作业面";space.type=pf::ResourceType::Workface;int id=db.addResource(space);PathNetworkDialog dialog(db);auto *table=dialog.findChild<QTableWidget*>("spacesTable");table->selectRow(0);bool opened=false;
+        QTimer::singleShot(0,&dialog,[&]{auto *editor=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!editor)return;opened=true;editor->findChild<QLineEdit*>("resourceName")->setText("新作业面");editor->findChild<QPushButton*>("saveResource")->click();});table->cellDoubleClicked(0,0);
+        QVERIFY(opened);QCOMPARE(db.spatialObjects().first().id,id);QCOMPARE(db.spatialObjects().first().name,QStringLiteral("新作业面"));
+    }
+    void crewWorkInitiallyShowsFirstWorkingDayAndTracksCalendarSelection() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));pf::Resource crew;crew.name="核对班组";crew.type=pf::ResourceType::Crew;crew.skills={"杂工"};int crewId=db.addResource(crew);QMap<int,pf::StoredScheduleResult> stored;
+        for(int n=0;n<2;++n){pf::Activity task;task.name=QStringLiteral("任务%1").arg(n+1);int id=db.addTask(task);pf::StoredScheduleResult result;result.crewId=crewId;result.dates=pf::Span{pf::civil(QDate(2026,11,2+n),QTime(8,0)),pf::civil(QDate(2026,11,2+n),QTime(12,0))};result.productiveIntervals=QVector<pf::Span>{*result.dates};stored[id]=result;}db.saveSchedule(stored,"跨日计划");
+        QTimer::singleShot(0,[&]{auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());QVERIFY(dialog);QTimer::singleShot(1000,dialog,&QDialog::reject);auto *dates=dialog->findChild<QCalendarWidget*>();auto *table=dialog->findChild<QTableWidget*>();QCOMPARE(dates->selectedDate(),QDate(2026,11,2));QCOMPARE(table->rowCount(),1);QCOMPARE(table->horizontalHeaderItem(1)->text(),QStringLiteral("星期"));QVERIFY(dialog->findChild<QLabel*>("crewWorkSummary"));QCOMPARE(table->item(0,4)->text(),QStringLiteral("任务1"));dates->setSelectedDate(QDate(2026,11,3));QCOMPARE(table->rowCount(),1);QCOMPARE(table->item(0,4)->text(),QStringLiteral("任务2"));dialog->findChild<QPushButton*>("showAllCrewWork")->click();QCOMPARE(table->rowCount(),2);QVERIFY(dialog->findChild<QLabel*>("crewWorkDaySummary")->text().contains("8 小时"));dialog->reject();});showCrewWork(db,crewId,nullptr);
+    }
+    void templateStepEditorUsesHoursAndPreservesMinutePrecision() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));pf::ProcessTemplate entry;entry.name="工期核对";int id=db.addProcessTemplate(entry);pf::WorkTemplateStep step;step.templateId=id;step.name="分钟步骤";step.durationMinutes=7;db.addWorkTemplateStep(step);TemplateLibraryDialog dialog(db);auto *table=dialog.findChild<QTableWidget*>("templateSteps");table->selectRow(0);bool hasHours=false;
+        QTimer::singleShot(0,&dialog,[&]{auto *editor=QApplication::activeModalWidget();auto *hours=editor?editor->findChild<QDoubleSpinBox*>("stepHours"):nullptr;hasHours=hours && hours->suffix().contains("小时");if(hours)hours->setValue(1.5);if(editor)editor->findChild<QPushButton*>("saveRecord")->click();});dialog.findChild<QPushButton*>("editTemplateStep")->click();QVERIFY(hasHours);QCOMPARE(db.workTemplateSteps(id).first().durationMinutes,90);
+    }
+    void pythonMainWindowLayoutAndControlsArePreserved() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));auto settings=db.projectSettings();settings.autoRecalculate=false;db.updateSettings(settings);
+        Window window(db.path());window.show();QTest::qWait(25);
+        QVERIFY(window.findChildren<QToolBar*>().isEmpty());
+        QCOMPARE(window.centralWidget()->layout()->contentsMargins(),QMargins(20,16,20,18));
+        auto *recalculate=window.findChild<QPushButton*>("recalculateButton");QVERIFY(recalculate);QCOMPARE(recalculate->text(),QStringLiteral("重新排期"));QVERIFY(!recalculate->icon().isNull());
+        for(const auto *name:{"projectSettingsButton","manageTradesButton","manageTemplatesButton","manageResourcesButton","managePathsButton","manageCalendarButton","addTaskButton","addChildButton","splitTaskButton","deleteTaskButton","relationsButton","constraintsButton","fromTemplateButton","createFlowButton"}){
+            auto *button=window.findChild<QPushButton*>(name);QVERIFY2(button,name);QCOMPARE(button->size(),QSize(38,38));QVERIFY(!button->icon().isNull());QVERIFY(!button->accessibleName().isEmpty());
+        }
+        QVERIFY(!window.findChild<QPushButton*>("addChildButton")->isEnabled());
+        QVERIFY(window.findChild<QLabel*>("projectFinish")->text().startsWith("项目预计完成\n"));
+        auto *tabs=window.findChild<QTabWidget*>("contentTabs");QVERIFY(tabs->documentMode());
+        QVERIFY(window.findChild<QLabel*>("tradeLegend"));QVERIFY(window.findChild<QLabel*>("networkLegend"));QVERIFY(window.findChild<QLabel*>("deadlineStatus"));
+    }
+    void taskDurationUnitsPreserveMinutesAndOriginalFormControls() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));pf::Activity input;input.name="单位换算";input.durationMinutes=600;
+        TaskDialog dialog(db,input);auto *value=dialog.findChild<QDoubleSpinBox*>("durationValue");auto *unit=dialog.findChild<QComboBox*>("durationUnit");QVERIFY(value);QVERIFY(unit);QCOMPARE(unit->count(),3);QCOMPARE(value->value(),10.0);
+        unit->setCurrentIndex(unit->findData(480));QCOMPARE(value->value(),1.25);value->setValue(2.5);QCOMPARE(dialog.task().durationMinutes,1200);
+        unit->setCurrentIndex(unit->findData(60));QCOMPARE(value->value(),20.0);unit->setCurrentIndex(unit->findData(1));QCOMPARE(value->value(),1200.0);value->setValue(5);
+        for(int i=0;i<20;++i){unit->setCurrentIndex(unit->findData(480));unit->setCurrentIndex(unit->findData(60));unit->setCurrentIndex(unit->findData(1));}QCOMPARE(dialog.task().durationMinutes,5);
+        QVERIFY(dialog.findChildren<QTabWidget*>().isEmpty());QVERIFY(dialog.findChild<QListWidget*>("spatialResources"));QVERIFY(dialog.findChild<QListWidget*>("operationalResources"));QVERIFY(dialog.findChild<QLabel*>("crewRequirement")->text().contains("杂工"));
+        auto *occupancy=dialog.findChild<QComboBox*>("spatialOccupancy");occupancy->setCurrentIndex(occupancy->findData("reduce"));QVERIFY(dialog.findChild<QDoubleSpinBox*>("trafficReduction")->isEnabled());occupancy->setCurrentIndex(occupancy->findData("close"));QVERIFY(!dialog.findChild<QDoubleSpinBox*>("trafficReduction")->isEnabled());
+        auto *type=dialog.findChild<QComboBox*>("taskType");type->setCurrentIndex(type->findData("milestone"));QCOMPARE(dialog.task().durationMinutes,0);QVERIFY(!unit->isEnabled());QVERIFY(!value->isEnabled());type->setCurrentIndex(type->findData("work"));QCOMPARE(dialog.task().durationMinutes,5);
+    }
+    void templateSelectorAndInheritedInstancePageFollowTheSelectedTemplate() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));pf::ProcessTemplate entry;entry.name="砌筑作业";int first=db.addProcessTemplate(entry);entry.name="涂装作业";int second=db.addProcessTemplate(entry);pf::WorkTemplateStep step;step.templateId=first;step.name="砌筑";db.addWorkTemplateStep(step);step.templateId=second;step.name="涂装";db.addWorkTemplateStep(step);int instance=db.createWorkTemplateInstance(first,"一层砌筑");
+        TemplateLibraryDialog dialog(db);auto *tabs=dialog.findChild<QTabWidget*>("templateTabs");QCOMPARE(tabs->count(),5);auto *selector=dialog.findChild<QComboBox*>("templateSelector");auto *instances=dialog.findChild<QTableWidget*>("templateInstances");selector->setCurrentIndex(selector->findData(first));QCOMPARE(instances->rowCount(),1);QCOMPARE(instances->item(0,0)->data(Qt::UserRole).toInt(),instance);QCOMPARE(instances->item(0,1)->text(),QStringLiteral("1/1 项"));QVERIFY(tabs->tabText(3).contains("砌筑作业"));
+        selector->setCurrentIndex(selector->findData(second));QCOMPARE(instances->rowCount(),0);QVERIFY(tabs->tabText(1).contains("涂装作业"));auto *templates=dialog.findChild<QTableWidget*>("templatesTable");for(int row=0;row<templates->rowCount();++row)if(templates->item(row,0)->data(Qt::UserRole).toInt()==first)templates->selectRow(row);QCOMPARE(selector->currentData().toInt(),first);QCOMPARE(instances->rowCount(),1);
+    }
+    void originalProjectSettingsControlsKeepTheirValues() {
+        pf::ProjectSettings settings;settings.autoRecalculate=false;settings.crewMaxConsecutiveDays=0;ProjectDialog dialog(settings);auto *limit=dialog.findChild<QCheckBox*>("limitConsecutiveDays");auto *days=dialog.findChild<QSpinBox*>("crewMaxConsecutiveDays");auto *mode=dialog.findChild<QComboBox*>("scheduleUpdateMode");QVERIFY(!limit->isChecked());QVERIFY(!days->isEnabled());QVERIFY(!dialog.settings().autoRecalculate);QCOMPARE(dialog.settings().crewMaxConsecutiveDays,0);limit->setChecked(true);days->setValue(4);mode->setCurrentIndex(0);QCOMPARE(dialog.settings().crewMaxConsecutiveDays,4);QVERIFY(dialog.settings().autoRecalculate);
+    }
+    void relationEditorAddsAndEditsInline() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));pf::Activity task;task.name="前序";int before=db.addTask(task);task.name="后续";int after=db.addTask(task);RelationsDialog dialog(db);auto *a=dialog.findChild<QComboBox*>("relationPredecessor"),*b=dialog.findChild<QComboBox*>("relationSuccessor");a->setCurrentIndex(a->findData(before));b->setCurrentIndex(b->findData(after));dialog.findChild<QPushButton*>("saveRelation")->click();QCOMPARE(db.dependencies().size(),1);int id=db.dependencies().first().id;
+        auto *table=dialog.findChild<QTableWidget*>("relationsTable");QCOMPARE(table->horizontalHeaderItem(0)->text(),QStringLiteral("来源"));table->selectRow(0);dialog.findChild<QPushButton*>("editRelation")->click();dialog.findChild<QComboBox*>("relationType")->setCurrentIndex(1);dialog.findChild<QDoubleSpinBox*>("relationLag")->setValue(.5);dialog.findChild<QComboBox*>("relationCategory")->setCurrentIndex(1);dialog.findChild<QPushButton*>("saveRelation")->click();auto result=db.dependencies().first();QCOMPARE(result.id,id);QCOMPARE(result.type,pf::RelationType::SS);QCOMPARE(result.lagDays,.5);QCOMPARE(result.category,QStringLiteral("material"));QVERIFY(dialog.changed());
+    }
+    void resourceCategoriesAndInlineTradesMatchThePythonWorkflow() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));pf::Resource resource;resource.name="施工班组";resource.type=pf::ResourceType::Crew;resource.skills={"杂工"};db.addResource(resource);resource.name="检测员";resource.type=pf::ResourceType::Inspector;db.addResource(resource);resource.name="运输设备";resource.type=pf::ResourceType::Equipment;db.addResource(resource);
+        QTimer::singleShot(0,[]{auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());QVERIFY(dialog);auto *categories=dialog->findChild<QTabBar*>("resourceCategories");QCOMPARE(categories->count(),2);auto *table=dialog->findChild<QTableWidget*>("resourceTable");QCOMPARE(table->rowCount(),2);QCOMPARE(table->columnCount(),6);categories->setCurrentIndex(1);QCOMPARE(table->rowCount(),1);QCOMPARE(table->columnCount(),5);QCOMPARE(table->item(0,0)->text(),QStringLiteral("运输设备"));QVERIFY(!dialog->findChild<QPushButton*>("班组日历")->isVisible());dialog->reject();});QVERIFY(!manageResources(db,nullptr));
+        QTimer::singleShot(0,[]{auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());QVERIFY(dialog);auto *name=dialog->findChild<QLineEdit*>("tradeName");name->setText("防水工");dialog->findChild<QPushButton*>("saveTrade")->click();auto *table=dialog->findChild<QTableWidget*>("tradesTable");for(int i=0;i<table->rowCount();++i)if(table->item(i,0)->text()=="防水工")table->selectRow(i);dialog->findChild<QPushButton*>("editTrade")->click();name->setText("防水施工");dialog->findChild<QPushButton*>("saveTrade")->click();dialog->reject();});QVERIFY(manageTrades(db,nullptr));bool found=false;for(const auto &trade:db.trades()){QVERIFY(trade.name!="防水工");found|=trade.name=="防水施工";}QVERIFY(found);
+    }
+    void spatialPageCreatesAndEditsSpaceDirectly() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));PathNetworkDialog dialog(db);dialog.show();
+        QTimer::singleShot(0,[]{auto *editor=QApplication::activeModalWidget();QVERIFY(editor);editor->findChild<QLineEdit*>("resourceName")->setText("一层工作面");editor->findChild<QPushButton*>("saveResource")->click();});dialog.findChild<QPushButton*>("addSpace")->click();QCOMPARE(db.spatialObjects().size(),1);auto *table=dialog.findChild<QTableWidget*>("spacesTable");QCOMPARE(table->rowCount(),1);table->selectRow(0);
+        QTimer::singleShot(0,[]{auto *editor=QApplication::activeModalWidget();QVERIFY(editor);editor->findChild<QLineEdit*>("resourceName")->setText("二层工作面");editor->findChild<QPushButton*>("saveResource")->click();});dialog.findChild<QPushButton*>("editSpace")->click();QCOMPARE(db.spatialObjects().first().name,QStringLiteral("二层工作面"));QVERIFY(dialog.changed());
+    }
+    void constraintOverviewFiltersByKindAndText() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));auto settings=db.projectSettings();settings.autoRecalculate=false;db.updateSettings(settings);pf::Activity task;task.name="待确认移交";task.type=pf::ActivityType::Milestone;task.durationMinutes=0;task.eventStatus=pf::EventStatus::Pending;db.addTask(task);Window window(db.path());
+        QTimer::singleShot(0,[]{auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());QVERIFY(dialog);auto *table=dialog->findChild<QTableWidget*>("constraintTable");QVERIFY(table->rowCount()>0);auto *kind=dialog->findChild<QComboBox*>("constraintKind");kind->setCurrentIndex(kind->findData("state"));dialog->findChild<QLineEdit*>("constraintSearch")->setText("待确认移交");int shown=0;for(int row=0;row<table->rowCount();++row)if(!table->isRowHidden(row)){++shown;QCOMPARE(table->item(row,0)->data(Qt::UserRole).toString(),QStringLiteral("state"));}QVERIFY(shown>0);QCOMPARE(dialog->findChild<QLabel*>("constraintCount")->text(),QStringLiteral("找到 %1 条").arg(shown));dialog->reject();});window.findChild<QAction*>("constraints")->trigger();
+    }
+    void pythonUiRenderGallery() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));auto settings=db.projectSettings();settings.autoRecalculate=false;settings.planName="界面回归验证";settings.projectStart=QDate(2026,11,2);settings.requiredFinish=QDate(2026,11,6);db.updateSettings(settings);
+        pf::Resource crew;crew.name="泥瓦一班";crew.type=pf::ResourceType::Crew;crew.skills={"泥瓦工"};db.addResource(crew);pf::Activity task;task.name="住宅施工";int parent=db.addTask(task);task.name="墙面施工";task.parentId=parent;task.trade="泥瓦工";task.durationMinutes=1440;int before=db.addTask(task);task.name="现场验收";task.type=pf::ActivityType::Inspection;task.durationMinutes=240;int after=db.addTask(task);db.addDependency({before,after,pf::RelationType::FS,2});pf::SchedulingService(db).recalculate();
+        QString folder=QStringLiteral(UI_RENDER_DIRECTORY)+"/parity";QDir().mkpath(folder);auto save=[&](QWidget &widget,const QString &name){widget.show();QTest::qWait(20);QVERIFY(widget.grab().save(folder+"/"+name+".png"));};
+        Window window(db.path());window.resize(1320,820);auto *tabs=window.findChild<QTabWidget*>("contentTabs");QStringList names{"tasks","gantt","network","network-single"};for(int i=0;i<4;++i){tabs->setCurrentIndex(i);save(window,names[i]);}
+        TaskDialog taskDialog(db,*db.task(before),&window);save(taskDialog,"task-editor");taskDialog.close();ProjectDialog project(settings,&window);save(project,"project");project.close();TemplateLibraryDialog templates(db,&window);save(templates,"templates");templates.close();RelationsDialog relations(db,&window);save(relations,"relations");relations.close();PathNetworkDialog paths(db,&window);save(paths,"paths");paths.close();
+        auto captureModal=[&](const QString &name){QTimer::singleShot(0,[&,name]{auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());QVERIFY(dialog);save(*dialog,name);dialog->reject();});};captureModal("resources");QVERIFY(!manageResources(db,&window));captureModal("calendar");QVERIFY(!manageCalendar(db,&window));captureModal("trades");QVERIFY(!manageTrades(db,&window));captureModal("constraints");window.findChild<QAction*>("constraints")->trigger();
+        int crewId=db.resources(pf::ResourceType::Crew).first().id;captureModal("crew-work");showCrewWork(db,crewId,&window);CrewCalendarDialog crewCalendar(db,crewId,&window);save(crewCalendar,"crew-calendar");crewCalendar.close();
+        pf::ProcessTemplate entry;entry.name="步骤对照";int templateId=db.addProcessTemplate(entry);pf::WorkTemplateStep step;step.templateId=templateId;step.name="步骤工期对照";step.durationMinutes=7;step.defaultTrade="泥瓦工";db.addWorkTemplateStep(step);TemplateLibraryDialog library(db,&window);library.findChild<QTableWidget*>("templateSteps")->selectRow(0);captureModal("template-step");library.findChild<QPushButton*>("editTemplateStep")->click();
+    }
+    void dataDirectorySelectsItsOwnDatabaseAndCanBeReopened() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        const auto dataDir=dir.filePath("带 空格/data");
+        QCommandLineParser parser;pf::addProjectPathOptions(parser);
+        QVERIFY(parser.parse({"planforge","--data-dir",dataDir}));
+        const auto path=pf::projectDatabasePath(parser);
+        QCOMPARE(path,QDir(dataDir).filePath("schedule.db"));
+        {pf::Database db(path);pf::Activity task;task.name="数据目录持久化";db.addTask(task);}
+        pf::Database reopened(path);QCOMPARE(reopened.tasks().size(),1);
+        QCOMPARE(reopened.tasks().first().name,QStringLiteral("数据目录持久化"));
+        QCommandLineParser relative;pf::addProjectPathOptions(relative);
+        QVERIFY(relative.parse({"planforge","--data-dir",QDir::current().relativeFilePath(dataDir)}));
+        QCOMPARE(pf::projectDatabasePath(relative),path);
+    }
+    void startupPathsPreserveDatabaseOptionAndRejectAmbiguity() {
+        QCommandLineParser parser;pf::addProjectPathOptions(parser);
+        QVERIFY(parser.parse({"planforge","--database","custom.db"}));
+        QCOMPARE(pf::projectDatabasePath(parser),QDir::current().filePath("custom.db"));
+        QVERIFY(parser.parse({"planforge","--data-dir","data","--database","custom.db"}));
+        QVERIFY_EXCEPTION_THROWN(pf::projectDatabasePath(parser),std::invalid_argument);
+        QVERIFY(parser.parse({"planforge","--data-dir",""}));
+        QVERIFY_EXCEPTION_THROWN(pf::projectDatabasePath(parser),std::invalid_argument);
+        QVERIFY(parser.parse({"planforge"}));
+        QCOMPARE(pf::projectDatabasePath(parser),QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath("data/schedule.db"));
+    }
+    void eventOnlySummaryCanBeRenamedWithoutChangingEvents() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());pf::Database db(dir.filePath("schedule.db"));
+        pf::Activity root;root.name="审批流程";int parent=db.addTask(root);
+        pf::Activity event;event.name="批准";event.type=pf::ActivityType::Milestone;event.durationMinutes=0;event.parentId=parent;event.eventStatus=pf::EventStatus::Pending;int child=db.addTask(event);
+        TaskDialog dialog(db,*db.task(parent));
+        QCOMPARE(dialog.task().durationMinutes,0);
+        dialog.findChild<QLineEdit*>("taskName")->setText("批准流程");
+        try{db.updateTask(parent,dialog.task());}catch(const std::exception &e){QFAIL(e.what());}
+        dialog.findChild<QPushButton*>("saveTask")->click();QCOMPARE(dialog.result(),int(QDialog::Accepted));
+        QCOMPARE(db.task(parent)->name,QStringLiteral("批准流程"));QCOMPARE(db.task(parent)->durationMinutes,0);
+        QCOMPARE(db.task(child)->durationMinutes,0);QCOMPARE(db.task(child)->eventStatus,pf::EventStatus::Pending);
+        QVERIFY(pf::SchedulingService(db).recalculate().result.dates.isEmpty());
+    }
+    void crewWorkLabelsInferredAndRecordedHistoricalIntervals() {
+        QTemporaryDir directory;pf::Database db(directory.filePath("schedule.db"));pf::Resource crew;crew.name="历史班组";crew.type=pf::ResourceType::Crew;crew.skills={"杂工"};int crewId=db.addResource(crew);pf::Activity task;task.name="已有计划";int id=db.addTask(task);pf::StoredScheduleResult stored;stored.crewId=crewId;stored.dates=pf::Span{pf::civil(QDate(2026,11,2),QTime(8,0)),pf::civil(QDate(2026,11,2),QTime(17,0))};db.saveSchedule({{id,stored}},"旧时段格式");QTimer::singleShot(0,[]{auto *dialog=QApplication::activeModalWidget();QVERIFY(dialog);auto *source=dialog->findChild<QLabel*>("workIntervalsSource");QVERIFY(source);QVERIFY(source->text().contains("推算"));qobject_cast<QDialog*>(dialog)->accept();});showCrewWork(db,crewId,nullptr);
+        stored.productiveIntervals=QVector<pf::Span>{{pf::civil(QDate(2026,11,2),QTime(8,0)),pf::civil(QDate(2026,11,2),QTime(12,0))},{pf::civil(QDate(2026,11,2),QTime(13,0)),pf::civil(QDate(2026,11,2),QTime(17,0))}};db.saveSchedule({{id,stored}},"精确时段格式");QTimer::singleShot(0,[]{auto *dialog=QApplication::activeModalWidget();QVERIFY(dialog);QVERIFY(dialog->findChild<QLabel*>("workIntervalsSource")->text().contains("精确记录"));QCOMPARE(dialog->findChild<QTableWidget*>()->rowCount(),2);qobject_cast<QDialog*>(dialog)->accept();});showCrewWork(db,crewId,nullptr);
+    }
+    void initTestCase(){configureApplicationFont(*qApp);}
+    void manualModePersistsAndRetainsHierarchyState() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());QString path=dir.filePath("schedule.db");
+        pf::Database db(path);auto settings=db.projectSettings();settings.autoRecalculate=false;settings.projectStart=QDate(2026,9,7);db.updateSettings(settings);
+        pf::Activity root;root.name="汇总任务";int parent=db.addTask(root);
+        pf::Activity child;child.name="子任务";child.parentId=parent;db.addTask(child);
+        Window window(path);window.show();QTest::qWait(30);
+        auto *tree=window.findChild<TaskTree*>("taskTree");QVERIFY(tree);QCOMPARE(tree->topLevelItemCount(),1);QCOMPARE(tree->topLevelItem(0)->childCount(),1);
+        auto *addChild=window.findChild<QAction*>("addChild");QVERIFY(!addChild->isEnabled());tree->setCurrentItem(tree->topLevelItem(0));QVERIFY(addChild->isEnabled());
+        tree->topLevelItem(0)->setExpanded(false);window.refresh();QVERIFY(!tree->topLevelItem(0)->isExpanded());
+        QTest::keyClick(tree,Qt::Key_Escape);QVERIFY(tree->selectedItems().isEmpty());QVERIFY(!addChild->isEnabled());
+        QTimer::singleShot(0,[]{auto *dialog=QApplication::activeModalWidget();QVERIFY(dialog);dialog->findChild<QLineEdit*>("taskName")->setText("持久化任务");dialog->findChild<QComboBox*>("durationUnit")->setCurrentIndex(2);dialog->findChild<QDoubleSpinBox*>("durationValue")->setValue(30);dialog->findChild<QPushButton*>("saveTask")->click();});
+        window.findChild<QAction*>("addTask")->trigger();QCOMPARE(db.tasks().size(),3);QVERIFY(db.scheduleRuns().isEmpty());
+        pf::Database reopened(path);QCOMPARE(reopened.tasks().last().name,QStringLiteral("持久化任务"));
+    }
+    void backgroundRecalculationPublishesOneVersion() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());QString path=dir.filePath("schedule.db");pf::Database db(path);
+        auto settings=db.projectSettings();settings.autoRecalculate=false;db.updateSettings(settings);
+        pf::Activity event;event.name="开工";event.type=pf::ActivityType::Milestone;event.durationMinutes=0;int id=db.addTask(event);
+        Window window(path);window.show();QSignalSpy spy(&window,&Window::scheduleFinished);window.recalculate();QTRY_COMPARE_WITH_TIMEOUT(spy.count(),1,10000);QVERIFY(spy.first().first().toBool());QCOMPARE(db.scheduleRuns().size(),1);QVERIFY(db.scheduleResults().contains(id));QVERIFY(!window.busy());
+        auto *tree=window.findChild<TaskTree*>("taskTree");QVERIFY(!tree->topLevelItem(0)->text(TaskTree::Start).isEmpty());
+    }
+    void eventEditorKeepsZeroDurationAndExplicitState() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());pf::Database db(dir.filePath("schedule.db"));pf::Activity input;input.name="材料到场";input.type=pf::ActivityType::Milestone;input.durationMinutes=0;input.eventStatus=pf::EventStatus::Pending;
+        TaskDialog dialog(db,input);QVERIFY(!dialog.findChild<QDoubleSpinBox*>("durationValue")->isEnabled());QCOMPARE(dialog.task().durationMinutes,0);QCOMPARE(dialog.task().eventStatus,pf::EventStatus::Pending);QVERIFY(!dialog.task().eventTime.isValid());
+        auto *type=dialog.findChild<QComboBox*>("taskType");type->setCurrentIndex(type->findData("inspection"));dialog.findChild<QComboBox*>("durationUnit")->setCurrentIndex(2);dialog.findChild<QDoubleSpinBox*>("durationValue")->setValue(10);QCOMPARE(dialog.task().eventStatus,pf::EventStatus::Derived);QCOMPARE(dialog.task().durationMinutes,10);
+    }
+    void rendersScheduledTreeAndScrollableChart() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());QString path=dir.filePath("schedule.db");pf::Database db(path);auto p=db.projectSettings();p.autoRecalculate=false;p.planName="界面回归验证";p.projectStart=QDate(2026,11,2);p.requiredFinish=QDate(2026,11,6);db.updateSettings(p);
+        pf::Resource crew;crew.name="泥瓦一班";crew.type=pf::ResourceType::Crew;crew.skills={"泥瓦工"};db.addResource(crew);pf::Activity root;root.name="住宅施工";int parent=db.addTask(root);pf::Activity child;child.parentId=parent;child.name="墙面施工";child.trade="泥瓦工";child.durationMinutes=1440;int before=db.addTask(child);child.name="现场验收";child.type=pf::ActivityType::Inspection;child.durationMinutes=240;int after=db.addTask(child);db.addDependency({before,after,pf::RelationType::FS,2});pf::SchedulingService(db).recalculate();
+        Window window(path);window.show();QTest::qWait(60);auto *tree=window.findChild<TaskTree*>("taskTree");auto *chart=window.findChild<GanttWidget*>("ganttView");QVERIFY(tree);QVERIFY(chart);window.findChild<QTabWidget*>("contentTabs")->setCurrentIndex(1);QTest::qWait(30);QCOMPARE(tree->topLevelItem(0)->text(TaskTree::Duration),QStringLiteral("8 自然日"));QVERIFY(chart->horizontalScrollBar()->maximum()>0);
+        QDir().mkpath(QStringLiteral(UI_RENDER_DIRECTORY));QVERIFY(window.grab().save(QStringLiteral(UI_RENDER_DIRECTORY)+"/main-window.png"));
+        int expandedItems=chart->visibleRows().size();tree->topLevelItem(0)->setExpanded(false);QCOMPARE(chart->visibleRows().size(),expandedItems);chart->setCollapsed(parent,true);QCOMPARE(chart->visibleRows().size(),1);chart->setCollapsed(parent,false);QCOMPARE(chart->visibleRows().size(),expandedItems);
+        chart->horizontalScrollBar()->setValue(chart->horizontalScrollBar()->maximum());QVERIFY(chart->horizontalScrollBar()->value()>0);QVERIFY(window.grab().save(QStringLiteral(UI_RENDER_DIRECTORY)+"/scrolled-window.png"));
+        auto *zoom=window.findChild<QSlider*>("ganttZoom");QVERIFY(zoom);zoom->setValue(400);QCOMPARE(chart->dayWidth(),100.0);chart->setDayWidth(101.25);QCOMPARE(zoom->value(),405);
+        auto *depth=window.findChild<QComboBox*>("ganttDepth");depth->setCurrentIndex(1);QCOMPARE(chart->visibleRows().size(),1);window.findChild<QAction*>("ganttExpand")->trigger();QCOMPARE(depth->currentIndex(),0);QCOMPARE(chart->visibleRows().size(),expandedItems);window.findChild<QAction*>("ganttCollapse")->trigger();QCOMPARE(depth->currentIndex(),1);QCOMPARE(chart->visibleRows().size(),1);
+    }
+    void resourceManagerPersistsCrewCapabilities() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());pf::Database db(dir.filePath("schedule.db"));
+        QTimer::singleShot(0,[]{auto *manager=QApplication::activeModalWidget();QVERIFY(manager);QTimer::singleShot(0,[manager]{auto *editor=QApplication::activeModalWidget();QVERIFY(editor);editor->findChild<QLineEdit*>("resourceName")->setText("界面创建班组");auto *skills=editor->findChild<QListWidget*>("resourceSkills");QVERIFY(skills);for(int i=0;i<skills->count();++i)if(skills->item(i)->text()=="泥瓦工")skills->item(i)->setCheckState(Qt::Checked);editor->findChild<QPushButton*>("saveResource")->click();QTimer::singleShot(0,[manager]{qobject_cast<QDialog*>(manager)->accept();});});manager->findChild<QPushButton*>("新增")->click();});
+        QVERIFY(manageResources(db,nullptr));auto crews=db.resources(pf::ResourceType::Crew);QCOMPARE(crews.size(),1);QCOMPARE(crews.first().name,QStringLiteral("界面创建班组"));QCOMPARE(crews.first().skills,QStringList{"泥瓦工"});
+    }
+    void calendarAndRelationshipSearchUseStoredData() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());pf::Database db(dir.filePath("schedule.db"));
+        QTimer::singleShot(0,[]{auto *dialog=QApplication::activeModalWidget();QVERIFY(dialog);dialog->findChild<QCalendarWidget*>()->setSelectedDate(QDate(2026,11,3));dialog->findChild<QLineEdit*>("calendarNote")->setText("停工说明");dialog->findChild<QPushButton*>("设为休息 / 停用日")->click();qobject_cast<QDialog*>(dialog)->accept();});
+        QVERIFY(manageCalendar(db,nullptr));QCOMPARE(db.calendarExceptions().first().date,QDate(2026,11,3));QVERIFY(!db.calendarExceptions().first().working);QCOMPARE(db.calendarExceptions().first().name,QStringLiteral("停工说明"));
+        pf::Activity task;task.name="砌筑";int first=db.addTask(task);task.name="养护";int second=db.addTask(task);task.name="验收";int third=db.addTask(task);db.addDependency({first,second});db.addDependency({second,third});RelationsDialog dialog(db);auto *table=dialog.findChild<QTableWidget*>("relationsTable");auto *search=dialog.findChild<QLineEdit*>("relationsSearch");QCOMPARE(table->rowCount(),2);search->setText("砌筑");QVERIFY(!table->isRowHidden(0));QVERIFY(table->isRowHidden(1));search->clear();QVERIFY(!table->isRowHidden(1));
+    }
+    void crewCalendarBatchesAcrossMonthsAndRestoresProjectRules() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));pf::Resource crew;crew.name="跨月班组";crew.type=pf::ResourceType::Crew;int crewId=db.addResource(crew);CrewCalendarDialog dialog(db,crewId);dialog.show();
+        auto *calendar=dialog.findChild<QCalendarWidget*>("crewCalendar");auto *multiple=dialog.findChild<QCheckBox*>("multipleDates");auto *rest=dialog.findChild<QPushButton*>("crewRest");auto *work=dialog.findChild<QPushButton*>("crewWork");auto *restore=dialog.findChild<QPushButton*>("restoreCrewCalendar");auto *entries=dialog.findChild<QTableWidget*>("crewCalendarExceptions");auto *clear=dialog.findChild<QPushButton*>("clearSelectedDates");auto *note=dialog.findChild<QLineEdit*>("calendarNote");QVERIFY(calendar);QVERIFY(multiple->isChecked());QVERIFY(!dialog.changed());clear->click();QVERIFY(!rest->isEnabled());
+        auto click=[&](QDate day){calendar->setSelectedDate(day);calendar->clicked(day);};click(QDate(2026,11,3));click(QDate(2026,12,1));click(QDate(2026,12,2));click(QDate(2026,12,2));note->setText("跨月调休");rest->click();QVERIFY(dialog.changed());QCOMPARE(entries->rowCount(),2);auto dates=db.crewCalendarExceptions(crewId);QCOMPARE(dates.size(),2);QCOMPARE(dates[0].date,QDate(2026,11,3));QCOMPARE(dates[1].date,QDate(2026,12,1));QVERIFY(!dates[0].working);QCOMPARE(dates[1].name,QStringLiteral("跨月调休"));QVERIFY(!rest->isEnabled());entries->cellDoubleClicked(0,0);QCOMPARE(calendar->selectedDate(),QDate(2026,11,3));
+        click(QDate(2026,11,3));click(QDate(2026,12,1));restore->click();QVERIFY(db.crewCalendarExceptions(crewId).isEmpty());QVERIFY(restore->isEnabled());clear->click();multiple->setChecked(false);QVERIFY(work->isEnabled());calendar->setSelectedDate(QDate(2026,11,7));work->click();QVERIFY(db.crewCalendarExceptions(crewId).first().working);QVERIFY(dialog.findChild<QLabel*>("selectedDayStatus")->text().contains("但项目当天不施工"));
+        QDir().mkpath(QStringLiteral(UI_RENDER_DIRECTORY));QVERIFY(dialog.grab().save(QStringLiteral(UI_RENDER_DIRECTORY)+"/crew-calendar.png"));restore->click();QVERIFY(db.crewCalendarExceptions(crewId).isEmpty());multiple->setChecked(true);QVERIFY(!rest->isEnabled());
+        CrewCalendarDialog reopened(db,crewId);QVERIFY(!reopened.changed());QCOMPARE(reopened.findChild<QTableWidget*>("crewCalendarExceptions")->rowCount(),0);
+    }
+    void taskTreeShowsOriginalTaskDetails() {
+        QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));auto settings=db.projectSettings();settings.autoRecalculate=false;db.updateSettings(settings);pf::Activity summary;summary.name="混合工序";int root=db.addTask(summary);pf::Activity task;task.name="打孔";task.parentId=root;task.durationMinutes=35;task.trade="水电工";task.noisy=true;task.notes="保护墙面";int work=db.addTask(task);task.name="检查点";task.trade="杂工";task.noisy=false;task.type=pf::ActivityType::Milestone;task.durationMinutes=0;task.eventStatus=pf::EventStatus::Pending;db.addTask(task);
+        Window window(dir.filePath("schedule.db"));auto *tree=window.findChild<TaskTree*>("taskTree");QCOMPARE(tree->columnCount(),14);auto *parent=tree->topLevelItem(0);QCOMPARE(parent->text(1),QStringLiteral("汇总任务（2项）"));QCOMPARE(parent->text(4),QStringLiteral("混合工种"));QVERIFY(parent->font(0).bold());QCOMPARE(parent->text(TaskTree::Duration),QStringLiteral("35分钟"));QTreeWidgetItem *activity=nullptr,*event=nullptr;for(int i=0;i<parent->childCount();++i){auto *item=parent->child(i);if(item->data(0,Qt::UserRole).toInt()==work)activity=item;else event=item;}QVERIFY(activity);QVERIFY(event);QCOMPARE(activity->text(1),QStringLiteral("施工"));QCOMPARE(activity->text(3),QStringLiteral("有"));QCOMPARE(activity->text(5),QStringLiteral("待计算"));QCOMPARE(activity->text(6),QStringLiteral("35分钟"));QCOMPARE(activity->text(13),QStringLiteral("保护墙面"));QCOMPARE(event->text(1),QStringLiteral("事件·待发生"));QCOMPARE(event->text(6),QStringLiteral("0（里程碑）"));parent->setExpanded(false);window.refresh();QCOMPARE(tree->topLevelItem(0)->text(1),QStringLiteral("汇总任务（2项）"));tree->topLevelItem(0)->setExpanded(true);window.show();QTest::qWait(25);QDir().mkpath(QStringLiteral(UI_RENDER_DIRECTORY));QVERIFY(window.grab().save(QStringLiteral(UI_RENDER_DIRECTORY)+"/task-table.png"));
+    }
+    void taskAndGanttRowsSortWithinHierarchyWithUndatedLast() {
+        QTemporaryDir dir;auto path=dir.filePath("schedule.db");pf::Database db(path);auto settings=db.projectSettings();settings.autoRecalculate=false;settings.projectStart=QDate(2026,11,2);db.updateSettings(settings);pf::Resource crew;crew.name="排序验证班组";crew.type=pf::ResourceType::Crew;crew.skills={"杂工"};db.addResource(crew);pf::Activity task;task.name="待排汇总";int parent=db.addTask(task);task.parentId=parent;task.name="先录入的晚开始施工";task.earliestStart=pf::civil(QDate(2026,11,12),QTime(8,0));int late=db.addTask(task);task.name="后录入的早开始施工";task.earliestStart=pf::civil(QDate(2026,11,3),QTime(8,0));int early=db.addTask(task);task.name="未发生事件";task.type=pf::ActivityType::Milestone;task.durationMinutes=0;task.eventStatus=pf::EventStatus::Pending;int pending=db.addTask(task);task={};task.name="有日期的独立养护";task.type=pf::ActivityType::Waiting;task.calendar=pf::CalendarType::Elapsed;task.durationMinutes=60;int independent=db.addTask(task);pf::SchedulingService(db).recalculate();
+        Window window(path);auto *tree=window.findChild<TaskTree*>("taskTree");QCOMPARE(tree->topLevelItemCount(),2);QCOMPARE(tree->topLevelItem(0)->data(0,Qt::UserRole).toInt(),independent);auto *summary=tree->topLevelItem(1);QCOMPARE(summary->data(0,Qt::UserRole).toInt(),parent);QCOMPARE(summary->child(0)->data(0,Qt::UserRole).toInt(),early);QCOMPARE(summary->child(1)->data(0,Qt::UserRole).toInt(),late);QCOMPARE(summary->child(2)->data(0,Qt::UserRole).toInt(),pending);auto rows=window.findChild<GanttWidget*>("ganttView")->visibleRows();QVector<int> ids;for(auto row:rows)ids.append(row.id);QCOMPARE(ids,(QVector<int>{independent,parent,early,late,pending}));
+    }
+    void templateLibraryCreatesEventWorkflowAndPreservesInstancesOnDelete() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());pf::Database db(dir.filePath("schedule.db"));TemplateLibraryDialog library(db);library.show();
+        QTimer::singleShot(0,[]{auto *editor=QApplication::activeModalWidget();QVERIFY(editor);editor->findChild<QLineEdit*>("templateName")->setText("验收标准作业");editor->findChild<QPushButton*>("saveRecord")->click();});
+        library.findChild<QPushButton*>("addTemplate")->click();QCOMPARE(db.processTemplates().size(),1);int templateId=db.processTemplates().first().id;library.findChild<QTabWidget*>("templateTabs")->setCurrentIndex(1);
+        QTimer::singleShot(0,[]{auto *editor=QApplication::activeModalWidget();QVERIFY(editor);editor->findChild<QLineEdit*>("stepName")->setText("材料到场");auto *type=editor->findChild<QComboBox*>("stepType");type->setCurrentIndex(type->findData("milestone"));auto *status=editor->findChild<QComboBox*>("stepEventStatus");status->setCurrentIndex(status->findData("pending"));editor->findChild<QPushButton*>("saveRecord")->click();});
+        library.findChild<QPushButton*>("addTemplateStep")->click();
+        QTimer::singleShot(0,[]{auto *editor=QApplication::activeModalWidget();QVERIFY(editor);editor->findChild<QLineEdit*>("stepName")->setText("现场验收");auto *type=editor->findChild<QComboBox*>("stepType");type->setCurrentIndex(type->findData("inspection"));editor->findChild<QDoubleSpinBox*>("stepHours")->setValue(.5);editor->findChild<QPushButton*>("saveRecord")->click();});
+        library.findChild<QPushButton*>("addTemplateStep")->click();QCOMPARE(db.workTemplateSteps(templateId).size(),2);
+        library.findChild<QTabWidget*>()->setCurrentIndex(2);QTimer::singleShot(0,[]{QApplication::activeModalWidget()->findChild<QPushButton*>("saveRecord")->click();});library.findChild<QPushButton*>("addStepRule")->click();QCOMPARE(db.workTemplateStepDependencies(templateId).size(),1);library.findChild<QTabWidget*>("templateTabs")->setCurrentIndex(0);
+        QTimer::singleShot(0,[]{auto *input=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());QVERIFY(input);input->setTextValue("一层验收作业");input->accept();});library.findChild<QPushButton*>("instantiateTemplate")->click();QVERIFY(library.createdTask());QVERIFY(library.changed());QCOMPARE(db.tasks().size(),3);
+        auto saved=pf::SchedulingService(db).recalculate();QCOMPARE(saved.result.pendingTaskIds.size(),2);
+        auto tasks=db.tasks();auto event=std::find_if(tasks.begin(),tasks.end(),[](const auto &t){return t.type==pf::ActivityType::Milestone;});QVERIFY(event!=tasks.end());auto occurred=*event;occurred.eventStatus=pf::EventStatus::Occurred;occurred.eventTime=pf::civil(QDate(2026,11,2),QTime(9,0));db.updateTask(event->id,occurred);QVERIFY(pf::SchedulingService(db).recalculate().result.isComplete());
+        {auto settings=db.projectSettings();settings.autoRecalculate=false;db.updateSettings(settings);Window window(dir.filePath("schedule.db"));auto *tree=window.findChild<TaskTree*>("taskTree");QCOMPARE(tree->topLevelItem(0)->text(TaskTree::Template),QStringLiteral("模板实例 · 验收标准作业"));bool found=false;for(int i=0;i<tree->topLevelItem(0)->childCount();++i){auto *item=tree->topLevelItem(0)->child(i);if(item->text(TaskTree::Name)=="材料到场"){found=true;QCOMPARE(item->text(TaskTree::Template),QStringLiteral("继承步骤 · 验收标准作业 / 材料到场"));}}QVERIFY(found);}
+        QDir().mkpath(QStringLiteral(UI_RENDER_DIRECTORY));QVERIFY(library.grab().save(QStringLiteral(UI_RENDER_DIRECTORY)+"/template-library.png"));
+        QTimer::singleShot(0,[]{auto *question=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());QVERIFY(question);question->button(QMessageBox::Yes)->click();});library.findChild<QPushButton*>("deleteTemplate")->click();QVERIFY(db.processTemplates().isEmpty());QCOMPARE(db.tasks().size(),3);QVERIFY(db.dependencies().isEmpty());
+    }
+    void pathNetworkCreatesRouteAndSegmentedTransport() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());pf::Database db(dir.filePath("schedule.db"));pf::Resource crew;crew.name="运输班";crew.type=pf::ResourceType::Crew;crew.skills={"杂工"};db.addResource(crew);PathNetworkDialog network(db);network.show();
+        auto *tabs=network.findChild<QTabWidget*>();tabs->setCurrentIndex(1);
+        for(const auto &name:QStringList{"A","B","C"}){QTimer::singleShot(0,[name]{auto *editor=QApplication::activeModalWidget();QVERIFY(editor);editor->findChild<QLineEdit*>("nodeName")->setText(name);editor->findChild<QPushButton*>("saveRecord")->click();});network.findChild<QPushButton*>("addPathNode")->click();}
+        QCOMPARE(db.pathNodes().size(),3);tabs->setCurrentIndex(2);
+        for(int index=0;index<2;++index){QTimer::singleShot(0,[index]{auto *editor=QApplication::activeModalWidget();QVERIFY(editor);auto *from=editor->findChild<QComboBox*>("segmentFrom"),*to=editor->findChild<QComboBox*>("segmentTo");from->setCurrentIndex(from->findText(index?"B":"A"));to->setCurrentIndex(to->findText(index?"C":"B"));editor->findChild<QLineEdit*>("segmentName")->setText(index?"B-C通道":"A-B通道");editor->findChild<QSpinBox*>("segmentMinutes")->setValue(index?10:15);editor->findChild<QPushButton*>("saveRecord")->click();});network.findChild<QPushButton*>("addPathSegment")->click();}
+        QCOMPARE(db.pathSegments().size(),2);tabs->setCurrentIndex(3);QTimer::singleShot(0,[]{auto *editor=QApplication::activeModalWidget();QVERIFY(editor);editor->findChild<QLineEdit*>("routeName")->setText("材料运输路线");editor->findChild<QPushButton*>("saveRecord")->click();});network.findChild<QPushButton*>("addRoute")->click();QCOMPARE(db.routeTemplates().size(),1);int route=db.routeTemplates().first().id;
+        for(int index=0;index<2;++index){QTimer::singleShot(0,[index]{auto *editor=QApplication::activeModalWidget();QVERIFY(editor);editor->findChild<QComboBox*>("routeStepSegment")->setCurrentIndex(index);editor->findChild<QPushButton*>("saveRecord")->click();});network.findChild<QPushButton*>("addRouteStep")->click();}
+        QCOMPARE(db.routeTemplateSteps(route).size(),2);QTimer::singleShot(0,[]{auto *input=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());QVERIFY(input);input->setTextValue("瓷砖运输");input->accept();});network.findChild<QPushButton*>("createTransport")->click();QVERIFY(network.createdTask());QVERIFY(network.changed());auto children=db.directChildren(*network.createdTask());QCOMPARE(children.size(),2);QCOMPARE(children[0].durationMinutes,15);QCOMPARE(children[1].durationMinutes,10);QCOMPARE(db.dependencies().size(),1);
+        auto saved=pf::SchedulingService(db).recalculate();QVERIFY(saved.result.isComplete());QCOMPARE(saved.result.dates[children[0].id].finish,saved.result.dates[children[1].id].start);QCOMPARE(saved.result.crewAssignments.size(),2);
+        QDir().mkpath(QStringLiteral(UI_RENDER_DIRECTORY));QVERIFY(network.grab().save(QStringLiteral(UI_RENDER_DIRECTORY)+"/path-network.png"));
+    }
+    void managerPublishesOneRecalculationWhenClosed() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());auto path=dir.filePath("schedule.db");pf::Database db(path);int templateId=db.addProcessTemplate({0,"验收模板"});pf::WorkTemplateStep step;step.templateId=templateId;step.name="验收";step.type=pf::ActivityType::Inspection;step.durationMinutes=30;db.addWorkTemplateStep(step);
+        Window window(path);window.show();QSignalSpy spy(&window,&Window::scheduleFinished);QTRY_COMPARE_WITH_TIMEOUT(spy.count(),1,10000);
+        QTimer::singleShot(0,[]{auto *library=QApplication::activeModalWidget();QVERIFY(library);QTimer::singleShot(0,[library]{auto *input=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());QVERIFY(input);input->setTextValue("批量修改后作业");input->accept();QTimer::singleShot(0,[library]{qobject_cast<QDialog*>(library)->accept();});});library->findChild<QPushButton*>("instantiateTemplate")->click();});
+        window.findChild<QAction*>("manageTemplates")->trigger();QTRY_COMPARE_WITH_TIMEOUT(spy.count(),2,10000);QCOMPARE(db.scheduleRuns().size(),2);QCOMPARE(db.tasks().size(),2);QVERIFY(!db.scheduleResults().isEmpty());
+        QTimer::singleShot(0,[]{qobject_cast<QDialog*>(QApplication::activeModalWidget())->accept();});window.findChild<QAction*>("managePaths")->trigger();QTest::qWait(30);QCOMPARE(spy.count(),2);QCOMPARE(db.scheduleRuns().size(),2);
+    }
+    void crewCalendarChangesPublishOnceAfterResourceManagerCloses() {
+        QTemporaryDir dir;auto path=dir.filePath("schedule.db");pf::Database db(path);auto settings=db.projectSettings();settings.projectStart=QDate(2026,11,2);db.updateSettings(settings);pf::Resource crew;crew.name="调休班组";crew.type=pf::ResourceType::Crew;crew.skills={"杂工"};int crewId=db.addResource(crew);pf::Activity task;task.name="批量日历后的施工";int taskId=db.addTask(task);Window window(path);window.show();QSignalSpy finished(&window,&Window::scheduleFinished);QTRY_COMPARE_WITH_TIMEOUT(finished.count(),1,10000);QCOMPARE(db.scheduleResults()[taskId].dates->start.date(),QDate(2026,11,2));
+        QTimer::singleShot(0,[&finished]{auto *resources=QApplication::activeModalWidget();QVERIFY(resources);resources->findChild<QTableWidget*>()->selectRow(0);QTimer::singleShot(0,[resources,&finished]{auto *editor=QApplication::activeModalWidget();QVERIFY(editor);editor->findChild<QPushButton*>("clearSelectedDates")->click();auto *calendar=editor->findChild<QCalendarWidget*>();for(auto day:{QDate(2026,11,2),QDate(2026,11,3)}){calendar->setSelectedDate(day);calendar->clicked(day);}editor->findChild<QLineEdit*>("calendarNote")->setText("统一调休");editor->findChild<QPushButton*>("crewRest")->click();QCOMPARE(finished.count(),1);qobject_cast<QDialog*>(editor)->accept();QTimer::singleShot(0,[resources,&finished]{QCOMPARE(finished.count(),1);qobject_cast<QDialog*>(resources)->accept();});});resources->findChild<QPushButton*>("班组日历")->click();});
+        window.findChild<QAction*>("manageResources")->trigger();QTRY_COMPARE_WITH_TIMEOUT(finished.count(),2,10000);QCOMPARE(db.crewCalendarExceptions(crewId).size(),2);QCOMPARE(db.scheduleRuns().size(),2);QCOMPARE(db.scheduleResults()[taskId].dates->start.date(),QDate(2026,11,4));
+        QTimer::singleShot(0,[]{auto *resources=QApplication::activeModalWidget();resources->findChild<QTableWidget*>()->selectRow(0);QTimer::singleShot(0,[resources]{qobject_cast<QDialog*>(QApplication::activeModalWidget())->accept();QTimer::singleShot(0,[resources]{qobject_cast<QDialog*>(resources)->accept();});});resources->findChild<QPushButton*>("班组日历")->click();});window.findChild<QAction*>("manageResources")->trigger();QTest::qWait(30);QCOMPARE(finished.count(),2);QCOMPARE(db.scheduleRuns().size(),2);
+    }
+};
+QTEST_MAIN(UiTests)
+#include "ui_tests.moc"
+

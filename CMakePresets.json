@@ -1,0 +1,48 @@
+{
+  "version": 5,
+  "cmakeMinimumRequired": {"major": 3, "minor": 24, "patch": 0},
+  "configurePresets": [
+    {
+      "name": "msvc-debug", "displayName": "msvc-debug", "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "architecture": {"value": "x64", "strategy": "external"},
+      "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows"},
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug", "CMAKE_CXX_COMPILER": "cl", "BUILD_TESTING": "ON"},
+      "vendor": {"microsoft.com/VisualStudioSettings/CMake/1.0": {"hostOS": ["Windows"]}}
+    },
+    {
+      "name": "msvc-release", "displayName": "msvc-release", "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "architecture": {"value": "x64", "strategy": "external"},
+      "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows"},
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_COMPILER": "cl", "BUILD_TESTING": "ON"},
+      "vendor": {"microsoft.com/VisualStudioSettings/CMake/1.0": {"hostOS": ["Windows"]}}
+    },
+    {
+      "name": "macos", "displayName": "macos", "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin"},
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_COMPILER": "clang++", "BUILD_TESTING": "ON"},
+      "vendor": {"microsoft.com/VisualStudioSettings/CMake/1.0": {"hostOS": ["macOS"]}}
+    },
+    {
+      "name": "linux", "displayName": "linux", "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux"},
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_COMPILER": "g++", "BUILD_TESTING": "ON"},
+      "vendor": {"microsoft.com/VisualStudioSettings/CMake/1.0": {"hostOS": ["Linux"]}}
+    }
+  ],
+  "buildPresets": [
+    {"name": "msvc-debug", "configurePreset": "msvc-debug"},
+    {"name": "msvc-release", "configurePreset": "msvc-release"},
+    {"name": "macos", "configurePreset": "macos"},
+    {"name": "linux", "configurePreset": "linux"}
+  ],
+  "testPresets": [
+    {"name": "msvc-debug", "configurePreset": "msvc-debug", "output": {"outputOnFailure": true}},
+    {"name": "msvc-release", "configurePreset": "msvc-release", "output": {"outputOnFailure": true}},
+    {"name": "macos", "configurePreset": "macos", "output": {"outputOnFailure": true}},
+    {"name": "linux", "configurePreset": "linux", "output": {"outputOnFailure": true}}
+  ]
+}

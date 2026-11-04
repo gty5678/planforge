@@ -1,0 +1,1206 @@
+[
+  {
+    "name": "fractional_lag_chain_FS_workday",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "活动1",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 2,
+        "name": "活动2",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 3,
+        "name": "活动3",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 4,
+        "name": "活动4",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 5,
+        "name": "活动5",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      },
+      {
+        "predecessor_id": 2,
+        "successor_id": 3,
+        "relation_type": "FS",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      },
+      {
+        "predecessor_id": 3,
+        "successor_id": 4,
+        "relation_type": "FS",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      },
+      {
+        "predecessor_id": 4,
+        "successor_id": 5,
+        "relation_type": "FS",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      }
+    ],
+    "project_start": "2026-11-02",
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-11-02T08:00",
+          "2026-11-02T09:00"
+        ],
+        "2": [
+          "2026-11-02T09:00",
+          "2026-11-02T10:00"
+        ],
+        "3": [
+          "2026-11-02T10:00",
+          "2026-11-02T11:00"
+        ],
+        "4": [
+          "2026-11-02T11:01",
+          "2026-11-02T13:01"
+        ],
+        "5": [
+          "2026-11-02T13:01",
+          "2026-11-02T14:01"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制",
+        "3": "由工艺约束控制",
+        "4": "由工艺约束控制",
+        "5": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "fractional_lag_chain_SS_workday",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "活动1",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 2,
+        "name": "活动2",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 3,
+        "name": "活动3",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 4,
+        "name": "活动4",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 5,
+        "name": "活动5",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "SS",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      },
+      {
+        "predecessor_id": 2,
+        "successor_id": 3,
+        "relation_type": "SS",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      },
+      {
+        "predecessor_id": 3,
+        "successor_id": 4,
+        "relation_type": "SS",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      },
+      {
+        "predecessor_id": 4,
+        "successor_id": 5,
+        "relation_type": "SS",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      }
+    ],
+    "project_start": "2026-11-02",
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-11-02T08:00",
+          "2026-11-02T09:00"
+        ],
+        "2": [
+          "2026-11-02T08:00",
+          "2026-11-02T09:00"
+        ],
+        "3": [
+          "2026-11-02T08:00",
+          "2026-11-02T09:00"
+        ],
+        "4": [
+          "2026-11-02T08:01",
+          "2026-11-02T09:01"
+        ],
+        "5": [
+          "2026-11-02T08:01",
+          "2026-11-02T09:01"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制",
+        "3": "由工艺约束控制",
+        "4": "由工艺约束控制",
+        "5": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "fractional_lag_chain_FF_workday",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "活动1",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 2,
+        "name": "活动2",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 3,
+        "name": "活动3",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 4,
+        "name": "活动4",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 5,
+        "name": "活动5",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FF",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      },
+      {
+        "predecessor_id": 2,
+        "successor_id": 3,
+        "relation_type": "FF",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      },
+      {
+        "predecessor_id": 3,
+        "successor_id": 4,
+        "relation_type": "FF",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      },
+      {
+        "predecessor_id": 4,
+        "successor_id": 5,
+        "relation_type": "FF",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      }
+    ],
+    "project_start": "2026-11-02",
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-11-02T08:00",
+          "2026-11-02T09:00"
+        ],
+        "2": [
+          "2026-11-02T08:00",
+          "2026-11-02T09:00"
+        ],
+        "3": [
+          "2026-11-02T08:00",
+          "2026-11-02T09:00"
+        ],
+        "4": [
+          "2026-11-02T08:01",
+          "2026-11-02T09:01"
+        ],
+        "5": [
+          "2026-11-02T08:01",
+          "2026-11-02T09:01"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制",
+        "3": "由工艺约束控制",
+        "4": "由工艺约束控制",
+        "5": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "fractional_lag_chain_SF_workday",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "活动1",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 2,
+        "name": "活动2",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 3,
+        "name": "活动3",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 4,
+        "name": "活动4",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 5,
+        "name": "活动5",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "SF",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      },
+      {
+        "predecessor_id": 2,
+        "successor_id": 3,
+        "relation_type": "SF",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      },
+      {
+        "predecessor_id": 3,
+        "successor_id": 4,
+        "relation_type": "SF",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      },
+      {
+        "predecessor_id": 4,
+        "successor_id": 5,
+        "relation_type": "SF",
+        "lag_days": 0.001,
+        "lag_unit": "workday"
+      }
+    ],
+    "project_start": "2026-11-02",
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-11-02T08:00",
+          "2026-11-02T09:00"
+        ],
+        "2": [
+          "2026-10-30T16:00",
+          "2026-11-02T08:00"
+        ],
+        "3": [
+          "2026-10-30T15:00",
+          "2026-10-30T16:00"
+        ],
+        "4": [
+          "2026-10-30T14:01",
+          "2026-10-30T15:01"
+        ],
+        "5": [
+          "2026-10-30T13:01",
+          "2026-10-30T14:01"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制",
+        "3": "由工艺约束控制",
+        "4": "由工艺约束控制",
+        "5": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "fractional_lag_chain_FS_calendar_day",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "活动1",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 2,
+        "name": "活动2",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 3,
+        "name": "活动3",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 4,
+        "name": "活动4",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 5,
+        "name": "活动5",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      },
+      {
+        "predecessor_id": 2,
+        "successor_id": 3,
+        "relation_type": "FS",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      },
+      {
+        "predecessor_id": 3,
+        "successor_id": 4,
+        "relation_type": "FS",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      },
+      {
+        "predecessor_id": 4,
+        "successor_id": 5,
+        "relation_type": "FS",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      }
+    ],
+    "project_start": "2026-11-02",
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-11-02T08:00",
+          "2026-11-02T09:00"
+        ],
+        "2": [
+          "2026-11-02T09:01",
+          "2026-11-02T10:01"
+        ],
+        "3": [
+          "2026-11-02T10:02",
+          "2026-11-02T11:02"
+        ],
+        "4": [
+          "2026-11-02T11:04",
+          "2026-11-02T13:04"
+        ],
+        "5": [
+          "2026-11-02T13:05",
+          "2026-11-02T14:05"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制",
+        "3": "由工艺约束控制",
+        "4": "由工艺约束控制",
+        "5": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "fractional_lag_chain_SS_calendar_day",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "活动1",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 2,
+        "name": "活动2",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 3,
+        "name": "活动3",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 4,
+        "name": "活动4",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 5,
+        "name": "活动5",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "SS",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      },
+      {
+        "predecessor_id": 2,
+        "successor_id": 3,
+        "relation_type": "SS",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      },
+      {
+        "predecessor_id": 3,
+        "successor_id": 4,
+        "relation_type": "SS",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      },
+      {
+        "predecessor_id": 4,
+        "successor_id": 5,
+        "relation_type": "SS",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      }
+    ],
+    "project_start": "2026-11-02",
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-11-02T08:00",
+          "2026-11-02T09:00"
+        ],
+        "2": [
+          "2026-11-02T08:01",
+          "2026-11-02T09:01"
+        ],
+        "3": [
+          "2026-11-02T08:02",
+          "2026-11-02T09:02"
+        ],
+        "4": [
+          "2026-11-02T08:04",
+          "2026-11-02T09:04"
+        ],
+        "5": [
+          "2026-11-02T08:05",
+          "2026-11-02T09:05"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制",
+        "3": "由工艺约束控制",
+        "4": "由工艺约束控制",
+        "5": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "fractional_lag_chain_FF_calendar_day",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "活动1",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 2,
+        "name": "活动2",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 3,
+        "name": "活动3",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 4,
+        "name": "活动4",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 5,
+        "name": "活动5",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FF",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      },
+      {
+        "predecessor_id": 2,
+        "successor_id": 3,
+        "relation_type": "FF",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      },
+      {
+        "predecessor_id": 3,
+        "successor_id": 4,
+        "relation_type": "FF",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      },
+      {
+        "predecessor_id": 4,
+        "successor_id": 5,
+        "relation_type": "FF",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      }
+    ],
+    "project_start": "2026-11-02",
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-11-02T08:00",
+          "2026-11-02T09:00"
+        ],
+        "2": [
+          "2026-11-02T08:01",
+          "2026-11-02T09:01"
+        ],
+        "3": [
+          "2026-11-02T08:02",
+          "2026-11-02T09:02"
+        ],
+        "4": [
+          "2026-11-02T08:04",
+          "2026-11-02T09:04"
+        ],
+        "5": [
+          "2026-11-02T08:05",
+          "2026-11-02T09:05"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制",
+        "3": "由工艺约束控制",
+        "4": "由工艺约束控制",
+        "5": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "fractional_lag_chain_SF_calendar_day",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "活动1",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 2,
+        "name": "活动2",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 3,
+        "name": "活动3",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 4,
+        "name": "活动4",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      },
+      {
+        "id": 5,
+        "name": "活动5",
+        "duration": 0.125,
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "SF",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      },
+      {
+        "predecessor_id": 2,
+        "successor_id": 3,
+        "relation_type": "SF",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      },
+      {
+        "predecessor_id": 3,
+        "successor_id": 4,
+        "relation_type": "SF",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      },
+      {
+        "predecessor_id": 4,
+        "successor_id": 5,
+        "relation_type": "SF",
+        "lag_days": 0.001,
+        "lag_unit": "calendar_day"
+      }
+    ],
+    "project_start": "2026-11-02",
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-11-02T08:00",
+          "2026-11-02T09:00"
+        ],
+        "2": [
+          "2026-10-30T16:01",
+          "2026-11-02T08:01"
+        ],
+        "3": [
+          "2026-10-30T15:02",
+          "2026-10-30T16:02"
+        ],
+        "4": [
+          "2026-10-30T14:04",
+          "2026-10-30T15:04"
+        ],
+        "5": [
+          "2026-10-30T13:05",
+          "2026-10-30T14:05"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制",
+        "3": "由工艺约束控制",
+        "4": "由工艺约束控制",
+        "5": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "kind": "critical",
+    "name": "critical_tolerance_process_59.900",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "前项",
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T08:00:00",
+        "calculated_finish": "2026-11-02T09:00:00"
+      },
+      {
+        "id": 2,
+        "name": "后项",
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T09:00:59.900",
+        "calculated_finish": "2026-11-02T11:00:00"
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS"
+      }
+    ],
+    "expected": {
+      "task_ids": [
+        1,
+        2
+      ],
+      "process_links": [
+        [
+          1,
+          2,
+          "FS"
+        ]
+      ],
+      "driving_links": []
+    }
+  },
+  {
+    "kind": "critical",
+    "name": "critical_tolerance_process_60.900",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "前项",
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T08:00:00",
+        "calculated_finish": "2026-11-02T09:00:00"
+      },
+      {
+        "id": 2,
+        "name": "后项",
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T09:01:00.900",
+        "calculated_finish": "2026-11-02T11:00:00"
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS"
+      }
+    ],
+    "expected": {
+      "task_ids": [
+        2
+      ],
+      "process_links": [],
+      "driving_links": []
+    }
+  },
+  {
+    "kind": "critical",
+    "name": "critical_tolerance_resource_59.900",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "前项",
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T08:00:00",
+        "calculated_finish": "2026-11-02T09:00:00",
+        "resources": [
+          {
+            "id": 1,
+            "name": "设备",
+            "resource_type": "equipment",
+            "capacity": 1
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "name": "后项",
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T09:00:59.900",
+        "calculated_finish": "2026-11-02T11:00:00",
+        "resources": [
+          {
+            "id": 1,
+            "name": "设备",
+            "resource_type": "equipment",
+            "capacity": 1
+          }
+        ]
+      }
+    ],
+    "dependencies": [],
+    "expected": {
+      "task_ids": [
+        1,
+        2
+      ],
+      "process_links": [],
+      "driving_links": [
+        [
+          1,
+          2,
+          "resource"
+        ]
+      ]
+    }
+  },
+  {
+    "kind": "critical",
+    "name": "critical_tolerance_resource_60.900",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "前项",
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T08:00:00",
+        "calculated_finish": "2026-11-02T09:00:00",
+        "resources": [
+          {
+            "id": 1,
+            "name": "设备",
+            "resource_type": "equipment",
+            "capacity": 1
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "name": "后项",
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T09:01:00.900",
+        "calculated_finish": "2026-11-02T11:00:00",
+        "resources": [
+          {
+            "id": 1,
+            "name": "设备",
+            "resource_type": "equipment",
+            "capacity": 1
+          }
+        ]
+      }
+    ],
+    "dependencies": [],
+    "expected": {
+      "task_ids": [
+        2
+      ],
+      "process_links": [],
+      "driving_links": []
+    }
+  },
+  {
+    "kind": "critical",
+    "name": "critical_tolerance_availability_59.900",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "前项",
+        "duration_minutes": 0,
+        "task_type": "milestone",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T09:00:00",
+        "calculated_finish": "2026-11-02T09:00:00"
+      },
+      {
+        "id": 2,
+        "name": "后项",
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T09:00:59.900",
+        "calculated_finish": "2026-11-02T11:00:00",
+        "resources": [
+          {
+            "id": 1,
+            "name": "设备",
+            "resource_type": "equipment",
+            "capacity": 1,
+            "activation_event_id": 1
+          }
+        ]
+      }
+    ],
+    "dependencies": [],
+    "expected": {
+      "task_ids": [
+        1,
+        2
+      ],
+      "process_links": [],
+      "driving_links": [
+        [
+          1,
+          2,
+          "availability"
+        ]
+      ]
+    }
+  },
+  {
+    "kind": "critical",
+    "name": "critical_tolerance_availability_60.900",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "前项",
+        "duration_minutes": 0,
+        "task_type": "milestone",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T09:00:00",
+        "calculated_finish": "2026-11-02T09:00:00"
+      },
+      {
+        "id": 2,
+        "name": "后项",
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T09:01:00.900",
+        "calculated_finish": "2026-11-02T11:00:00",
+        "resources": [
+          {
+            "id": 1,
+            "name": "设备",
+            "resource_type": "equipment",
+            "capacity": 1,
+            "activation_event_id": 1
+          }
+        ]
+      }
+    ],
+    "dependencies": [],
+    "expected": {
+      "task_ids": [
+        2
+      ],
+      "process_links": [],
+      "driving_links": []
+    }
+  },
+  {
+    "kind": "critical",
+    "name": "critical_tolerance_finish_59.900",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "前项",
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T08:00:00",
+        "calculated_finish": "2026-11-02T10:00:00"
+      },
+      {
+        "id": 2,
+        "name": "后项",
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T08:00:00",
+        "calculated_finish": "2026-11-02T10:00:59.900"
+      }
+    ],
+    "dependencies": [],
+    "expected": {
+      "task_ids": [
+        1,
+        2
+      ],
+      "process_links": [],
+      "driving_links": []
+    }
+  },
+  {
+    "kind": "critical",
+    "name": "critical_tolerance_finish_60.900",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "前项",
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T08:00:00",
+        "calculated_finish": "2026-11-02T10:00:00"
+      },
+      {
+        "id": 2,
+        "name": "后项",
+        "duration_minutes": 60,
+        "task_type": "inspection",
+        "parent_id": null,
+        "calculated_start": "2026-11-02T08:00:00",
+        "calculated_finish": "2026-11-02T10:01:00.900"
+      }
+    ],
+    "dependencies": [],
+    "expected": {
+      "task_ids": [
+        2
+      ],
+      "process_links": [],
+      "driving_links": []
+    }
+  }
+]

@@ -1,0 +1,1573 @@
+{
+  "calendar_exceptions": {
+    "columns": {
+      "exception_date": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "is_working": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "exception_date": "2026-09-08",
+        "is_working": 0,
+        "name": "节日"
+      }
+    ]
+  },
+  "crew_calendar_exceptions": {
+    "columns": {
+      "resource_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 1
+      },
+      "exception_date": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 2
+      },
+      "is_working": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "crew_skills": {
+    "columns": {
+      "resource_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 1
+      },
+      "trade": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 2
+      }
+    },
+    "rows": [
+      {
+        "resource_id": 1,
+        "trade": "粉刷工"
+      }
+    ]
+  },
+  "dependencies": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "predecessor_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "successor_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "relation_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "lag_days": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "lag_unit": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'calendar_day'",
+        "pk": 0
+      },
+      "constraint_category": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'process'",
+        "pk": 0
+      },
+      "source_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'manual'",
+        "pk": 0
+      },
+      "template_relation_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "work_template_step_relation_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "id": 5,
+        "predecessor_id": 4,
+        "successor_id": 6,
+        "relation_type": "FS",
+        "lag_days": 2,
+        "lag_unit": "calendar_day",
+        "constraint_category": "process",
+        "source_type": "process_template",
+        "template_relation_id": 1,
+        "work_template_step_relation_id": null
+      },
+      {
+        "id": 10,
+        "predecessor_id": 2,
+        "successor_id": 3,
+        "relation_type": "FF",
+        "lag_days": 0,
+        "lag_unit": "calendar_day",
+        "constraint_category": "process",
+        "source_type": "manual",
+        "template_relation_id": null,
+        "work_template_step_relation_id": null
+      },
+      {
+        "id": 11,
+        "predecessor_id": 3,
+        "successor_id": 4,
+        "relation_type": "SS",
+        "lag_days": 0,
+        "lag_unit": "workday",
+        "constraint_category": "process",
+        "source_type": "work_template",
+        "template_relation_id": null,
+        "work_template_step_relation_id": 2
+      },
+      {
+        "id": 13,
+        "predecessor_id": 8,
+        "successor_id": 9,
+        "relation_type": "FS",
+        "lag_days": 0,
+        "lag_unit": "calendar_day",
+        "constraint_category": "logistics",
+        "source_type": "route_template",
+        "template_relation_id": null,
+        "work_template_step_relation_id": null
+      }
+    ]
+  },
+  "path_nodes": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "node_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'junction'",
+        "pk": 0
+      },
+      "notes": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "id": 1,
+        "name": "卸货区",
+        "node_type": "loading",
+        "notes": ""
+      },
+      {
+        "id": 2,
+        "name": "货梯口",
+        "node_type": "elevator",
+        "notes": ""
+      },
+      {
+        "id": 3,
+        "name": "房间A",
+        "node_type": "workface",
+        "notes": ""
+      }
+    ]
+  },
+  "path_segment_calendar_exceptions": {
+    "columns": {
+      "segment_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 1
+      },
+      "exception_date": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 2
+      },
+      "is_available": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "segment_id": 1,
+        "exception_date": "2026-09-09",
+        "is_available": 0,
+        "name": "封路"
+      }
+    ]
+  },
+  "path_segments": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "from_node_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "to_node_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "direction": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'two_way'",
+        "pk": 0
+      },
+      "travel_minutes": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "10",
+        "pk": 0
+      },
+      "resource_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "is_workface": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "available_from": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "available_until": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "activation_event_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "deactivation_event_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "notes": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "id": 1,
+        "name": "卸货区至货梯",
+        "from_node_id": 1,
+        "to_node_id": 2,
+        "direction": "two_way",
+        "travel_minutes": 15,
+        "resource_id": 2,
+        "is_workface": 0,
+        "available_from": null,
+        "available_until": null,
+        "activation_event_id": null,
+        "deactivation_event_id": null,
+        "notes": ""
+      },
+      {
+        "id": 2,
+        "name": "货梯至房间A",
+        "from_node_id": 2,
+        "to_node_id": 3,
+        "direction": "two_way",
+        "travel_minutes": 10,
+        "resource_id": 3,
+        "is_workface": 0,
+        "available_from": null,
+        "available_until": null,
+        "activation_event_id": null,
+        "deactivation_event_id": null,
+        "notes": ""
+      }
+    ]
+  },
+  "process_template_dependencies": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "predecessor_template_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "successor_template_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "relation_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "lag_days": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "lag_unit": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'calendar_day'",
+        "pk": 0
+      },
+      "constraint_category": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'process'",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "id": 1,
+        "predecessor_template_id": 1,
+        "successor_template_id": 2,
+        "relation_type": "FS",
+        "lag_days": 2,
+        "lag_unit": "calendar_day",
+        "constraint_category": "process"
+      }
+    ]
+  },
+  "process_templates": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "default_trade": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'杂工'",
+        "pk": 0
+      },
+      "notes": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      "created_at": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "CURRENT_TIMESTAMP",
+        "pk": 0
+      },
+      "updated_at": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "CURRENT_TIMESTAMP",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "id": 1,
+        "name": "地坪作业",
+        "default_trade": "粉刷工",
+        "notes": ""
+      },
+      {
+        "id": 2,
+        "name": "验收作业",
+        "default_trade": "杂工",
+        "notes": ""
+      }
+    ]
+  },
+  "resources": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "resource_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "capacity": {
+        "type": "REAL",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      "enabled": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      "notes": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      "created_at": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "CURRENT_TIMESTAMP",
+        "pk": 0
+      },
+      "updated_at": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "CURRENT_TIMESTAMP",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "id": 1,
+        "name": "施工班",
+        "resource_type": "crew",
+        "capacity": 1.0,
+        "enabled": 1,
+        "notes": ""
+      },
+      {
+        "id": 2,
+        "name": "卸货区至货梯",
+        "resource_type": "access",
+        "capacity": 1.0,
+        "enabled": 1,
+        "notes": ""
+      },
+      {
+        "id": 3,
+        "name": "货梯至房间A",
+        "resource_type": "access",
+        "capacity": 1.0,
+        "enabled": 1,
+        "notes": ""
+      }
+    ]
+  },
+  "route_template_steps": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "route_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "segment_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "sort_order": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "reverse_travel": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "duration_minutes": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "demand_amount": {
+        "type": "REAL",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "id": 1,
+        "route_id": 1,
+        "segment_id": 1,
+        "sort_order": 10,
+        "reverse_travel": 0,
+        "duration_minutes": 15,
+        "demand_amount": 1.0
+      },
+      {
+        "id": 2,
+        "route_id": 1,
+        "segment_id": 2,
+        "sort_order": 20,
+        "reverse_travel": 0,
+        "duration_minutes": 10,
+        "demand_amount": 1.0
+      }
+    ]
+  },
+  "route_templates": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "default_trade": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'杂工'",
+        "pk": 0
+      },
+      "notes": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      "alternative_route_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "id": 1,
+        "name": "运输路线",
+        "default_trade": "粉刷工",
+        "notes": "",
+        "alternative_route_id": null
+      }
+    ]
+  },
+  "schedule_runs": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "created_at": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "CURRENT_TIMESTAMP",
+        "pk": 0
+      },
+      "status_date": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "optimization_goal": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "is_current": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "schedule_settings": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "plan_name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'工程进度计划'",
+        "pk": 0
+      },
+      "project_start": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "weekend_working": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "ignore_noise_restrictions": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "work_sessions": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'08:00-12:00,13:00-17:00'",
+        "pk": 0
+      },
+      "required_finish": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "status_date": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "optimization_goal": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'stable'",
+        "pk": 0
+      },
+      "overtime_lunch": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "overtime_night": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "overtime_holiday": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "crew_max_daily_hours": {
+        "type": "REAL",
+        "notnull": 1,
+        "default": "8",
+        "pk": 0
+      },
+      "crew_max_consecutive_days": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "resource_leveling_mode": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'delay'",
+        "pk": 0
+      },
+      "auto_recalculate": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "id": 1,
+        "plan_name": "对照计划",
+        "project_start": "2026-09-07",
+        "weekend_working": 0,
+        "ignore_noise_restrictions": 0,
+        "work_sessions": "06:00-10:00,14:00-18:00",
+        "required_finish": null,
+        "status_date": null,
+        "optimization_goal": "stable",
+        "overtime_lunch": 0,
+        "overtime_night": 0,
+        "overtime_holiday": 1,
+        "crew_max_daily_hours": 8.0,
+        "crew_max_consecutive_days": 0,
+        "resource_leveling_mode": "delay",
+        "auto_recalculate": 1
+      }
+    ]
+  },
+  "task_resource_demands": {
+    "columns": {
+      "task_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 1
+      },
+      "resource_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 2
+      },
+      "demand_amount": {
+        "type": "REAL",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "task_id": 8,
+        "resource_id": 2,
+        "demand_amount": 1.0
+      },
+      {
+        "task_id": 9,
+        "resource_id": 3,
+        "demand_amount": 1.0
+      }
+    ]
+  },
+  "task_schedule_results": {
+    "columns": {
+      "run_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 1
+      },
+      "task_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 2
+      },
+      "start": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "finish": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "crew_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "total_float": {
+        "type": "REAL",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "free_float": {
+        "type": "REAL",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "reason_code": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      }
+    },
+    "rows": []
+  },
+  "tasks": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "parent_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "trade": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'杂工'",
+        "pk": 0
+      },
+      "duration": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      "duration_days": {
+        "type": "REAL",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "duration_minutes": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "task_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'work'",
+        "pk": 0
+      },
+      "event_status": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'derived'",
+        "pk": 0
+      },
+      "event_time": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "has_noise": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "calendar_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'working'",
+        "pk": 0
+      },
+      "priority": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "50",
+        "pk": 0
+      },
+      "constraint_start": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "sort_order": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "notes": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      "created_at": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "CURRENT_TIMESTAMP",
+        "pk": 0
+      },
+      "updated_at": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "CURRENT_TIMESTAMP",
+        "pk": 0
+      },
+      "process_template_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "work_template_step_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "template_instance_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "route_template_id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      "spatial_occupancy_mode": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'reduce'",
+        "pk": 0
+      },
+      "traffic_reduction": {
+        "type": "REAL",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "name": "一层地坪",
+        "trade": "粉刷工",
+        "duration": 1,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "由作业模板“地坪作业”创建",
+        "process_template_id": 1,
+        "work_template_step_id": null,
+        "template_instance_id": 1,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0
+      },
+      {
+        "id": 2,
+        "parent_id": 1,
+        "name": "材料到场",
+        "trade": "杂工",
+        "duration": 1,
+        "duration_days": 0.0,
+        "duration_minutes": 0,
+        "task_type": "milestone",
+        "event_status": "pending",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "process_template_id": 1,
+        "work_template_step_id": 1,
+        "template_instance_id": 1,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0
+      },
+      {
+        "id": 3,
+        "parent_id": 1,
+        "name": "施工",
+        "trade": "粉刷工",
+        "duration": 1,
+        "duration_days": 0.75,
+        "duration_minutes": 360,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 20,
+        "notes": "",
+        "process_template_id": 1,
+        "work_template_step_id": 2,
+        "template_instance_id": 1,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0
+      },
+      {
+        "id": 4,
+        "parent_id": 1,
+        "name": "养护",
+        "trade": "杂工",
+        "duration": 1,
+        "duration_days": 0.25,
+        "duration_minutes": 120,
+        "task_type": "wait",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "elapsed",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 30,
+        "notes": "",
+        "process_template_id": 1,
+        "work_template_step_id": 3,
+        "template_instance_id": 1,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0
+      },
+      {
+        "id": 5,
+        "parent_id": null,
+        "name": "一层验收",
+        "trade": "杂工",
+        "duration": 1,
+        "duration_days": 0.0625,
+        "duration_minutes": 30,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 40,
+        "notes": "由作业模板“验收作业”创建",
+        "process_template_id": 2,
+        "work_template_step_id": null,
+        "template_instance_id": 5,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0
+      },
+      {
+        "id": 6,
+        "parent_id": 5,
+        "name": "验收",
+        "trade": "杂工",
+        "duration": 1,
+        "duration_days": 0.0625,
+        "duration_minutes": 30,
+        "task_type": "inspection",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "process_template_id": 2,
+        "work_template_step_id": 4,
+        "template_instance_id": 5,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0
+      },
+      {
+        "id": 7,
+        "parent_id": null,
+        "name": "材料运输",
+        "trade": "粉刷工",
+        "duration": 1,
+        "duration_days": 0.052083333333333336,
+        "duration_minutes": 25,
+        "task_type": "logistics",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 50,
+        "notes": "",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": 1,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0
+      },
+      {
+        "id": 8,
+        "parent_id": 7,
+        "name": "1. 卸货区至货梯",
+        "trade": "粉刷工",
+        "duration": 1,
+        "duration_days": 0.03125,
+        "duration_minutes": 15,
+        "task_type": "logistics",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 51,
+        "notes": "",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": 1,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0
+      },
+      {
+        "id": 9,
+        "parent_id": 7,
+        "name": "2. 货梯至房间A",
+        "trade": "粉刷工",
+        "duration": 1,
+        "duration_days": 0.020833333333333332,
+        "duration_minutes": 10,
+        "task_type": "logistics",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 52,
+        "notes": "",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": 1,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0
+      }
+    ]
+  },
+  "trade_definitions": {
+    "columns": {
+      "name": {
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "color": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "sort_order": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "name": "杂工",
+        "color": "#78909C",
+        "sort_order": 0
+      },
+      {
+        "name": "泥瓦工",
+        "color": "#C97838",
+        "sort_order": 1
+      },
+      {
+        "name": "水电工",
+        "color": "#1976D2",
+        "sort_order": 2
+      },
+      {
+        "name": "木工",
+        "color": "#8D6E63",
+        "sort_order": 3
+      },
+      {
+        "name": "油漆工",
+        "color": "#8E5AA9",
+        "sort_order": 4
+      },
+      {
+        "name": "安装工",
+        "color": "#2E8B57",
+        "sort_order": 5
+      },
+      {
+        "name": "粉刷工",
+        "color": "#112233",
+        "sort_order": 6
+      }
+    ]
+  },
+  "work_template_step_dependencies": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "template_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "predecessor_step_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "successor_step_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "relation_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "lag_days": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "lag_unit": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'calendar_day'",
+        "pk": 0
+      },
+      "constraint_category": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'process'",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "id": 2,
+        "template_id": 1,
+        "predecessor_step_id": 2,
+        "successor_step_id": 3,
+        "relation_type": "SS",
+        "lag_days": 0,
+        "lag_unit": "workday",
+        "constraint_category": "process"
+      },
+      {
+        "id": 3,
+        "template_id": 1,
+        "predecessor_step_id": 1,
+        "successor_step_id": 2,
+        "relation_type": "SS",
+        "lag_days": 2,
+        "lag_unit": "workday",
+        "constraint_category": "process"
+      }
+    ]
+  },
+  "work_template_steps": {
+    "columns": {
+      "id": {
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      "template_id": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "name": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      "task_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'work'",
+        "pk": 0
+      },
+      "role": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'execution'",
+        "pk": 0
+      },
+      "default_trade": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'杂工'",
+        "pk": 0
+      },
+      "duration_minutes": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "480",
+        "pk": 0
+      },
+      "calendar_type": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'working'",
+        "pk": 0
+      },
+      "has_noise": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "event_status": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'derived'",
+        "pk": 0
+      },
+      "sort_order": {
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      "notes": {
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      }
+    },
+    "rows": [
+      {
+        "id": 1,
+        "template_id": 1,
+        "name": "材料到场",
+        "task_type": "milestone",
+        "role": "prerequisite",
+        "default_trade": "杂工",
+        "duration_minutes": 0,
+        "calendar_type": "working",
+        "has_noise": 0,
+        "event_status": "pending",
+        "sort_order": 10,
+        "notes": ""
+      },
+      {
+        "id": 2,
+        "template_id": 1,
+        "name": "施工",
+        "task_type": "work",
+        "role": "execution",
+        "default_trade": "粉刷工",
+        "duration_minutes": 360,
+        "calendar_type": "working",
+        "has_noise": 0,
+        "event_status": "derived",
+        "sort_order": 20,
+        "notes": ""
+      },
+      {
+        "id": 3,
+        "template_id": 1,
+        "name": "养护",
+        "task_type": "wait",
+        "role": "postcondition",
+        "default_trade": "杂工",
+        "duration_minutes": 120,
+        "calendar_type": "elapsed",
+        "has_noise": 0,
+        "event_status": "derived",
+        "sort_order": 30,
+        "notes": ""
+      },
+      {
+        "id": 4,
+        "template_id": 2,
+        "name": "验收",
+        "task_type": "inspection",
+        "role": "execution",
+        "default_trade": "杂工",
+        "duration_minutes": 30,
+        "calendar_type": "working",
+        "has_noise": 0,
+        "event_status": "derived",
+        "sort_order": 10,
+        "notes": ""
+      }
+    ]
+  }
+}

@@ -1,0 +1,6742 @@
+[
+  {
+    "name": "test_application.SchedulingServiceTests.test_failed_calculation_keeps_previous_current_version",
+    "tasks": [
+      {
+        "has_noise": 0,
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:16",
+        "updated_at": "2026-11-02 03:13:16",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": false,
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null,
+        "id": 1,
+        "name": "节点一",
+        "duration": 0.0,
+        "duration_days": 0.0,
+        "duration_minutes": 0,
+        "task_type": "milestone",
+        "calendar_type": "working",
+        "trade": "杂工",
+        "parent_id": null,
+        "resources": [],
+        "event_status": "derived",
+        "event_time": null
+      },
+      {
+        "has_noise": 0,
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 20,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:16",
+        "updated_at": "2026-11-02 03:13:16",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": false,
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null,
+        "id": 2,
+        "name": "节点二",
+        "duration": 0.0,
+        "duration_days": 0.0,
+        "duration_minutes": 0,
+        "task_type": "milestone",
+        "calendar_type": "working",
+        "trade": "杂工",
+        "parent_id": null,
+        "resources": [],
+        "event_status": "derived",
+        "event_time": null
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-11-02",
+    "available_resources": [],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": 8.0,
+      "crew_max_consecutive_days": 0,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": {
+      "exceptions": {},
+      "weekend_working": false,
+      "ignore_noise_restrictions": false,
+      "sessions": [
+        [
+          "08:00:00",
+          "12:00:00"
+        ],
+        [
+          "13:00:00",
+          "17:00:00"
+        ]
+      ]
+    },
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-11-02T08:00",
+          "2026-11-02T08:00"
+        ],
+        "2": [
+          "2026-11-02T08:00",
+          "2026-11-02T08:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "按计划起始日期安排"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_application.SchedulingServiceTests.test_failed_calculation_keeps_previous_current_version",
+    "tasks": [
+      {
+        "has_noise": 0,
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:16",
+        "updated_at": "2026-11-02 03:13:16",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": false,
+        "process_name": "",
+        "schedule_run_id": 1,
+        "calculated_start": "2026-11-02T08:00",
+        "calculated_finish": "2026-11-02T08:00",
+        "calculated_crew_id": null,
+        "schedule_reason": "按计划起始日期安排",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null,
+        "id": 1,
+        "name": "节点一",
+        "duration": 0.0,
+        "duration_days": 0.0,
+        "duration_minutes": 0,
+        "task_type": "milestone",
+        "calendar_type": "working",
+        "trade": "杂工",
+        "parent_id": null,
+        "resources": [],
+        "event_status": "derived",
+        "event_time": null
+      },
+      {
+        "has_noise": 0,
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 20,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:16",
+        "updated_at": "2026-11-02 03:13:16",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": false,
+        "process_name": "",
+        "schedule_run_id": 1,
+        "calculated_start": "2026-11-02T08:00",
+        "calculated_finish": "2026-11-02T08:00",
+        "calculated_crew_id": null,
+        "schedule_reason": "按计划起始日期安排",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null,
+        "id": 2,
+        "name": "节点二",
+        "duration": 0.0,
+        "duration_days": 0.0,
+        "duration_minutes": 0,
+        "task_type": "milestone",
+        "calendar_type": "working",
+        "trade": "杂工",
+        "parent_id": null,
+        "resources": [],
+        "event_status": "derived",
+        "event_time": null
+      }
+    ],
+    "dependencies": [
+      {
+        "id": 1,
+        "constraint_category": "process",
+        "source_type": "manual",
+        "template_relation_id": null,
+        "work_template_step_relation_id": null,
+        "predecessor_name": "节点一",
+        "successor_name": "节点二",
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS",
+        "lag_days": 0.0,
+        "lag_unit": "calendar_day"
+      },
+      {
+        "id": 2,
+        "constraint_category": "process",
+        "source_type": "manual",
+        "template_relation_id": null,
+        "work_template_step_relation_id": null,
+        "predecessor_name": "节点二",
+        "successor_name": "节点一",
+        "predecessor_id": 2,
+        "successor_id": 1,
+        "relation_type": "FS",
+        "lag_days": 0.0,
+        "lag_unit": "calendar_day"
+      }
+    ],
+    "project_start": "2026-11-02",
+    "available_resources": [],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": 8.0,
+      "crew_max_consecutive_days": 0,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": {
+      "exceptions": {},
+      "weekend_working": false,
+      "ignore_noise_restrictions": false,
+      "sessions": [
+        [
+          "08:00:00",
+          "12:00:00"
+        ],
+        [
+          "13:00:00",
+          "17:00:00"
+        ]
+      ]
+    },
+    "error": "任务关系中存在循环，无法计算日期。"
+  },
+  {
+    "name": "test_application.SchedulingServiceTests.test_service_persists_dates_and_pending_reasons_in_current_version",
+    "tasks": [
+      {
+        "has_noise": 0,
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:17",
+        "updated_at": "2026-11-02 03:13:17",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": false,
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null,
+        "id": 1,
+        "name": "材料到场",
+        "duration": 0.0,
+        "duration_days": 0.0,
+        "duration_minutes": 0,
+        "task_type": "milestone",
+        "calendar_type": "working",
+        "trade": "杂工",
+        "parent_id": null,
+        "resources": [],
+        "event_status": "pending",
+        "event_time": null
+      },
+      {
+        "has_noise": 0,
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 20,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:17",
+        "updated_at": "2026-11-02 03:13:17",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": false,
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null,
+        "id": 2,
+        "name": "开工节点",
+        "duration": 0.0,
+        "duration_days": 0.0,
+        "duration_minutes": 0,
+        "task_type": "milestone",
+        "calendar_type": "working",
+        "trade": "杂工",
+        "parent_id": null,
+        "resources": [],
+        "event_status": "derived",
+        "event_time": null
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-11-02",
+    "available_resources": [],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": 8.0,
+      "crew_max_consecutive_days": 0,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": {
+      "exceptions": {},
+      "weekend_working": false,
+      "ignore_noise_restrictions": false,
+      "sessions": [
+        [
+          "08:00:00",
+          "12:00:00"
+        ],
+        [
+          "13:00:00",
+          "17:00:00"
+        ]
+      ]
+    },
+    "expected": {
+      "dates": {
+        "2": [
+          "2026-11-02T08:00",
+          "2026-11-02T08:00"
+        ]
+      },
+      "reasons": {
+        "1": "外部事件尚未发生",
+        "2": "按计划起始日期安排"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_domain_model.DomainModelTests.test_typo_in_activity_type_fails_at_scheduler_boundary",
+    "tasks": [
+      {
+        "id": 1,
+        "duration_minutes": 60,
+        "task_type": "logistic"
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "error": "排程输入模型无效：Invalid task_type 'logistic'; expected one of: work, logistics, wait, inspection, milestone"
+  },
+  {
+    "name": "test_scheduler.DatabaseTests.test_calculated_crew_assignment_is_saved_as_schedule_result",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "name": "设备安装",
+        "trade": "安装工",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:17",
+        "updated_at": "2026-11-02 03:13:17",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 1,
+        "name": "安装一班",
+        "resource_type": "crew",
+        "capacity": 1.0,
+        "enabled": 1,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:17",
+        "updated_at": "2026-11-02 03:13:17",
+        "skills": [
+          "安装工"
+        ],
+        "availability_exceptions": {},
+        "path_segment_id": null
+      }
+    ],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：安装一班"
+      },
+      "crew_assignments": {
+        "1": 1
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.DatabaseTests.test_editing_summary_redistributes_duration_to_segments",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "name": "卫生间反梁",
+        "trade": "杂工",
+        "duration": 2.0,
+        "duration_days": 2.0,
+        "duration_minutes": 960,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": "2026-09-08",
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:19",
+        "updated_at": "2026-11-02 03:13:20",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 2,
+        "parent_id": 1,
+        "name": "卫生间反梁（1段）",
+        "trade": "杂工",
+        "duration": 0.5,
+        "duration_days": 0.5,
+        "duration_minutes": 240,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": "2026-09-08",
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:20",
+        "updated_at": "2026-11-02 03:13:20",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 3,
+        "parent_id": 1,
+        "name": "卫生间反梁（2段）",
+        "trade": "杂工",
+        "duration": 0.5,
+        "duration_days": 0.5,
+        "duration_minutes": 240,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": "2026-09-08",
+        "sort_order": 20,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:20",
+        "updated_at": "2026-11-02 03:13:20",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 4,
+        "parent_id": 1,
+        "name": "卫生间反梁（3段）",
+        "trade": "杂工",
+        "duration": 0.5,
+        "duration_days": 0.5,
+        "duration_minutes": 240,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": "2026-09-08",
+        "sort_order": 30,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:20",
+        "updated_at": "2026-11-02 03:13:20",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 5,
+        "parent_id": 1,
+        "name": "卫生间反梁（4段）",
+        "trade": "杂工",
+        "duration": 0.5,
+        "duration_days": 0.5,
+        "duration_minutes": 240,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": "2026-09-08",
+        "sort_order": 40,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:20",
+        "updated_at": "2026-11-02 03:13:20",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 1,
+        "name": "综合一班",
+        "resource_type": "crew",
+        "capacity": 1.0,
+        "enabled": 1,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:19",
+        "updated_at": "2026-11-02 03:13:19",
+        "skills": [
+          "杂工"
+        ],
+        "availability_exceptions": {},
+        "path_segment_id": null
+      }
+    ],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "2": [
+          "2026-09-08T08:00",
+          "2026-09-08T12:00"
+        ],
+        "3": [
+          "2026-09-08T13:00",
+          "2026-09-08T17:00"
+        ],
+        "4": [
+          "2026-09-09T08:00",
+          "2026-09-09T12:00"
+        ],
+        "5": [
+          "2026-09-09T13:00",
+          "2026-09-09T17:00"
+        ],
+        "1": [
+          "2026-09-08T08:00",
+          "2026-09-09T17:00"
+        ]
+      },
+      "reasons": {
+        "2": "系统分配班组：综合一班",
+        "3": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "4": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "5": "系统分配班组：综合一班；等待资源可用：综合一班"
+      },
+      "crew_assignments": {
+        "2": 1,
+        "3": 1,
+        "4": 1,
+        "5": 1
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.DatabaseTests.test_flow_relations_allow_real_resource_or_constraint_gaps",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "name": "砌墙",
+        "trade": "杂工",
+        "duration": 10.0,
+        "duration_days": 10.0,
+        "duration_minutes": 4800,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:21",
+        "updated_at": "2026-11-02 03:13:21",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 3,
+        "parent_id": 1,
+        "name": "砌墙（1段）",
+        "trade": "杂工",
+        "duration": 2.0,
+        "duration_days": 2.0,
+        "duration_minutes": 960,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:21",
+        "updated_at": "2026-11-02 03:13:21",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 8,
+        "parent_id": 2,
+        "name": "后续工序（1段）",
+        "trade": "杂工",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:21",
+        "updated_at": "2026-11-02 03:13:21",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "name": "后续工序",
+        "trade": "杂工",
+        "duration": 5.0,
+        "duration_days": 5.0,
+        "duration_minutes": 2400,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 20,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:21",
+        "updated_at": "2026-11-02 03:13:21",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 4,
+        "parent_id": 1,
+        "name": "砌墙（2段）",
+        "trade": "杂工",
+        "duration": 2.0,
+        "duration_days": 2.0,
+        "duration_minutes": 960,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 20,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:21",
+        "updated_at": "2026-11-02 03:13:21",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 9,
+        "parent_id": 2,
+        "name": "后续工序（2段）",
+        "trade": "杂工",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 20,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:21",
+        "updated_at": "2026-11-02 03:13:21",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 5,
+        "parent_id": 1,
+        "name": "砌墙（3段）",
+        "trade": "杂工",
+        "duration": 2.0,
+        "duration_days": 2.0,
+        "duration_minutes": 960,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 30,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:21",
+        "updated_at": "2026-11-02 03:13:21",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 10,
+        "parent_id": 2,
+        "name": "后续工序（3段）",
+        "trade": "杂工",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 30,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:21",
+        "updated_at": "2026-11-02 03:13:21",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 6,
+        "parent_id": 1,
+        "name": "砌墙（4段）",
+        "trade": "杂工",
+        "duration": 2.0,
+        "duration_days": 2.0,
+        "duration_minutes": 960,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 40,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:21",
+        "updated_at": "2026-11-02 03:13:21",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 11,
+        "parent_id": 2,
+        "name": "后续工序（4段）",
+        "trade": "杂工",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 40,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:21",
+        "updated_at": "2026-11-02 03:13:21",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 7,
+        "parent_id": 1,
+        "name": "砌墙（5段）",
+        "trade": "杂工",
+        "duration": 2.0,
+        "duration_days": 2.0,
+        "duration_minutes": 960,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 50,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:21",
+        "updated_at": "2026-11-02 03:13:21",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 12,
+        "parent_id": 2,
+        "name": "后续工序（5段）",
+        "trade": "杂工",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 50,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:21",
+        "updated_at": "2026-11-02 03:13:21",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      }
+    ],
+    "dependencies": [
+      {
+        "id": 1,
+        "predecessor_id": 3,
+        "successor_id": 8,
+        "relation_type": "FS",
+        "lag_days": 7,
+        "lag_unit": "calendar_day",
+        "constraint_category": "process",
+        "source_type": "manual",
+        "template_relation_id": null,
+        "work_template_step_relation_id": null,
+        "predecessor_name": "砌墙（1段）",
+        "successor_name": "后续工序（1段）"
+      },
+      {
+        "id": 2,
+        "predecessor_id": 4,
+        "successor_id": 9,
+        "relation_type": "FS",
+        "lag_days": 7,
+        "lag_unit": "calendar_day",
+        "constraint_category": "process",
+        "source_type": "manual",
+        "template_relation_id": null,
+        "work_template_step_relation_id": null,
+        "predecessor_name": "砌墙（2段）",
+        "successor_name": "后续工序（2段）"
+      },
+      {
+        "id": 3,
+        "predecessor_id": 5,
+        "successor_id": 10,
+        "relation_type": "FS",
+        "lag_days": 7,
+        "lag_unit": "calendar_day",
+        "constraint_category": "process",
+        "source_type": "manual",
+        "template_relation_id": null,
+        "work_template_step_relation_id": null,
+        "predecessor_name": "砌墙（3段）",
+        "successor_name": "后续工序（3段）"
+      },
+      {
+        "id": 4,
+        "predecessor_id": 6,
+        "successor_id": 11,
+        "relation_type": "FS",
+        "lag_days": 7,
+        "lag_unit": "calendar_day",
+        "constraint_category": "process",
+        "source_type": "manual",
+        "template_relation_id": null,
+        "work_template_step_relation_id": null,
+        "predecessor_name": "砌墙（4段）",
+        "successor_name": "后续工序（4段）"
+      },
+      {
+        "id": 5,
+        "predecessor_id": 7,
+        "successor_id": 12,
+        "relation_type": "FS",
+        "lag_days": 7,
+        "lag_unit": "calendar_day",
+        "constraint_category": "process",
+        "source_type": "manual",
+        "template_relation_id": null,
+        "work_template_step_relation_id": null,
+        "predecessor_name": "砌墙（5段）",
+        "successor_name": "后续工序（5段）"
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 2,
+        "name": "后续班",
+        "resource_type": "crew",
+        "capacity": 1.0,
+        "enabled": 1,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:21",
+        "updated_at": "2026-11-02 03:13:21",
+        "skills": [
+          "杂工"
+        ],
+        "availability_exceptions": {},
+        "path_segment_id": null
+      },
+      {
+        "id": 1,
+        "name": "砌墙班",
+        "resource_type": "crew",
+        "capacity": 1.0,
+        "enabled": 1,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:21",
+        "updated_at": "2026-11-02 03:13:21",
+        "skills": [
+          "杂工"
+        ],
+        "availability_exceptions": {},
+        "path_segment_id": null
+      }
+    ],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "3": [
+          "2026-09-07T08:00",
+          "2026-09-08T17:00"
+        ],
+        "8": [
+          "2026-09-16T08:00",
+          "2026-09-16T17:00"
+        ],
+        "4": [
+          "2026-09-07T08:00",
+          "2026-09-08T17:00"
+        ],
+        "9": [
+          "2026-09-16T08:00",
+          "2026-09-16T17:00"
+        ],
+        "5": [
+          "2026-09-09T08:00",
+          "2026-09-10T17:00"
+        ],
+        "10": [
+          "2026-09-18T08:00",
+          "2026-09-18T17:00"
+        ],
+        "6": [
+          "2026-09-09T08:00",
+          "2026-09-10T17:00"
+        ],
+        "11": [
+          "2026-09-18T08:00",
+          "2026-09-18T17:00"
+        ],
+        "7": [
+          "2026-09-11T08:00",
+          "2026-09-14T17:00"
+        ],
+        "12": [
+          "2026-09-22T08:00",
+          "2026-09-22T17:00"
+        ],
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-14T17:00"
+        ],
+        "2": [
+          "2026-09-16T08:00",
+          "2026-09-22T17:00"
+        ]
+      },
+      "reasons": {
+        "3": "系统分配班组：砌墙班",
+        "8": "系统分配班组：砌墙班",
+        "4": "系统分配班组：后续班",
+        "9": "系统分配班组：后续班",
+        "5": "系统分配班组：砌墙班；等待资源可用：砌墙班",
+        "10": "系统分配班组：砌墙班",
+        "6": "系统分配班组：后续班；等待资源可用：后续班",
+        "11": "系统分配班组：后续班",
+        "7": "系统分配班组：砌墙班；等待资源可用：砌墙班",
+        "12": "系统分配班组：砌墙班"
+      },
+      "crew_assignments": {
+        "3": 1,
+        "8": 1,
+        "4": 2,
+        "9": 2,
+        "5": 1,
+        "10": 1,
+        "6": 2,
+        "11": 2,
+        "7": 1,
+        "12": 1
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.DatabaseTests.test_path_network_route_generates_segmented_logistics_tasks",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "name": "瓷砖运输",
+        "trade": "杂工",
+        "duration": 0.05208333333333333,
+        "duration_days": 0.052083333333333336,
+        "duration_minutes": 25,
+        "task_type": "logistics",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:23",
+        "updated_at": "2026-11-02 03:13:23",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": 1,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 2,
+        "parent_id": 1,
+        "name": "1. 卸货区至货梯",
+        "trade": "杂工",
+        "duration": 0.03125,
+        "duration_days": 0.03125,
+        "duration_minutes": 15,
+        "task_type": "logistics",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 11,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:23",
+        "updated_at": "2026-11-02 03:13:23",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": 1,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [
+          {
+            "demand_amount": 1.0,
+            "id": 2,
+            "name": "卸货区至货梯",
+            "resource_type": "access",
+            "capacity": 1.0,
+            "enabled": 1,
+            "notes": "",
+            "path_segment_id": 1,
+            "is_workface": 0,
+            "available_from": null,
+            "available_until": null,
+            "activation_event_id": null,
+            "deactivation_event_id": null,
+            "skills": [],
+            "availability_exceptions": {}
+          }
+        ],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 3,
+        "parent_id": 1,
+        "name": "2. 货梯至房间A",
+        "trade": "杂工",
+        "duration": 0.020833333333333332,
+        "duration_days": 0.020833333333333332,
+        "duration_minutes": 10,
+        "task_type": "logistics",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 12,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:23",
+        "updated_at": "2026-11-02 03:13:23",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": 1,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [
+          {
+            "demand_amount": 1.0,
+            "id": 3,
+            "name": "货梯至房间A",
+            "resource_type": "access",
+            "capacity": 1.0,
+            "enabled": 1,
+            "notes": "",
+            "path_segment_id": 2,
+            "is_workface": 0,
+            "available_from": null,
+            "available_until": null,
+            "activation_event_id": null,
+            "deactivation_event_id": null,
+            "skills": [],
+            "availability_exceptions": {}
+          }
+        ],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      }
+    ],
+    "dependencies": [
+      {
+        "id": 1,
+        "predecessor_id": 2,
+        "successor_id": 3,
+        "relation_type": "FS",
+        "lag_days": 0,
+        "lag_unit": "calendar_day",
+        "constraint_category": "logistics",
+        "source_type": "route_template",
+        "template_relation_id": null,
+        "work_template_step_relation_id": null,
+        "predecessor_name": "1. 卸货区至货梯",
+        "successor_name": "2. 货梯至房间A"
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 2,
+        "name": "卸货区至货梯",
+        "resource_type": "access",
+        "capacity": 1.0,
+        "enabled": 1,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:23",
+        "updated_at": "2026-11-02 03:13:23",
+        "skills": [],
+        "availability_exceptions": {},
+        "path_segment_id": 1,
+        "is_workface": 0,
+        "available_from": null,
+        "available_until": null,
+        "activation_event_id": null,
+        "deactivation_event_id": null
+      },
+      {
+        "id": 3,
+        "name": "货梯至房间A",
+        "resource_type": "access",
+        "capacity": 1.0,
+        "enabled": 1,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:23",
+        "updated_at": "2026-11-02 03:13:23",
+        "skills": [],
+        "availability_exceptions": {},
+        "path_segment_id": 2,
+        "is_workface": 0,
+        "available_from": null,
+        "available_until": null,
+        "activation_event_id": null,
+        "deactivation_event_id": null
+      },
+      {
+        "id": 1,
+        "name": "运输班",
+        "resource_type": "crew",
+        "capacity": 1.0,
+        "enabled": 1,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:23",
+        "updated_at": "2026-11-02 03:13:23",
+        "skills": [
+          "杂工"
+        ],
+        "availability_exceptions": {},
+        "path_segment_id": null
+      }
+    ],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "2": [
+          "2026-09-07T08:00",
+          "2026-09-07T08:15"
+        ],
+        "3": [
+          "2026-09-07T08:15",
+          "2026-09-07T08:25"
+        ],
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T08:25"
+        ]
+      },
+      "reasons": {
+        "2": "系统分配班组：运输班",
+        "3": "系统分配班组：运输班"
+      },
+      "crew_assignments": {
+        "2": 1,
+        "3": 1
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.DatabaseTests.test_path_segment_calendar_is_attached_to_access_resource",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "name": "通道检查",
+        "trade": "杂工",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "inspection",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:23",
+        "updated_at": "2026-11-02 03:13:23",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": false,
+        "resources": [
+          {
+            "demand_amount": 1.0,
+            "id": 1,
+            "name": "A-B通道",
+            "resource_type": "access",
+            "capacity": 1.0,
+            "enabled": 1,
+            "notes": "",
+            "path_segment_id": 1,
+            "is_workface": 0,
+            "available_from": null,
+            "available_until": null,
+            "activation_event_id": null,
+            "deactivation_event_id": null,
+            "skills": [],
+            "availability_exceptions": {
+              "2026-09-10": false
+            }
+          }
+        ],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-10",
+    "available_resources": [
+      {
+        "id": 1,
+        "name": "A-B通道",
+        "resource_type": "access",
+        "capacity": 1.0,
+        "enabled": 1,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:23",
+        "updated_at": "2026-11-02 03:13:23",
+        "skills": [],
+        "availability_exceptions": {
+          "2026-09-10": false
+        },
+        "path_segment_id": 1,
+        "is_workface": 0,
+        "available_from": null,
+        "available_until": null,
+        "activation_event_id": null,
+        "deactivation_event_id": null
+      }
+    ],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-11T08:00",
+          "2026-09-11T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "受资源日历影响：A-B通道"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.DatabaseTests.test_split_task_migrates_existing_dependencies",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "name": "前置",
+        "trade": "杂工",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:26",
+        "updated_at": "2026-11-02 03:13:26",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 4,
+        "parent_id": 2,
+        "name": "待划分工序（1段）",
+        "trade": "杂工",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:26",
+        "updated_at": "2026-11-02 03:13:26",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "name": "待划分工序",
+        "trade": "杂工",
+        "duration": 4.0,
+        "duration_days": 4.0,
+        "duration_minutes": 1920,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 20,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:26",
+        "updated_at": "2026-11-02 03:13:26",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 5,
+        "parent_id": 2,
+        "name": "待划分工序（2段）",
+        "trade": "杂工",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 20,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:26",
+        "updated_at": "2026-11-02 03:13:26",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 3,
+        "parent_id": null,
+        "name": "后续",
+        "trade": "杂工",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 30,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:26",
+        "updated_at": "2026-11-02 03:13:26",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 6,
+        "parent_id": 2,
+        "name": "待划分工序（3段）",
+        "trade": "杂工",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 30,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:26",
+        "updated_at": "2026-11-02 03:13:26",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 7,
+        "parent_id": 2,
+        "name": "待划分工序（4段）",
+        "trade": "杂工",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 40,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:26",
+        "updated_at": "2026-11-02 03:13:26",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      }
+    ],
+    "dependencies": [
+      {
+        "id": 1,
+        "predecessor_id": 1,
+        "successor_id": 4,
+        "relation_type": "SS",
+        "lag_days": 2,
+        "lag_unit": "calendar_day",
+        "constraint_category": "process",
+        "source_type": "manual",
+        "template_relation_id": null,
+        "work_template_step_relation_id": null,
+        "predecessor_name": "前置",
+        "successor_name": "待划分工序（1段）"
+      },
+      {
+        "id": 2,
+        "predecessor_id": 7,
+        "successor_id": 3,
+        "relation_type": "FF",
+        "lag_days": 3,
+        "lag_unit": "calendar_day",
+        "constraint_category": "process",
+        "source_type": "manual",
+        "template_relation_id": null,
+        "work_template_step_relation_id": null,
+        "predecessor_name": "待划分工序（4段）",
+        "successor_name": "后续"
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {},
+      "reasons": {
+        "1": "没有具备“杂工”能力的可用班组，暂不排程",
+        "4": "前置任务尚未具备排程条件",
+        "5": "没有具备“杂工”能力的可用班组，暂不排程",
+        "6": "没有具备“杂工”能力的可用班组，暂不排程",
+        "7": "没有具备“杂工”能力的可用班组，暂不排程",
+        "3": "前置任务尚未具备排程条件",
+        "2": "下级任务尚未全部具备排程条件"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.DatabaseTests.test_task_can_be_split_below_one_day_per_segment",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "name": "16套室内施工",
+        "trade": "杂工",
+        "duration": 10.0,
+        "duration_days": 10.0,
+        "duration_minutes": 4800,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 2,
+        "parent_id": 1,
+        "name": "16套室内施工（1段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 3,
+        "parent_id": 1,
+        "name": "16套室内施工（2段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 20,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 4,
+        "parent_id": 1,
+        "name": "16套室内施工（3段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 30,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 5,
+        "parent_id": 1,
+        "name": "16套室内施工（4段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 40,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 6,
+        "parent_id": 1,
+        "name": "16套室内施工（5段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 50,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 7,
+        "parent_id": 1,
+        "name": "16套室内施工（6段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 60,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 8,
+        "parent_id": 1,
+        "name": "16套室内施工（7段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 70,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 9,
+        "parent_id": 1,
+        "name": "16套室内施工（8段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 80,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 10,
+        "parent_id": 1,
+        "name": "16套室内施工（9段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 90,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 11,
+        "parent_id": 1,
+        "name": "16套室内施工（10段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 100,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 12,
+        "parent_id": 1,
+        "name": "16套室内施工（11段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 110,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 13,
+        "parent_id": 1,
+        "name": "16套室内施工（12段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 120,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 14,
+        "parent_id": 1,
+        "name": "16套室内施工（13段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 130,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 15,
+        "parent_id": 1,
+        "name": "16套室内施工（14段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 140,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 16,
+        "parent_id": 1,
+        "name": "16套室内施工（15段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 150,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      },
+      {
+        "id": 17,
+        "parent_id": 1,
+        "name": "16套室内施工（16段）",
+        "trade": "杂工",
+        "duration": 0.625,
+        "duration_days": 0.625,
+        "duration_minutes": 300,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 160,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 1,
+        "name": "综合一班",
+        "resource_type": "crew",
+        "capacity": 1.0,
+        "enabled": 1,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:27",
+        "updated_at": "2026-11-02 03:13:27",
+        "skills": [
+          "杂工"
+        ],
+        "availability_exceptions": {},
+        "path_segment_id": null
+      }
+    ],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "2": [
+          "2026-09-07T08:00",
+          "2026-09-07T14:00"
+        ],
+        "3": [
+          "2026-09-07T14:00",
+          "2026-09-08T10:00"
+        ],
+        "4": [
+          "2026-09-08T10:00",
+          "2026-09-08T16:00"
+        ],
+        "5": [
+          "2026-09-08T16:00",
+          "2026-09-09T12:00"
+        ],
+        "6": [
+          "2026-09-09T13:00",
+          "2026-09-10T09:00"
+        ],
+        "7": [
+          "2026-09-10T09:00",
+          "2026-09-10T15:00"
+        ],
+        "8": [
+          "2026-09-10T15:00",
+          "2026-09-11T11:00"
+        ],
+        "9": [
+          "2026-09-11T11:00",
+          "2026-09-11T17:00"
+        ],
+        "10": [
+          "2026-09-14T08:00",
+          "2026-09-14T14:00"
+        ],
+        "11": [
+          "2026-09-14T14:00",
+          "2026-09-15T10:00"
+        ],
+        "12": [
+          "2026-09-15T10:00",
+          "2026-09-15T16:00"
+        ],
+        "13": [
+          "2026-09-15T16:00",
+          "2026-09-16T12:00"
+        ],
+        "14": [
+          "2026-09-16T13:00",
+          "2026-09-17T09:00"
+        ],
+        "15": [
+          "2026-09-17T09:00",
+          "2026-09-17T15:00"
+        ],
+        "16": [
+          "2026-09-17T15:00",
+          "2026-09-18T11:00"
+        ],
+        "17": [
+          "2026-09-18T11:00",
+          "2026-09-18T17:00"
+        ],
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-18T17:00"
+        ]
+      },
+      "reasons": {
+        "2": "系统分配班组：综合一班",
+        "3": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "4": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "5": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "6": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "7": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "8": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "9": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "10": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "11": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "12": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "13": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "14": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "15": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "16": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "17": "系统分配班组：综合一班；等待资源可用：综合一班"
+      },
+      "crew_assignments": {
+        "2": 1,
+        "3": 1,
+        "4": 1,
+        "5": 1,
+        "6": 1,
+        "7": 1,
+        "8": 1,
+        "9": 1,
+        "10": 1,
+        "11": 1,
+        "12": 1,
+        "13": 1,
+        "14": 1,
+        "15": 1,
+        "16": 1,
+        "17": 1
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.DatabaseTests.test_unclassified_crew_is_not_an_automatic_candidate",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "name": "临时任务",
+        "trade": "杂工",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "event_status": "derived",
+        "event_time": null,
+        "has_noise": 0,
+        "calendar_type": "working",
+        "priority": 50,
+        "constraint_start": null,
+        "sort_order": 10,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:29",
+        "updated_at": "2026-11-02 03:13:29",
+        "process_template_id": null,
+        "work_template_step_id": null,
+        "template_instance_id": null,
+        "route_template_id": null,
+        "spatial_occupancy_mode": "reduce",
+        "traffic_reduction": 1.0,
+        "crew_required": true,
+        "resources": [],
+        "process_name": "",
+        "schedule_run_id": null,
+        "calculated_start": null,
+        "calculated_finish": null,
+        "calculated_crew_id": null,
+        "schedule_reason": "",
+        "total_float": null,
+        "free_float": null,
+        "template_source": "",
+        "assigned_crew": null
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 1,
+        "name": "待分类班组",
+        "resource_type": "crew",
+        "capacity": 1.0,
+        "enabled": 1,
+        "notes": "",
+        "created_at": "2026-11-02 03:13:29",
+        "updated_at": "2026-11-02 03:13:29",
+        "skills": [],
+        "availability_exceptions": {},
+        "path_segment_id": null
+      }
+    ],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {},
+      "reasons": {
+        "1": "没有具备“杂工”能力的可用班组，暂不排程"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "kind": "crew",
+    "name": "test_scheduler.SchedulerTests.test_actual_crew_work_intervals_follow_crew_calendar",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "砌墙",
+        "parent_id": null,
+        "duration": 2,
+        "task_type": "work",
+        "calendar_type": "working",
+        "resources": [],
+        "assigned_crew": {
+          "id": 10,
+          "name": "泥瓦一班",
+          "resource_type": "crew",
+          "capacity": 1,
+          "enabled": 1,
+          "availability_exceptions": {
+            "2026-09-08": false
+          }
+        },
+        "calculated_start": "2026-09-07T08:00",
+        "calculated_finish": "2026-09-09T17:00"
+      }
+    ],
+    "dependencies": [],
+    "crew": {
+      "id": 10,
+      "name": "泥瓦一班",
+      "resource_type": "crew",
+      "capacity": 1,
+      "enabled": 1,
+      "availability_exceptions": {
+        "2026-09-08": false
+      }
+    },
+    "max_consecutive_days": 0,
+    "calendar": {
+      "exceptions": {},
+      "weekend_working": false,
+      "ignore_noise_restrictions": false,
+      "sessions": [
+        [
+          "08:00:00",
+          "12:00:00"
+        ],
+        [
+          "13:00:00",
+          "17:00:00"
+        ]
+      ]
+    },
+    "expected": [
+      {
+        "task_id": 1,
+        "task_name": "砌墙",
+        "task_type": "work",
+        "location": "",
+        "start": "2026-09-07T08:00:00",
+        "finish": "2026-09-07T12:00:00",
+        "hours": 4.0
+      },
+      {
+        "task_id": 1,
+        "task_name": "砌墙",
+        "task_type": "work",
+        "location": "",
+        "start": "2026-09-07T13:00:00",
+        "finish": "2026-09-07T17:00:00",
+        "hours": 4.0
+      },
+      {
+        "task_id": 1,
+        "task_name": "砌墙",
+        "task_type": "work",
+        "location": "",
+        "start": "2026-09-09T08:00:00",
+        "finish": "2026-09-09T12:00:00",
+        "hours": 4.0
+      },
+      {
+        "task_id": 1,
+        "task_name": "砌墙",
+        "task_type": "work",
+        "location": "",
+        "start": "2026-09-09T13:00:00",
+        "finish": "2026-09-09T17:00:00",
+        "hours": 4.0
+      }
+    ]
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_constraint_can_break_critical_predecessor_chain",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": "2026-09-21"
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS",
+        "lag_days": 0
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-21T08:00",
+          "2026-09-21T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "kind": "critical",
+    "name": "test_scheduler.SchedulerTests.test_constraint_can_break_critical_predecessor_chain",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null,
+        "calculated_start": "2026-09-07T08:00",
+        "calculated_finish": "2026-09-07T17:00"
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": "2026-09-21",
+        "calculated_start": "2026-09-21T08:00",
+        "calculated_finish": "2026-09-21T17:00"
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS",
+        "lag_days": 0
+      }
+    ],
+    "crew_max_daily_hours": null,
+    "calendar": null,
+    "expected": {
+      "task_ids": [
+        2
+      ],
+      "process_links": [],
+      "driving_links": []
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_construction_can_share_or_close_a_traffic_path",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "task_type": "work",
+        "resources": [
+          {
+            "id": 20,
+            "name": "施工兼通行面",
+            "resource_type": "access",
+            "path_segment_id": 7,
+            "capacity": 1,
+            "enabled": 1,
+            "demand_amount": 1
+          }
+        ],
+        "spatial_occupancy_mode": "normal"
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "task_type": "logistics",
+        "resources": [
+          {
+            "id": 20,
+            "name": "施工兼通行面",
+            "resource_type": "access",
+            "path_segment_id": 7,
+            "capacity": 1,
+            "enabled": 1,
+            "demand_amount": 1
+          }
+        ]
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "按计划起始日期安排"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_construction_can_share_or_close_a_traffic_path",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "task_type": "work",
+        "resources": [
+          {
+            "id": 20,
+            "name": "施工兼通行面",
+            "resource_type": "access",
+            "path_segment_id": 7,
+            "capacity": 1,
+            "enabled": 1,
+            "demand_amount": 1
+          }
+        ],
+        "spatial_occupancy_mode": "close"
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "task_type": "logistics",
+        "resources": [
+          {
+            "id": 20,
+            "name": "施工兼通行面",
+            "resource_type": "access",
+            "path_segment_id": 7,
+            "capacity": 1,
+            "enabled": 1,
+            "demand_amount": 1
+          }
+        ]
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "等待资源可用：施工兼通行面"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_continuity_does_not_backfill_other_group_between_released_segments",
+    "tasks": [
+      {
+        "id": 100,
+        "parent_id": null,
+        "duration": 1
+      },
+      {
+        "id": 200,
+        "parent_id": null,
+        "duration": 1
+      },
+      {
+        "id": 1,
+        "parent_id": 100,
+        "duration": 1,
+        "sort_order": 1,
+        "constraint_start": "2026-09-07",
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      },
+      {
+        "id": 2,
+        "parent_id": 100,
+        "duration": 1,
+        "sort_order": 2,
+        "constraint_start": "2026-09-09",
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      },
+      {
+        "id": 3,
+        "parent_id": 200,
+        "duration": 1,
+        "sort_order": 3,
+        "constraint_start": "2026-09-08",
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      },
+      {
+        "id": 4,
+        "parent_id": 200,
+        "duration": 1,
+        "sort_order": 4,
+        "constraint_start": "2026-09-10",
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "泥瓦班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "泥瓦工"
+        ]
+      }
+    ],
+    "options": {
+      "optimization_goal": "continuity",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-09T08:00",
+          "2026-09-09T17:00"
+        ],
+        "3": [
+          "2026-09-10T08:00",
+          "2026-09-10T17:00"
+        ],
+        "4": [
+          "2026-09-11T08:00",
+          "2026-09-11T17:00"
+        ],
+        "100": [
+          "2026-09-07T08:00",
+          "2026-09-09T17:00"
+        ],
+        "200": [
+          "2026-09-10T08:00",
+          "2026-09-11T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：泥瓦班；按同一任务组连续施工优化",
+        "2": "系统分配班组：泥瓦班；按同一任务组连续施工优化",
+        "3": "系统分配班组：泥瓦班；按同一任务组连续施工优化",
+        "4": "系统分配班组：泥瓦班；等待资源可用：泥瓦班；按同一任务组连续施工优化"
+      },
+      "crew_assignments": {
+        "1": 10,
+        "2": 10,
+        "3": 10,
+        "4": 10
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_continuity_does_not_spread_pending_event_to_other_groups",
+    "tasks": [
+      {
+        "id": 100,
+        "parent_id": null,
+        "duration": 1
+      },
+      {
+        "id": 200,
+        "parent_id": null,
+        "duration": 1
+      },
+      {
+        "id": 900,
+        "parent_id": null,
+        "duration": 0,
+        "task_type": "milestone",
+        "event_status": "pending"
+      },
+      {
+        "id": 1,
+        "parent_id": 100,
+        "duration": 1,
+        "constraint_start": "2026-09-07",
+        "sort_order": 1,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      },
+      {
+        "id": 2,
+        "parent_id": 100,
+        "duration": 1,
+        "constraint_start": "2026-09-09",
+        "sort_order": 2,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      },
+      {
+        "id": 3,
+        "parent_id": 200,
+        "duration": 1,
+        "constraint_start": "2026-09-08",
+        "sort_order": 3,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      },
+      {
+        "id": 4,
+        "parent_id": 200,
+        "duration": 1,
+        "constraint_start": "2026-09-10",
+        "sort_order": 4,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      },
+      {
+        "id": 5,
+        "parent_id": 100,
+        "duration": 1,
+        "constraint_start": "2026-09-07",
+        "sort_order": 5,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 900,
+        "successor_id": 5,
+        "relation_type": "FS"
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "泥瓦班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "泥瓦工"
+        ]
+      }
+    ],
+    "options": {
+      "optimization_goal": "continuity",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "3": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ],
+        "4": [
+          "2026-09-10T08:00",
+          "2026-09-10T17:00"
+        ],
+        "1": [
+          "2026-09-11T08:00",
+          "2026-09-11T17:00"
+        ],
+        "2": [
+          "2026-09-14T08:00",
+          "2026-09-14T17:00"
+        ],
+        "200": [
+          "2026-09-08T08:00",
+          "2026-09-10T17:00"
+        ]
+      },
+      "reasons": {
+        "900": "外部事件尚未发生",
+        "3": "系统分配班组：泥瓦班；按同一任务组连续施工优化",
+        "4": "系统分配班组：泥瓦班；按同一任务组连续施工优化",
+        "1": "系统分配班组：泥瓦班；按同一任务组连续施工优化",
+        "2": "系统分配班组：泥瓦班；等待资源可用：泥瓦班；按同一任务组连续施工优化",
+        "5": "等待前置事件：；按同一任务组连续施工优化",
+        "100": "下级任务尚未全部具备排程条件"
+      },
+      "crew_assignments": {
+        "3": 10,
+        "4": 10,
+        "1": 10,
+        "2": 10
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_continuity_goal_can_wait_for_predecessor_crew",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": [],
+        "priority": 100
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 2,
+        "crew_required": true,
+        "trade": "专项工",
+        "resources": [],
+        "priority": 90
+      },
+      {
+        "id": 3,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 3,
+        "relation_type": "FS"
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "综合一班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "泥瓦工",
+          "专项工"
+        ]
+      },
+      {
+        "id": 11,
+        "name": "泥瓦二班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "泥瓦工"
+        ]
+      }
+    ],
+    "options": {
+      "optimization_goal": "continuity",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-08T08:00",
+          "2026-09-09T17:00"
+        ],
+        "3": [
+          "2026-09-10T08:00",
+          "2026-09-10T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：综合一班",
+        "2": "系统分配班组：综合一班；等待资源可用：综合一班",
+        "3": "系统分配班组：综合一班；等待资源可用：综合一班"
+      },
+      "crew_assignments": {
+        "1": 10,
+        "2": 10,
+        "3": 10
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_continuity_goal_finishes_one_task_group_before_switching",
+    "tasks": [
+      {
+        "id": 100,
+        "parent_id": null,
+        "duration": 2,
+        "sort_order": 1
+      },
+      {
+        "id": 200,
+        "parent_id": null,
+        "duration": 2,
+        "sort_order": 2
+      },
+      {
+        "id": 1,
+        "parent_id": 100,
+        "duration": 1,
+        "sort_order": 10,
+        "crew_required": true,
+        "trade": "安装工",
+        "resources": []
+      },
+      {
+        "id": 3,
+        "parent_id": 200,
+        "duration": 1,
+        "sort_order": 20,
+        "crew_required": true,
+        "trade": "安装工",
+        "resources": []
+      },
+      {
+        "id": 2,
+        "parent_id": 100,
+        "duration": 1,
+        "sort_order": 30,
+        "crew_required": true,
+        "trade": "安装工",
+        "resources": []
+      },
+      {
+        "id": 4,
+        "parent_id": 200,
+        "duration": 1,
+        "sort_order": 40,
+        "crew_required": true,
+        "trade": "安装工",
+        "resources": []
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "安装一班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "安装工"
+        ]
+      }
+    ],
+    "options": {
+      "optimization_goal": "continuity",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ],
+        "3": [
+          "2026-09-09T08:00",
+          "2026-09-09T17:00"
+        ],
+        "4": [
+          "2026-09-10T08:00",
+          "2026-09-10T17:00"
+        ],
+        "100": [
+          "2026-09-07T08:00",
+          "2026-09-08T17:00"
+        ],
+        "200": [
+          "2026-09-09T08:00",
+          "2026-09-10T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：安装一班",
+        "2": "系统分配班组：安装一班；等待资源可用：安装一班",
+        "3": "系统分配班组：安装一班；等待资源可用：安装一班",
+        "4": "系统分配班组：安装一班；等待资源可用：安装一班"
+      },
+      "crew_assignments": {
+        "1": 10,
+        "2": 10,
+        "3": 10,
+        "4": 10
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_continuity_goal_prefers_group_over_shortest_project_finish",
+    "tasks": [
+      {
+        "id": 100,
+        "parent_id": null,
+        "duration": 2,
+        "sort_order": 1
+      },
+      {
+        "id": 200,
+        "parent_id": null,
+        "duration": 1,
+        "sort_order": 2
+      },
+      {
+        "id": 1,
+        "parent_id": 100,
+        "duration": 1,
+        "sort_order": 10,
+        "crew_required": true,
+        "trade": "安装工",
+        "resources": []
+      },
+      {
+        "id": 3,
+        "parent_id": 200,
+        "duration": 1,
+        "sort_order": 20,
+        "crew_required": true,
+        "trade": "安装工",
+        "resources": []
+      },
+      {
+        "id": 2,
+        "parent_id": 100,
+        "duration": 1,
+        "sort_order": 30,
+        "crew_required": true,
+        "trade": "安装工",
+        "resources": []
+      },
+      {
+        "id": 4,
+        "parent_id": null,
+        "duration": 5,
+        "sort_order": 40,
+        "crew_required": false,
+        "resources": []
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 3,
+        "successor_id": 4,
+        "relation_type": "FS"
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "安装一班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "安装工"
+        ]
+      }
+    ],
+    "options": {
+      "optimization_goal": "continuity",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ],
+        "3": [
+          "2026-09-09T08:00",
+          "2026-09-09T17:00"
+        ],
+        "4": [
+          "2026-09-10T08:00",
+          "2026-09-16T17:00"
+        ],
+        "100": [
+          "2026-09-07T08:00",
+          "2026-09-08T17:00"
+        ],
+        "200": [
+          "2026-09-09T08:00",
+          "2026-09-09T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：安装一班",
+        "2": "系统分配班组：安装一班；等待资源可用：安装一班",
+        "3": "系统分配班组：安装一班；等待资源可用：安装一班",
+        "4": "由工艺约束控制"
+      },
+      "crew_assignments": {
+        "1": 10,
+        "2": 10,
+        "3": 10
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_continuity_goal_prefers_group_over_shortest_project_finish",
+    "tasks": [
+      {
+        "id": 100,
+        "parent_id": null,
+        "duration": 2,
+        "sort_order": 1
+      },
+      {
+        "id": 200,
+        "parent_id": null,
+        "duration": 1,
+        "sort_order": 2
+      },
+      {
+        "id": 1,
+        "parent_id": 100,
+        "duration": 1,
+        "sort_order": 10,
+        "crew_required": true,
+        "trade": "安装工",
+        "resources": []
+      },
+      {
+        "id": 3,
+        "parent_id": 200,
+        "duration": 1,
+        "sort_order": 20,
+        "crew_required": true,
+        "trade": "安装工",
+        "resources": []
+      },
+      {
+        "id": 2,
+        "parent_id": 100,
+        "duration": 1,
+        "sort_order": 30,
+        "crew_required": true,
+        "trade": "安装工",
+        "resources": []
+      },
+      {
+        "id": 4,
+        "parent_id": null,
+        "duration": 5,
+        "sort_order": 40,
+        "crew_required": false,
+        "resources": []
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 3,
+        "successor_id": 4,
+        "relation_type": "FS"
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "安装一班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "安装工"
+        ]
+      }
+    ],
+    "options": {
+      "optimization_goal": "earliest",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "3": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ],
+        "2": [
+          "2026-09-09T08:00",
+          "2026-09-09T17:00"
+        ],
+        "4": [
+          "2026-09-09T08:00",
+          "2026-09-15T17:00"
+        ],
+        "100": [
+          "2026-09-07T08:00",
+          "2026-09-09T17:00"
+        ],
+        "200": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：安装一班",
+        "3": "系统分配班组：安装一班；等待资源可用：安装一班",
+        "2": "系统分配班组：安装一班；等待资源可用：安装一班",
+        "4": "由工艺约束控制"
+      },
+      "crew_assignments": {
+        "1": 10,
+        "3": 10,
+        "2": 10
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_continuity_keeps_parallel_crews_on_independent_segments",
+    "tasks": [
+      {
+        "id": 100,
+        "parent_id": null,
+        "duration": 1
+      },
+      {
+        "id": 1,
+        "parent_id": 100,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      },
+      {
+        "id": 2,
+        "parent_id": 100,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      },
+      {
+        "id": 3,
+        "parent_id": 100,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      },
+      {
+        "id": 4,
+        "parent_id": 100,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "10",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "泥瓦工"
+        ]
+      },
+      {
+        "id": 11,
+        "name": "11",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "泥瓦工"
+        ]
+      }
+    ],
+    "options": {
+      "optimization_goal": "continuity",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "3": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ],
+        "4": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ],
+        "100": [
+          "2026-09-07T08:00",
+          "2026-09-08T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：10",
+        "2": "系统分配班组：11",
+        "3": "系统分配班组：10；等待资源可用：10",
+        "4": "系统分配班组：11；等待资源可用：11"
+      },
+      "crew_assignments": {
+        "1": 10,
+        "2": 11,
+        "3": 10,
+        "4": 11
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_continuity_preserves_process_chain_that_requires_switching",
+    "tasks": [
+      {
+        "id": 100,
+        "parent_id": null,
+        "duration": 1
+      },
+      {
+        "id": 200,
+        "parent_id": null,
+        "duration": 1
+      },
+      {
+        "id": 1,
+        "parent_id": 100,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工"
+      },
+      {
+        "id": 2,
+        "parent_id": 200,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工"
+      },
+      {
+        "id": 3,
+        "parent_id": 100,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工"
+      },
+      {
+        "id": 4,
+        "parent_id": 200,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工"
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS"
+      },
+      {
+        "predecessor_id": 2,
+        "successor_id": 3,
+        "relation_type": "FS"
+      },
+      {
+        "predecessor_id": 3,
+        "successor_id": 4,
+        "relation_type": "FS"
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "泥瓦班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "泥瓦工"
+        ]
+      }
+    ],
+    "options": {
+      "optimization_goal": "continuity",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ],
+        "3": [
+          "2026-09-09T08:00",
+          "2026-09-09T17:00"
+        ],
+        "4": [
+          "2026-09-10T08:00",
+          "2026-09-10T17:00"
+        ],
+        "100": [
+          "2026-09-07T08:00",
+          "2026-09-09T17:00"
+        ],
+        "200": [
+          "2026-09-08T08:00",
+          "2026-09-10T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：泥瓦班",
+        "2": "系统分配班组：泥瓦班",
+        "3": "系统分配班组：泥瓦班",
+        "4": "系统分配班组：泥瓦班"
+      },
+      "crew_assignments": {
+        "1": 10,
+        "2": 10,
+        "3": 10,
+        "4": 10
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_crew_calendar_day_off_delays_assigned_task",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "泥瓦一班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "泥瓦工"
+        ],
+        "availability_exceptions": {
+          "2026-09-07": false
+        }
+      }
+    ],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：泥瓦一班；受资源日历影响：泥瓦一班"
+      },
+      "crew_assignments": {
+        "1": 10
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_crew_consecutive_day_limit_inserts_rest_day",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 4,
+        "crew_required": true,
+        "trade": "水电工",
+        "resources": []
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "水电一班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "水电工"
+        ]
+      }
+    ],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": 2,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": {
+      "exceptions": {},
+      "weekend_working": true,
+      "ignore_noise_restrictions": false,
+      "sessions": [
+        [
+          "08:00:00",
+          "12:00:00"
+        ],
+        [
+          "13:00:00",
+          "17:00:00"
+        ]
+      ]
+    },
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-11T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：水电一班；受资源日历影响：水电一班连续工作上限"
+      },
+      "crew_assignments": {
+        "1": 10
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_crew_daily_hour_limit_extends_task",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "水电工",
+        "resources": []
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "水电一班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "水电工"
+        ]
+      }
+    ],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": 4,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-08T12:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：水电一班"
+      },
+      "crew_assignments": {
+        "1": 10
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_crew_required_task_waits_when_no_matching_crew_exists",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": true,
+        "resources": []
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": false,
+        "resources": []
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS"
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {},
+      "reasons": {
+        "1": "没有具备“杂工”能力的可用班组，暂不排程",
+        "2": "前置任务尚未具备排程条件"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "kind": "critical",
+    "name": "test_scheduler.SchedulerTests.test_critical_path_excludes_resource_predecessor_with_real_float",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 20,
+            "name": "一层A区",
+            "resource_type": "workface",
+            "capacity": 1,
+            "enabled": 1
+          }
+        ],
+        "calculated_start": "2026-09-07T08:00",
+        "calculated_finish": "2026-09-07T17:00"
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 20,
+            "name": "一层A区",
+            "resource_type": "workface",
+            "capacity": 1,
+            "enabled": 1
+          }
+        ],
+        "calculated_start": "2026-09-09T08:00",
+        "calculated_finish": "2026-09-09T17:00"
+      }
+    ],
+    "dependencies": [],
+    "crew_max_daily_hours": null,
+    "calendar": null,
+    "expected": {
+      "task_ids": [
+        2
+      ],
+      "process_links": [],
+      "driving_links": []
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_critical_path_follows_only_driving_relations",
+    "tasks": [
+      {
+        "id": 10,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null
+      },
+      {
+        "id": 1,
+        "parent_id": 10,
+        "duration": 3,
+        "constraint_start": null
+      },
+      {
+        "id": 2,
+        "parent_id": 10,
+        "duration": 2,
+        "constraint_start": null
+      },
+      {
+        "id": 3,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS",
+        "lag_days": 0
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-09T17:00"
+        ],
+        "2": [
+          "2026-09-10T08:00",
+          "2026-09-11T17:00"
+        ],
+        "3": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "10": [
+          "2026-09-07T08:00",
+          "2026-09-11T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制",
+        "3": "按计划起始日期安排"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "kind": "critical",
+    "name": "test_scheduler.SchedulerTests.test_critical_path_follows_only_driving_relations",
+    "tasks": [
+      {
+        "id": 10,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null,
+        "calculated_start": "2026-09-07T08:00",
+        "calculated_finish": "2026-09-11T17:00"
+      },
+      {
+        "id": 1,
+        "parent_id": 10,
+        "duration": 3,
+        "constraint_start": null,
+        "calculated_start": "2026-09-07T08:00",
+        "calculated_finish": "2026-09-09T17:00"
+      },
+      {
+        "id": 2,
+        "parent_id": 10,
+        "duration": 2,
+        "constraint_start": null,
+        "calculated_start": "2026-09-10T08:00",
+        "calculated_finish": "2026-09-11T17:00"
+      },
+      {
+        "id": 3,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null,
+        "calculated_start": "2026-09-07T08:00",
+        "calculated_finish": "2026-09-07T17:00"
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS",
+        "lag_days": 0
+      }
+    ],
+    "crew_max_daily_hours": null,
+    "calendar": null,
+    "expected": {
+      "task_ids": [
+        1,
+        2,
+        10
+      ],
+      "process_links": [
+        [
+          1,
+          2,
+          "FS"
+        ]
+      ],
+      "driving_links": []
+    }
+  },
+  {
+    "kind": "critical",
+    "name": "test_scheduler.SchedulerTests.test_critical_path_includes_driving_exclusive_resource_chain",
+    "tasks": [
+      {
+        "id": 10,
+        "parent_id": null,
+        "duration": 2
+      },
+      {
+        "id": 1,
+        "parent_id": 10,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 20,
+            "name": "一层A区",
+            "resource_type": "workface",
+            "capacity": 1,
+            "enabled": 1
+          }
+        ],
+        "calculated_start": "2026-09-07T08:00",
+        "calculated_finish": "2026-09-07T17:00"
+      },
+      {
+        "id": 2,
+        "parent_id": 10,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 20,
+            "name": "一层A区",
+            "resource_type": "workface",
+            "capacity": 1,
+            "enabled": 1
+          }
+        ],
+        "calculated_start": "2026-09-08T08:00",
+        "calculated_finish": "2026-09-08T17:00"
+      },
+      {
+        "id": 3,
+        "parent_id": null,
+        "duration": 1,
+        "resources": [],
+        "calculated_start": "2026-09-07T08:00",
+        "calculated_finish": "2026-09-07T17:00"
+      }
+    ],
+    "dependencies": [],
+    "crew_max_daily_hours": null,
+    "calendar": null,
+    "expected": {
+      "task_ids": [
+        1,
+        2,
+        10
+      ],
+      "process_links": [],
+      "driving_links": [
+        [
+          1,
+          2,
+          "resource"
+        ]
+      ]
+    }
+  },
+  {
+    "kind": "critical",
+    "name": "test_scheduler.SchedulerTests.test_critical_path_reports_resource_activation_as_driving_relation",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "作业面移交",
+        "parent_id": null,
+        "duration": 0,
+        "task_type": "milestone",
+        "calculated_start": "2026-09-07T08:00",
+        "calculated_finish": "2026-09-07T08:00"
+      },
+      {
+        "id": 2,
+        "name": "墙体砌筑",
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 20,
+            "name": "一层A区",
+            "resource_type": "workface",
+            "capacity": 1,
+            "enabled": 1,
+            "activation_event_id": 1
+          }
+        ],
+        "calculated_start": "2026-09-07T08:00",
+        "calculated_finish": "2026-09-07T17:00"
+      }
+    ],
+    "dependencies": [],
+    "crew_max_daily_hours": null,
+    "calendar": null,
+    "expected": {
+      "task_ids": [
+        1,
+        2
+      ],
+      "process_links": [],
+      "driving_links": [
+        [
+          1,
+          2,
+          "availability"
+        ]
+      ]
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_cycle_is_rejected",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 3,
+        "constraint_start": null
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 2,
+        "constraint_start": null
+      },
+      {
+        "id": 3,
+        "parent_id": null,
+        "duration": 4,
+        "constraint_start": null
+      },
+      {
+        "id": 4,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null
+      },
+      {
+        "id": 5,
+        "parent_id": null,
+        "duration": 2,
+        "constraint_start": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS"
+      },
+      {
+        "predecessor_id": 1,
+        "successor_id": 3,
+        "relation_type": "SS"
+      },
+      {
+        "predecessor_id": 3,
+        "successor_id": 4,
+        "relation_type": "FF"
+      },
+      {
+        "predecessor_id": 4,
+        "successor_id": 5,
+        "relation_type": "SF"
+      },
+      {
+        "predecessor_id": 2,
+        "successor_id": 1,
+        "relation_type": "FS"
+      }
+    ],
+    "project_start": "2026-01-01",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "error": "任务关系中存在循环，无法计算日期。"
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_different_resources_can_run_in_parallel",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 10,
+            "name": "一班",
+            "capacity": 1,
+            "enabled": 1
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 11,
+            "name": "二班",
+            "capacity": 1,
+            "enabled": 1
+          }
+        ]
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "按计划起始日期安排"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_disabled_path_blocks_assigned_task",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "通道内施工",
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 20,
+            "name": "封闭通道",
+            "resource_type": "access",
+            "path_segment_id": 7,
+            "capacity": 1,
+            "enabled": 0
+          }
+        ]
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {},
+      "reasons": {
+        "1": "所需作业面或路径已停用：封闭通道"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_dynamic_workface_waits_for_activation_event",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "临时通道开放",
+        "parent_id": null,
+        "duration": 0,
+        "task_type": "milestone",
+        "event_status": "planned",
+        "event_time": "2026-09-08T13:00"
+      },
+      {
+        "id": 2,
+        "name": "新增区域施工",
+        "parent_id": null,
+        "duration": 1,
+        "task_type": "work",
+        "calendar_type": "working",
+        "resources": [
+          {
+            "id": 20,
+            "name": "新增作业面A",
+            "resource_type": "access",
+            "path_segment_id": 7,
+            "is_workface": 1,
+            "capacity": 1,
+            "enabled": 1,
+            "activation_event_id": 1
+          }
+        ],
+        "spatial_occupancy_mode": "normal"
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-08T13:00",
+          "2026-09-08T13:00"
+        ],
+        "2": [
+          "2026-09-08T13:00",
+          "2026-09-09T12:00"
+        ]
+      },
+      "reasons": {
+        "1": "按预计发生时间安排",
+        "2": "按计划起始日期安排"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "kind": "critical",
+    "name": "test_scheduler.SchedulerTests.test_dynamic_workface_waits_for_activation_event",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "临时通道开放",
+        "parent_id": null,
+        "duration": 0,
+        "task_type": "milestone",
+        "event_status": "planned",
+        "event_time": "2026-09-08T13:00",
+        "calculated_start": "2026-09-08T13:00",
+        "calculated_finish": "2026-09-08T13:00"
+      },
+      {
+        "id": 2,
+        "name": "新增区域施工",
+        "parent_id": null,
+        "duration": 1,
+        "task_type": "work",
+        "calendar_type": "working",
+        "resources": [
+          {
+            "id": 20,
+            "name": "新增作业面A",
+            "resource_type": "access",
+            "path_segment_id": 7,
+            "is_workface": 1,
+            "capacity": 1,
+            "enabled": 1,
+            "activation_event_id": 1
+          }
+        ],
+        "spatial_occupancy_mode": "normal",
+        "calculated_start": "2026-09-08T13:00",
+        "calculated_finish": "2026-09-09T12:00"
+      }
+    ],
+    "dependencies": [],
+    "crew_max_daily_hours": null,
+    "calendar": null,
+    "expected": {
+      "task_ids": [
+        1,
+        2
+      ],
+      "process_links": [],
+      "driving_links": [
+        [
+          1,
+          2,
+          "availability"
+        ]
+      ]
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_earliest_goal_can_rebuild_previous_resource_order",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "水电工",
+        "resources": [],
+        "calculated_start": "2026-09-08T08:00",
+        "calculated_finish": "2026-09-08T17:00",
+        "calculated_crew_id": 10
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "水电工",
+        "resources": [],
+        "calculated_start": "2026-09-07T08:00",
+        "calculated_finish": "2026-09-07T17:00",
+        "calculated_crew_id": 10
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "水电一班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "水电工"
+        ]
+      }
+    ],
+    "options": {
+      "optimization_goal": "earliest",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：水电一班",
+        "2": "系统分配班组：水电一班；等待资源可用：水电一班"
+      },
+      "crew_assignments": {
+        "1": 10,
+        "2": 10
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_elapsed_wait_can_start_after_working_finish",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "task_type": "work"
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration_minutes": 720,
+        "task_type": "wait",
+        "calendar_type": "elapsed"
+      },
+      {
+        "id": 3,
+        "parent_id": null,
+        "duration_minutes": 0,
+        "task_type": "milestone"
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS"
+      },
+      {
+        "predecessor_id": 2,
+        "successor_id": 3,
+        "relation_type": "FS"
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-07T17:00",
+          "2026-09-08T05:00"
+        ],
+        "3": [
+          "2026-09-08T08:00",
+          "2026-09-08T08:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制",
+        "3": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_explicit_constraint_can_start_before_project_fallback",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": "2026-08-13"
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-08-27",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-08-13T08:00",
+          "2026-08-13T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "由最早开始日期控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_flow_lag_counts_calendar_days_including_weekends",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS",
+        "lag_days": 1,
+        "lag_unit": "calendar_day"
+      }
+    ],
+    "project_start": "2026-09-04",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-04T08:00",
+          "2026-09-04T17:00"
+        ],
+        "2": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_four_relationship_types",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 3,
+        "constraint_start": null
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 2,
+        "constraint_start": null
+      },
+      {
+        "id": 3,
+        "parent_id": null,
+        "duration": 4,
+        "constraint_start": null
+      },
+      {
+        "id": 4,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null
+      },
+      {
+        "id": 5,
+        "parent_id": null,
+        "duration": 2,
+        "constraint_start": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS"
+      },
+      {
+        "predecessor_id": 1,
+        "successor_id": 3,
+        "relation_type": "SS"
+      },
+      {
+        "predecessor_id": 3,
+        "successor_id": 4,
+        "relation_type": "FF"
+      },
+      {
+        "predecessor_id": 4,
+        "successor_id": 5,
+        "relation_type": "SF"
+      }
+    ],
+    "project_start": "2026-01-01",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-01-01T08:00",
+          "2026-01-05T17:00"
+        ],
+        "2": [
+          "2026-01-06T08:00",
+          "2026-01-07T17:00"
+        ],
+        "3": [
+          "2026-01-01T08:00",
+          "2026-01-06T17:00"
+        ],
+        "4": [
+          "2026-01-06T08:00",
+          "2026-01-06T17:00"
+        ],
+        "5": [
+          "2026-01-02T08:00",
+          "2026-01-05T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制",
+        "3": "由工艺约束控制",
+        "4": "由工艺约束控制",
+        "5": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_fractional_tasks_continue_within_one_day",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 0.5,
+        "constraint_start": null
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 0.25,
+        "constraint_start": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS"
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T12:00"
+        ],
+        "2": [
+          "2026-09-07T13:00",
+          "2026-09-07T15:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_lag_respects_calendar_exceptions",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS",
+        "lag_days": 2
+      }
+    ],
+    "project_start": "2026-09-04",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": {
+      "exceptions": {
+        "2026-09-07": false
+      },
+      "weekend_working": false,
+      "ignore_noise_restrictions": false,
+      "sessions": [
+        [
+          "08:00:00",
+          "12:00:00"
+        ],
+        [
+          "13:00:00",
+          "17:00:00"
+        ]
+      ]
+    },
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-04T08:00",
+          "2026-09-04T17:00"
+        ],
+        "2": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_noisy_elapsed_task_is_forced_off_rest_days",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration_minutes": 960,
+        "task_type": "inspection",
+        "calendar_type": "elapsed",
+        "has_noise": true
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration_minutes": 960,
+        "task_type": "inspection",
+        "calendar_type": "elapsed",
+        "has_noise": false
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-04",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-04T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-04T08:00",
+          "2026-09-05T00:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "按计划起始日期安排"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_path_segment_calendar_closure_delays_logistics_task",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "duration_minutes": 480,
+        "task_type": "logistics",
+        "calendar_type": "working",
+        "crew_required": false,
+        "resources": [
+          {
+            "id": 20,
+            "name": "东侧走廊",
+            "resource_type": "access",
+            "capacity": 1,
+            "enabled": 1,
+            "demand_amount": 1,
+            "availability_exceptions": {
+              "2026-09-07": false
+            }
+          }
+        ]
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "受资源日历影响：东侧走廊"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_pending_event_blocks_successor",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "图纸批准",
+        "parent_id": null,
+        "duration": 0,
+        "task_type": "milestone",
+        "event_status": "pending"
+      },
+      {
+        "id": 2,
+        "name": "现场放样",
+        "parent_id": null,
+        "duration": 1
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS",
+        "constraint_category": "drawing"
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {},
+      "reasons": {
+        "1": "外部事件尚未发生",
+        "2": "等待前置事件：图纸批准"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_pending_workface_activation_blocks_task",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "移交新作业面",
+        "parent_id": null,
+        "duration": 0,
+        "task_type": "milestone",
+        "event_status": "pending"
+      },
+      {
+        "id": 2,
+        "name": "新作业面施工",
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 20,
+            "name": "新作业面",
+            "resource_type": "access",
+            "path_segment_id": 7,
+            "capacity": 1,
+            "enabled": 1,
+            "activation_event_id": 1
+          }
+        ]
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {},
+      "reasons": {
+        "1": "外部事件尚未发生",
+        "2": "等待前置事件：移交新作业面"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_planned_event_gates_working_task",
+    "tasks": [
+      {
+        "id": 1,
+        "name": "材料预计到场",
+        "parent_id": null,
+        "duration": 0,
+        "task_type": "milestone",
+        "event_status": "planned",
+        "event_time": "2026-09-12T10:30"
+      },
+      {
+        "id": 2,
+        "name": "材料搬运",
+        "parent_id": null,
+        "duration": 1
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS",
+        "constraint_category": "material"
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-12T10:30",
+          "2026-09-12T10:30"
+        ],
+        "2": [
+          "2026-09-14T08:00",
+          "2026-09-14T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按预计发生时间安排",
+        "2": "由材料约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_project_can_ignore_noise_calendar_restriction",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration_minutes": 960,
+        "task_type": "inspection",
+        "calendar_type": "elapsed",
+        "has_noise": true
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-04",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": {
+      "exceptions": {},
+      "weekend_working": false,
+      "ignore_noise_restrictions": true,
+      "sessions": [
+        [
+          "08:00:00",
+          "12:00:00"
+        ],
+        [
+          "13:00:00",
+          "17:00:00"
+        ]
+      ]
+    },
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-04T08:00",
+          "2026-09-05T00:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_recalculation_preserves_previous_exclusive_resource_order",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 2,
+        "crew_required": true,
+        "trade": "水电工",
+        "resources": [],
+        "calculated_start": "2026-09-08T08:00",
+        "calculated_finish": "2026-09-08T17:00",
+        "calculated_crew_id": 10
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "水电工",
+        "resources": [],
+        "calculated_start": "2026-09-07T08:00",
+        "calculated_finish": "2026-09-07T17:00",
+        "calculated_crew_id": 10
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "水电一班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "水电工"
+        ]
+      }
+    ],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "2": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "1": [
+          "2026-09-08T08:00",
+          "2026-09-09T17:00"
+        ]
+      },
+      "reasons": {
+        "2": "系统分配班组：水电一班",
+        "1": "系统分配班组：水电一班；沿用上次资源排程顺序"
+      },
+      "crew_assignments": {
+        "2": 10,
+        "1": 10
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_relationship_lag_counts_calendar_days",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS",
+        "lag_days": 2
+      }
+    ],
+    "project_start": "2026-09-04",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-04T08:00",
+          "2026-09-04T17:00"
+        ],
+        "2": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_resource_capacity_allows_two_parallel_activities",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 10,
+            "name": "共享作业面",
+            "capacity": 2,
+            "enabled": 1
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 10,
+            "name": "共享作业面",
+            "capacity": 2,
+            "enabled": 1
+          }
+        ]
+      },
+      {
+        "id": 3,
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 10,
+            "name": "共享作业面",
+            "capacity": 2,
+            "enabled": 1
+          }
+        ]
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "3": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "按计划起始日期安排",
+        "3": "等待资源可用：共享作业面"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_resource_overload_mode_keeps_parallel_tasks_and_warns",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 10,
+            "name": "共享作业面",
+            "resource_type": "workface",
+            "capacity": 1,
+            "enabled": 1
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 10,
+            "name": "共享作业面",
+            "resource_type": "workface",
+            "capacity": 1,
+            "enabled": 1
+          }
+        ]
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "allow_overload"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "允许资源超负荷：共享作业面"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_scheduler_automatically_assigns_matching_crew",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "泥瓦一班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "泥瓦工"
+        ]
+      }
+    ],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：泥瓦一班"
+      },
+      "crew_assignments": {
+        "1": 10
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_scheduler_keeps_crew_continuous_on_same_workface",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": [
+          {
+            "id": 20,
+            "name": "3层A区",
+            "resource_type": "workface",
+            "capacity": 1,
+            "enabled": 1
+          }
+        ]
+      },
+      {
+        "id": 3,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": [
+          {
+            "id": 20,
+            "name": "3层A区",
+            "resource_type": "workface",
+            "capacity": 1,
+            "enabled": 1
+          }
+        ]
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "泥瓦一班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "泥瓦工"
+        ]
+      },
+      {
+        "id": 11,
+        "name": "泥瓦二班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "泥瓦工"
+        ]
+      },
+      {
+        "id": 20,
+        "name": "3层A区",
+        "resource_type": "workface",
+        "capacity": 1,
+        "enabled": 1
+      }
+    ],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "3": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：泥瓦一班",
+        "2": "系统分配班组：泥瓦二班",
+        "3": "系统分配班组：泥瓦二班；等待资源可用：3层A区、泥瓦二班"
+      },
+      "crew_assignments": {
+        "1": 10,
+        "2": 11,
+        "3": 11
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_scheduler_prefers_crew_that_can_finish_before_day_off",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 2,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "休假班组",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "泥瓦工"
+        ],
+        "availability_exceptions": {
+          "2026-09-08": false
+        }
+      },
+      {
+        "id": 11,
+        "name": "正常班组",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "泥瓦工"
+        ],
+        "availability_exceptions": {}
+      }
+    ],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-08T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：正常班组"
+      },
+      "crew_assignments": {
+        "1": 11
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_scheduler_spreads_parallel_tasks_across_matching_crews",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      },
+      {
+        "id": 3,
+        "parent_id": null,
+        "duration": 1,
+        "crew_required": true,
+        "trade": "泥瓦工",
+        "resources": []
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": [
+      {
+        "id": 10,
+        "name": "泥瓦一班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "泥瓦工"
+        ]
+      },
+      {
+        "id": 11,
+        "name": "泥瓦二班",
+        "resource_type": "crew",
+        "capacity": 1,
+        "enabled": 1,
+        "skills": [
+          "泥瓦工"
+        ]
+      }
+    ],
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "3": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "系统分配班组：泥瓦一班",
+        "2": "系统分配班组：泥瓦二班",
+        "3": "系统分配班组：泥瓦一班；等待资源可用：泥瓦一班"
+      },
+      "crew_assignments": {
+        "1": 10,
+        "2": 11,
+        "3": 10
+      }
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_shared_resource_serializes_independent_activities",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 10,
+            "name": "泥瓦一班",
+            "capacity": 1,
+            "enabled": 1,
+            "demand_amount": 1
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 10,
+            "name": "泥瓦一班",
+            "capacity": 1,
+            "enabled": 1,
+            "demand_amount": 1
+          }
+        ]
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "等待资源可用：泥瓦一班"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_stable_resource_order_never_overrides_process_dependency",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 10,
+            "name": "共享作业面",
+            "resource_type": "workface",
+            "capacity": 1,
+            "enabled": 1
+          }
+        ],
+        "calculated_start": "2026-09-08T08:00",
+        "calculated_finish": "2026-09-08T17:00"
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "resources": [
+          {
+            "id": 10,
+            "name": "共享作业面",
+            "resource_type": "workface",
+            "capacity": 1,
+            "enabled": 1
+          }
+        ],
+        "calculated_start": "2026-09-07T08:00",
+        "calculated_finish": "2026-09-07T17:00"
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS"
+      }
+    ],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排",
+        "2": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_status_date_freezes_prior_work_and_floors_remaining_work",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "resources": [],
+        "calculated_start": "2026-09-07T08:00",
+        "calculated_finish": "2026-09-07T17:00"
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "resources": []
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-01",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": "2026-09-08",
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ],
+        "2": [
+          "2026-09-08T08:00",
+          "2026-09-08T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "排程基准日前任务保持原时间",
+        "2": "按计划起始日期安排"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_successor_follows_early_constrained_chain_before_project_fallback",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": "2026-08-13"
+      },
+      {
+        "id": 2,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null
+      }
+    ],
+    "dependencies": [
+      {
+        "predecessor_id": 1,
+        "successor_id": 2,
+        "relation_type": "FS"
+      }
+    ],
+    "project_start": "2026-08-27",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-08-13T08:00",
+          "2026-08-13T17:00"
+        ],
+        "2": [
+          "2026-08-14T08:00",
+          "2026-08-14T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "由最早开始日期控制",
+        "2": "由工艺约束控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduler.SchedulerTests.test_summary_dates_cover_children",
+    "tasks": [
+      {
+        "id": 10,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null
+      },
+      {
+        "id": 11,
+        "parent_id": 10,
+        "duration": 2,
+        "constraint_start": null
+      },
+      {
+        "id": 12,
+        "parent_id": 10,
+        "duration": 3,
+        "constraint_start": "2026-01-05"
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-01-01",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "11": [
+          "2026-01-01T08:00",
+          "2026-01-02T17:00"
+        ],
+        "12": [
+          "2026-01-05T08:00",
+          "2026-01-07T17:00"
+        ],
+        "10": [
+          "2026-01-01T08:00",
+          "2026-01-07T17:00"
+        ]
+      },
+      "reasons": {
+        "11": "按计划起始日期安排",
+        "12": "由最早开始日期控制"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduling_engine_api.SchedulingEngineApiTests.test_completeness_counts_pending_leaves_not_summary_rows",
+    "tasks": [
+      {
+        "id": 10,
+        "name": "",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "calendar_type": "working",
+        "trade": "杂工",
+        "parent_id": null,
+        "resources": [],
+        "event_status": "derived",
+        "event_time": null
+      },
+      {
+        "id": 1,
+        "name": "",
+        "duration": 0.0,
+        "duration_days": 0.0,
+        "duration_minutes": 0,
+        "task_type": "milestone",
+        "calendar_type": "working",
+        "trade": "杂工",
+        "parent_id": 10,
+        "resources": [],
+        "event_status": "pending",
+        "event_time": null
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {},
+      "reasons": {
+        "1": "外部事件尚未发生",
+        "10": "下级任务尚未全部具备排程条件"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduling_engine_api.SchedulingEngineApiTests.test_empty_project_is_complete",
+    "tasks": [],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {},
+      "reasons": {},
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduling_engine_api.SchedulingEngineApiTests.test_engine_result_preserves_legacy_schedule_contract",
+    "tasks": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "duration": 1,
+        "constraint_start": null
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排"
+      },
+      "crew_assignments": {}
+    }
+  },
+  {
+    "name": "test_scheduling_engine_api.SchedulingEngineApiTests.test_engine_result_preserves_legacy_schedule_contract",
+    "tasks": [
+      {
+        "constraint_start": null,
+        "id": 1,
+        "name": "",
+        "duration": 1.0,
+        "duration_days": 1.0,
+        "duration_minutes": 480,
+        "task_type": "work",
+        "calendar_type": "working",
+        "trade": "杂工",
+        "parent_id": null,
+        "resources": [],
+        "event_status": "derived",
+        "event_time": null
+      }
+    ],
+    "dependencies": [],
+    "project_start": "2026-09-07",
+    "available_resources": null,
+    "options": {
+      "optimization_goal": "stable",
+      "status_date": null,
+      "crew_max_daily_hours": null,
+      "crew_max_consecutive_days": null,
+      "resource_leveling_mode": "delay"
+    },
+    "calendar": null,
+    "expected": {
+      "dates": {
+        "1": [
+          "2026-09-07T08:00",
+          "2026-09-07T17:00"
+        ]
+      },
+      "reasons": {
+        "1": "按计划起始日期安排"
+      },
+      "crew_assignments": {}
+    }
+  }
+]

@@ -1,0 +1,62 @@
+name: Qt desktop build
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: win64_msvc2022_64
+            preset: msvc-release
+          - os: ubuntu-24.04
+            arch: linux_gcc_64
+            preset: linux
+          - os: macos-14
+            arch: clang_64
+            preset: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - name: Linux build and font dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build zlib1g-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 fonts-noto-cjk xvfb xauth
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.0'
+          arch: ${{ matrix.arch }}
+          cache: true
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }} --parallel 3
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
+      - name: Deploy
+        run: cmake --install build/${{ matrix.preset }} --prefix out
+      - name: Validate deployed application
+        if: runner.os != 'Linux'
+        run: cmake "-DPLANFORGE_INSTALL_PREFIX=${{ github.workspace }}/out" -P cmake/verify_deployment.cmake
+      - name: Validate deployed application under X11
+        if: runner.os == 'Linux'
+        run: xvfb-run -a cmake "-DPLANFORGE_INSTALL_PREFIX=${{ github.workspace }}/out" -P cmake/verify_deployment.cmake
+      - name: Keep test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostics-${{ matrix.os }}
+          path: |
+            build/${{ matrix.preset }}/Testing/Temporary/
+            build/${{ matrix.preset }}/ui-renders/
+      - name: Keep unsigned application
+        uses: actions/upload-artifact@v4
+        with:
+          name: planforge-${{ matrix.os }}
+          path: out/
