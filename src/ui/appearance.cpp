@@ -4,6 +4,9 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QStandardPaths>
+#include <QStyle>
+#include <QStyleHints>
+#include <QPalette>
 
 QString pythonApplicationStyle() {
     return QStringLiteral(R"(
@@ -21,7 +24,7 @@ QStatusBar { background: white; }
 )");
 }
 
-void configureApplicationFont(QApplication &app) {
+static void configureApplicationFont(QApplication &app) {
     QStringList folders=QStandardPaths::standardLocations(QStandardPaths::FontsLocation);
 #ifdef Q_OS_WIN
     const auto windows=qEnvironmentVariable("WINDIR");
@@ -36,4 +39,31 @@ void configureApplicationFont(QApplication &app) {
     const auto installed=QFontDatabase::families();
     for(const auto *family:{"Microsoft YaHei","PingFang SC","Noto Sans CJK SC","WenQuanYi Micro Hei"})
         if(installed.contains(QString::fromLatin1(family))){app.setFont(QFont(QString::fromLatin1(family),10));return;}
+}
+
+void configureApplicationAppearance(QApplication &app) {
+    // Use the same widget metrics and light theme on Windows and macOS.
+    app.styleHints()->setColorScheme(Qt::ColorScheme::Light);
+    app.setStyle(QStringLiteral("Fusion"));
+    QPalette palette = app.style()->standardPalette();
+    palette.setColor(QPalette::Window, QColor("#f4f6f8"));
+    palette.setColor(QPalette::WindowText, QColor("#263238"));
+    palette.setColor(QPalette::Base, Qt::white);
+    palette.setColor(QPalette::AlternateBase, QColor("#f8fafb"));
+    palette.setColor(QPalette::Text, QColor("#263238"));
+    palette.setColor(QPalette::Button, Qt::white);
+    palette.setColor(QPalette::ButtonText, QColor("#263238"));
+    palette.setColor(QPalette::Highlight, QColor("#2374ab"));
+    palette.setColor(QPalette::HighlightedText, Qt::white);
+    palette.setColor(QPalette::Link, QColor("#2374ab"));
+    palette.setColor(QPalette::ToolTipBase, Qt::white);
+    palette.setColor(QPalette::ToolTipText, QColor("#263238"));
+    for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
+        palette.setColor(QPalette::Disabled, role, QColor("#9aa5ab"));
+    app.setPalette(palette);
+    configureApplicationFont(app);
+    auto font = app.font();
+    font.setPixelSize(14);
+    app.setFont(font);
+    app.setStyleSheet(pythonApplicationStyle());
 }

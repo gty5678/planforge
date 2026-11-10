@@ -1,0 +1,53 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Planforge: macOS Debug",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/macos-debug/planforge.app/Contents/MacOS/planforge",
+      "args": [
+        "--data-dir",
+        "${workspaceFolder}/data"
+      ],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Planforge: build macOS Debug"
+    },
+    {
+      "name": "Planforge: macOS Release",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/macos/planforge.app/Contents/MacOS/planforge",
+      "args": [
+        "--data-dir",
+        "${workspaceFolder}/data"
+      ],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Planforge: build macOS Release"
+    },
+    {
+      "name": "Planforge: Windows Debug",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/msvc-debug/planforge.exe",
+      "args": [
+        "--data-dir",
+        "${workspaceFolder}/data"
+      ],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Planforge: build Windows Debug"
+    },
+    {
+      "name": "Planforge: Windows Release",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/msvc-release/planforge.exe",
+      "args": [
+        "--data-dir",
+        "${workspaceFolder}/data"
+      ],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Planforge: build Windows Release"
+    }
+  ]
+}

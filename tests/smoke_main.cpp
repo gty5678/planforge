@@ -4,7 +4,7 @@
 #include "window.h"
 #include "ui/appearance.h"
 int main(int argc,char **argv) {
-    QApplication app(argc,argv);configureApplicationFont(app);QCoreApplication::setOrganizationName("Planforge");QCoreApplication::setApplicationName("Planforge-Smoke");
+    QApplication app(argc,argv);configureApplicationAppearance(app);QCoreApplication::setOrganizationName("Planforge");QCoreApplication::setApplicationName("Planforge-Smoke");
     QDir().mkpath(QStringLiteral(SMOKE_DIRECTORY));QTemporaryDir dir(QStringLiteral(SMOKE_DIRECTORY)+"/session-XXXXXX");if(!dir.isValid())return 1;
     auto path=dir.filePath("schedule.db");pf::Database db(path);auto settings=db.projectSettings();settings.planName="界面验证临时项目";settings.projectStart=QDate(2026,11,2);settings.requiredFinish=QDate(2026,11,6);db.updateSettings(settings);
     pf::Resource crew;crew.name="泥瓦一班";crew.type=pf::ResourceType::Crew;crew.skills={"泥瓦工"};db.addResource(crew);

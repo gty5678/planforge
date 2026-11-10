@@ -6,7 +6,7 @@
 #include "ui/appearance.h"
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    configureApplicationFont(app);
+    configureApplicationAppearance(app);
     QCoreApplication::setOrganizationName("Planforge");
     QCoreApplication::setApplicationName("Planforge");
     QCoreApplication::setApplicationVersion("0.1.0");

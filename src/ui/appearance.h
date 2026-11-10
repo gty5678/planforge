@@ -1,5 +1,5 @@
 #pragma once
 #include <QString>
 class QApplication;
-void configureApplicationFont(QApplication &app);
+void configureApplicationAppearance(QApplication &app);
 QString pythonApplicationStyle();

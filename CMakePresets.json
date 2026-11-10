@@ -7,42 +7,52 @@
       "binaryDir": "${sourceDir}/build/${presetName}",
       "architecture": {"value": "x64", "strategy": "external"},
       "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows"},
-      "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug", "CMAKE_CXX_COMPILER": "cl", "BUILD_TESTING": "ON"},
-      "vendor": {"microsoft.com/VisualStudioSettings/CMake/1.0": {"hostOS": ["Windows"]}}
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug", "CMAKE_CXX_COMPILER": "cl", "BUILD_TESTING": "ON", "CMAKE_PREFIX_PATH": "C:/Qt/6.12.0/msvc2022_64", "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"}
     },
     {
       "name": "msvc-release", "displayName": "msvc-release", "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
       "architecture": {"value": "x64", "strategy": "external"},
       "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows"},
-      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_COMPILER": "cl", "BUILD_TESTING": "ON"},
-      "vendor": {"microsoft.com/VisualStudioSettings/CMake/1.0": {"hostOS": ["Windows"]}}
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_COMPILER": "cl", "BUILD_TESTING": "ON", "CMAKE_PREFIX_PATH": "C:/Qt/6.12.0/msvc2022_64", "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"}
     },
     {
-      "name": "macos", "displayName": "macos", "generator": "Ninja",
+      "name": "macos", "displayName": "macOS Release (VS Code)", "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
       "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin"},
-      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_COMPILER": "clang++", "BUILD_TESTING": "ON"},
-      "vendor": {"microsoft.com/VisualStudioSettings/CMake/1.0": {"hostOS": ["macOS"]}}
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_COMPILER": "clang++", "BUILD_TESTING": "ON",
+        "CMAKE_PREFIX_PATH": "$env{HOME}/Qt/6.12.0/macos", "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "macos-debug", "displayName": "macOS Debug (VS Code)", "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin"},
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug", "CMAKE_CXX_COMPILER": "clang++", "BUILD_TESTING": "ON",
+        "CMAKE_PREFIX_PATH": "$env{HOME}/Qt/6.12.0/macos", "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
     },
     {
       "name": "linux", "displayName": "linux", "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
       "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux"},
-      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_COMPILER": "g++", "BUILD_TESTING": "ON"},
-      "vendor": {"microsoft.com/VisualStudioSettings/CMake/1.0": {"hostOS": ["Linux"]}}
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_COMPILER": "g++", "BUILD_TESTING": "ON"}
     }
   ],
   "buildPresets": [
     {"name": "msvc-debug", "configurePreset": "msvc-debug"},
     {"name": "msvc-release", "configurePreset": "msvc-release"},
     {"name": "macos", "configurePreset": "macos"},
+    {"name": "macos-debug", "configurePreset": "macos-debug"},
     {"name": "linux", "configurePreset": "linux"}
   ],
   "testPresets": [
     {"name": "msvc-debug", "configurePreset": "msvc-debug", "output": {"outputOnFailure": true}},
     {"name": "msvc-release", "configurePreset": "msvc-release", "output": {"outputOnFailure": true}},
     {"name": "macos", "configurePreset": "macos", "output": {"outputOnFailure": true}},
+    {"name": "macos-debug", "configurePreset": "macos-debug", "output": {"outputOnFailure": true}},
     {"name": "linux", "configurePreset": "linux", "output": {"outputOnFailure": true}}
   ]
 }

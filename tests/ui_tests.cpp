@@ -218,7 +218,7 @@ private slots:
         QTemporaryDir directory;pf::Database db(directory.filePath("schedule.db"));pf::Resource crew;crew.name="历史班组";crew.type=pf::ResourceType::Crew;crew.skills={"杂工"};int crewId=db.addResource(crew);pf::Activity task;task.name="已有计划";int id=db.addTask(task);pf::StoredScheduleResult stored;stored.crewId=crewId;stored.dates=pf::Span{pf::civil(QDate(2026,11,2),QTime(8,0)),pf::civil(QDate(2026,11,2),QTime(17,0))};db.saveSchedule({{id,stored}},"旧时段格式");QTimer::singleShot(0,[]{auto *dialog=QApplication::activeModalWidget();QVERIFY(dialog);auto *source=dialog->findChild<QLabel*>("workIntervalsSource");QVERIFY(source);QVERIFY(source->text().contains("推算"));qobject_cast<QDialog*>(dialog)->accept();});showCrewWork(db,crewId,nullptr);
         stored.productiveIntervals=QVector<pf::Span>{{pf::civil(QDate(2026,11,2),QTime(8,0)),pf::civil(QDate(2026,11,2),QTime(12,0))},{pf::civil(QDate(2026,11,2),QTime(13,0)),pf::civil(QDate(2026,11,2),QTime(17,0))}};db.saveSchedule({{id,stored}},"精确时段格式");QTimer::singleShot(0,[]{auto *dialog=QApplication::activeModalWidget();QVERIFY(dialog);QVERIFY(dialog->findChild<QLabel*>("workIntervalsSource")->text().contains("精确记录"));QCOMPARE(dialog->findChild<QTableWidget*>()->rowCount(),2);qobject_cast<QDialog*>(dialog)->accept();});showCrewWork(db,crewId,nullptr);
     }
-    void initTestCase(){configureApplicationFont(*qApp);}
+    void initTestCase(){configureApplicationAppearance(*qApp);}
     void manualModePersistsAndRetainsHierarchyState() {
         QTemporaryDir dir;QVERIFY(dir.isValid());QString path=dir.filePath("schedule.db");
         pf::Database db(path);auto settings=db.projectSettings();settings.autoRecalculate=false;settings.projectStart=QDate(2026,9,7);db.updateSettings(settings);

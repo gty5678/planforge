@@ -58,14 +58,6 @@ if(WIN32)
       COMMENT "Deploying Qt runtime for Planforge"
       VERBATIM)
   endif()
-  # Visual Studio's Ninja debugger reads .vs/launch.vs.json; preserve user customizations.
-  if(NOT EXISTS "${CMAKE_SOURCE_DIR}/.vs/launch.vs.json")
-    file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/.vs")
-    configure_file(cmake/launch.vs.json.in "${CMAKE_SOURCE_DIR}/.vs/launch.vs.json" @ONLY)
-  endif()
-  set_target_properties(planforge PROPERTIES
-    VS_DEBUGGER_COMMAND_ARGUMENTS "--data-dir \"${CMAKE_SOURCE_DIR}/data\""
-    VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 endif()
 if(BUILD_TESTING)
   qt_add_executable(core_tests tests/core_tests.cpp)

@@ -1,0 +1,206 @@
+{
+  "version": "2.0.0",
+  "options": {
+    "cwd": "${workspaceFolder}"
+  },
+  "tasks": [
+    {
+      "label": "Planforge: configure macOS Debug",
+      "type": "process",
+      "command": "cmake",
+      "args": [
+        "--preset",
+        "macos-debug"
+      ],
+      "problemMatcher": [],
+      "osx": {
+        "options": {
+          "env": {
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:${env:PATH}"
+          }
+        }
+      }
+    },
+    {
+      "label": "Planforge: build macOS Debug",
+      "type": "process",
+      "command": "cmake",
+      "args": [
+        "--build",
+        "--preset",
+        "macos-debug"
+      ],
+      "dependsOn": "Planforge: configure macOS Debug",
+      "problemMatcher": [
+        "$gcc"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "osx": {
+        "options": {
+          "env": {
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:${env:PATH}"
+          }
+        }
+      }
+    },
+    {
+      "label": "Planforge: test macOS Debug",
+      "type": "process",
+      "command": "ctest",
+      "args": [
+        "--preset",
+        "macos-debug"
+      ],
+      "dependsOn": "Planforge: build macOS Debug",
+      "problemMatcher": [],
+      "osx": {
+        "options": {
+          "env": {
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:${env:PATH}"
+          }
+        }
+      }
+    },
+    {
+      "label": "Planforge: configure macOS Release",
+      "type": "process",
+      "command": "cmake",
+      "args": [
+        "--preset",
+        "macos"
+      ],
+      "problemMatcher": [],
+      "osx": {
+        "options": {
+          "env": {
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:${env:PATH}"
+          }
+        }
+      }
+    },
+    {
+      "label": "Planforge: build macOS Release",
+      "type": "process",
+      "command": "cmake",
+      "args": [
+        "--build",
+        "--preset",
+        "macos"
+      ],
+      "dependsOn": "Planforge: configure macOS Release",
+      "problemMatcher": [
+        "$gcc"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": false
+      },
+      "osx": {
+        "options": {
+          "env": {
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:${env:PATH}"
+          }
+        }
+      }
+    },
+    {
+      "label": "Planforge: test macOS Release",
+      "type": "process",
+      "command": "ctest",
+      "args": [
+        "--preset",
+        "macos"
+      ],
+      "dependsOn": "Planforge: build macOS Release",
+      "problemMatcher": [],
+      "osx": {
+        "options": {
+          "env": {
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:${env:PATH}"
+          }
+        }
+      }
+    },
+    {
+      "label": "Planforge: configure Windows Debug",
+      "type": "process",
+      "command": "cmake",
+      "args": [
+        "--preset",
+        "msvc-debug"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Planforge: build Windows Debug",
+      "type": "process",
+      "command": "cmake",
+      "args": [
+        "--build",
+        "--preset",
+        "msvc-debug"
+      ],
+      "dependsOn": "Planforge: configure Windows Debug",
+      "problemMatcher": [
+        "$msCompile"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": false
+      }
+    },
+    {
+      "label": "Planforge: test Windows Debug",
+      "type": "process",
+      "command": "ctest",
+      "args": [
+        "--preset",
+        "msvc-debug"
+      ],
+      "dependsOn": "Planforge: build Windows Debug",
+      "problemMatcher": []
+    },
+    {
+      "label": "Planforge: configure Windows Release",
+      "type": "process",
+      "command": "cmake",
+      "args": [
+        "--preset",
+        "msvc-release"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Planforge: build Windows Release",
+      "type": "process",
+      "command": "cmake",
+      "args": [
+        "--build",
+        "--preset",
+        "msvc-release"
+      ],
+      "dependsOn": "Planforge: configure Windows Release",
+      "problemMatcher": [
+        "$msCompile"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": false
+      }
+    },
+    {
+      "label": "Planforge: test Windows Release",
+      "type": "process",
+      "command": "ctest",
+      "args": [
+        "--preset",
+        "msvc-release"
+      ],
+      "dependsOn": "Planforge: build Windows Release",
+      "problemMatcher": []
+    }
+  ]
+}

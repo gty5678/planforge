@@ -60,7 +60,7 @@ private slots:
         auto second=chart.viewport()->grab().toImage();
         QVERIFY2(first!=second,"A long bar must expose its task name, rather than truncating both names to the same id.");
     }
-    void initTestCase(){configureApplicationFont(*qobject_cast<QApplication*>(QCoreApplication::instance()));}
+    void initTestCase(){configureApplicationAppearance(*qobject_cast<QApplication*>(QCoreApplication::instance()));}
     void productiveSessionsAndContinuousSummary() {
         auto p=project();ChartData data;data.setProject(p);
         QCOMPARE(data.productiveIntervals[2].size(),2);QCOMPARE(data.productiveIntervals[2][0].finish.time(),QTime(12,0));QCOMPARE(data.productiveIntervals[2][1].start.time(),QTime(13,0));QCOMPARE(data.productiveIntervals[1].size(),1);

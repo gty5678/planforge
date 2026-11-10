@@ -52,6 +52,33 @@
 
 2026-11-04 再次逐项核查发现并修正模板创建层级、关系循环校验与继承删除保护、任务名称补全、重复展开层级、空间双击、步骤工期单位、实际排班筛选和删除默认选择等差异。仍保留部分界面及存储扩展，不能宣称完全等价；逐项结论、证据和未验证项见 [功能复核](docs/PARITY_AUDIT.md)。
 
+### macOS 本地开发与 VS Code 调试
+
+本机 Qt 安装在 `~/Qt/6.12.0/macos`，`macos-debug` preset 默认使用此位置。需要 Apple Command Line Tools、CMake 3.24+ 和 Ninja（Homebrew 安装的工具也可使用）。Qt 位于其他目录时，先运行 `cmake --preset macos-debug -DCMAKE_PREFIX_PATH="你的Qt/6.12.0/macos"`；该值会保存在本地 CMake 缓存中。
+
+```sh
+cmake --preset macos-debug
+cmake --build --preset macos-debug
+ctest --preset macos-debug
+open build/macos-debug/planforge.app --args --data-dir "$PWD/data"
+```
+
+用 VS Code 打开项目根目录，安装工作区推荐的 CMake Tools、C/C++ 和 CodeLLDB 扩展。在“运行和调试”选择 **Planforge: macOS Debug**，按 F5。启动前会自动配置并构建 Debug 版本，可在 `src/main.cpp` 等 C++ 源文件设置断点；Shift+F5 停止调试。此配置使用项目根目录下的 `data/schedule.db`，首次运行自动创建。通过“任务: 运行任务”选择 **Planforge: test macOS Debug** 可运行测试。命令行启动与 VS Code 调试使用同一数据目录。
+
+若 CodeLLDB 提示找不到 `debugserver`，工作区已通过 `lldb.server` 指向 Apple Command Line Tools 内的 `/Library/Developer/CommandLineTools/Library/PrivateFrameworks/LLDB.framework/Resources/debugserver`。切换到完整 Xcode 工具链后，应将此设置改为对应 Xcode 的 debugserver 路径。
+
+VS Code 同时提供 **Planforge: macOS Release** 启动配置，选择后按 F5 会构建并启动优化后的 Release 版本（`build/macos`）。Debug 使用 `build/macos-debug`，适合源码断点和变量检查；Release 编译优化可能影响单步调试和变量显示。两者共用 `data/schedule.db`。任务列表还提供各自的 configure、build、test 入口；CMake Tools 可切换 `macos-debug` / `macos` preset，代码补全随当前配置更新。
+
+本机 macOS arm64 Debug 已完成构建、9/9 CTest 测试、原生应用启动及 LLDB 源码断点验证；发布包部署与干净系统验收仍待执行。
+
+### Windows 本地开发与 VS Code 调试
+
+安装 VS Code 的 C/C++ 和 CMake Tools 扩展，以及 MSVC 2022 Build Tools 的 C++ x64 工具链和 Windows SDK。关闭已有 VS Code 窗口，再从 **x64 Native Tools Command Prompt** 进入项目根目录并执行 `code .`，让构建任务继承编译器环境。Build Tools 可独立安装，无需 Visual Studio IDE。
+
+Qt 默认查找 `C:/Qt/6.12.0/msvc2022_64`。若安装在其他位置，在启动 VS Code 前用 `set "Qt6_ROOT=你的Qt套件绝对路径"` 指定套件目录。已有构建缓存若指向旧套件，可在 CMake Tools 清除对应配置的缓存并重新配置。
+
+在“运行和调试”选择 **Planforge: Windows Debug** 或 **Planforge: Windows Release** 后按 F5。启动任务会自动配置并构建对应版本。两项都使用项目目录的 `data/schedule.db`，任务列表也提供对应的 configure、build 和 test 入口。源码断点和变量检查使用 Debug，Release 用于运行优化构建。
+
 安装 CMake 3.24+、Ninja、C++20 编译器及 Qt **6.12.0**（Core、Widgets、Sql、Concurrent、Test，含 QSQLITE 插件）。Windows 使用与 Qt 套件匹配的 MSVC 2022，在 x64 Native Tools 命令行运行。macOS 使用 AppleClang，Linux 使用 GCC/Clang。不要在同一个构建目录切换编译器。PNG 分条导出优先使用系统 zlib（Linux/macOS 需安装开发包）；找不到时使用该精确版本 Qt 套件提供的 ZlibPrivate。
 
 ```sh
@@ -60,18 +87,19 @@ cmake --build --preset msvc-debug
 ctest --preset msvc-debug
 ```
 
-配置固定为以下四项，构建目录为 `build/<配置名>`。按宿主平台过滤，Windows 的 VS 配置下拉框只有 msvc-debug、msvc-release；可通过 CMAKE_PREFIX_PATH 或 Qt6_DIR 指定 Qt 套件。
+共享配置如下，构建目录为 `build/<配置名>`。CMake Tools 按宿主平台显示可用的 preset。
 
 | 配置 | 平台 / 编译器 | 类型 |
 | --- | --- | --- |
 | msvc-debug | Windows / MSVC x64 | Debug |
 | msvc-release | Windows / MSVC x64 | Release |
 | macos | macOS / AppleClang | Release |
+| macos-debug | macOS / AppleClang | Debug（VS Code） |
 | linux | Linux / GCC | Release |
 
 发布构建把上述命令中的 msvc-debug 换成 msvc-release；macOS/Linux 分别使用 macos/linux。所有配置均使用 Ninja，并有同名 build/test preset。三平台自动流程见 [.github/workflows/build.yml](.github/workflows/build.yml)，在项目上传到 GitHub 后才会执行；当前本地编写配置不算远端平台验收。Qt 安装参数参考 [install-qt-action 文档](https://github.com/jurplel/install-qt-action)。
 
-仅构建应用可使用 `cmake --preset msvc-release -B build/production -DBUILD_TESTING=OFF -DCMAKE_PREFIX_PATH="你的Qt套件"`、`cmake --build build/production`，随后 `cmake --install build/production --prefix out`。这不增加 VS 配置项，在独立目录关闭 BUILD_TESTING，不需要 QtTest；发布前仍应先完成 msvc-release 测试。当前旧版应用专用部署为 `dist/windows-x64-production/bin/planforge.exe`，包含 `vc_redist.x64.exe`；未安装匹配 VC++ 运行库的电脑需先安装该运行库。此结果尚未在干净 Windows 系统验证，也未签名。
+仅构建应用可使用 `cmake --preset msvc-release -B build/production -DBUILD_TESTING=OFF -DCMAKE_PREFIX_PATH="你的Qt套件"`、`cmake --build build/production`，随后 `cmake --install build/production --prefix out`。在独立目录关闭 BUILD_TESTING，不需要 QtTest；发布前仍应先完成 msvc-release 测试。当前旧版应用专用部署为 `dist/windows-x64-production/bin/planforge.exe`，包含 `vc_redist.x64.exe`；未安装匹配 VC++ 运行库的电脑需先安装该运行库。此结果尚未在干净 Windows 系统验证，也未签名。
 
 Windows 构建后会自动调用对应 Qt 套件的 windeployqt，将匹配 Debug/Release 的 DLL、Windows 平台与 SQLite 插件部署到程序旁；无需手动向 PATH 添加 Qt。测试构建另包含 offscreen 插件。需要禁用构建目录部署时可配置 `-DPLANFORGE_DEPLOY_BUILD_RUNTIME=OFF`。运行时指定 data-dir，例如从项目根目录运行：
 
@@ -88,9 +116,9 @@ open build/macos/planforge.app --args --data-dir "$PWD/data"
 
 也可用 `planforge --data-dir "数据目录"` 使用该目录中的 `schedule.db`，不存在时自动创建目录和数据库；相对路径以启动工作目录为准。此参数直接指向数据目录，不再追加一层 data，且不能与 `--database` 同时使用。
 
-在 Visual Studio 中打开此文件夹后，CMake 配置会在尚无自定义配置时生成 `.vs/launch.vs.json`。选择 msvc-debug 或 msvc-release，启动项选择 **planforge.exe**，F5 默认传入 `--data-dir "项目绝对路径/data"`，工作目录为项目根目录，使用 `planforge/data/schedule.db`。需要其他数据目录时编辑其中的 `"args": ["--data-dir", "你的数据目录"]`。已有 launch.vs.json 会保留；本机配置不进入版本控制，共享模板位于 `cmake/launch.vs.json.in`。
-
 从 Python 版本迁移数据时，复制整个 data 文件夹，使文件位于 `planforge/data/schedule.db`，再使用上述启动参数；不要多套一层 data/data。Python 当前默认库也是 schedule.db，目录中的旧 construction.db 不会自动作为当前项目打开。无参数启动仍使用系统应用数据目录，因此仅复制文件而未传参数可能看到另一个空项目。窗口状态栏显示当前数据库绝对路径，可据此确认打开的是哪一份。
+
+Windows 与 macOS 统一使用 Qt Fusion 控件样式、固定浅色调色板、14 逻辑像素基础字体及同一份应用级样式表，覆盖主窗口与对话框。系统深色模式不改变应用主题；字体仍按本机可用中文字体回退，字形、系统标题栏和屏幕缩放下的像素渲染可能存在差异。macOS 已通过界面测试和渲染检查，Windows 实机效果仍需复核。
 
 主窗口沿用 Python 版的配色、图标和布局：顶部“项目工具”依次提供项目设置、工种与颜色、作业模板库、施工资源、现场空间和工作日历；右侧为“重新排期”与项目预计完成卡片。任务操作位于任务表页内，保留原版三个页签、层级选择、图例和缩放控件。完成卡片与状态栏显示提前/延期及待排状态；排程历史选择位于状态栏。
 
