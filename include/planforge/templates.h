@@ -9,7 +9,7 @@ struct ProcessTemplate {
     int id=0;
     QString name;
     QString defaultTrade=QStringLiteral("杂工");
-    QString notes;
+    QString notes{};
 };
 struct WorkTemplateStep {
     int id=0;

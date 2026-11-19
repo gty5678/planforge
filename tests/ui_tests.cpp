@@ -195,9 +195,9 @@ private slots:
         QVERIFY(parser.parse({"planforge","--database","custom.db"}));
         QCOMPARE(pf::projectDatabasePath(parser),QDir::current().filePath("custom.db"));
         QVERIFY(parser.parse({"planforge","--data-dir","data","--database","custom.db"}));
-        QVERIFY_EXCEPTION_THROWN(pf::projectDatabasePath(parser),std::invalid_argument);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, pf::projectDatabasePath(parser));
         QVERIFY(parser.parse({"planforge","--data-dir",""}));
-        QVERIFY_EXCEPTION_THROWN(pf::projectDatabasePath(parser),std::invalid_argument);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, pf::projectDatabasePath(parser));
         QVERIFY(parser.parse({"planforge"}));
         QCOMPARE(pf::projectDatabasePath(parser),QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath("data/schedule.db"));
     }

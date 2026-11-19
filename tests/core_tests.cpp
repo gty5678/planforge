@@ -13,7 +13,7 @@ private slots:
     }
     void publicModelAndConvenienceEntryHaveTheSameContract() {
         Activity activity;activity.id=1;auto start=civil(QDate(2026,9,7),QTime(8,0));auto legacy=SchedulingEngine::calculate(QVector<Activity>{activity},{},start);auto typed=SchedulingEngine::calculate(ScheduleModel{{activity},{},start});QVERIFY(typed.isComplete());QCOMPARE(typed.dates[1].start,legacy.dates[1].start);QCOMPARE(typed.dates[1].finish,legacy.dates[1].finish);QCOMPARE(typed.reasons,legacy.reasons);QCOMPARE(typed.crewAssignments,legacy.crewAssignments);QVERIFY(SchedulingEngine::calculate(ScheduleModel{{},{},start}).isComplete());
-        QVERIFY_EXCEPTION_THROWN(activityType("logistic"),std::invalid_argument);activity.type=static_cast<ActivityType>(999);QVERIFY_EXCEPTION_THROWN(SchedulingEngine::calculate(ScheduleModel{{activity},{},start}),std::invalid_argument);activity.type=ActivityType::Milestone;activity.eventStatus=EventStatus::Pending;activity.durationMinutes=1;QVERIFY_EXCEPTION_THROWN(SchedulingEngine::calculate(ScheduleModel{{activity},{},start}),std::invalid_argument);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, activityType("logistic"));activity.type=static_cast<ActivityType>(999);QVERIFY_THROWS_EXCEPTION(std::invalid_argument, SchedulingEngine::calculate(ScheduleModel{{activity},{},start}));activity.type=ActivityType::Milestone;activity.eventStatus=EventStatus::Pending;activity.durationMinutes=1;QVERIFY_THROWS_EXCEPTION(std::invalid_argument, SchedulingEngine::calculate(ScheduleModel{{activity},{},start}));
     }
     void backfillCannotExtendAnExistingCrewStreak() {
         WorkCalendar calendar;calendar.weekendWorking=true;Resource crew;crew.id=1;crew.name="班组";crew.type=ResourceType::Crew;Allocations allocations;for(int day:{4,5,6})allocations[1].append({civil(QDate(2026,11,day),QTime(8,0)),civil(QDate(2026,11,day),QTime(9,0)),1,day});Activity activity;activity.id=10;activity.durationMinutes=60;ScheduleOptions options;options.crewMaxConsecutiveDays=3;auto slot=earliestResourceSlot(calendar,activity,civil(QDate(2026,11,3),QTime(8,0)),{crew},allocations,options);QCOMPARE(slot.dates.start,civil(QDate(2026,11,4),QTime(9,0)));
@@ -25,7 +25,7 @@ private slots:
         WorkCalendar calendar;calendar.weekendWorking=true;Resource crew;crew.id=1;crew.name="班组";crew.type=ResourceType::Crew;Span occupied{civil(QDate(2026,11,2),QTime(8,0)),civil(QDate(2026,11,4),QTime(17,0))};Allocations allocations;allocations[1].append({occupied.start,occupied.finish,1,1,{occupied}});Activity next;next.id=2;next.durationMinutes=60;ScheduleOptions options;options.crewMaxConsecutiveDays=3;auto slot=earliestResourceSlot(calendar,next,civil(QDate(2026,11,5),QTime(8,0)),{crew},allocations,options);QCOMPARE(slot.dates.start,civil(QDate(2026,11,6),QTime(8,0)));
     }
     void zeroDurationSummaryOfEventsIsAllowed() {
-        Activity summary;summary.id=1;summary.durationMinutes=0;Activity event;event.id=2;event.parentId=1;event.type=ActivityType::Milestone;event.durationMinutes=0;event.eventStatus=EventStatus::Occurred;event.eventTime=civil(QDate(2026,11,2),QTime(9,0));auto start=civil(QDate(2026,11,2),QTime(8,0));auto result=SchedulingEngine::calculate({summary,event},{},start);QVERIFY(result.isComplete());QCOMPARE(result.dates[1].start,event.eventTime);QCOMPARE(result.dates[1].finish,event.eventTime);QVERIFY_EXCEPTION_THROWN(SchedulingEngine::calculate({summary},{},start),std::invalid_argument);summary.durationMinutes=-1;QVERIFY_EXCEPTION_THROWN(SchedulingEngine::calculate({summary,event},{},start),std::invalid_argument);
+        Activity summary;summary.id=1;summary.durationMinutes=0;Activity event;event.id=2;event.parentId=1;event.type=ActivityType::Milestone;event.durationMinutes=0;event.eventStatus=EventStatus::Occurred;event.eventTime=civil(QDate(2026,11,2),QTime(9,0));auto start=civil(QDate(2026,11,2),QTime(8,0));auto result=SchedulingEngine::calculate({summary,event},{},start);QVERIFY(result.isComplete());QCOMPARE(result.dates[1].start,event.eventTime);QCOMPARE(result.dates[1].finish,event.eventTime);QVERIFY_THROWS_EXCEPTION(std::invalid_argument, SchedulingEngine::calculate({summary},{},start));summary.durationMinutes=-1;QVERIFY_THROWS_EXCEPTION(std::invalid_argument, SchedulingEngine::calculate({summary,event},{},start));
     }
     void calendar() {
         WorkCalendar c;
@@ -47,7 +47,107 @@ private slots:
         QCOMPARE(run(RelationType::FS).dates[2].start,civil(QDate(2026,11,3),QTime(8,0)));
         QCOMPARE(run(RelationType::SS).dates[2].start,start);
         QCOMPARE(run(RelationType::FF).dates[2].finish,civil(QDate(2026,11,2),QTime(17,0)));
-        QCOMPARE(run(RelationType::SF).dates[2].finish,start.addDays(-3).addSecs(9*3600));
+        QCOMPARE(run(RelationType::SF).dates[2].finish,start.addMSecs(1));
+    }
+    void finishConstraintsCrossNonWorkingGaps() {
+        const QDate monday(2026,11,2);
+        const auto start=civil(monday,QTime(8,0));
+        Activity event;
+        event.id=1;
+        event.type=ActivityType::Milestone;
+        event.eventStatus=EventStatus::Occurred;
+        event.durationMinutes=0;
+        Activity work;
+        work.id=2;
+        work.durationMinutes=60;
+        for (auto type:{RelationType::FF,RelationType::SF}) {
+            event.eventTime=civil(monday,QTime(12,30));
+            auto result=SchedulingEngine::calculate({event,work},{{1,2,type}},start);
+            QCOMPARE(result.dates[2].finish,civil(monday,QTime(13,0,0,1)));
+            event.eventTime=civil(monday,QTime(12,0));
+            result=SchedulingEngine::calculate({event,work},{{1,2,type}},start);
+            QCOMPARE(result.dates[2].finish,event.eventTime);
+        }
+    }
+    void pathOpeningStillAppliesWithFinishToFinish() {
+        const QDate monday(2026,11,2);
+        Activity gate;
+        gate.id=1;
+        gate.type=ActivityType::Milestone;
+        gate.eventStatus=EventStatus::Occurred;
+        gate.durationMinutes=0;
+        gate.eventTime=civil(monday,QTime(10,0));
+        Resource path;
+        path.id=1;
+        path.type=ResourceType::Access;
+        path.activationEventId=gate.id;
+        Activity transport;
+        transport.id=2;
+        transport.type=ActivityType::Logistics;
+        transport.durationMinutes=60;
+        transport.resources={path};
+        const auto result=SchedulingEngine::calculate({gate,transport},{{1,2,RelationType::FF}},civil(monday,QTime(8,0)));
+        QCOMPARE(result.dates[2].start,gate.eventTime);
+    }
+    void isolatedDemandOverCapacityIsBlockedOrReported() {
+        Resource path;
+        path.id=1;
+        path.name="运输道路";
+        path.type=ResourceType::Access;
+        path.capacity=.5;
+        Activity transport;
+        transport.id=1;
+        transport.type=ActivityType::Logistics;
+        transport.resources={path};
+        const auto start=civil(QDate(2026,11,2),QTime(8,0));
+        ScheduleOptions options;
+        const auto delayed=SchedulingEngine::calculate({transport},{},start,{},std::nullopt,options);
+        QCOMPARE(delayed.pendingTaskIds,QSet<int>{1});
+        QVERIFY(delayed.reasons[1].contains(QStringLiteral("资源需求超过容量")));
+
+        options.resourceLevelingMode=ResourceLevelingMode::AllowOverload;
+        const auto overloaded=SchedulingEngine::calculate({transport},{},start,{},std::nullopt,options);
+        QVERIFY(overloaded.isComplete());
+        QCOMPARE(overloaded.dates[1].start,start);
+        QVERIFY(overloaded.reasons[1].contains(QStringLiteral("允许资源超负荷")));
+    }
+    void earliestFinishDoesNotDropScheduledTasks() {
+        const QDate monday(2026,11,2);
+        const auto at=[monday](int hour){return civil(monday,QTime(hour,0));};
+        Activity closing;
+        closing.id=1;
+        closing.type=ActivityType::Milestone;
+        closing.eventStatus=EventStatus::Occurred;
+        closing.durationMinutes=0;
+        closing.eventTime=at(11);
+        Resource path;
+        path.id=1;
+        path.type=ResourceType::Access;
+        path.deactivationEventId=closing.id;
+        Resource shared;
+        shared.id=2;
+        shared.type=ResourceType::Equipment;
+        Activity transport;
+        transport.id=2;
+        transport.type=ActivityType::Logistics;
+        transport.durationMinutes=120;
+        transport.resources={shared,path};
+        transport.previousDates=Span{at(13),at(15)};
+        Activity work;
+        work.id=3;
+        work.priority=1;
+        work.durationMinutes=240;
+        work.resources={shared};
+        work.previousDates=Span{at(8),at(12)};
+
+        ScheduleOptions options;
+        const auto stable=SchedulingEngine::calculate({closing,transport,work},{},at(8),{},std::nullopt,options);
+        QCOMPARE(stable.pendingTaskIds,QSet<int>{2});
+        options.optimizationGoal=OptimizationGoal::Earliest;
+        const auto earliest=SchedulingEngine::calculate({closing,transport,work},{},at(8),{},std::nullopt,options);
+        QVERIFY(earliest.isComplete());
+        QCOMPARE(earliest.dates[2].finish,at(10));
+        QCOMPARE(earliest.dates[3].finish,at(15));
     }
     void pendingAndElapsed() {
         Activity event; event.id=1; event.type=ActivityType::Milestone; event.durationMinutes=0; event.eventStatus=EventStatus::Pending;
@@ -70,11 +170,11 @@ private slots:
         auto r=SchedulingEngine::calculate({parent,child},{},start);
         QCOMPARE(r.dates[1].start,r.dates[2].start);
         child.parentId.reset();
-        QVERIFY_EXCEPTION_THROWN(SchedulingEngine::calculate({parent,child},{{1,2},{2,1}},start),std::invalid_argument);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, SchedulingEngine::calculate({parent,child},{{1,2},{2,1}},start));
         child.type=ActivityType::Milestone;
-        QVERIFY_EXCEPTION_THROWN(SchedulingEngine::calculate({child},{},start),std::invalid_argument);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, SchedulingEngine::calculate({child},{},start));
         child.durationMinutes=0; child.parentId=2;
-        QVERIFY_EXCEPTION_THROWN(SchedulingEngine::calculate({child},{},start),std::invalid_argument);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, SchedulingEngine::calculate({child},{},start));
     }
     void partialSummaryHasNoDerivedDates() {
         Activity parent;parent.id=10;

@@ -82,7 +82,7 @@ private slots:
     }
     void crewCalendarBatchRollsBackIfAnyDateIsInvalid() {
         QTemporaryDir dir;Database db(dir.filePath("schedule.db"));Resource crew;crew.name="批量日历事务";crew.type=ResourceType::Crew;int id=db.addResource(crew);db.saveCrewCalendarExceptions(id,{QDate(2026,11,2),QDate(2026,11,3)},false,"原说明");
-        QVERIFY_EXCEPTION_THROWN(db.saveCrewCalendarExceptions(id,{QDate(2026,11,2),QDate(2026,11,4),QDate()},true,"不应部分保存"),std::invalid_argument);auto rows=db.crewCalendarExceptions(id);QCOMPARE(rows.size(),2);for(const auto &entry:rows){QVERIFY(!entry.working);QCOMPARE(entry.name,QStringLiteral("原说明"));}
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.saveCrewCalendarExceptions(id,{QDate(2026,11,2),QDate(2026,11,4),QDate()},true,"不应部分保存"));auto rows=db.crewCalendarExceptions(id);QCOMPARE(rows.size(),2);for(const auto &entry:rows){QVERIFY(!entry.working);QCOMPARE(entry.name,QStringLiteral("原说明"));}
         db.deleteCrewCalendarExceptions(id,{QDate(2026,11,2),QDate(2026,11,3)});QVERIFY(db.crewCalendarExceptions(id).isEmpty());
     }
     void referenceParity_data() {
@@ -128,11 +128,11 @@ private slots:
         QCOMPARE(db.currentScheduleRunId().value(),second);
         QCOMPARE(db.scheduleRuns().size(),2);
         db.setCurrentScheduleRun(first);
-        QVERIFY_EXCEPTION_THROWN(db.setCurrentScheduleRun(999),std::invalid_argument);
-        QVERIFY_EXCEPTION_THROWN(db.saveSchedule({{999,scheduled}},"非法任务"),std::runtime_error);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.setCurrentScheduleRun(999));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, db.saveSchedule({{999,scheduled}},"非法任务"));
         QCOMPARE(db.currentScheduleRunId().value(),first);
         QCOMPARE(db.scheduleRuns().size(),2);
-        QVERIFY_EXCEPTION_THROWN(db.session([](DatabaseSession &s){s.execute("INSERT INTO tasks(name) VALUES('回滚')");throw std::runtime_error("模拟失败");}),std::runtime_error);
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, db.session([](DatabaseSession &s){s.execute("INSERT INTO tasks(name) VALUES('回滚')");throw std::runtime_error("模拟失败");}));
         db.session([&](DatabaseSession &s){
             QCOMPARE(s.rows("SELECT * FROM tasks").size(),1);
             QCOMPARE(s.rows("PRAGMA foreign_keys").first()["foreign_keys"].toInt(),1);
@@ -153,8 +153,8 @@ private slots:
         auto tasks=db.tasks();
         QCOMPARE(tasks.size(),3); QCOMPARE(tasks[1].earliestStart,parent.earliestStart);
         QCOMPARE(db.descendantIds(parentId).size(),2);
-        QVERIFY_EXCEPTION_THROWN(db.moveTask(parentId,childId),std::invalid_argument);
-        QVERIFY_EXCEPTION_THROWN(db.updateTask(parentId,tasks[1]),std::invalid_argument);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.moveTask(parentId,childId));
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.updateTask(parentId,tasks[1]));
         parent.durationMinutes=1440; parent.trade="泥瓦工";
         db.updateTask(parentId,parent,std::nullopt,true);
         tasks=db.tasks();
@@ -178,12 +178,12 @@ private slots:
             equipment=s.execute("INSERT INTO resources(name,resource_type) VALUES('设备','equipment')").lastInsertId().toInt();
         });
         Activity a; a.name="任务";
-        QVERIFY_EXCEPTION_THROWN(db.addTask(a,{crew}),std::invalid_argument);
-        QVERIFY_EXCEPTION_THROWN(db.addTask(a,{999}),std::invalid_argument);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.addTask(a,{crew}));
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.addTask(a,{999}));
         QCOMPARE(db.tasks().size(),0);
         int first=db.addTask(a,{equipment,equipment});
         a.name="事件"; a.type=ActivityType::Milestone; a.eventStatus=EventStatus::Occurred;
-        QVERIFY_EXCEPTION_THROWN(db.addTask(a),std::invalid_argument);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.addTask(a));
         a.eventTime=civil(QDate(2026,11,3),QTime(9,0)); a.noisy=true;
         int event=db.addTask(a);
         auto stored=db.tasks().last(); QCOMPARE(stored.durationMinutes,0); QVERIFY(!stored.noisy); QCOMPARE(stored.eventTime,a.eventTime);
@@ -192,8 +192,8 @@ private slots:
         QCOMPARE(db.dependencies().first().calendar,LagCalendar::Workday);
         d.type=RelationType::SF; d.category="inspection"; db.updateDependency(relation,d);
         QCOMPARE(db.dependencies().first().type,RelationType::SF);
-        QVERIFY_EXCEPTION_THROWN(db.moveTask(event,first),std::invalid_argument);
-        d.lagDays=-1; QVERIFY_EXCEPTION_THROWN(db.addDependency(d),std::invalid_argument);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.moveTask(event,first));
+        d.lagDays=-1; QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.addDependency(d));
         db.deleteDependencies({relation}); QVERIFY(db.dependencies().isEmpty());
         db.session([&](DatabaseSession &s){QCOMPARE(s.rows("SELECT * FROM task_resource_demands").size(),1);});
         db.deleteTask(first);
@@ -213,11 +213,13 @@ private slots:
         auto relations=db.dependencies(); QCOMPARE(relations.size(),2);
         QCOMPARE(relations[0].successor,before.first()); QCOMPARE(relations[0].type,RelationType::SS);
         QCOMPARE(relations[1].predecessor,before.last()); QCOMPARE(relations[1].lagDays,3);
-        QVERIFY_EXCEPTION_THROWN(db.splitTask(first,2),std::invalid_argument);
-        QVERIFY_EXCEPTION_THROWN(db.splitTask(second,1000),std::invalid_argument);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.splitTask(first,2));
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.splitTask(second,1000));
         auto after=db.splitTask(second,16);
+        int existing=db.addDependency({before.first(),after.first(),RelationType::FS,2,LagCalendar::CalendarDay});
         auto flow=db.createFlowRelations(first,second,2);
         QCOMPARE(flow.size(),16); QCOMPARE(db.dependencies().size(),18);
+        QCOMPARE(flow.first(),existing);
         QCOMPARE(db.flowDependencyIds(flow.first()),flow);
         QCOMPARE(db.flowSummaries().size(),2);
         QCOMPARE(db.directChildren(first).size(),16);
@@ -228,7 +230,8 @@ private slots:
             QCOMPARE(relations[i+2].predecessor,before[i]); QCOMPARE(relations[i+2].successor,after[i]);
             QCOMPARE(relations[i+2].calendar,LagCalendar::CalendarDay);
         }
-        QVERIFY_EXCEPTION_THROWN(db.createFlowRelations(first,second,2),std::runtime_error);
+        QCOMPARE(db.createFlowRelations(first,second,2),flow);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.createFlowRelations(first,second,3));
         QCOMPARE(db.dependencies().size(),18);
         db.deleteDependencies(flow); QCOMPARE(db.dependencies().size(),2);
     }
@@ -237,11 +240,11 @@ private slots:
         Resource crew;crew.name=" 泥瓦班 ";crew.type=ResourceType::Crew;crew.skills={"泥瓦工","泥瓦工"};
         const int crewId=db.addResource(crew);
         auto crews=db.resources(ResourceType::Crew);QCOMPARE(crews.size(),1);QCOMPARE(crews.first().name,QStringLiteral("泥瓦班"));QCOMPARE(crews.first().skills.size(),1);
-        crew.skills={"未知工种"};QVERIFY_EXCEPTION_THROWN(db.updateResource(crewId,crew),std::invalid_argument);
+        crew.skills={"未知工种"};QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.updateResource(crewId,crew));
         QCOMPARE(db.resources(ResourceType::Crew).first().skills,QStringList{"泥瓦工"});
         db.saveCrewCalendarExceptions(crewId,{QDate(2026,11,2),QDate(2026,11,2)},false,"班组休息");
         Resource equipment;equipment.name="设备";equipment.type=ResourceType::Equipment;int equipmentId=db.addResource(equipment);
-        QVERIFY_EXCEPTION_THROWN(db.saveCrewCalendarExceptions(equipmentId,{QDate(2026,11,2)},false),std::invalid_argument);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.saveCrewCalendarExceptions(equipmentId,{QDate(2026,11,2)},false));
         Activity a;a.name="施工";a.trade="泥瓦工";int id=db.addTask(a,{equipmentId});
         auto tasks=db.tasks();QCOMPARE(tasks.first().resources.first().id,equipmentId);QVERIFY(tasks.first().crewRequired);
         ScheduleModel model{tasks,{},civil(QDate(2026,11,2),QTime(8,0)),{},db.resources()};
@@ -250,7 +253,7 @@ private slots:
         StoredScheduleResult stored;stored.dates=result.dates[id];stored.crewId=crewId;stored.reason=result.reasons[id];
         int run=db.saveSchedule({{id,stored}},"资源排程");
         tasks=db.tasks(run);QVERIFY(tasks.first().previousDates.has_value());QCOMPARE(tasks.first().previousCrewId.value(),crewId);QCOMPARE(tasks.first().assignedCrew->name,QStringLiteral("泥瓦班"));
-        QVERIFY_EXCEPTION_THROWN(db.tasks(999),std::invalid_argument);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.tasks(999));
         db.deleteCrewCalendarExceptions(crewId,{QDate(2026,11,2)});QVERIFY(db.resources(ResourceType::Crew).first().availabilityExceptions.isEmpty());
         db.deleteResource(crewId);QVERIFY(!db.scheduleResults(run)[id].crewId.has_value());QVERIFY(!db.tasks().first().assignedCrew.has_value());
         auto pending=SchedulingEngine::calculate(ScheduleModel{db.tasks(),{},model.projectStart,{},db.resources()});

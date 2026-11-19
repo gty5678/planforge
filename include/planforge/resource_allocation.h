@@ -2,7 +2,7 @@
 #include "calendar.h"
 
 namespace pf {
-struct Allocation { QDateTime start; QDateTime finish; double demand; int taskId; QVector<Span> productiveIntervals; };
+struct Allocation { QDateTime start; QDateTime finish; double demand; int taskId; QVector<Span> productiveIntervals{}; };
 using Allocations = QMap<int, QVector<Allocation>>;
 struct ResourceSlot {
     Span dates;
@@ -10,6 +10,7 @@ struct ResourceSlot {
     QSet<QString> calendarDelayed;
     QSet<QString> overloaded;
     QVector<Span> productiveIntervals;
+    QSet<QString> capacityExceeded;
 };
 bool usesWorkCalendar(const Activity &task,const WorkCalendar &calendar);
 Span finishForTask(const Activity &task,QDateTime start,const WorkCalendar &calendar);

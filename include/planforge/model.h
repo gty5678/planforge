@@ -91,8 +91,8 @@ struct Dependency {
     QString category = QStringLiteral("process");
     int id = 0;
     QString sourceType = QStringLiteral("manual");
-    std::optional<int> templateRelationId;
-    std::optional<int> workTemplateStepRelationId;
+    std::optional<int> templateRelationId = std::nullopt;
+    std::optional<int> workTemplateStepRelationId = std::nullopt;
 };
 struct ScheduleResult {
     QMap<int, Span> dates;

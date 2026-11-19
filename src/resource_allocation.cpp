@@ -12,7 +12,17 @@ Span finishForTask(const Activity &task,QDateTime start,const WorkCalendar &cale
     return {start,calendar.addMinutes(start,task.durationMinutes)};
 }
 QDateTime startForFinish(const Activity &task,QDateTime finish,const WorkCalendar &calendar) {
-    return usesWorkCalendar(task,calendar)?calendar.subtractMinutes(finish,task.durationMinutes):finish.addSecs(-qint64(task.durationMinutes)*60);
+    if (!usesWorkCalendar(task,calendar)) return finish.addSecs(-qint64(task.durationMinutes)*60);
+    if (task.durationMinutes>0) {
+        const auto time=finish.time();
+        const bool canFinish=calendar.isWorkingDay(finish.date()) &&
+            std::any_of(calendar.sessions.cbegin(),calendar.sessions.cend(),[time](const auto &session){
+                return session.first<time && time<=session.second;
+            });
+        // At an opening boundary, the earliest attainable finish is one tick into the session.
+        if (!canFinish) finish=calendar.nextWorkTime(finish).addMSecs(1);
+    }
+    return calendar.subtractMinutes(finish,task.durationMinutes);
 }
 QVector<Resource> taskResources(const Activity &task) {
     QVector<Resource> selected;
@@ -54,6 +64,12 @@ QVector<Allocation> capacityBlockers(const QVector<Allocation> &allocations,cons
 ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &task,QDateTime logicalStart,
     const QVector<Resource> &resources,const Allocations &allocations,const ScheduleOptions &options) {
     ResourceSlot result;
+    if (task.durationMinutes>0) for (const auto &r:resources) {
+        if (r.demand<=r.capacity+1e-9) continue;
+        if (options.resourceLevelingMode==ResourceLevelingMode::AllowOverload) result.overloaded.insert(r.name);
+        else result.capacityExceeded.insert(r.name);
+    }
+    if (!result.capacityExceeded.isEmpty()) return result;
     QSet<QString> restricted;
     auto activityCalendar=resourceCalendar(calendar,resources,&restricted);
     const Resource *crew=nullptr;

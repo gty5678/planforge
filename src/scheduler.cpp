@@ -75,8 +75,12 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
     auto leafOrder=leaves.values(); std::sort(leafOrder.begin(),leafOrder.end());
     for (int id:leafOrder) for (const auto &r:taskResources(byId[id])) if (r.activationEventId) {
         int activation=*r.activationEventId; auto pair=qMakePair(activation,id);
-        if (!leaves.contains(activation) || activation==id || relationPairs.contains(pair) || availabilityPairs.contains(pair) || reachable(outgoing,id,activation)) continue;
-        availabilityPairs.insert(pair); availabilityIncoming[id].append(activation); outgoing[activation].append(id); ++indegree[id];
+        if (!leaves.contains(activation) || activation==id || availabilityPairs.contains(pair)) continue;
+        // The gate constrains the start even when a process relation already orders the pair.
+        availabilityPairs.insert(pair); availabilityIncoming[id].append(activation);
+        if (!relationPairs.contains(pair) && !reachable(outgoing,id,activation)) {
+            outgoing[activation].append(id); ++indegree[id];
+        }
     }
     QMap<int,QVector<std::tuple<QDateTime,QDateTime,int>>> priorResourceTasks;
     QMap<int,int> priorCrew;
@@ -180,10 +184,15 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
             if (candidates.isEmpty()) {result.reasons[id]=QStringLiteral("没有具备“")+task.trade+QStringLiteral("”能力的可用班组，暂不排程");continue;}
         }
         QVector<Choice> choices;
+        QSet<QString> capacityExceeded;
         for (const auto &crew:candidates) {
             Choice choice;choice.resources=fixed;
             if (crew) {choice.resources.append(*crew);choice.crewId=crew->id;}
             choice.slot=earliestResourceSlot(calendar,task,logicalStart,choice.resources,allocations,options);
+            if (!choice.slot.capacityExceeded.isEmpty()) {
+                capacityExceeded.unite(choice.slot.capacityExceeded);
+                continue;
+            }
             QVector<QDateTime> latest;
             for (const auto &r:choice.resources) {
                 if (r.availableUntil.isValid()) latest.append(civil(r.availableUntil,QTime(23,59,59,999)));
@@ -205,7 +214,12 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
             }
             choices.append(choice);
         }
-        if (choices.isEmpty()) {result.reasons[id]=QStringLiteral("所需作业面或路径已停用，任务无法排入其有效期");continue;}
+        if (choices.isEmpty()) {
+            result.reasons[id]=capacityExceeded.isEmpty()
+                ?QStringLiteral("所需作业面或路径已停用，任务无法排入其有效期")
+                :QStringLiteral("资源需求超过容量：")+joined(capacityExceeded);
+            continue;
+        }
         auto key=[&](const Choice &c){return std::tuple(options.optimizationGoal==OptimizationGoal::Continuity && c.rank!=0,c.slot.dates.start,c.slot.dates.finish,c.rank,c.idle,c.crewId);};
         const auto &choice=*std::min_element(choices.begin(),choices.end(),[&](const Choice &a,const Choice &b){return key(a)<key(b);});
         record(id,choice.slot.dates,choice.resources,choice.crewId,choice.slot.productiveIntervals);
@@ -272,16 +286,19 @@ ScheduleResult calculateOptimized(const QVector<Activity> &tasks,const QVector<D
     const WorkCalendar &calendar,const std::optional<QVector<Resource>> &resources,const ScheduleOptions &options,
     bool compare=true,bool groupContinuity=true,int rounds=3) {
     auto result=calculateBase(tasks,dependencies,projectStart,calendar,resources,options,groupContinuity);
-    if (result.dates.isEmpty() || !compare) return result;
+    if (!compare) return result;
     if (options.optimizationGoal==OptimizationGoal::Earliest) {
         for (auto goal:{OptimizationGoal::Continuity,OptimizationGoal::Stable}) {
             auto alternativeOptions=options;alternativeOptions.optimizationGoal=goal;
             auto candidate=calculateOptimized(tasks,dependencies,projectStart,calendar,resources,alternativeOptions,false);
-            if (!candidate.dates.isEmpty() && projectFinish(candidate)<projectFinish(result)) result=candidate;
+            const auto &pending=candidate.pendingTaskIds;
+            if (!result.pendingTaskIds.contains(pending)) continue;
+            if (pending.size()<result.pendingTaskIds.size() || projectFinish(candidate)<projectFinish(result))
+                result=std::move(candidate);
         }
         return result;
     }
-    if (options.optimizationGoal!=OptimizationGoal::Continuity || !groupContinuity || rounds<=0) return result;
+    if (result.dates.isEmpty() || options.optimizationGoal!=OptimizationGoal::Continuity || !groupContinuity || rounds<=0) return result;
     QMap<int,Activity> byId;Edges children;QSet<int> leaves;
     for (const auto &task:tasks) {byId[task.id]=task;if(task.parentId)children[*task.parentId].append(task.id);}
     for (const auto &task:tasks) if (!children.contains(task.id)) leaves.insert(task.id);

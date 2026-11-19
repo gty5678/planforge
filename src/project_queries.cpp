@@ -5,10 +5,7 @@
 
 namespace pf {
 std::optional<Activity> Database::task(int id) const {
-    for(auto task:tasks())if(task.id==id){
-        session([&](DatabaseSession &s){auto rows=s.rows("SELECT SUM(duration_minutes) AS minutes FROM tasks WHERE parent_id=?",{id});if(!rows.first()["minutes"].isNull())task.durationMinutes=rows.first()["minutes"].toInt();});
-        return task;
-    }
+    for (const auto &task:tasks()) if (task.id==id) return task;
     return std::nullopt;
 }
 QVector<Activity> Database::leafTasks() const {

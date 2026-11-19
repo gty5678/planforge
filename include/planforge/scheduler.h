@@ -7,8 +7,8 @@ struct ScheduleModel {
     QVector<Activity> tasks;
     QVector<Dependency> dependencies;
     QDateTime projectStart;
-    WorkCalendar calendar;
-    std::optional<QVector<Resource>> availableResources;
+    WorkCalendar calendar{};
+    std::optional<QVector<Resource>> availableResources = std::nullopt;
 };
 class SchedulingEngine {
 public:
