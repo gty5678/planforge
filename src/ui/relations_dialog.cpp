@@ -34,10 +34,16 @@ bool hasSelectedTask(const QComboBox *combo) {
     return combo->currentIndex() >= 0 && combo->currentText() == combo->itemText(combo->currentIndex());
 }
 
-pf::Dependency relationRule(const QComboBox *predecessor, const QComboBox *type,
+int batchTaskId(const QComboBox *combo) {
+    if (hasSelectedTask(combo)) return combo->currentData().toInt();
+    const int index = combo->findText(combo->currentText().trimmed());
+    return index >= 0 ? combo->itemData(index).toInt() : 0;
+}
+
+pf::Dependency relationRule(int predecessorId, const QComboBox *type,
                             const QDoubleSpinBox *lag, const QComboBox *unit, const QComboBox *category) {
     pf::Dependency rule;
-    rule.predecessor = predecessor->currentData().toInt();
+    rule.predecessor = predecessorId;
     rule.type = pf::relationType(type->currentData().toString());
     rule.lagDays = lag->value();
     rule.calendar = pf::lagCalendar(unit->currentData().toString());
@@ -77,7 +83,7 @@ void RelationsDialog::saveEditor(){try{
         throw std::invalid_argument("请从搜索结果或下拉列表中选择前置任务。");
     if(!hasSelectedTask(successor_))
         throw std::invalid_argument("请从搜索结果或下拉列表中选择后续任务。");
-    auto d=relationRule(predecessor_,type_,lag_,unit_,category_);
+    auto d=relationRule(predecessor_->currentData().toInt(),type_,lag_,unit_,category_);
     d.successor=successor_->currentData().toInt();
     QMap<int,QVector<int>> outgoing;for(const auto &relation:database_.dependencies())if(!editing_ || relation.id!=*editing_)outgoing[relation.predecessor].append(relation.successor);
     QVector<int> pending{d.successor};QSet<int> visited;while(!pending.isEmpty()){int id=pending.takeLast();if(id==d.predecessor)throw std::invalid_argument("这条关系会形成循环，请调整前置任务或后续任务。");if(visited.contains(id))continue;visited.insert(id);pending+=outgoing.value(id);}
@@ -167,6 +173,7 @@ void RelationsDialog::addSuccessors() {
     QVector<int> candidateIds;
     QVector<int> additions;
     QMap<int, Status> statuses;
+    int groupId = 0;
     const auto updateCounts = [&] {
         additions.clear();
         int existing = 0, conflicts = 0;
@@ -182,7 +189,7 @@ void RelationsDialog::addSuccessors() {
             }
         }
         save->setEnabled(!additions.isEmpty());
-        if (!hasSelectedTask(before) || !hasSelectedTask(group)) {
+        if (!batchTaskId(before) || !groupId) {
             preview->setText("请选择前置任务和后续汇总任务。");
             return;
         }
@@ -191,9 +198,10 @@ void RelationsDialog::addSuccessors() {
     };
     const auto refreshPreview = [&] {
         statuses.clear();
-        if (hasSelectedTask(before) && !candidateIds.isEmpty()) {
+        const int predecessorId = batchTaskId(before);
+        if (predecessorId && !candidateIds.isEmpty()) {
             try {
-                statuses = database_.previewSuccessorDependencies(relationRule(before,type,lag,unit,category), candidateIds);
+                statuses = database_.previewSuccessorDependencies(relationRule(predecessorId,type,lag,unit,category), candidateIds);
             } catch (const std::exception &error) {
                 updateCounts();
                 preview->setText(QString::fromUtf8(error.what()));
@@ -218,11 +226,14 @@ void RelationsDialog::addSuccessors() {
         updateCounts();
     };
     const auto loadTargets = [&] {
+        const int selectedGroupId = batchTaskId(group);
+        if (selectedGroupId == groupId) return;
+        groupId = selectedGroupId;
         QSignalBlocker blocker(targets);
         targets->clear();
         candidateIds.clear();
-        if (hasSelectedTask(group)) {
-            QVector<int> pending{group->currentData().toInt()};
+        if (groupId) {
+            QVector<int> pending{groupId};
             while (!pending.isEmpty()) {
                 const int id = pending.takeLast();
                 const auto descendants = children.value(id);
@@ -254,7 +265,7 @@ void RelationsDialog::addSuccessors() {
     connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
         if (additions.isEmpty()) return;
         try {
-            const int added = database_.addSuccessorDependencies(relationRule(before,type,lag,unit,category), additions);
+            const int added = database_.addSuccessorDependencies(relationRule(batchTaskId(before),type,lag,unit,category), additions);
             changed_ = changed_ || added > 0;
             dialog.accept();
         } catch (const std::exception &error) {
@@ -262,7 +273,7 @@ void RelationsDialog::addSuccessors() {
             QMessageBox::warning(&dialog, "无法批量添加", QString::fromUtf8(error.what()));
         }
     });
-    loadTargets();
+    refreshPreview();
     if (dialog.exec() == QDialog::Accepted) reload();
 }
 

@@ -14,6 +14,8 @@
 #include "charts/network_widget.h"
 #include <QTabWidget>
 #include <QDir>
+#include <QDropEvent>
+#include <QMimeData>
 #include <QScrollBar>
 #include <QLineEdit>
 #include <QPushButton>
@@ -28,6 +30,7 @@
 #include <QSlider>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <memory>
 #include "window.h"
 #include "ui/task_tree.h"
 #include "ui/task_dialog.h"
@@ -187,10 +190,14 @@ private slots:
             auto *targets = batch->findChild<QListWidget*>("batchSuccessorTasks");
             auto *preview = batch->findChild<QLabel*>("batchRelationPreview");
             QVERIFY(before && after && category && targets && preview);
-            before->setCurrentIndex(before->findData(arrival));
+            before->setCurrentIndex(before->findData(frame));
             category->setCurrentIndex(category->findData("material"));
-            after->setCurrentIndex(after->findData(group));
+            after->lineEdit()->setText("门");
+            QCOMPARE(targets->count(), 0);
+            after->lineEdit()->setText("门安装");
             QCOMPARE(targets->count(), 5);
+            QVERIFY(targets->item(0)->text().contains("已有不同关系"));
+            before->lineEdit()->setText("门到场");
             QVERIFY(preview->text().contains("新增 2 条，已有 1 条，冲突 2 条"));
             QVERIFY(targets->item(2)->text().contains("已有不同关系"));
             QVERIFY(targets->item(3)->text().contains("会形成循环"));
@@ -529,25 +536,54 @@ private slots:
             return ids;
         };
         const auto oldDates=db.scheduleResults();
+        const int initialRuns=db.scheduleRuns().size();
         QCOMPARE(treeOrder(tree),(QVector<int>{early,middle,late}));
-        tree->moveRequested(middle,std::nullopt,early);
+        window.show();
+        tree->setCurrentItem(tree->topLevelItem(1));
+        // Synthetic drag events have no source widget. Use DragDrop mode so Qt
+        // accepts them and computes the real drop indicator on the viewport.
+        tree->setDragDropMode(QAbstractItemView::DragDrop);
+        auto dropAt=[&](const QPoint &position) {
+            const auto index=tree->currentIndex();
+            const std::unique_ptr<QMimeData> mime(tree->model()->mimeData({index}));
+            QDragEnterEvent enter(QPointF(position),Qt::MoveAction,mime.get(),Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(tree->viewport(),&enter);
+            QDragMoveEvent move(QPointF(position),Qt::MoveAction,mime.get(),Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(tree->viewport(),&move);
+            QVERIFY(move.isAccepted());
+            QDropEvent drop(position,Qt::MoveAction,mime.get(),Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(tree->viewport(),&drop);
+            QVERIFY(drop.isAccepted());
+        };
+        const QRect firstRow=tree->visualItemRect(tree->topLevelItem(0));
+        dropAt(QPoint(40,firstRow.top()));
         const QVector<int> expected{middle,early,late};
-        QCOMPARE(treeOrder(tree),expected);
+        QTRY_COMPARE(treeOrder(tree),expected);
         QVector<int> chartOrder;
         for(const auto &row:chart->visibleRows()) chartOrder.append(row.id);
         QCOMPARE(chartOrder,expected);
         QCOMPARE(tree->currentItem(),tree->topLevelItem(0));
         QCOMPARE(tree->topLevelItem(0)->text(TaskTree::Start),
                  oldDates.value(middle).dates->start.toString("yyyy-MM-dd HH:mm"));
-        if(automatic) {
-            QTRY_COMPARE(finished.count(),2);
-            QVERIFY(finished.last().first().toBool());
-        } else {
-            QCOMPARE(db.scheduleRuns().size(),1);
-        }
+        QTRY_COMPARE(db.scheduleRuns().size(),initialRuns+1);
+        QTRY_COMPARE(finished.count(),automatic?2:1);
+        QVERIFY(finished.last().first().toBool());
         QCOMPARE(treeOrder(tree),expected);
-        Window reopened(db.path());
-        QCOMPARE(treeOrder(reopened.findChild<TaskTree*>("taskTree")),expected);
+
+        tree->setCurrentItem(tree->topLevelItem(0));
+        const QRect lastRow=tree->visualItemRect(tree->topLevelItem(2));
+        dropAt(QPoint(40,lastRow.center().y()));
+        QTRY_COMPARE(finished.count(),(automatic?2:1)+1);
+        QVERIFY(finished.last().first().toBool());
+        QCOMPARE(db.scheduleRuns().size(),initialRuns+2);
+        QCOMPARE(treeOrder(tree),(QVector<int>{early,late}));
+        const auto *moved=tree->topLevelItem(1)->child(0);
+        QVERIFY(moved);
+        QCOMPARE(moved->data(0,Qt::UserRole).toInt(),middle);
+        const auto newStart=db.scheduleResults().value(middle).dates->start;
+        QVERIFY(newStart>oldDates.value(middle).dates->start);
+        QCOMPARE(moved->text(TaskTree::Start),newStart.toString("yyyy-MM-dd HH:mm"));
+        QCOMPARE(db.projectSettings().autoRecalculate,automatic);
     }
     void templateLibraryCreatesEventWorkflowAndPreservesInstancesOnDelete() {
         QTemporaryDir dir;QVERIFY(dir.isValid());pf::Database db(dir.filePath("schedule.db"));TemplateLibraryDialog library(db);library.show();

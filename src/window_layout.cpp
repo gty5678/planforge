@@ -132,7 +132,7 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
         for(int i=0;i<parent->childCount();++i) displayedSiblings.append(parent->child(i)->data(0,Qt::UserRole).toInt());
         try {
             database_.moveTask(id,parentId,before,displayedSiblings);
-            afterChange(id);
+            afterChange(id,true);
         } catch(const std::exception &e) {
             warn(e);
             refresh();

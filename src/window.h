@@ -43,7 +43,7 @@ private:
     bool recalculateAgain_=false;
     bool resultsDirty_=false;
     std::optional<int> selectedId() const;
-    void afterChange(std::optional<int> focus = std::nullopt);
+    void afterChange(std::optional<int> focus = std::nullopt, bool recalculateAfterMove = false);
     void updateActions();
     void drawChart();
     void exportChart(bool network,bool single=false);

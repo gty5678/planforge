@@ -48,11 +48,11 @@ void Window::warn(const std::exception &error){QMessageBox::warning(this,"操作
 std::optional<int> Window::selectedId() const {auto selected=tree_->selectedItems();return selected.isEmpty()?std::nullopt:std::optional<int>(selected.first()->data(0,Qt::UserRole).toInt());}
 void Window::updateActions(){bool working=busy();for(auto *a:allActions_)a->setEnabled(!working);for(auto *a:selectionActions_)a->setEnabled(!working && selectedId().has_value());tree_->setEnabled(!working);history_->setEnabled(!working);depth_->setEnabled(!working);}
 void Window::recalculate(){if(busy()){recalculateAgain_=true;return;}statusBar()->showMessage("正在重新排程…");watcher_->setFuture(QtConcurrent::run([this]{CalculationOutcome outcome;try{outcome.saved=pf::SchedulingService(database_).recalculate();}catch(const std::exception &e){outcome.error=QString::fromUtf8(e.what());}catch(...){outcome.error="未知排程错误";}return outcome;}));updateActions();}
-void Window::afterChange(std::optional<int> focus) {
+void Window::afterChange(std::optional<int> focus, bool recalculateAfterMove) {
     focusAfter_=focus;
     resultsDirty_=true;
     refresh();
-    if(database_.projectSettings().autoRecalculate) recalculate();
+    if(recalculateAfterMove || database_.projectSettings().autoRecalculate) recalculate();
     else statusBar()->showMessage("修改已保存；当前为手动排程，请点击右上角“重新排期”更新日期",6000);
 }
 void Window::selectTask(int id){for(QTreeWidgetItemIterator it(tree_);*it;++it)if((*it)->data(0,Qt::UserRole).toInt()==id){for(auto *p=(*it)->parent();p;p=p->parent())p->setExpanded(true);tree_->setCurrentItem(*it);(*it)->setSelected(true);tree_->scrollToItem(*it);break;}}
