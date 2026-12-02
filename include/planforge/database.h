@@ -33,6 +33,14 @@ struct StoredScheduleResult {
     QString reason;
     std::optional<QVector<Span>> productiveIntervals;
 };
+enum class SuccessorDependencyStatus { New, Existing, Conflict, Cycle, InvalidTask };
+struct WorkfaceSplit {int workfaceId;int durationMinutes;};
+struct WorkfaceFlowMatch {
+    int workfaceId;
+    QString name;
+    std::optional<int> predecessor;
+    std::optional<int> successor;
+};
 struct ConstraintRow {QString kind;QString category;QString subject;QString rule;QString status;};
 class Database {
 public:
@@ -52,6 +60,7 @@ public:
     void deleteTrade(const QString &name);
     QVector<ProcessTemplate> processTemplates() const;
     int addProcessTemplate(ProcessTemplate process);
+    int copyProcessTemplateFrom(const Database &source,int templateId);
     void updateProcessTemplate(int id,ProcessTemplate process);
     void deleteProcessTemplate(int id);
     QVector<Dependency> processTemplateDependencies() const;
@@ -96,12 +105,16 @@ public:
     int addTask(Activity task, const QVector<int> &resourceIds = {});
     void updateTask(int id, Activity task, std::optional<QVector<int>> resourceIds = std::nullopt, bool applyTradeToChildren = false);
     void deleteTask(int id);
-    void moveTask(int id, std::optional<int> parentId, std::optional<int> beforeId = std::nullopt);
+    void moveTask(int id, std::optional<int> parentId, std::optional<int> beforeId = std::nullopt,
+                  const QVector<int> &displayedSiblings = {});
     QVector<int> descendantIds(int id) const;
-    QVector<int> splitTask(int id, int segmentCount);
+    QVector<int> splitTaskByWorkfaces(int id, const QVector<WorkfaceSplit> &splits);
+    QVector<WorkfaceFlowMatch> previewWorkfaceFlow(int predecessorSummaryId, int successorSummaryId) const;
     QVector<int> createFlowRelations(int predecessorSummaryId, int successorSummaryId, int minimumLag);
     QVector<Dependency> dependencies() const;
     int addDependency(const Dependency &dependency);
+    QMap<int, SuccessorDependencyStatus> previewSuccessorDependencies(const Dependency &rule, const QVector<int> &successors) const;
+    int addSuccessorDependencies(const Dependency &rule, const QVector<int> &successors);
     void updateDependency(int id, const Dependency &dependency);
     void deleteDependencies(const QVector<int> &ids);
     QVector<int> flowDependencyIds(int id) const;

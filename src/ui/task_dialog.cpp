@@ -25,7 +25,12 @@ TaskDialog::TaskDialog(const pf::Database &db,pf::Activity task,QWidget *parent,
     name_=new QLineEdit(task.name);name_->setObjectName("taskName");
     dayStart_=db.projectSettings().calendar(db.calendarExceptionMap()).sessions.first().first;
     parent_=new QComboBox;parent_->setObjectName("taskParent");parent_->addItem("无（顶层任务）",0);auto excluded=task.id?db.descendantIds(task.id):QVector<int>{};excluded.append(task.id);
-    for(const auto &candidate:db.tasks())if(!excluded.contains(candidate.id))parent_->addItem(candidate.name,candidate.id);
+    for(const auto &candidate:db.tasks()) {
+        if(!excluded.contains(candidate.id)) parent_->addItem(candidate.name,candidate.id);
+        else if(candidate.id!=task.id && candidate.type!=pf::ActivityType::Milestone &&
+                std::any_of(candidate.resources.cbegin(),candidate.resources.cend(),[](const pf::Resource &resource){return resource.servesAsWorkface();}))
+            workfaceSummary_=true;
+    }
     parent_->setCurrentIndex(std::max(0,parent_->findData(task.parentId.value_or(0))));parent_->setEnabled(!lockParent);
     type_=new QComboBox;type_->setObjectName("taskType");
     for(const auto &[label,code]:QVector<QPair<QString,QString>>{{"施工活动","work"},{"物流活动","logistics"},{"验收活动","inspection"},{"等待/养护","wait"},{"事件/里程碑","milestone"}})type_->addItem(label,code);
@@ -35,6 +40,7 @@ TaskDialog::TaskDialog(const pf::Database &db,pf::Activity task,QWidget *parent,
     duration_=new QDoubleSpinBox;duration_->setObjectName("durationValue");duration_->setRange(0,999999);duration_->setDecimals(6);duration_->setSingleStep(5.0/durationFactor_);duration_->setValue(double(minutes)/durationFactor_);duration_->setToolTip("内部按整数分钟保存，非里程碑活动最小5分钟");
     durationUnit_=new QComboBox;durationUnit_->setObjectName("durationUnit");durationUnit_->addItem("工日",480);durationUnit_->addItem("小时",60);durationUnit_->addItem("分钟",1);durationUnit_->setCurrentIndex(durationUnit_->findData(durationFactor_));
     connect(durationUnit_,&QComboBox::currentIndexChanged,this,[this]{double minutes=duration_->value()*durationFactor_;durationFactor_=durationUnit_->currentData().toInt();duration_->setSingleStep(5.0/durationFactor_);duration_->setValue(minutes/durationFactor_);});
+    if(workfaceSummary_)duration_->setToolTip("工期由作业面子任务汇总，请在子任务中分别调整");
     auto *durationRow=new QHBoxLayout;durationRow->addWidget(duration_,1);durationRow->addWidget(durationUnit_);
     trade_=new QComboBox;trade_->setObjectName("taskTrade");for(const auto &trade:db.trades())trade_->addItem(trade.name,trade.name);if(trade_->findData(task.trade)<0)trade_->addItem(task.trade,task.trade);trade_->setCurrentIndex(trade_->findData(task.trade));
     crewRequirement_=new QLabel;crewRequirement_->setObjectName("crewRequirement");crewRequirement_->setWordWrap(true);
@@ -70,7 +76,7 @@ TaskDialog::TaskDialog(const pf::Database &db,pf::Activity task,QWidget *parent,
 void TaskDialog::updateType() {
     bool event=type_->currentData()=="milestone";
     if(event)duration_->setValue(0);else if(!zeroSummary_ && duration_->value()<=0)duration_->setValue(5.0/durationFactor_);
-    duration_->setEnabled(!event && !zeroSummary_);durationUnit_->setEnabled(!event && !zeroSummary_);calendar_->setEnabled(!event);noisy_->setEnabled(!event);if(event)noisy_->setChecked(false);eventStatus_->setEnabled(event);eventTime_->setEnabled(event && (eventStatus_->currentData()=="planned" || eventStatus_->currentData()=="occurred"));
+    duration_->setEnabled(!event && !zeroSummary_ && !workfaceSummary_);durationUnit_->setEnabled(!event && !zeroSummary_ && !workfaceSummary_);calendar_->setEnabled(!event);noisy_->setEnabled(!event);if(event)noisy_->setChecked(false);eventStatus_->setEnabled(event);eventTime_->setEnabled(event && (eventStatus_->currentData()=="planned" || eventStatus_->currentData()=="occurred"));
     crewRequirement_->setText(type_->currentData()=="work" || type_->currentData()=="logistics"?QStringLiteral("需要具备“%1”能力的班组；具体班组由排程器自动选择。").arg(trade_->currentText()):QStringLiteral("此活动类型不要求施工班组。"));
 }
 pf::Activity TaskDialog::task() const {

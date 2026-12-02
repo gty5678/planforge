@@ -16,6 +16,9 @@ public:
     explicit Window(const QString &databasePath,QWidget *parent=nullptr);
     ~Window() override;
     void refresh();
+    void openProject(const QString &path);
+    void saveProjectAs(const QString &path);
+    void newProject(const QString &path);
     bool busy() const{return watcher_->isRunning();}
     pf::Database &database(){return database_;}
 public slots:
@@ -47,10 +50,11 @@ private:
     void addTask(bool child);
     void editTask();
     void deleteTask();
-    void splitTask();
+    void splitTaskByWorkfaces();
     void createFlow();
     void createFromTemplate();
     void showConstraints();
     void selectTask(int id);
     void warn(const std::exception &error);
+    void projectFileDialog(int mode);
 };

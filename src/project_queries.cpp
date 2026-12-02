@@ -14,17 +14,32 @@ QVector<Activity> Database::leafTasks() const {
 }
 QVector<Activity> Database::directChildren(int id) const {QVector<Activity> result;for(const auto &t:tasks())if(t.parentId==id)result.append(t);return result;}
 QVector<Activity> Database::flowSummaries() const {
-    auto all=tasks();QMap<int,int> counts;QSet<int> parents;
-    for(const auto &t:all)if(t.parentId){++counts[*t.parentId];parents.insert(*t.parentId);}
+    const auto all=tasks();
+    QSet<int> parents;
+    for(const auto &task:all) if(task.parentId) parents.insert(*task.parentId);
+    QSet<int> candidates;
+    for(const auto &task:all) {
+        if(task.parentId && !parents.contains(task.id) &&
+           std::any_of(task.resources.cbegin(),task.resources.cend(),[](const Resource &resource){return resource.servesAsWorkface();}))
+            candidates.insert(*task.parentId);
+    }
     QVector<Activity> result;
-    for(const auto &t:all)if(counts.value(t.id)>=2){bool nested=false;for(const auto &child:all)if(child.parentId==t.id && parents.contains(child.id))nested=true;if(!nested)result.append(t);}
+    for(const auto &task:all) if(candidates.contains(task.id)) result.append(task);
     return result;
 }
 QVector<int> Database::flowDependencyIds(int id) const {
     QVector<int> result;session([&](DatabaseSession &s){
-        auto rows=s.rows("SELECT p.parent_id AS predecessor_parent_id,s.parent_id AS successor_parent_id FROM dependencies d JOIN tasks p ON p.id=d.predecessor_id JOIN tasks s ON s.id=d.successor_id WHERE d.id=?",{id});
-        if(rows.isEmpty() || rows.first()["predecessor_parent_id"].isNull() || rows.first()["successor_parent_id"].isNull() || rows.first()["predecessor_parent_id"]==rows.first()["successor_parent_id"])throw std::invalid_argument("请选择两道分段工序之间的一条流水关系");
-        for(const auto &row:s.rows("SELECT d.id FROM dependencies d JOIN tasks p ON p.id=d.predecessor_id JOIN tasks s ON s.id=d.successor_id WHERE p.parent_id=? AND s.parent_id=? ORDER BY d.id",{rows.first()["predecessor_parent_id"],rows.first()["successor_parent_id"]}))result.append(row["id"].toInt());
+        const auto rows=s.rows("SELECT p.parent_id AS predecessor_parent_id,s.parent_id AS successor_parent_id,d.source_type FROM dependencies d JOIN tasks p ON p.id=d.predecessor_id JOIN tasks s ON s.id=d.successor_id WHERE d.id=?",{id});
+        if(rows.isEmpty() || rows.first()["predecessor_parent_id"].isNull() || rows.first()["successor_parent_id"].isNull() || rows.first()["predecessor_parent_id"]==rows.first()["successor_parent_id"])
+            throw std::invalid_argument("请选择两道工序之间的一条流水关系");
+        const auto &selected=rows.first();
+        const auto group=s.rows("SELECT d.id,d.source_type FROM dependencies d JOIN tasks p ON p.id=d.predecessor_id JOIN tasks s ON s.id=d.successor_id WHERE p.parent_id=? AND s.parent_id=? ORDER BY d.id",
+            {selected["predecessor_parent_id"],selected["successor_parent_id"]});
+        const bool byWorkface=selected["source_type"].toString()=="workface_flow";
+        if(!byWorkface && std::any_of(group.cbegin(),group.cend(),[](const QVariantMap &row){return row["source_type"].toString()=="workface_flow";}))
+            throw std::invalid_argument("请选择一条来源为“作业面流水”的关系");
+        for(const auto &row:group)
+            if(!byWorkface || row["source_type"].toString()=="workface_flow") result.append(row["id"].toInt());
     });return result;
 }
 QVector<CalendarException> Database::crewCalendarExceptions(int id) const {

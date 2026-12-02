@@ -11,6 +11,7 @@ void TaskTree::startDrag(Qt::DropActions actions){dragged_=id(currentItem());QTr
 void TaskTree::dropEvent(QDropEvent *event) {
     auto source=dragged_?dragged_:id(currentItem());if(!source){event->ignore();return;}
     auto *target=itemAt(event->position().toPoint());std::optional<int> parent,before;
+    if(id(target)==source){event->ignore();return;}
     if(target && dropIndicatorPosition()!=OnViewport) {
         if(dropIndicatorPosition()==OnItem)parent=id(target);
         else {
@@ -22,6 +23,12 @@ void TaskTree::dropEvent(QDropEvent *event) {
                 for(int i=start;i<count;++i){auto candidate=id(container?container->child(i):topLevelItem(i));if(candidate!=source){before=candidate;break;}}
             }
         }
+    }
+    auto *sourceItem=currentItem();
+    if(id(sourceItem)==source && id(sourceItem->parent())==parent) {
+        auto *container=sourceItem->parent()?sourceItem->parent():invisibleRootItem();
+        auto *next=container->child(container->indexOfChild(sourceItem)+1);
+        if(id(next)==before){event->ignore();return;}
     }
     event->acceptProposedAction();
     // Qt still owns the source drag item until dropEvent returns.

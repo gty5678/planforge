@@ -21,6 +21,7 @@ public:
 private:
     pf::Activity original_;
     bool zeroSummary_=false;
+    bool workfaceSummary_=false;
     QLineEdit *name_;
     QComboBox *type_,*trade_,*calendar_,*eventStatus_,*process_,*occupancy_,*parent_,*durationUnit_;
     QTime dayStart_;

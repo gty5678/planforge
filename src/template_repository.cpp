@@ -1,4 +1,5 @@
 #include "planforge/database.h"
+#include "workface_binding.h"
 #include <QSet>
 #include <algorithm>
 #include <cmath>
@@ -58,6 +59,26 @@ QVector<ProcessTemplate> Database::processTemplates() const {
 }
 int Database::addProcessTemplate(ProcessTemplate p) {
     normalize(p);int id=0;session([&](DatabaseSession &s){id=s.execute("INSERT INTO process_templates(name,default_trade,notes) VALUES(?,?,?)",{p.name,p.defaultTrade,p.notes}).lastInsertId().toInt();});return id;
+}
+// Copy definitions as a snapshot; project tasks and cross-template links stay local.
+int Database::copyProcessTemplateFrom(const Database &source,int templateId) {
+    Rows templates,steps,rules;
+    source.session([&](DatabaseSession &s){
+        templates=s.rows("SELECT * FROM process_templates WHERE id=?",{templateId});
+        steps=s.rows("SELECT * FROM work_template_steps WHERE template_id=? ORDER BY sort_order,id",{templateId});
+        rules=s.rows("SELECT * FROM work_template_step_dependencies WHERE template_id=? ORDER BY id",{templateId});
+    });
+    if(templates.isEmpty())throw std::invalid_argument("来源工艺不存在");
+    int id=0;
+    session([&](DatabaseSession &s){
+        const auto &p=templates.first();
+        QString name=p["name"].toString(),base=name;int suffix=2;
+        while(!s.rows("SELECT 1 FROM process_templates WHERE name=?",{name}).isEmpty())name=base+QStringLiteral("（副本 %1）").arg(suffix++);
+        id=s.execute("INSERT INTO process_templates(name,default_trade,notes) VALUES(?,?,?)",{name,p["default_trade"],p["notes"]}).lastInsertId().toInt();
+        QMap<int,int> ids;
+        for(const auto &step:steps)ids[step["id"].toInt()]=s.execute("INSERT INTO work_template_steps(template_id,name,task_type,role,default_trade,duration_minutes,calendar_type,has_noise,sort_order,notes,event_status) VALUES(?,?,?,?,?,?,?,?,?,?,?)",{id,step["name"],step["task_type"],step["role"],step["default_trade"],step["duration_minutes"],step["calendar_type"],step["has_noise"],step["sort_order"],step["notes"],step["event_status"]}).lastInsertId().toInt();
+        for(const auto &r:rules)s.execute("INSERT INTO work_template_step_dependencies(template_id,predecessor_step_id,successor_step_id,relation_type,lag_days,lag_unit,constraint_category) VALUES(?,?,?,?,?,?,?)",{id,ids.value(r["predecessor_step_id"].toInt()),ids.value(r["successor_step_id"].toInt()),r["relation_type"],r["lag_days"],r["lag_unit"],r["constraint_category"]});
+    });return id;
 }
 void Database::updateProcessTemplate(int id,ProcessTemplate p) {normalize(p);session([&](DatabaseSession &s){s.execute("UPDATE process_templates SET name=?,default_trade=?,notes=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",{p.name,p.defaultTrade,p.notes,id});});}
 void Database::deleteProcessTemplate(int id) {
@@ -144,6 +165,9 @@ int Database::syncProcessTemplateDependencies() {
         s.execute("DELETE FROM dependencies WHERE source_type='process_template'");
         auto rules=s.rows("SELECT * FROM process_template_dependencies ORDER BY id");
         auto tasks=s.rows("SELECT id,parent_id,process_template_id,template_instance_id FROM tasks WHERE process_template_id IS NOT NULL ORDER BY sort_order,id");
+        QHash<int,QVector<int>> workfaces;
+        for(const auto &binding:taskWorkfaces(s))
+            workfaces[binding["task_id"].toInt()].append(binding["workface_id"].toInt());
         using Scope=std::optional<int>;
         QMap<QPair<Scope,int>,Rows> groups;std::set<Scope> scopes;
         for(const auto &task:tasks){Scope scope=task["parent_id"].isNull()?std::nullopt:Scope(task["parent_id"].toInt());scopes.insert(scope);groups[{scope,task["process_template_id"].toInt()}].append(task);}
@@ -154,7 +178,29 @@ int Database::syncProcessTemplateDependencies() {
                 QVector<QPair<QVariant,QVariant>> pairs;
                 bool workflow=before[i]["template_instance_id"]==before[i]["id"] && after[i]["template_instance_id"]==after[i]["id"];
                 if(workflow && !a.isEmpty() && !b.isEmpty())pairs.append({a.last()["id"],b.first()["id"]});
-                else if(!a.isEmpty() && !b.isEmpty() && a.size()==b.size())for(qsizetype j=0;j<a.size();++j)pairs.append({a[j]["id"],b[j]["id"]});
+                else if(!a.isEmpty() && !b.isEmpty()) {
+                    const auto hasBinding=[&](const QVariantMap &task){return workfaces.contains(task["id"].toInt());};
+                    if(std::any_of(a.cbegin(),a.cend(),hasBinding) || std::any_of(b.cbegin(),b.cend(),hasBinding)) {
+                        QHash<int,QVector<QVariant>> leftByWorkface,rightByWorkface;
+                        const auto index=[&](const Rows &children,QHash<int,QVector<QVariant>> &byWorkface){
+                            for(const auto &child:children) {
+                                const auto bindings=workfaces.value(child["id"].toInt());
+                                if(bindings.size()==1) byWorkface[bindings.first()].append(child["id"]);
+                            }
+                        };
+                        index(a,leftByWorkface);
+                        index(b,rightByWorkface);
+                        for(const auto &child:a) {
+                            const auto bindings=workfaces.value(child["id"].toInt());
+                            if(bindings.size()!=1) continue;
+                            const int face=bindings.first();
+                            if(leftByWorkface.value(face).size()==1 && rightByWorkface.value(face).size()==1)
+                                pairs.append({child["id"],rightByWorkface[face].first()});
+                        }
+                    } else if(a.size()==b.size()) {
+                        for(qsizetype j=0;j<a.size();++j) pairs.append({a[j]["id"],b[j]["id"]});
+                    }
+                }
                 else if(a.isEmpty() && b.isEmpty())pairs.append({before[i]["id"],after[i]["id"]});
                 for(const auto &[left,right]:pairs){auto q=s.execute("INSERT OR IGNORE INTO dependencies(predecessor_id,successor_id,relation_type,lag_days,lag_unit,constraint_category,source_type,template_relation_id) VALUES(?,?,?,?,?,?,'process_template',?)",{left,right,rule["relation_type"],rule["lag_days"],rule["lag_unit"],rule["constraint_category"],rule["id"]});generated+=std::max(0,int(q.numRowsAffected()));}
             }

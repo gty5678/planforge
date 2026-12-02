@@ -26,6 +26,7 @@ private:
     void edit(bool existing);
     void resetEditor();
     void saveEditor();
+    void addSuccessors();
     void filter();
     void nextMatch();
     void remove(bool flow);

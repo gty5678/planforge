@@ -7,8 +7,14 @@
 void ChartData::setProject(const ChartProject &value) {
     project=value;calendar=value.settings.calendar(value.calendarExceptions);tasks.clear();children_.clear();trades_.clear();descendantCounts_.clear();productiveIntervals.clear();
     for(const auto &task:value.tasks){tasks[task.id]=task;children_[task.parentId].append(task.id);}
-    auto key=[&](int id){auto span=value.schedule.dates.value(id);return std::tuple(!value.schedule.dates.contains(id),span.start,tasks[id].sortOrder,id);};
-    for(auto &list:children_)std::sort(list.begin(),list.end(),[&](int a,int b){return key(a)<key(b);});
+    for(auto &list:children_) {
+        const bool manual=std::any_of(list.cbegin(),list.cend(),[&](int id){return tasks[id].manualOrder;});
+        auto key=[&](int id){
+            const auto start=manual?QDateTime():value.schedule.dates.value(id).start;
+            return std::tuple(manual || !value.schedule.dates.contains(id),start,tasks[id].sortOrder,id);
+        };
+        std::sort(list.begin(),list.end(),[&](int a,int b){return key(a)<key(b);});
+    }
     QSet<int> visiting;
     std::function<void(int)> collect=[&](int id){
         if(trades_.contains(id))return;if(visiting.contains(id))throw std::invalid_argument("图表任务层级成环");visiting.insert(id);QSet<QString> trades;int descendants=0;

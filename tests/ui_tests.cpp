@@ -1,3 +1,4 @@
+#include "workface_fixtures.h"
 #include <QtTest>
 #include <QToolBar>
 #include <QLayout>
@@ -6,6 +7,7 @@
 #include <QTabBar>
 #include "ui/project_dialog.h"
 #include "startup_options.h"
+#include "project_file.h"
 #include <QAction>
 #include <QComboBox>
 #include "charts/gantt_widget.h"
@@ -89,6 +91,128 @@ private slots:
         QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));pf::Activity task;task.name="墙面施工";int a=db.addTask(task);task.name="现场验收";int b=db.addTask(task);db.addDependency({a,b});RelationsDialog dialog(db);
         auto *search=dialog.findChild<QLineEdit*>("relationsSearch");auto *table=dialog.findChild<QTableWidget*>("relationsTable");search->setText(" FS ");QVERIFY(table->isRowHidden(0));search->setText(" 墙面 ");QVERIFY(!table->isRowHidden(0));QVERIFY(search->completer());QCOMPARE(search->completer()->filterMode(),Qt::MatchContains);QCOMPARE(search->completer()->model()->rowCount(),2);
     }
+    void relationEndpointsCanBeChosenFromTaskSearch() {
+        QTemporaryDir dir;
+        pf::Database db(dir.filePath("schedule.db"));
+        pf::Activity task;
+        task.name="其他任务";
+        db.addTask(task);
+        task.name="第一批门到场";
+        task.type=pf::ActivityType::Milestone;
+        int arrival=db.addTask(task);
+        task.name="第1段门安装";
+        task.type=pf::ActivityType::Construction;
+        int installation=db.addTask(task);
+
+        RelationsDialog dialog(db);
+        dialog.show();
+        auto *before=dialog.findChild<QComboBox*>("relationPredecessor");
+        auto *after=dialog.findChild<QComboBox*>("relationSuccessor");
+        auto *save=dialog.findChild<QPushButton*>("saveRelation");
+        before->setEditText("门到");
+        bool warned=false;
+        QTimer::singleShot(0,&dialog,[&]{
+            if(auto *box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){
+                warned=box->text().contains("选择前置任务");
+                box->accept();
+            }
+        });
+        save->click();
+        QVERIFY(warned);
+        QVERIFY(db.dependencies().isEmpty());
+
+        const auto chooseMatch=[](QComboBox *combo,const QString &query){
+            combo->lineEdit()->setFocus();
+            combo->setEditText(query);
+            auto *completer=combo->completer();
+            completer->setCompletionPrefix(query);
+            QCOMPARE(completer->completionCount(),1);
+            completer->complete();
+            auto *popup=completer->popup();
+            QTRY_VERIFY(popup->isVisible());
+            const auto match=popup->model()->index(0,0);
+            QTest::mouseClick(popup->viewport(),Qt::LeftButton,Qt::NoModifier,popup->visualRect(match).center());
+        };
+        chooseMatch(before,"门到");
+        QCOMPARE(before->currentData().toInt(),arrival);
+        chooseMatch(after,"1段");
+        QCOMPARE(after->currentData().toInt(),installation);
+
+        save->click();
+        const auto relations=db.dependencies();
+        QCOMPARE(relations.size(),1);
+        QCOMPARE(relations.first().predecessor,arrival);
+        QCOMPARE(relations.first().successor,installation);
+    }
+    void batchSuccessorsPreviewAndSaveOnlySelectedNewRelations() {
+        QTemporaryDir dir;
+        pf::Database db(dir.filePath("schedule.db"));
+        pf::Activity task;
+        task.name = "门到场";
+        task.type = pf::ActivityType::Milestone;
+        const int arrival = db.addTask(task);
+        task.type = pf::ActivityType::Construction;
+        task.name = "门套安装";
+        const int frame = db.addTask(task);
+        task.name = "门安装";
+        const int group = db.addTask(task);
+        const auto segments = db.splitTaskByWorkfaces(group,workfaceSplits(db,5,96));
+
+        pf::Dependency rule;
+        rule.predecessor = arrival;
+        rule.category = "material";
+        auto existing = rule;
+        existing.successor = segments[1];
+        db.addDependency(existing);
+        auto conflicting = rule;
+        conflicting.successor = segments[2];
+        conflicting.lagDays = 2;
+        const int conflictingId = db.addDependency(conflicting);
+        db.addDependency({segments[3], arrival});
+        db.addDependency({frame, segments[0]});
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,
+            db.addSuccessorDependencies(rule, {segments[0], segments[2]}));
+        QCOMPARE(db.dependencies().size(), 4);
+
+        RelationsDialog dialog(db);
+        bool checkedPreview = false;
+        QTimer::singleShot(0, &dialog, [&] {
+            auto *batch = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!batch) return;
+            // Close the dialog even when an assertion exits this callback early.
+            QTimer::singleShot(1000, batch, &QDialog::reject);
+            auto *before = batch->findChild<QComboBox*>("batchPredecessor");
+            auto *after = batch->findChild<QComboBox*>("batchSuccessorGroup");
+            auto *category = batch->findChild<QComboBox*>("batchRelationCategory");
+            auto *targets = batch->findChild<QListWidget*>("batchSuccessorTasks");
+            auto *preview = batch->findChild<QLabel*>("batchRelationPreview");
+            QVERIFY(before && after && category && targets && preview);
+            before->setCurrentIndex(before->findData(arrival));
+            category->setCurrentIndex(category->findData("material"));
+            after->setCurrentIndex(after->findData(group));
+            QCOMPARE(targets->count(), 5);
+            QVERIFY(preview->text().contains("新增 2 条，已有 1 条，冲突 2 条"));
+            QVERIFY(targets->item(2)->text().contains("已有不同关系"));
+            QVERIFY(targets->item(3)->text().contains("会形成循环"));
+            targets->item(4)->setCheckState(Qt::Unchecked);
+            QVERIFY(preview->text().contains("新增 1 条，已有 1 条，冲突 2 条"));
+            auto *save = batch->findChild<QPushButton*>("saveBatchSuccessors");
+            QVERIFY(save && save->isEnabled());
+            checkedPreview = true;
+            save->click();
+        });
+        dialog.findChild<QPushButton*>("addSuccessors")->click();
+        QVERIFY(checkedPreview);
+        QVERIFY(dialog.changed());
+        const auto saved = db.dependencies();
+        QCOMPARE(saved.size(), 5);
+        QCOMPARE(saved[1].id, conflictingId);
+        QCOMPARE(saved[1].lagDays, 2.0);
+        QCOMPARE(saved.last().predecessor, arrival);
+        QCOMPARE(saved.last().successor, segments[0]);
+        QCOMPARE(saved.last().category, QStringLiteral("material"));
+        QCOMPARE(db.addSuccessorDependencies(rule, {segments[0], segments[1]}), 0);
+    }
     void relationBulkActionsProtectTemplateRulesAndRequireSingleEdit() {
         QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));pf::ProcessTemplate entry;entry.name="继承关系核对";int templateId=db.addProcessTemplate(entry);pf::WorkTemplateStep step;step.templateId=templateId;step.name="前置步骤";int a=db.addWorkTemplateStep(step);step.name="后续步骤";int b=db.addWorkTemplateStep(step);db.addWorkTemplateStepDependency(templateId,{a,b});db.createWorkTemplateInstance(templateId,"实例");db.syncWorkTemplateDependencies();pf::Activity task;task.name="手工前置";int x=db.addTask(task);task.name="手工后续";int y=db.addTask(task);db.addDependency({x,y});RelationsDialog dialog(db);auto *table=dialog.findChild<QTableWidget*>("relationsTable");QCOMPARE(table->rowCount(),2);table->selectAll();bool singleWarning=false;
         QTimer::singleShot(0,&dialog,[&]{if(auto *box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){singleWarning=box->text().contains("只选择一行");box->accept();}});dialog.findChild<QPushButton*>("editRelation")->click();QCoreApplication::processEvents();QVERIFY(singleWarning);QCOMPARE(dialog.findChild<QPushButton*>("saveRelation")->text(),QStringLiteral("添加关系"));
@@ -115,6 +239,66 @@ private slots:
     void templateStepEditorUsesHoursAndPreservesMinutePrecision() {
         QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));pf::ProcessTemplate entry;entry.name="工期核对";int id=db.addProcessTemplate(entry);pf::WorkTemplateStep step;step.templateId=id;step.name="分钟步骤";step.durationMinutes=7;db.addWorkTemplateStep(step);TemplateLibraryDialog dialog(db);auto *table=dialog.findChild<QTableWidget*>("templateSteps");table->selectRow(0);bool hasHours=false;
         QTimer::singleShot(0,&dialog,[&]{auto *editor=QApplication::activeModalWidget();auto *hours=editor?editor->findChild<QDoubleSpinBox*>("stepHours"):nullptr;hasHours=hours && hours->suffix().contains("小时");if(hours)hours->setValue(1.5);if(editor)editor->findChild<QPushButton*>("saveRecord")->click();});dialog.findChild<QPushButton*>("editTemplateStep")->click();QVERIFY(hasHours);QCOMPARE(db.workTemplateSteps(id).first().durationMinutes,90);
+    }
+    void splitDialogCreatesOnlyCheckedWorkfacesAndPreviewsFlow() {
+        QTemporaryDir dir;
+        pf::Database db(dir.filePath("schedule.db"));
+        auto settings=db.projectSettings();
+        settings.autoRecalculate=false;
+        db.updateSettings(settings);
+        const auto faces=workfaceSplits(db,3,480);
+        pf::Resource access;
+        access.name="共用通道";
+        access.type=pf::ResourceType::Access;
+        db.addResource(access);
+        pf::Activity task;
+        task.name="钢筋";
+        const int group=db.addTask(task);
+        task.name="验收";
+        const int followup=db.addTask(task);
+        db.splitTaskByWorkfaces(followup,{faces[2],faces[1]});
+
+        Window window(db.path());
+        auto *tree=window.findChild<TaskTree*>("taskTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        QTimer::singleShot(0,&window,[&]{
+            auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            QTimer::singleShot(1000,dialog,&QDialog::reject);
+            auto *table=dialog->findChild<QTableWidget*>("workfaceSplitTable");
+            auto *save=dialog->findChild<QPushButton*>("saveWorkfaceSplit");
+            QVERIFY(table && save);
+            QCOMPARE(table->rowCount(),3);
+            QVERIFY(!save->isEnabled());
+            table->item(0,0)->setCheckState(Qt::Checked);
+            table->item(2,0)->setCheckState(Qt::Checked);
+            auto *duration=qobject_cast<QDoubleSpinBox*>(table->cellWidget(2,1));
+            QVERIFY(duration);
+            duration->setValue(13);
+            save->click();
+        });
+        window.findChild<QAction*>("splitTask")->trigger();
+        const auto children=db.directChildren(group);
+        QCOMPARE(children.size(),2);
+        QCOMPARE(children[0].resources.first().id,faces[0].workfaceId);
+        QCOMPARE(children[1].resources.first().id,faces[2].workfaceId);
+        QCOMPARE(children[1].durationMinutes,780);
+        bool checked=false;
+        QTimer::singleShot(0,&window,[&]{
+            auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            QTimer::singleShot(1000,dialog,&QDialog::reject);
+            auto *preview=dialog->findChild<QTableWidget*>("workfaceFlowPreview");
+            QVERIFY(preview);
+            QCOMPARE(preview->rowCount(),3);
+            QCOMPARE(preview->item(0,1)->text(),QStringLiteral("缺后道工序"));
+            QCOMPARE(preview->item(1,1)->text(),QStringLiteral("缺前道工序"));
+            QCOMPARE(preview->item(2,1)->text(),QStringLiteral("建立交接"));
+            checked=true;
+            dialog->reject();
+        });
+        window.findChild<QAction*>("createFlow")->trigger();
+        QVERIFY(checked);
     }
     void pythonMainWindowLayoutAndControlsArePreserved() {
         QTemporaryDir dir;pf::Database db(dir.filePath("schedule.db"));auto settings=db.projectSettings();settings.autoRecalculate=false;db.updateSettings(settings);
@@ -175,6 +359,30 @@ private slots:
         auto captureModal=[&](const QString &name){QTimer::singleShot(0,[&,name]{auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());QVERIFY(dialog);save(*dialog,name);dialog->reject();});};captureModal("resources");QVERIFY(!manageResources(db,&window));captureModal("calendar");QVERIFY(!manageCalendar(db,&window));captureModal("trades");QVERIFY(!manageTrades(db,&window));captureModal("constraints");window.findChild<QAction*>("constraints")->trigger();
         int crewId=db.resources(pf::ResourceType::Crew).first().id;captureModal("crew-work");showCrewWork(db,crewId,&window);CrewCalendarDialog crewCalendar(db,crewId,&window);save(crewCalendar,"crew-calendar");crewCalendar.close();
         pf::ProcessTemplate entry;entry.name="步骤对照";int templateId=db.addProcessTemplate(entry);pf::WorkTemplateStep step;step.templateId=templateId;step.name="步骤工期对照";step.durationMinutes=7;step.defaultTrade="泥瓦工";db.addWorkTemplateStep(step);TemplateLibraryDialog library(db,&window);library.findChild<QTableWidget*>("templateSteps")->selectRow(0);captureModal("template-step");library.findChild<QPushButton*>("editTemplateStep")->click();
+    }
+    void projectFilesRoundTripAndFailedOpenPreservesCurrentProject() {
+        QTemporaryDir dir;
+        pf::Database source(dir.filePath("legacy.db"));
+        auto settings=source.projectSettings();settings.autoRecalculate=false;settings.planName="工程甲";source.updateSettings(settings);
+        pf::Activity task;task.name="基础施工";int id=source.addTask(task);
+        source.saveCalendarException(QDate(2026,12,1),false,"休息");
+        pf::StoredScheduleResult result;result.reason="历史结果";source.saveSchedule({{id,result}},"版本一");
+        Window window(source.path());
+        const auto project=dir.filePath("工程 甲.planforge");window.saveProjectAs(project);
+        QCOMPARE(window.database().path(),project);
+        QCOMPARE(window.database().tasks().first().name,task.name);
+        QCOMPARE(window.database().projectSettings().planName,settings.planName);
+        QCOMPARE(window.database().calendarExceptions().size(),1);
+        QCOMPARE(window.database().scheduleRuns().size(),1);
+        task.name="仅副本新增";window.database().addTask(task);QCOMPARE(source.tasks().size(),1);
+        const auto fresh=dir.filePath("工程乙.planforge");window.newProject(fresh);QVERIFY(window.database().tasks().isEmpty());
+        window.openProject(project);QCOMPARE(window.database().tasks().size(),2);
+        const auto invalid=dir.filePath("invalid.db");QFile file(invalid);QVERIFY(file.open(QIODevice::WriteOnly));file.write("not a project");file.close();
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,window.openProject(invalid));QCOMPARE(window.database().path(),project);
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,window.openProject(dir.filePath("missing.planforge")));
+        QVERIFY(!QFileInfo::exists(dir.filePath("missing.planforge")));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,window.newProject(project));
+        QVERIFY(window.findChild<QAction*>("openProject"));
     }
     void dataDirectorySelectsItsOwnDatabaseAndCanBeReopened() {
         QTemporaryDir dir;QVERIFY(dir.isValid());
@@ -281,6 +489,65 @@ private slots:
     void taskAndGanttRowsSortWithinHierarchyWithUndatedLast() {
         QTemporaryDir dir;auto path=dir.filePath("schedule.db");pf::Database db(path);auto settings=db.projectSettings();settings.autoRecalculate=false;settings.projectStart=QDate(2026,11,2);db.updateSettings(settings);pf::Resource crew;crew.name="排序验证班组";crew.type=pf::ResourceType::Crew;crew.skills={"杂工"};db.addResource(crew);pf::Activity task;task.name="待排汇总";int parent=db.addTask(task);task.parentId=parent;task.name="先录入的晚开始施工";task.earliestStart=pf::civil(QDate(2026,11,12),QTime(8,0));int late=db.addTask(task);task.name="后录入的早开始施工";task.earliestStart=pf::civil(QDate(2026,11,3),QTime(8,0));int early=db.addTask(task);task.name="未发生事件";task.type=pf::ActivityType::Milestone;task.durationMinutes=0;task.eventStatus=pf::EventStatus::Pending;int pending=db.addTask(task);task={};task.name="有日期的独立养护";task.type=pf::ActivityType::Waiting;task.calendar=pf::CalendarType::Elapsed;task.durationMinutes=60;int independent=db.addTask(task);pf::SchedulingService(db).recalculate();
         Window window(path);auto *tree=window.findChild<TaskTree*>("taskTree");QCOMPARE(tree->topLevelItemCount(),2);QCOMPARE(tree->topLevelItem(0)->data(0,Qt::UserRole).toInt(),independent);auto *summary=tree->topLevelItem(1);QCOMPARE(summary->data(0,Qt::UserRole).toInt(),parent);QCOMPARE(summary->child(0)->data(0,Qt::UserRole).toInt(),early);QCOMPARE(summary->child(1)->data(0,Qt::UserRole).toInt(),late);QCOMPARE(summary->child(2)->data(0,Qt::UserRole).toInt(),pending);auto rows=window.findChild<GanttWidget*>("ganttView")->visibleRows();QVector<int> ids;for(auto row:rows)ids.append(row.id);QCOMPARE(ids,(QVector<int>{independent,parent,early,late,pending}));
+    }
+    void taskMoveUpdatesScheduledRowsImmediately_data() {
+        QTest::addColumn<bool>("automatic");
+        QTest::newRow("manual") << false;
+        QTest::newRow("automatic") << true;
+    }
+    void taskMoveUpdatesScheduledRowsImmediately() {
+        QFETCH(bool,automatic);
+        QTemporaryDir dir;
+        pf::Database db(dir.filePath("schedule.db"));
+        auto settings=db.projectSettings();
+        settings.autoRecalculate=automatic;
+        settings.projectStart=QDate(2026,11,2);
+        db.updateSettings(settings);
+
+        pf::Activity task;
+        task.name="养护";
+        task.type=pf::ActivityType::Waiting;
+        task.calendar=pf::CalendarType::Elapsed;
+        task.durationMinutes=60;
+        task.earliestStart=pf::civil(QDate(2026,11,12),QTime(8,0));
+        const int late=db.addTask(task);
+        task.earliestStart=pf::civil(QDate(2026,11,3),QTime(8,0));
+        const int early=db.addTask(task);
+        task.earliestStart=pf::civil(QDate(2026,11,6),QTime(8,0));
+        const int middle=db.addTask(task);
+        pf::SchedulingService(db).recalculate();
+
+        Window window(db.path());
+        QSignalSpy finished(&window,&Window::scheduleFinished);
+        if(automatic) QTRY_COMPARE(finished.count(),1);
+        auto *tree=window.findChild<TaskTree*>("taskTree");
+        auto *chart=window.findChild<GanttWidget*>("ganttView");
+        auto treeOrder=[](TaskTree *view){
+            QVector<int> ids;
+            for(int i=0;i<view->topLevelItemCount();++i)
+                ids.append(view->topLevelItem(i)->data(0,Qt::UserRole).toInt());
+            return ids;
+        };
+        const auto oldDates=db.scheduleResults();
+        QCOMPARE(treeOrder(tree),(QVector<int>{early,middle,late}));
+        tree->moveRequested(middle,std::nullopt,early);
+        const QVector<int> expected{middle,early,late};
+        QCOMPARE(treeOrder(tree),expected);
+        QVector<int> chartOrder;
+        for(const auto &row:chart->visibleRows()) chartOrder.append(row.id);
+        QCOMPARE(chartOrder,expected);
+        QCOMPARE(tree->currentItem(),tree->topLevelItem(0));
+        QCOMPARE(tree->topLevelItem(0)->text(TaskTree::Start),
+                 oldDates.value(middle).dates->start.toString("yyyy-MM-dd HH:mm"));
+        if(automatic) {
+            QTRY_COMPARE(finished.count(),2);
+            QVERIFY(finished.last().first().toBool());
+        } else {
+            QCOMPARE(db.scheduleRuns().size(),1);
+        }
+        QCOMPARE(treeOrder(tree),expected);
+        Window reopened(db.path());
+        QCOMPARE(treeOrder(reopened.findChild<TaskTree*>("taskTree")),expected);
     }
     void templateLibraryCreatesEventWorkflowAndPreservesInstancesOnDelete() {
         QTemporaryDir dir;QVERIFY(dir.isValid());pf::Database db(dir.filePath("schedule.db"));TemplateLibraryDialog library(db);library.show();

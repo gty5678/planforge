@@ -40,6 +40,7 @@ struct Resource {
     QDate availableUntil;
     bool isWorkface = false;
     QString notes;
+    bool servesAsWorkface() const {return type==ResourceType::Workface || (type==ResourceType::Access && isWorkface);}
 };
 struct Span { QDateTime start; QDateTime finish; };
 QString token(CalendarType value);
@@ -81,6 +82,7 @@ struct Activity {
     std::optional<int> previousCrewId;
     std::optional<Resource> assignedCrew;
     std::optional<QVector<Span>> previousProductiveIntervals;
+    bool manualOrder = false;
 };
 struct Dependency {
     int predecessor = 0;

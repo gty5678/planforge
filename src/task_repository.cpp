@@ -1,4 +1,5 @@
 #include "planforge/database.h"
+#include "workface_binding.h"
 #include <QSet>
 #include <algorithm>
 #include <cmath>
@@ -78,6 +79,87 @@ void validateDependency(const Dependency &d) {
     const QStringList categories{"process","material","drawing","inspection","handover","legal","logistics"};
     if (!categories.contains(d.category)) throw std::invalid_argument("未知约束类别");
 }
+QMap<int, SuccessorDependencyStatus> inspectSuccessorDependencies(
+    DatabaseSession &session, const Dependency &rule, const QVector<int> &successors) {
+    validateDependency(rule);
+    QSet<int> leaves;
+    for (const auto &row : session.rows("SELECT id FROM tasks t WHERE NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id)"))
+        leaves.insert(row["id"].toInt());
+    if (!leaves.contains(rule.predecessor)) throw std::invalid_argument("前置任务必须是末级任务或事件");
+
+    QHash<int, QVector<int>> incoming;
+    QHash<int, QVariantMap> existing;
+    for (const auto &row : session.rows("SELECT predecessor_id, successor_id, relation_type, lag_days, lag_unit, constraint_category FROM dependencies")) {
+        const int before = row["predecessor_id"].toInt();
+        const int after = row["successor_id"].toInt();
+        incoming[after].append(before);
+        if (before == rule.predecessor) existing.insert(after, row);
+    }
+    // A common predecessor creates a cycle only when an added target can already reach it.
+    QSet<int> ancestors;
+    QVector<int> pending{rule.predecessor};
+    while (!pending.isEmpty()) {
+        const int id = pending.takeLast();
+        if (ancestors.contains(id)) continue;
+        ancestors.insert(id);
+        pending += incoming.value(id);
+    }
+
+    QMap<int, SuccessorDependencyStatus> result;
+    for (int id : successors) {
+        using Status = SuccessorDependencyStatus;
+        if (!leaves.contains(id)) result[id] = Status::InvalidTask;
+        else if (ancestors.contains(id)) result[id] = Status::Cycle;
+        else if (auto row = existing.constFind(id); row != existing.cend()) {
+            const bool same = row->value("relation_type").toString() == token(rule.type)
+                && row->value("lag_days").toDouble() == rule.lagDays
+                && (rule.lagDays == 0 || row->value("lag_unit").toString() == token(rule.calendar))
+                && row->value("constraint_category").toString() == rule.category;
+            result[id] = same ? Status::Existing : Status::Conflict;
+        } else result[id] = Status::New;
+    }
+    return result;
+}
+QVector<WorkfaceFlowMatch> matchWorkfaceFlow(DatabaseSession &session,int predecessor,int successor) {
+    if(predecessor==successor) throw std::invalid_argument("请选择两道不同的工序");
+    const auto children=session.rows(
+        "SELECT t.id,t.name,t.parent_id,EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id) AS summary "
+        "FROM tasks t WHERE t.parent_id IN (?,?) ORDER BY t.sort_order,t.id",{predecessor,successor});
+    QHash<int,Rows> bindings;
+    for(const auto &row:taskWorkfaces(session)) bindings[row["task_id"].toInt()].append(row);
+
+    QVector<WorkfaceFlowMatch> matches;
+    QHash<int,qsizetype> byWorkface;
+    int before=0,after=0;
+    for(const auto &child:children) {
+        const int id=child["id"].toInt();
+        const auto workfaces=bindings.value(id);
+        if(child["summary"].toBool() || workfaces.size()!=1)
+            throw std::invalid_argument(QStringLiteral("“%1”必须是绑定唯一作业面的执行任务").arg(child["name"].toString()).toStdString());
+        const int workface=workfaces.first()["workface_id"].toInt();
+        if(!byWorkface.contains(workface)) {
+            byWorkface.insert(workface,matches.size());
+            matches.append({workface,workfaces.first()["name"].toString(),{},{}});
+        }
+        auto &match=matches[byWorkface[workface]];
+        auto &endpoint=child["parent_id"].toInt()==predecessor?match.predecessor:match.successor;
+        if(endpoint)
+            throw std::invalid_argument(QStringLiteral("“%1”在同一道工序中有多条执行任务，请先明确交接对象").arg(match.name).toStdString());
+        endpoint=id;
+        if(child["parent_id"].toInt()==predecessor) ++before;
+        else ++after;
+    }
+    if(!before || !after) throw std::invalid_argument("两道工序都需要有按作业面拆分的子任务");
+    std::sort(matches.begin(),matches.end(),[](const WorkfaceFlowMatch &left,const WorkfaceFlowMatch &right){
+        return left.workfaceId<right.workfaceId;
+    });
+    return matches;
+}
+
+QSqlQuery insertDependency(DatabaseSession &session, const Dependency &rule, int successor,const QString &source=QStringLiteral("manual")) {
+    return session.execute("INSERT INTO dependencies(predecessor_id,successor_id,relation_type,lag_days,lag_unit,constraint_category,source_type) VALUES(?,?,?,?,?,?,?)",
+        {rule.predecessor, successor, token(rule.type), rule.lagDays, token(rule.calendar), rule.category,source});
+}
 }
 namespace pf {
 Rows Database::taskRows() const {
@@ -94,6 +176,7 @@ QVector<Activity> Database::tasks(std::optional<int> scheduleRunId) const {
         a.eventStatus=eventStatus(row["event_status"].toString()); a.eventTime=parseTime(row["event_time"]);
         a.earliestStart=parseConstraint(row["constraint_start"],dayStart); a.noisy=row["has_noise"].toBool();
         a.trade=row["trade"].toString(); a.notes=row["notes"].toString(); a.priority=row["priority"].toInt(); a.sortOrder=row["sort_order"].toInt();
+        a.manualOrder=row["manual_order"].toBool();
         if (!row["process_template_id"].isNull()) a.processTemplateId=row["process_template_id"].toInt();
         if (!row["work_template_step_id"].isNull()) a.workTemplateStepId=row["work_template_step_id"].toInt();
         if (!row["template_instance_id"].isNull()) a.templateInstanceId=row["template_instance_id"].toInt();
@@ -176,10 +259,30 @@ void Database::updateTask(int id,Activity task,std::optional<QVector<int>> resou
         }
         normalize(task,!descendantsOfTask.isEmpty() && currentMinutes==0);
         validateTemplate(s,task.processTemplateId);
-        validateResources(s,resources.value_or(taskResources(s,id)));
+        const auto previousResources=taskResources(s,id);
+        validateResources(s,resources.value_or(previousResources));
+        if(resources && task.parentId && descendantsOfTask.isEmpty() && task.type!=ActivityType::Milestone) {
+            QSet<int> workfaces;
+            for(const auto &row:s.rows(QString::fromLatin1(workfaceResourcesSql))) workfaces.insert(row["id"].toInt());
+            QSet<int> previous(previousResources.cbegin(),previousResources.cend());
+            QSet<int> updated(resources->cbegin(),resources->cend());
+            previous.intersect(workfaces);
+            updated.intersect(workfaces);
+            if(previous.size()==1 && updated.size()!=1)
+                throw std::invalid_argument("该执行任务必须保留一个作业面");
+            if(previous!=updated && !s.rows("SELECT 1 FROM dependencies WHERE source_type='workface_flow' AND (predecessor_id=? OR successor_id=?)",{id,id}).isEmpty())
+                throw std::invalid_argument("该任务已有作业面流水关系，请先解除相关流水关系，再更换作业面");
+        }
         if (applyTrade) for (auto child:descendantsOfTask) validateResources(s,taskResources(s,child));
         const double duration=task.durationMinutes/480.0;
         bool redistribute=!descendantsOfTask.isEmpty() && task.durationMinutes!=currentMinutes;
+        if(redistribute) {
+            QSet<int> leaves;
+            for(const auto &leaf:workLeaves) leaves.insert(leaf["id"].toInt());
+            for(const auto &binding:taskWorkfaces(s))
+                if(leaves.contains(binding["task_id"].toInt()))
+                    throw std::invalid_argument("汇总工期由各作业面的执行任务汇总，请直接调整对应子任务的工期");
+        }
         if (redistribute && (workLeaves.isEmpty() || double(task.durationMinutes)/workLeaves.size()<5))
             throw std::invalid_argument("每个施工段不能少于五分钟");
         auto values=taskValues(task); values.append(id);
@@ -214,56 +317,97 @@ void Database::deleteTask(int id) {
 QVector<int> Database::descendantIds(int id) const {
     QVector<int> result; session([&](DatabaseSession &s){result=descendants(s,id);}); return result;
 }
-QVector<int> Database::splitTask(int id,int count) {
-    QVector<int> ids;
-    session([&](DatabaseSession &s){
-        auto rows=s.rows("SELECT * FROM tasks WHERE id=?",{id});
-        if (rows.isEmpty()) throw std::invalid_argument("任务不存在");
-        if (!s.rows("SELECT 1 FROM tasks WHERE parent_id=?",{id}).isEmpty()) throw std::invalid_argument("任务已经包含施工段");
-        if (count<2) throw std::invalid_argument("至少需要两个施工段");
-        const auto &task=rows.first();
-        auto total=task["duration_days"].toDouble(); if (total==0) total=task["duration"].toDouble();
-        if (total/count<1.0/96) throw std::invalid_argument("施工段不能短于五分钟");
-        double assigned=0;
-        for (int i=0;i<count;++i) {
-            double days=std::round((i+1==count?total-assigned:total/count)*1e6)/1e6; assigned+=days;
-            int minutes=int(std::nearbyint(days*480));
-            auto q=s.execute("INSERT INTO tasks(parent_id,name,trade,duration,duration_days,duration_minutes,task_type,has_noise,calendar_type,priority,constraint_start,process_template_id,spatial_occupancy_mode,traffic_reduction,sort_order,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'')",
-                {id,task["name"].toString()+QStringLiteral("（%1段）").arg(i+1),task["trade"],std::max(1,int(std::ceil(days))),minutes/480.0,minutes,
-                 task["task_type"],task["has_noise"],task["calendar_type"],task["priority"],task["constraint_start"],task["process_template_id"],task["spatial_occupancy_mode"],task["traffic_reduction"],(i+1)*10});
-            auto child=q.lastInsertId().toInt(); ids.append(child);
-            s.execute("INSERT INTO task_resource_demands(task_id,resource_id,demand_amount) "
-                      "SELECT ?,resource_id,demand_amount FROM task_resource_demands WHERE task_id=?",{child,id});
+QVector<int> Database::splitTaskByWorkfaces(int id,const QVector<WorkfaceSplit> &splits) {
+    QVector<int> created;
+    if(splits.isEmpty()) return created;
+    session([&](DatabaseSession &s) {
+        const auto parents=s.rows("SELECT * FROM tasks WHERE id=?",{id});
+        if(parents.isEmpty()) throw std::invalid_argument("任务不存在");
+        const auto &parent=parents.first();
+        if(parent["task_type"].toString()=="milestone" || !parent["work_template_step_id"].isNull() || !parent["route_template_id"].isNull()
+           || parent["template_instance_id"].toInt()==id)
+            throw std::invalid_argument("事件、模板实例和路线步骤不能按作业面拆分");
+        if(!s.rows("SELECT 1 FROM dependencies WHERE (predecessor_id=? OR successor_id=?) AND source_type<>'manual'",{id,id}).isEmpty())
+            throw std::invalid_argument("该任务已有自动生成的关系，请先调整对应的流水或模板关系，再按作业面拆分");
+
+        QMap<int,QVariantMap> workfaces;
+        for(const auto &row:s.rows(QString::fromLatin1(workfaceResourcesSql))) workfaces.insert(row["id"].toInt(),row);
+        QSet<int> occupied;
+        for(const auto &row:s.rows(
+            QStringLiteral("SELECT t.name,COUNT(w.id) AS bindings,MIN(w.id) AS workface_id FROM tasks t "
+                           "LEFT JOIN task_resource_demands d ON d.task_id=t.id LEFT JOIN (%1) w ON w.id=d.resource_id "
+                           "WHERE t.parent_id=? AND t.task_type<>'milestone' GROUP BY t.id").arg(QString::fromLatin1(workfaceResourcesSql)),{id})) {
+            if(row["bindings"].toInt()!=1)
+                throw std::invalid_argument(QStringLiteral("现有子任务“%1”没有唯一的作业面，请先补齐绑定，再添加新的作业面").arg(row["name"].toString()).toStdString());
+            occupied.insert(row["workface_id"].toInt());
         }
-        s.execute("UPDATE dependencies SET successor_id=? WHERE successor_id=?",{ids.first(),id});
-        s.execute("UPDATE dependencies SET predecessor_id=? WHERE predecessor_id=?",{ids.last(),id});
-    }); return ids;
+
+        int order=s.rows("SELECT COALESCE(MAX(sort_order),0) AS position FROM tasks WHERE parent_id=?",{id}).first()["position"].toInt();
+        const auto demands=s.rows("SELECT resource_id,demand_amount FROM task_resource_demands WHERE task_id=?",{id});
+        for(const auto &split:splits) {
+            if(occupied.contains(split.workfaceId)) continue;
+            const auto workface=workfaces.value(split.workfaceId);
+            if(workface.isEmpty() || !workface["enabled"].toBool()) throw std::invalid_argument("所选作业面不存在或已停用");
+            if(split.durationMinutes<5) throw std::invalid_argument("每个作业面的工期至少为五分钟");
+            const double days=split.durationMinutes/480.0;
+            order+=10;
+            const int child=s.execute(
+                "INSERT INTO tasks(parent_id,name,trade,duration,duration_days,duration_minutes,task_type,has_noise,calendar_type,priority,"
+                "constraint_start,process_template_id,spatial_occupancy_mode,traffic_reduction,sort_order,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                {id,workface["name"].toString()+QStringLiteral(" · ")+parent["name"].toString(),parent["trade"],int(std::ceil(days)),days,
+                 split.durationMinutes,parent["task_type"],parent["has_noise"],parent["calendar_type"],parent["priority"],parent["constraint_start"],
+                 parent["process_template_id"],parent["spatial_occupancy_mode"],parent["traffic_reduction"],order,parent["notes"]}).lastInsertId().toInt();
+            s.execute("INSERT INTO task_resource_demands(task_id,resource_id,demand_amount) VALUES(?,?,1)",{child,split.workfaceId});
+            for(const auto &demand:demands)
+                if(!workfaces.contains(demand["resource_id"].toInt()))
+                    s.execute("INSERT INTO task_resource_demands(task_id,resource_id,demand_amount) VALUES(?,?,?)",
+                        {child,demand["resource_id"],demand["demand_amount"]});
+            created.append(child);
+            occupied.insert(split.workfaceId);
+        }
+        if(!created.isEmpty()) {
+            // Keep the same incoming and outgoing attachment points as the former segment split.
+            s.execute("UPDATE dependencies SET successor_id=? WHERE successor_id=?",{created.first(),id});
+            s.execute("UPDATE dependencies SET predecessor_id=? WHERE predecessor_id=?",{created.last(),id});
+        }
+    });
+    return created;
+}
+QVector<WorkfaceFlowMatch> Database::previewWorkfaceFlow(int predecessor,int successor) const {
+    QVector<WorkfaceFlowMatch> matches;
+    session([&](DatabaseSession &s){matches=matchWorkfaceFlow(s,predecessor,successor);});
+    return matches;
 }
 QVector<int> Database::createFlowRelations(int predecessor,int successor,int lag) {
-    if (predecessor==successor || lag<0) throw std::invalid_argument("流水工序或间隔无效");
+    if(lag<0) throw std::invalid_argument("间隔不能为负数");
     QVector<int> ids;
     session([&](DatabaseSession &s){
-        auto before=s.rows("SELECT id,name FROM tasks WHERE parent_id=? ORDER BY sort_order,id",{predecessor});
-        auto after=s.rows("SELECT id,name FROM tasks WHERE parent_id=? ORDER BY sort_order,id",{successor});
-        if (before.size()<2 || before.size()!=after.size()) throw std::invalid_argument("两道工序必须有相同且不少于两个施工段");
-        for (qsizetype i=0;i<before.size();++i) {
-            int a=before[i]["id"].toInt(), b=after[i]["id"].toInt();
-            if (!s.rows("SELECT 1 FROM tasks WHERE parent_id=? OR parent_id=?",{a,b}).isEmpty()) throw std::invalid_argument("流水工序只能包含一层施工段");
-            const auto existing=s.rows("SELECT id,relation_type,lag_days,lag_unit FROM dependencies WHERE predecessor_id=? AND successor_id=?",{a,b});
-            if (!existing.isEmpty()) {
-                const auto &relation=existing.first();
-                if (relation["relation_type"].toString()!="FS" || relation["lag_days"].toDouble()!=lag ||
-                    relation["lag_unit"].toString()!="calendar_day")
-                    throw std::invalid_argument(QStringLiteral("“%1”到“%2”已有不同的约束，请先在“约束关系”中调整。")
-                        .arg(before[i]["name"].toString(),after[i]["name"].toString()).toStdString());
-                ids.append(relation["id"].toInt());
-                continue;
+        for(const auto &match:matchWorkfaceFlow(s,predecessor,successor)) {
+            if(!match.predecessor || !match.successor) continue;
+            Dependency rule;
+            rule.predecessor=*match.predecessor;
+            rule.lagDays=lag;
+            const int target=*match.successor;
+            switch(inspectSuccessorDependencies(s,rule,{target}).value(target)) {
+            case SuccessorDependencyStatus::New:
+                ids.append(insertDependency(s,rule,target,"workface_flow").lastInsertId().toInt());
+                break;
+            case SuccessorDependencyStatus::Existing:
+                ids.append(s.rows("SELECT id FROM dependencies WHERE predecessor_id=? AND successor_id=?",{rule.predecessor,target}).first()["id"].toInt());
+                break;
+            case SuccessorDependencyStatus::Cycle:
+                throw std::invalid_argument(QStringLiteral("“%1”的流水关系会形成循环").arg(match.name).toStdString());
+            case SuccessorDependencyStatus::Conflict:
+            case SuccessorDependencyStatus::InvalidTask:
+                throw std::invalid_argument(QStringLiteral("“%1”已有不同的关系，请先调整该作业面的约束").arg(match.name).toStdString());
             }
-            ids.append(s.execute("INSERT INTO dependencies(predecessor_id,successor_id,relation_type,lag_days,lag_unit) VALUES(?,?,'FS',?,'calendar_day')",{a,b,lag}).lastInsertId().toInt());
         }
-    }); return ids;
+        if(ids.isEmpty()) throw std::invalid_argument("两道工序没有共同的作业面");
+    });
+    return ids;
 }
-void Database::moveTask(int id,std::optional<int> parentId,std::optional<int> beforeId) {
+void Database::moveTask(int id,std::optional<int> parentId,std::optional<int> beforeId,
+                        const QVector<int> &displayedSiblings) {
     session([&](DatabaseSession &s){
         auto rows=s.rows("SELECT parent_id FROM tasks WHERE id=?",{id});
         if (rows.isEmpty()) throw std::invalid_argument("要移动的任务不存在");
@@ -273,7 +417,7 @@ void Database::moveTask(int id,std::optional<int> parentId,std::optional<int> be
             auto parent=s.rows("SELECT constraint_start FROM tasks WHERE id=?",{*parentId});
             if (parent.isEmpty()) throw std::invalid_argument("目标任务不存在");
             if (!s.rows("SELECT 1 FROM dependencies WHERE predecessor_id=? OR successor_id=?",{*parentId,*parentId}).isEmpty()) throw std::invalid_argument("目标任务已有关系，不能直接变为汇总任务");
-            if (!parent.first()["constraint_start"].isNull() && !parent.first()["constraint_start"].toString().isEmpty()) {
+            if (oldParent!=nullableId(parentId) && !parent.first()["constraint_start"].toString().isEmpty()) {
                 auto ids=descendants(s,id); ids.append(id);
                 for (int child:ids) s.execute("UPDATE tasks SET constraint_start=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",{parent.first()["constraint_start"],child});
             }
@@ -282,7 +426,16 @@ void Database::moveTask(int id,std::optional<int> parentId,std::optional<int> be
         auto renumber=[&](const QVariant &parent,bool moving) {
             QVector<int> siblings;
             for (const auto &row:s.rows("SELECT id FROM tasks WHERE parent_id IS ? AND id<>? ORDER BY sort_order,id",{parent,moving?id:-1})) siblings.append(row["id"].toInt());
-            if (moving) {auto index=beforeId?siblings.indexOf(*beforeId):-1; siblings.insert(index<0?siblings.size():index,id);}
+            if (moving) {
+                QHash<int,qsizetype> positions;
+                for (qsizetype i=0;i<displayedSiblings.size();++i) positions.insert(displayedSiblings[i],i);
+                std::stable_sort(siblings.begin(),siblings.end(),[&](int a,int b){
+                    return positions.value(a,displayedSiblings.size())<positions.value(b,displayedSiblings.size());
+                });
+                const auto index=beforeId?siblings.indexOf(*beforeId):-1;
+                siblings.insert(index<0?siblings.size():index,id);
+                s.execute("UPDATE tasks SET manual_order=1 WHERE parent_id IS ?",{parent});
+            }
             for (qsizetype i=0;i<siblings.size();++i) s.execute("UPDATE tasks SET sort_order=? WHERE id=?",{(i+1)*10,siblings[i]});
         };
         if (oldParent!=nullableId(parentId)) renumber(oldParent,false);
@@ -302,7 +455,27 @@ QVector<Dependency> Database::dependencies() const {
 }
 int Database::addDependency(const Dependency &d) {
     validateDependency(d); int id=0;
-    session([&](DatabaseSession &s){id=s.execute("INSERT INTO dependencies(predecessor_id,successor_id,relation_type,lag_days,lag_unit,constraint_category) VALUES(?,?,?,?,?,?)",{d.predecessor,d.successor,token(d.type),d.lagDays,token(d.calendar),d.category}).lastInsertId().toInt();}); return id;
+    session([&](DatabaseSession &s){id=insertDependency(s,d,d.successor).lastInsertId().toInt();}); return id;
+}
+QMap<int, SuccessorDependencyStatus> Database::previewSuccessorDependencies(
+    const Dependency &rule, const QVector<int> &successors) const {
+    QMap<int, SuccessorDependencyStatus> result;
+    session([&](DatabaseSession &s) {result = inspectSuccessorDependencies(s, rule, successors);});
+    return result;
+}
+int Database::addSuccessorDependencies(const Dependency &rule, const QVector<int> &successors) {
+    int added = 0;
+    session([&](DatabaseSession &s) {
+        const auto status = inspectSuccessorDependencies(s, rule, successors);
+        for (auto it = status.cbegin(); it != status.cend(); ++it) {
+            if (it.value() == SuccessorDependencyStatus::Existing) continue;
+            if (it.value() != SuccessorDependencyStatus::New)
+                throw std::invalid_argument("部分任务的关系无效或已有不同约束，请核对预览后再保存。");
+            insertDependency(s, rule, it.key());
+            ++added;
+        }
+    });
+    return added;
 }
 void Database::updateDependency(int id,const Dependency &d) {
     validateDependency(d);

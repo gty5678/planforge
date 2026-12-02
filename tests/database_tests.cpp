@@ -1,3 +1,4 @@
+#include "workface_fixtures.h"
 #include <QtTest>
 #include <QFile>
 #include <QJsonDocument>
@@ -34,20 +35,21 @@ QJsonObject snapshot(const Database &db) {
     db.session([&](DatabaseSession &s) {
         for (const auto &table:s.rows("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")) {
             auto name=table["name"].toString();
+            const auto nativeColumn=name=="task_schedule_results"?QStringLiteral("productive_intervals"):
+                                    name=="tasks"?QStringLiteral("manual_order"):QString();
             // Names originate from SQLite schema, quote as identifiers.
             auto escaped=name; escaped.replace('"',"\"\""); escaped='"'+escaped+'"';
             QJsonObject columns;
             for (const auto &c:s.rows("PRAGMA table_info("+escaped+")")) {
-                // Compare every reference field; the native work-ledger extension
-                // has dedicated migration and round-trip tests below.
-                if(name=="task_schedule_results" && c["name"].toString()=="productive_intervals")continue;
+                // Native extensions have separate round-trip tests.
+                if(c["name"].toString()==nativeColumn)continue;
                 columns[c["name"].toString()]=QJsonObject{{"type",c["type"].toString()},{"notnull",c["notnull"].toInt()},
                     {"default",c["dflt_value"].isNull()?QJsonValue(QJsonValue::Null):QJsonValue(c["dflt_value"].toString())},{"pk",c["pk"].toInt()}};
             }
             QVector<QJsonObject> rows;
             for (auto row:s.rows("SELECT * FROM "+escaped)) {
                 row.remove("created_at"); row.remove("updated_at");
-                if(name=="task_schedule_results")row.remove("productive_intervals");
+                row.remove(nativeColumn);
                 QJsonObject json;
                 for (auto it=row.cbegin();it!=row.cend();++it)
                     json[it.key()]=it.value().isNull()?QJsonValue(QJsonValue::Null):QJsonValue::fromVariant(it.value());
@@ -76,8 +78,28 @@ void sortExpectedRows(QJsonObject &object) {
 class DatabaseTests: public QObject {
     Q_OBJECT
 private slots:
+    void sharedTemplateCopyIsIndependent() {
+        QTemporaryDir dir;
+        Database shared(dir.filePath("public.db")),project(dir.filePath("project.db")),other(dir.filePath("other.db"));
+        int source=shared.addProcessTemplate({0,"砌筑","瓦工","公共工艺"});
+        WorkTemplateStep step;step.templateId=source;step.name="施工";step.durationMinutes=125;step.noisy=true;
+        int a=shared.addWorkTemplateStep(step);step.name="养护";step.type=ActivityType::Waiting;step.calendar=CalendarType::Elapsed;int b=shared.addWorkTemplateStep(step);
+        shared.addWorkTemplateStepDependency(source,{a,b,RelationType::FS,1,LagCalendar::Workday,"process"});
+        int copy=project.copyProcessTemplateFrom(shared,source);
+        auto steps=project.workTemplateSteps(copy);QCOMPARE(steps.size(),2);QCOMPARE(steps[0].durationMinutes,125);QVERIFY(steps[0].noisy);QCOMPARE(steps[1].calendar,CalendarType::Elapsed);
+        auto rules=project.workTemplateStepDependencies(copy);QCOMPARE(rules.size(),1);QCOMPARE(rules[0].predecessor,steps[0].id);QCOMPARE(rules[0].successor,steps[1].id);QCOMPARE(rules[0].calendar,LagCalendar::Workday);
+        project.updateProcessTemplate(copy,{copy,"项目砌筑","瓦工","定制"});
+        QCOMPARE(shared.processTemplates().first().name,QStringLiteral("砌筑"));
+        other.copyProcessTemplateFrom(shared,source);QCOMPARE(other.processTemplates().size(),1);
+        project.copyProcessTemplateFrom(shared,source);project.copyProcessTemplateFrom(shared,source);QCOMPARE(project.processTemplates().size(),3);
+        shared.deleteProcessTemplate(source);QCOMPARE(project.workTemplateSteps(copy).size(),2);
+        QCOMPARE(project.tasks().size(),0);
+        QVERIFY_EXCEPTION_THROWN(project.copyProcessTemplateFrom(shared,source),std::invalid_argument);
+        QCOMPARE(project.processTemplates().size(),3);
+    }
+
     void editingOneSegmentUpdatesDisplayedSummaryTotal() {
-        QTemporaryDir dir;Database db(dir.filePath("schedule.db"));Activity summary;summary.name="卫生间反梁";summary.durationMinutes=960;int parent=db.addTask(summary);auto segments=db.splitTask(parent,4);auto first=*db.task(segments.first());first.durationMinutes=120;db.updateTask(first.id,first);QCOMPARE(db.task(parent)->durationMinutes,840);QCOMPARE(db.tasks().first().durationMinutes,840);
+        QTemporaryDir dir;Database db(dir.filePath("schedule.db"));Activity summary;summary.name="卫生间反梁";summary.durationMinutes=960;int parent=db.addTask(summary);auto segments=db.splitTaskByWorkfaces(parent,workfaceSplits(db,4,240));auto first=*db.task(segments.first());first.durationMinutes=120;db.updateTask(first.id,first);QCOMPARE(db.task(parent)->durationMinutes,840);QCOMPARE(db.tasks().first().durationMinutes,840);
         auto renamed=*db.task(parent);renamed.name="反梁（改名）";db.updateTask(parent,renamed);auto children=db.directChildren(parent);QCOMPARE(children.size(),4);QCOMPARE(children[0].durationMinutes,120);for(int i=1;i<4;++i)QCOMPARE(children[i].durationMinutes,240);
     }
     void crewCalendarBatchRollsBackIfAnyDateIsInvalid() {
@@ -199,41 +221,96 @@ private slots:
         db.deleteTask(first);
         db.session([&](DatabaseSession &s){QVERIFY(s.rows("SELECT * FROM task_resource_demands").isEmpty());});
     }
-    void splitAndFlowPreserveConstraints() {
-        QTemporaryDir dir; QVERIFY(dir.isValid()); Database db(dir.filePath("schedule.db"));
-        Activity a; a.name="前置"; int externalBefore=db.addTask(a);
-        a.name="工序A"; a.durationMinutes=4800; int first=db.addTask(a);
-        a.name="工序B"; int second=db.addTask(a);
-        a.name="后置"; int externalAfter=db.addTask(a);
-        db.addDependency({externalBefore,first,RelationType::SS,2,LagCalendar::Workday});
-        db.addDependency({first,externalAfter,RelationType::FF,3,LagCalendar::CalendarDay});
-        auto before=db.splitTask(first,16);
-        QCOMPARE(before.size(),16);
-        for (const auto &task:db.tasks()) if (task.parentId==first) QCOMPARE(task.durationMinutes,300);
-        auto relations=db.dependencies(); QCOMPARE(relations.size(),2);
-        QCOMPARE(relations[0].successor,before.first()); QCOMPARE(relations[0].type,RelationType::SS);
-        QCOMPARE(relations[1].predecessor,before.last()); QCOMPARE(relations[1].lagDays,3);
-        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.splitTask(first,2));
-        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.splitTask(second,1000));
-        auto after=db.splitTask(second,16);
-        int existing=db.addDependency({before.first(),after.first(),RelationType::FS,2,LagCalendar::CalendarDay});
-        auto flow=db.createFlowRelations(first,second,2);
-        QCOMPARE(flow.size(),16); QCOMPARE(db.dependencies().size(),18);
-        QCOMPARE(flow.first(),existing);
-        QCOMPARE(db.flowDependencyIds(flow.first()),flow);
+    void splitAndFlowMatchWorkfacesAndPreserveExistingChildren() {
+        QTemporaryDir dir; Database db(dir.filePath("schedule.db"));
+        auto faces=workfaceSplits(db,4,300);
+        Activity task;
+        task.name="钢筋"; const int first=db.addTask(task,{faces[1].workfaceId});
+        task.name="验收"; const int second=db.addTask(task);
+        auto sharedSteel=faces[1];
+        sharedSteel.durationMinutes=420;
+        const auto steel=db.splitTaskByWorkfaces(first,{faces[0],sharedSteel,faces[2]});
+        const auto inspections=db.splitTaskByWorkfaces(second,{faces[1],faces[0],faces[3]});
+        QVERIFY(db.splitTaskByWorkfaces(first,{faces[1]}).isEmpty());
+        QCOMPARE(db.task(steel[1])->durationMinutes,420);
+        QCOMPARE(db.task(steel[0])->resources.size(),1);
+        QCOMPARE(db.task(steel[0])->resources.first().id,faces[0].workfaceId);
+        QCOMPARE(db.task(first)->durationMinutes,1020);
+        auto editedChild=*db.task(steel[0]);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,db.updateTask(steel[0],editedChild,QVector<int>{}));
+        auto editedSummary=*db.task(first);
+        editedSummary.durationMinutes=480;
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,db.updateTask(first,editedSummary));
+
         QCOMPARE(db.flowSummaries().size(),2);
-        QCOMPARE(db.directChildren(first).size(),16);
-        QVERIFY(db.task(first).has_value());QVERIFY(!db.task(999).has_value());
-        QCOMPARE(db.leafTasks().size(),34);
-        relations=db.dependencies();
-        for (int i=0;i<16;++i) {
-            QCOMPARE(relations[i+2].predecessor,before[i]); QCOMPARE(relations[i+2].successor,after[i]);
-            QCOMPARE(relations[i+2].calendar,LagCalendar::CalendarDay);
-        }
+        const auto preview=db.previewWorkfaceFlow(first,second);
+        QCOMPARE(preview.size(),4);
+        QCOMPARE(preview[0].predecessor,std::optional<int>(steel[0]));
+        QCOMPARE(preview[0].successor,std::optional<int>(inspections[1]));
+        QVERIFY(!preview[2].successor);
+        QVERIFY(!preview[3].predecessor);
+        db.addDependency({inspections[0],steel[1]});
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,db.createFlowRelations(first,second,2));
+        QCOMPARE(db.dependencies().size(),1);
+        db.deleteDependencies({db.dependencies().first().id});
+        auto flow=db.createFlowRelations(first,second,2);
+        QCOMPARE(flow.size(),2);
         QCOMPARE(db.createFlowRelations(first,second,2),flow);
-        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.createFlowRelations(first,second,3));
-        QCOMPARE(db.dependencies().size(),18);
-        db.deleteDependencies(flow); QCOMPARE(db.dependencies().size(),2);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,db.createFlowRelations(first,second,3));
+        QCOMPARE(db.flowDependencyIds(flow.first()),flow);
+        const auto added=db.splitTaskByWorkfaces(first,{faces[3]});
+        QCOMPARE(added.size(),1);
+        QCOMPARE(db.createFlowRelations(first,second,2).size(),3);
+        const int manual=db.addDependency({steel[0],inspections[0],RelationType::SS});
+        const auto generated=db.flowDependencyIds(flow.first());
+        QCOMPARE(generated.size(),3);
+        QVERIFY(!generated.contains(manual));
+
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,db.splitTaskByWorkfaces(steel[0],{faces[3]}));
+        QVERIFY(db.directChildren(steel[0]).isEmpty());
+    }
+    void splittingLinkedTaskMovesManualConstraintsToChildren() {
+        QTemporaryDir dir;
+        Database db(dir.filePath("schedule.db"));
+        auto faces=workfaceSplits(db,3,480);
+        Activity task;
+        task.type=ActivityType::Waiting;
+        task.name="前道工序";
+        const int before=db.addTask(task);
+        task.name="待拆分工序";
+        const int parent=db.addTask(task,{faces[0].workfaceId});
+        task.name="后道工序";
+        const int after=db.addTask(task);
+        Dependency incoming{before,parent,RelationType::FS,2,LagCalendar::Workday};
+        incoming.category="handover";
+        const int incomingId=db.addDependency(incoming);
+        const int outgoingId=db.addDependency({parent,after,RelationType::FF,1});
+
+        auto invalid=faces[1];
+        invalid.durationMinutes=4;
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,db.splitTaskByWorkfaces(parent,{faces[0],invalid}));
+        QVERIFY(db.directChildren(parent).isEmpty());
+        QCOMPARE(db.dependencies().first().successor,parent);
+
+        const auto children=db.splitTaskByWorkfaces(parent,{faces[1],faces[0]});
+        QCOMPARE(children.size(),2);
+        QCOMPARE(db.splitTaskByWorkfaces(parent,{faces[2]}).size(),1);
+        const auto relations=db.dependencies();
+        QCOMPARE(relations.size(),2);
+        QCOMPARE(relations[0].id,incomingId);
+        QCOMPARE(relations[0].predecessor,before);
+        QCOMPARE(relations[0].successor,children.first());
+        QCOMPARE(relations[0].type,RelationType::FS);
+        QCOMPARE(relations[0].lagDays,2.0);
+        QCOMPARE(relations[0].calendar,LagCalendar::Workday);
+        QCOMPARE(relations[0].category,QStringLiteral("handover"));
+        QCOMPARE(relations[1].id,outgoingId);
+        QCOMPARE(relations[1].predecessor,children.last());
+        QCOMPARE(relations[1].successor,after);
+        QCOMPARE(relations[1].type,RelationType::FF);
+        QCOMPARE(relations[1].lagDays,1.0);
+        const auto result=SchedulingEngine::calculate({db.tasks(),relations,civil(QDate(2026,11,2),QTime(8,0)),{},db.resources()});
+        QVERIFY(result.isComplete());
     }
     void resourcePersistenceFeedsTypedEngine() {
         QTemporaryDir dir;QVERIFY(dir.isValid());Database db(dir.filePath("schedule.db"));

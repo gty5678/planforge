@@ -1,3 +1,4 @@
+#include "workface_fixtures.h"
 #include <QtTest>
 #include <QTemporaryDir>
 #include "planforge/application.h"
@@ -41,8 +42,8 @@ private slots:
         db.updateTask(taskId,task,QVector<int>{roadId});
         QCOMPARE(db.task(taskId)->resources.size(),1);
 
-        const auto sections=db.splitTask(taskId,2);
-        for (int id:sections) QCOMPARE(db.task(id)->resources.first().demand,2.5);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,db.splitTaskByWorkfaces(taskId,workfaceSplits(db,2,30)));
+        QCOMPARE(db.task(taskId)->resources.first().demand,2.5);
     }
     void nestedSummaryUsesLeafWorkAndKeepsItWhenEdited() {
         QTemporaryDir dir;
@@ -152,7 +153,7 @@ private slots:
         Activity task;task.name="区域";int scope=db.addTask(task);
         task.name="A";task.parentId=scope;task.processTemplateId=a;int first=db.addTask(task);
         task.name="B";task.processTemplateId=b;int second=db.addTask(task);
-        auto left=db.splitTask(first,2),right=db.splitTask(second,2);
+        auto splits=workfaceSplits(db,2,240);auto left=db.splitTaskByWorkfaces(first,splits);std::reverse(splits.begin(),splits.end());auto right=db.splitTaskByWorkfaces(second,splits);std::reverse(right.begin(),right.end());
         QCOMPARE(db.syncProcessTemplateDependencies(),2);auto relations=db.dependencies();
         for(int i=0;i<2;++i){QCOMPARE(relations[i].predecessor,left[i]);QCOMPARE(relations[i].successor,right[i]);QCOMPARE(relations[i].type,RelationType::FF);QCOMPARE(relations[i].calendar,LagCalendar::Workday);}
         QCOMPARE(db.syncProcessTemplateDependencies(),2);QCOMPARE(db.dependencies().size(),2);

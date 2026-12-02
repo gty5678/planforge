@@ -10,6 +10,8 @@
 #include "charts/gantt_widget.h"
 #include "charts/network_widget.h"
 #include <QAction>
+#include <QMenuBar>
+#include <QMenu>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -41,6 +43,11 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
         connect(b,&QPushButton::clicked,a,&QAction::trigger);
         connect(a,&QAction::changed,b,[a,b]{b->setEnabled(a->isEnabled());});return b;
     };
+    auto *fileMenu=menuBar()->addMenu("文件");
+    auto *newFile=action("新建工程…","newProject",[this]{projectFileDialog(0);});newFile->setShortcut(QKeySequence::New);fileMenu->addAction(newFile);
+    auto *openFile=action("打开工程…","openProject",[this]{projectFileDialog(1);});openFile->setShortcut(QKeySequence::Open);fileMenu->addAction(openFile);
+    auto *saveAs=action("工程另存为…","saveProjectAs",[this]{projectFileDialog(2);});saveAs->setShortcut(QKeySequence::SaveAs);fileMenu->addAction(saveAs);
+    auto *saved=action("保存工程（自动保存）","saveProject",[this]{statusBar()->showMessage("所有修改已自动保存到当前工程文件",5000);});saved->setShortcut(QKeySequence::Save);fileMenu->addAction(saved);
     auto *projectRow=new QHBoxLayout;
     projectRow->addWidget(new QLabel("项目工具"));
     auto *project=action("项目设置","projectSettings",[this]{ProjectDialog dialog(database_.projectSettings(),this);if(dialog.exec()==QDialog::Accepted){try{database_.updateSettings(dialog.settings());afterChange();}catch(const std::exception &e){warn(e);}}});
@@ -69,12 +76,12 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
     taskRow->addWidget(button(action("新增任务/事件","addTask",[this]{addTask(false);}),"task_add","新增任务或事件；有选中任务时新增同级任务",true));
     taskRow->addWidget(button(action("新增子任务","addChild",[this]{addTask(true);},true),"subtask_add","在当前选中任务下新增子任务"));
     action("编辑任务/事件","editTask",[this]{editTask();},true);
-    taskRow->addWidget(button(action("划分施工段","splitTask",[this]{splitTask();},true),"split","把选中的末级任务划分为多个独立施工段"));
+    taskRow->addWidget(button(action("按作业面拆分","splitTask",[this]{splitTaskByWorkfaces();},true),"split","勾选作业面并为每个作业面生成执行任务"));
     taskRow->addWidget(button(action("删除任务","deleteTask",[this]{deleteTask();},true),"delete","删除当前选中的任务及其下级任务"));
     taskRow->addWidget(button(action("约束关系","relations",[this]{RelationsDialog dialog(database_,this);dialog.exec();if(dialog.changed())afterChange();}),"relations","维护任务之间的 FS、SS、FF、SF 约束关系"));
     taskRow->addWidget(button(action("约束总览","constraints",[this]{showConstraints();}),"overview","查看时间、事件、班组、空间、设备和日历约束"));
     taskRow->addWidget(button(action("从模板创建作业","fromTemplate",[this]{createFromTemplate();}),"template_add","从标准作业模板生成完整任务和事件链"));
-    taskRow->addWidget(button(action("建立流水关系","createFlow",[this]{createFlow();}),"flow","在两道分段工序之间建立对应施工段的流水关系"));
+    taskRow->addWidget(button(action("建立流水关系","createFlow",[this]{createFlow();}),"flow","按相同作业面建立两道工序的交接"));
     depth_=new QComboBox;depth_->setObjectName("treeDepth");depth_->addItem("全部层级",0);for(int n=1;n<=6;++n)depth_->addItem(QStringLiteral("默认展开前 %1 层").arg(n),n);
     depth_->setToolTip("一次性设置任务表的展开深度；之后仍可逐项继续展开或收起");taskRow->addWidget(new QLabel("层级"));taskRow->addWidget(depth_);
     action("全部展开","expandAll",[this]{QSignalBlocker blocker(depth_);depth_->setCurrentIndex(0);tree_->expandAll();});
@@ -111,7 +118,26 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
     connect(tree_,&QTreeWidget::itemSelectionChanged,this,[this]{updateActions();});connect(tree_,&QTreeWidget::itemDoubleClicked,this,[this]{editTask();});
     auto applyTreeDepth=[this]{int limit=depth_->currentData().toInt();refreshing_=true;for(QTreeWidgetItemIterator it(tree_);*it;++it){int depth=0;for(auto *p=(*it)->parent();p;p=p->parent())++depth;(*it)->setExpanded(limit==0 || depth<limit-1);}refreshing_=false;};
     connect(depth_,&QComboBox::currentIndexChanged,this,applyTreeDepth);connect(depth_,&QComboBox::activated,this,applyTreeDepth);
-    tree_->moveRequested=[this](int id,std::optional<int> parentId,std::optional<int> before){try{database_.moveTask(id,parentId,before);afterChange(id);}catch(const std::exception &e){warn(e);refresh();}};
+    tree_->moveRequested=[this](int id,std::optional<int> parentId,std::optional<int> before){
+        auto *parent=tree_->invisibleRootItem();
+        if(parentId) {
+            for(QTreeWidgetItemIterator it(tree_);*it;++it) {
+                if((*it)->data(0,Qt::UserRole).toInt()==*parentId) {
+                    parent=*it;
+                    break;
+                }
+            }
+        }
+        QVector<int> displayedSiblings;
+        for(int i=0;i<parent->childCount();++i) displayedSiblings.append(parent->child(i)->data(0,Qt::UserRole).toInt());
+        try {
+            database_.moveTask(id,parentId,before,displayedSiblings);
+            afterChange(id);
+        } catch(const std::exception &e) {
+            warn(e);
+            refresh();
+        }
+    };
     connect(history_,&QComboBox::currentIndexChanged,this,[this](int index){if(index<0)return;try{database_.setCurrentScheduleRun(history_->itemData(index).toInt());refresh();}catch(const std::exception &e){warn(e);}});
     connect(watcher_,&QFutureWatcher<CalculationOutcome>::finished,this,[this]{const auto outcome=watcher_->result();bool success=outcome.saved.has_value();if(success)resultsDirty_=false;refresh();updateActions();if(!success)QMessageBox::warning(this,"排程失败，已保留原当前版本",outcome.error);emit scheduleFinished(success);if(recalculateAgain_){recalculateAgain_=false;recalculate();}});
     refresh();if(database_.projectSettings().autoRecalculate)QTimer::singleShot(0,this,&Window::recalculate);

@@ -8,12 +8,18 @@
 
 namespace pf {
 inline void addProjectPathOptions(QCommandLineParser &parser) {
+    parser.addPositionalArgument("project", "要打开的 .planforge 工程文件", "[project]");
     parser.addOption({"database", "打开指定 SQLite 项目数据库", "path"});
     parser.addOption({"data-dir", "使用指定数据目录中的 schedule.db（不存在时创建）", "directory"});
 }
 
 // Resolve paths before opening the database; an explicit directory is already the data directory.
 inline QString projectDatabasePath(const QCommandLineParser &parser) {
+    if (!parser.positionalArguments().isEmpty()) {
+        if(parser.positionalArguments().size()!=1 || parser.isSet("database") || parser.isSet("data-dir"))
+            throw std::invalid_argument("工程文件不能与其他路径参数同时指定");
+        return QFileInfo(parser.positionalArguments().first()).absoluteFilePath();
+    }
     if (parser.isSet("database") && parser.isSet("data-dir"))
         throw std::invalid_argument("--database 与 --data-dir 不能同时指定");
     if (parser.isSet("database") || parser.isSet("data-dir")) {

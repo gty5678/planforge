@@ -9,12 +9,16 @@
 #include <QPlainTextEdit>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QStandardPaths>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QVBoxLayout>
 #include <algorithm>
 
 namespace {
+QString publicLibraryPath() {
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/public-process-library.db";
+}
 QComboBox *trades(const pf::Database &db,const QString &selected) {
     auto *combo=new QComboBox;
     for(const auto &t:db.trades())combo->addItem(t.name,t.name);
@@ -25,15 +29,23 @@ QString typeLabel(pf::ActivityType type) {
     switch(type){case pf::ActivityType::Construction:return "施工";case pf::ActivityType::Logistics:return "搬运 / 物流";case pf::ActivityType::Inspection:return "审批 / 验收";case pf::ActivityType::Waiting:return "等待 / 养护";case pf::ActivityType::Milestone:return "事件";}return {};
 }
 }
-TemplateLibraryDialog::TemplateLibraryDialog(pf::Database &db,QWidget *parent,std::optional<int> scope):QDialog(parent),database_(db),scope_(scope) {
-    setObjectName("templateLibrary");setWindowTitle("作业模板库");resize(1100,720);setStyleSheet(pythonApplicationStyle());
-    auto *layout=new QVBoxLayout(this);auto *description=new QLabel("每个作业模板是一套可复用的工艺定义，模板步骤和步骤关系都从属于它。从模板创建现场作业后，会生成一个模板实例及其继承步骤。");description->setWordWrap(true);layout->addWidget(description);
+TemplateLibraryDialog::TemplateLibraryDialog(pf::Database &db,QWidget *parent,std::optional<int> scope,bool publicLibrary):QDialog(parent),database_(db),scope_(scope),publicLibrary_(publicLibrary) {
+    setObjectName("templateLibrary");setWindowTitle(publicLibrary_?"公共工艺库":"项目工艺库");resize(1100,720);setStyleSheet(pythonApplicationStyle());
+    auto *layout=new QVBoxLayout(this);auto *description=new QLabel("项目工艺库随工程保存；公共工艺库由本机各项目共用。复制工艺会包含步骤和步骤关系，之后两份可独立修改。模板衔接在各库内单独维护。");description->setWordWrap(true);layout->addWidget(description);
+    auto *libraries=new QHBoxLayout;
+    libraries->addWidget(new QLabel(publicLibrary_?"当前：公共工艺库（本机共用）":"当前：项目工艺库"));
+    if(!publicLibrary_) {
+        ui::button(libraries,"管理公共工艺库","managePublicLibrary",this,[this]{try{pf::Database shared(publicLibraryPath());TemplateLibraryDialog dialog(shared,this,std::nullopt,true);dialog.exec();}catch(const std::exception &e){ui::warn(this,e);}});
+        ui::button(libraries,"从公共库复制","importPublicTemplate",this,[this]{importPublicTemplate();});
+        ui::button(libraries,"存入公共库","exportPublicTemplate",this,[this]{exportPublicTemplate();});
+    }
+    libraries->addStretch();layout->addLayout(libraries);
     auto *inheritance=new QLabel("继承关系：作业模板  →  模板步骤与规则  →  现场任务实例");inheritance->setStyleSheet("font-weight: 600; color: #24527A; padding: 4px 0;");layout->addWidget(inheritance);
     auto *selection=new QHBoxLayout;selection->addWidget(new QLabel("当前模板"));selector_=new QComboBox;selector_->setObjectName("templateSelector");selection->addWidget(selector_,1);selection->addStretch();layout->addLayout(selection);
     tabs_=new QTabWidget;tabs_->setObjectName("templateTabs");layout->addWidget(tabs_,1);
     auto page=[&](const QString &title,QTableWidget *table){auto *page=new QWidget;auto *body=new QVBoxLayout(page);auto *buttons=new QHBoxLayout;body->addLayout(buttons);body->addWidget(table,1);tabs_->addTab(page,title);return buttons;};
     templates_=ui::table({"模板名称","默认工种","说明"},"templatesTable");auto *templateButtons=page("作业模板",templates_);
-    ui::button(templateButtons,"新增模板","addTemplate",this,[this]{editTemplate(false);});ui::button(templateButtons,"修改模板","editTemplate",this,[this]{editTemplate(true);});ui::button(templateButtons,"删除模板","deleteTemplate",this,[this]{removeTemplate();});ui::button(templateButtons,"生成作业实例","instantiateTemplate",this,[this]{instantiate();});templateButtons->addStretch();
+    ui::button(templateButtons,"新增模板","addTemplate",this,[this]{editTemplate(false);});ui::button(templateButtons,"修改模板","editTemplate",this,[this]{editTemplate(true);});ui::button(templateButtons,"删除模板","deleteTemplate",this,[this]{removeTemplate();});if(!publicLibrary_)ui::button(templateButtons,"生成作业实例","instantiateTemplate",this,[this]{instantiate();});templateButtons->addStretch();
     steps_=ui::table({"步骤","类型","角色","默认工种","时长","时间类型","说明"},"templateSteps");auto *stepButtons=page("模板步骤",steps_);ui::button(stepButtons,"新增步骤","addTemplateStep",this,[this]{editStep(false);});ui::button(stepButtons,"修改步骤","editTemplateStep",this,[this]{editStep(true);});ui::button(stepButtons,"删除步骤","deleteTemplateStep",this,[this]{removeStep();});stepButtons->addStretch();
     stepRules_=ui::table({"业务类别","前置步骤","关系","间隔","单位","后续步骤"},"templateStepRules");auto *stepRuleButtons=page("步骤关系",stepRules_);ui::button(stepRuleButtons,"新增步骤关系","addStepRule",this,[this]{addRule(true);});ui::button(stepRuleButtons,"删除步骤关系","deleteStepRule",this,[this]{removeRule(true);});stepRuleButtons->addStretch();
     instances_=ui::table({"现场任务实例","继承步骤","计算开始","计算完成","来源说明"},"templateInstances");page("现场任务实例",instances_)->addStretch();
@@ -93,3 +105,17 @@ void TemplateLibraryDialog::removeTemplate(){auto id=ui::selected(templates_);if
 void TemplateLibraryDialog::removeStep(){auto id=ui::selected(steps_);if(!id || QMessageBox::question(this,"删除步骤","删除模板步骤和继承关系，保留已生成的任务？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;try{database_.deleteWorkTemplateStep(*id);changed_=true;reloadSteps();}catch(const std::exception &e){ui::warn(this,e);}}
 void TemplateLibraryDialog::removeRule(bool stepRule){auto id=ui::selected(stepRule?stepRules_:rules_);if(!id || QMessageBox::question(this,"删除规则","删除选中的模板规则？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;try{if(stepRule)database_.deleteWorkTemplateStepDependency(*id);else database_.deleteProcessTemplateDependency(*id);changed_=true;reload();}catch(const std::exception &e){ui::warn(this,e);}}
 void TemplateLibraryDialog::instantiate(){auto id=ui::selected(templates_);if(!id)return;bool ok=false;auto name=QInputDialog::getText(this,"生成作业实例","实例名称",QLineEdit::Normal,templates_->item(templates_->currentRow(),0)->text(),&ok);if(!ok)return;try{created_=database_.createWorkTemplateInstance(*id,name,scope_);changed_=true;findChild<QLabel*>("instanceCreated")->setText(QStringLiteral("已生成“%1”；关闭窗口后更新排程。").arg(name));findChild<QLabel*>("instanceCreated")->show();reloadSteps();}catch(const std::exception &e){ui::warn(this,e);}}
+
+void TemplateLibraryDialog::importPublicTemplate() {
+    try {
+        pf::Database shared(publicLibraryPath());auto entries=shared.processTemplates();
+        if(entries.isEmpty()){QMessageBox::information(this,"公共工艺库","公共工艺库还没有工艺，可先管理公共库或将项目工艺存入公共库。");return;}
+        QStringList labels;for(const auto &t:entries)labels.append(QStringLiteral("%1 · %2").arg(t.id).arg(t.name));
+        bool ok=false;auto selected=QInputDialog::getItem(this,"从公共库复制","选择工艺（含步骤和步骤关系）",labels,0,false,&ok);if(!ok)return;
+        int id=database_.copyProcessTemplateFrom(shared,entries[labels.indexOf(selected)].id);changed_=true;reload(id);
+    }catch(const std::exception &e){ui::warn(this,e);}
+}
+void TemplateLibraryDialog::exportPublicTemplate() {
+    auto id=ui::selected(templates_);if(!id)return;
+    try{pf::Database shared(publicLibraryPath());shared.copyProcessTemplateFrom(database_,*id);QMessageBox::information(this,"存入公共库","已复制到公共工艺库，包含步骤和步骤关系。可供其他项目使用。");}catch(const std::exception &e){ui::warn(this,e);}
+}

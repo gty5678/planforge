@@ -6,7 +6,7 @@
 QIcon applicationIcon() {
     static const bool initialized=[] {Q_INIT_RESOURCE(planforge_assets);return true;}();
     Q_UNUSED(initialized);
-    return QIcon(":/planforge/schedule_engine_logo_v2.png");
+    return QIcon(":/planforge/planforge_icon.png");
 }
 
 // Preserve the Python application's vector icon geometry across platforms.
