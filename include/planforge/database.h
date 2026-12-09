@@ -40,6 +40,7 @@ struct WorkfaceFlowMatch {
     QString name;
     std::optional<int> predecessor;
     std::optional<int> successor;
+    std::optional<SuccessorDependencyStatus> status;
 };
 struct ConstraintRow {QString kind;QString category;QString subject;QString rule;QString status;};
 class Database {
@@ -50,6 +51,8 @@ public:
     QVariantMap settings() const;
     ProjectSettings projectSettings() const;
     void updateSettings(const ProjectSettings &settings);
+    QMap<QString,int> viewExpansionDepths() const;
+    void setViewExpansionDepth(const QString &view, int visibleLevels);
     QVector<CalendarException> calendarExceptions() const;
     QMap<QDate,bool> calendarExceptionMap() const;
     void saveCalendarException(QDate date,bool working,const QString &name = {});
@@ -103,18 +106,25 @@ public:
     QVector<Activity> flowSummaries() const;
     QVector<ConstraintRow> constraintOverview() const;
     int addTask(Activity task, const QVector<int> &resourceIds = {});
-    void updateTask(int id, Activity task, std::optional<QVector<int>> resourceIds = std::nullopt, bool applyTradeToChildren = false);
+    enum class DurationEdit { Existing, KeepSummary, SplitTotal };
+    bool isWorkfaceSplitSummary(int summaryId) const;
+    void updateTask(int id, Activity task, std::optional<QVector<int>> resourceIds = std::nullopt,
+                    bool applyTradeToChildren = false, DurationEdit durationEdit = DurationEdit::Existing);
     void deleteTask(int id);
     void moveTask(int id, std::optional<int> parentId, std::optional<int> beforeId = std::nullopt,
                   const QVector<int> &displayedSiblings = {});
     QVector<int> descendantIds(int id) const;
     QVector<int> splitTaskByWorkfaces(int id, const QVector<WorkfaceSplit> &splits);
-    QVector<WorkfaceFlowMatch> previewWorkfaceFlow(int predecessorSummaryId, int successorSummaryId) const;
+    QVector<WorkfaceFlowMatch> previewWorkfaceFlow(int predecessorSummaryId, int successorSummaryId,
+                                                 std::optional<int> minimumLag = std::nullopt) const;
     QVector<int> createFlowRelations(int predecessorSummaryId, int successorSummaryId, int minimumLag);
     QVector<Dependency> dependencies() const;
     int addDependency(const Dependency &dependency);
     QMap<int, SuccessorDependencyStatus> previewSuccessorDependencies(const Dependency &rule, const QVector<int> &successors) const;
     int addSuccessorDependencies(const Dependency &rule, const QVector<int> &successors);
+    QMap<int, SuccessorDependencyStatus> previewPredecessorDependencies(const Dependency &rule, const QVector<int> &predecessors) const;
+    int addPredecessorDependencies(const Dependency &rule, const QVector<int> &predecessors);
+    int addWorkfaceSequence(const Dependency &rule, int summaryId, const QVector<int> &orderedTasks);
     void updateDependency(int id, const Dependency &dependency);
     void deleteDependencies(const QVector<int> &ids);
     QVector<int> flowDependencyIds(int id) const;
@@ -124,7 +134,11 @@ public:
     int addResource(Resource resource);
     void updateResource(int id,Resource resource,bool replaceSkills = true);
     void deleteResource(int id);
-    void saveCrewCalendarExceptions(int crewId,const QVector<QDate> &dates,bool working,const QString &name = {});
+    QVector<MaterialDelivery> materialDeliveries() const;
+    int saveMaterialDelivery(MaterialDelivery delivery);
+    void deleteMaterialDelivery(int id);
+    void saveCrewCalendarExceptions(int crewId,const QVector<QDate> &dates,bool working,const QString &name = {},
+        std::optional<int> capacity = std::nullopt);
     QVector<CalendarException> crewCalendarExceptions(int crewId) const;
     void deleteCrewCalendarExceptions(int crewId,const QVector<QDate> &dates);
     QMap<int,StoredScheduleResult> scheduleResults(std::optional<int> runId = std::nullopt) const;

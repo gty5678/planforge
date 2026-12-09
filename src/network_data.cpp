@@ -31,12 +31,12 @@ NetworkData collapsedNetworkData(const QVector<Activity> &tasks,const QVector<De
     QSet<int> scheduled;
     for(int id:display){if(!byId.contains(id))throw std::invalid_argument("网络图汇总任务不存在");if(dated(schedule,id)){result.tasks.append(byId[id]);scheduled.insert(id);}}
     sortTasks(result.tasks,schedule);
-    QMap<std::tuple<int,int,RelationType>,qsizetype> index;
+    QMap<QPair<int,int>,qsizetype> index;
     for(auto relation:dependencies) {
         relation.predecessor=result.sourceToDisplay.value(relation.predecessor,relation.predecessor);
         relation.successor=result.sourceToDisplay.value(relation.successor,relation.successor);
         if(relation.predecessor==relation.successor || !scheduled.contains(relation.predecessor) || !scheduled.contains(relation.successor))continue;
-        auto key=std::tuple(relation.predecessor,relation.successor,relation.type);
+        auto key=qMakePair(relation.predecessor,relation.successor);
         if(index.contains(key)){++result.dependencies[index[key]].collapsedCount;continue;}
         index[key]=result.dependencies.size();result.dependencies.append({relation,1});
     }

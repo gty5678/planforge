@@ -6,6 +6,70 @@ using namespace pf;
 class ProjectTests:public QObject {
     Q_OBJECT
 private slots:
+    void independentCrewSkipsPreviousAssignmentAndKeepsEquipmentConstraints() {
+        QTemporaryDir dir;
+        Database db(dir.filePath("schedule.db"));
+        auto settings=db.projectSettings();
+        settings.projectStart=QDate(2026,11,2);
+        db.updateSettings(settings);
+
+        Resource crew;
+        crew.name="共享班组";
+        crew.type=ResourceType::Crew;
+        crew.skills={"杂工"};
+        const int crewId=db.addResource(crew);
+        Resource equipment;
+        equipment.name="共享设备";
+        equipment.type=ResourceType::Equipment;
+        const int equipmentId=db.addResource(equipment);
+
+        Activity task;
+        task.name="现场施工";
+        task.durationMinutes=60;
+        const int independentId=db.addTask(task,{equipmentId});
+        task.name="共享班组施工";
+        const int sharedId=db.addTask(task);
+        task.name="设备作业";
+        task.type=ActivityType::Inspection;
+        const int equipmentTaskId=db.addTask(task,{equipmentId});
+
+        const auto before=SchedulingService(db).recalculate().result;
+        QCOMPARE(before.crewAssignments.value(independentId),crewId);
+        QCOMPARE(before.dates.value(sharedId).start,before.dates.value(independentId).finish);
+
+        auto edited=*db.task(independentId);
+        edited.independentCrew=true;
+        db.updateTask(independentId,edited);
+        Database reopened(db.path());
+        QVERIFY(reopened.task(independentId)->independentCrew);
+        const auto after=SchedulingService(reopened).recalculate().result;
+        QVERIFY(!after.crewAssignments.contains(independentId));
+        QVERIFY(!reopened.scheduleResults().value(independentId).crewId);
+        QCOMPARE(after.crewAssignments.value(sharedId),crewId);
+        QCOMPARE(after.dates.value(sharedId).start,after.dates.value(independentId).start);
+        QCOMPARE(after.dates.value(equipmentTaskId).start,after.dates.value(independentId).finish);
+
+        edited=*reopened.task(independentId);
+        edited.independentCrew=false;
+        reopened.updateTask(independentId,edited);
+        QCOMPARE(SchedulingService(reopened).recalculate().result.crewAssignments.value(independentId),crewId);
+    }
+    void independentCrewCarriesOverWhenSplittingByWorkface() {
+        QTemporaryDir dir;
+        Database db(dir.filePath("schedule.db"));
+        Activity task;
+        task.name="独立班组施工";
+        task.independentCrew=true;
+        const int parentId=db.addTask(task);
+        const auto children=db.splitTaskByWorkfaces(parentId,workfaceSplits(db,2,60));
+        QCOMPARE(children.size(),2);
+        const auto result=SchedulingService(db).recalculate().result;
+        for (int id:children) {
+            QVERIFY(db.task(id)->independentCrew);
+            QVERIFY(result.dates.contains(id));
+            QVERIFY(!result.crewAssignments.contains(id));
+        }
+    }
     void editingAndSplittingRouteTasksPreservesCapacityDemand() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -127,18 +191,18 @@ private slots:
         int templateId=db.addProcessTemplate({0,"地坪作业","泥瓦工",{}});
         WorkTemplateStep step;step.templateId=templateId;step.name="材料到场";step.type=ActivityType::Milestone;step.role=StepRole::Prerequisite;step.eventStatus=EventStatus::Pending;int eventStep=db.addWorkTemplateStep(step);
         step.name="施工";step.type=ActivityType::Construction;step.role=StepRole::Execution;step.defaultTrade="泥瓦工";step.durationMinutes=480;int workStep=db.addWorkTemplateStep(step);
-        Dependency rule{eventStep,workStep,RelationType::FS,1,LagCalendar::CalendarDay};int ruleId=db.addWorkTemplateStepDependency(templateId,rule);
+        Dependency rule{eventStep,workStep,1,LagCalendar::CalendarDay};int ruleId=db.addWorkTemplateStepDependency(templateId,rule);
         QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.addWorkTemplateStepDependency(templateId,{workStep,eventStep}));
         int root=db.createWorkTemplateInstance(templateId,"一层地坪");auto tasks=db.tasks();QCOMPARE(tasks.size(),3);QCOMPARE(db.dependencies().size(),1);QCOMPARE(db.dependencies().first().sourceType,QStringLiteral("work_template"));
         auto event=std::find_if(tasks.begin(),tasks.end(),[&](const auto &t){return t.workTemplateStepId==eventStep;});
         auto work=std::find_if(tasks.begin(),tasks.end(),[&](const auto &t){return t.workTemplateStepId==workStep;});QVERIFY(event!=tasks.end());QVERIFY(work!=tasks.end());QCOMPARE(event->eventStatus,EventStatus::Pending);
         int eventId=event->id,workId=work->id;
         db.deleteWorkTemplateStepDependency(ruleId);QVERIFY(db.dependencies().isEmpty());
-        db.addWorkTemplateStepDependency(templateId,{eventStep,workStep,RelationType::SS,2,LagCalendar::Workday});db.syncWorkTemplateDependencies();QCOMPARE(db.dependencies().first().type,RelationType::SS);
-        db.deleteDependencies({db.dependencies().first().id});db.addDependency({eventId,workId,RelationType::FF});QCOMPARE(db.syncWorkTemplateDependencies(),0);QCOMPARE(db.dependencies().first().sourceType,QStringLiteral("manual"));
+        db.addWorkTemplateStepDependency(templateId,{eventStep,workStep,2,LagCalendar::Workday});db.syncWorkTemplateDependencies();QCOMPARE(db.dependencies().first().lagDays,2.0);
+        db.deleteDependencies({db.dependencies().first().id});db.addDependency({eventId,workId});QCOMPARE(db.syncWorkTemplateDependencies(),0);QCOMPARE(db.dependencies().first().sourceType,QStringLiteral("manual"));
         int other=db.addProcessTemplate({0,"验收作业","安装工",{}});WorkTemplateStep inspection;inspection.templateId=other;inspection.name="验收";inspection.type=ActivityType::Inspection;int inspectionStep=db.addWorkTemplateStep(inspection);
         QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.addWorkTemplateStepDependency(templateId,{workStep,inspectionStep}));
-        int otherRoot=db.createWorkTemplateInstance(other,"一层验收");db.addProcessTemplateDependency({templateId,other,RelationType::FS,3});
+        int otherRoot=db.createWorkTemplateInstance(other,"一层验收");db.addProcessTemplateDependency({templateId,other,3});
         QCOMPARE(db.syncProcessTemplateDependencies(),1);auto relations=db.dependencies();QCOMPARE(relations.size(),2);
         auto generated=std::find_if(relations.begin(),relations.end(),[](const auto &d){return d.sourceType=="process_template";});QVERIFY(generated!=relations.end());QCOMPARE(generated->predecessor,workId);
         auto current=db.tasks();auto final=std::find_if(current.begin(),current.end(),[&](const auto &t){return t.parentId==otherRoot;});QCOMPARE(generated->successor,final->id);
@@ -149,14 +213,49 @@ private slots:
     void processRulesPairSegmentsWithinScope() {
         QTemporaryDir dir;QVERIFY(dir.isValid());Database db(dir.filePath("schedule.db"));
         int a=db.addProcessTemplate({0,"A","杂工",{}}),b=db.addProcessTemplate({0,"B","杂工",{}});
-        db.addProcessTemplateDependency({a,b,RelationType::FF,2,LagCalendar::Workday,"handover"});
+        db.addProcessTemplateDependency({a,b,2,LagCalendar::Workday,"handover"});
         Activity task;task.name="区域";int scope=db.addTask(task);
         task.name="A";task.parentId=scope;task.processTemplateId=a;int first=db.addTask(task);
         task.name="B";task.processTemplateId=b;int second=db.addTask(task);
         auto splits=workfaceSplits(db,2,240);auto left=db.splitTaskByWorkfaces(first,splits);std::reverse(splits.begin(),splits.end());auto right=db.splitTaskByWorkfaces(second,splits);std::reverse(right.begin(),right.end());
         QCOMPARE(db.syncProcessTemplateDependencies(),2);auto relations=db.dependencies();
-        for(int i=0;i<2;++i){QCOMPARE(relations[i].predecessor,left[i]);QCOMPARE(relations[i].successor,right[i]);QCOMPARE(relations[i].type,RelationType::FF);QCOMPARE(relations[i].calendar,LagCalendar::Workday);}
+        for(int i=0;i<2;++i){QCOMPARE(relations[i].predecessor,left[i]);QCOMPARE(relations[i].successor,right[i]);QCOMPARE(relations[i].calendar,LagCalendar::Workday);}
         QCOMPARE(db.syncProcessTemplateDependencies(),2);QCOMPARE(db.dependencies().size(),2);
+    }
+    void operationRulesConnectOnlyMatchingWorkfaces() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Database db(dir.filePath("schedule.db"));
+        const int preparation=db.addProcessTemplate({0,"基层处理"});
+        const int leveling=db.addProcessTemplate({0,"自流平"});
+        const int rule=db.addProcessTemplateDependency(
+            {preparation,leveling,2,LagCalendar::CalendarDay,"handover"});
+        const auto faces=workfaceSplits(db,3,480);
+        const auto add=[&](int operation,int face) {
+            Activity task;
+            task.name=operation==preparation?"基层处理":"自流平";
+            task.processTemplateId=operation;
+            return db.addTask(task,{faces[face].workfaceId});
+        };
+
+        const int eastBefore=add(preparation,0);
+        const int westBefore=add(preparation,1);
+        add(preparation,2);
+        const int westAfter=add(leveling,1);
+        const int eastAfter=add(leveling,0);
+
+        QCOMPARE(db.syncProcessTemplateDependencies(),2);
+        const auto relations=db.dependencies();
+        QCOMPARE(relations.size(),2);
+        QMap<int,int> actual;
+        for(const auto &relation:relations) {
+            actual.insert(relation.predecessor,relation.successor);
+            QCOMPARE(relation.templateRelationId,std::optional<int>(rule));
+            QCOMPARE(relation.lagDays,2.0);
+            QCOMPARE(relation.category,QStringLiteral("handover"));
+        }
+        const QMap<int,int> expected{{eastBefore,eastAfter},{westBefore,westAfter}};
+        QCOMPARE(actual,expected);
     }
     void servicePublishesOnlySuccessfulCalculation() {
         QTemporaryDir dir;QVERIFY(dir.isValid());Database db(dir.filePath("schedule.db"));

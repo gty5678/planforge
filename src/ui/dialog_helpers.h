@@ -12,12 +12,8 @@
 #include <optional>
 
 namespace ui {
-inline QString relationLabel(const QString &code) {
-    const QMap<QString,QString> labels{{"FS","完成 → 开始（FS）"},{"SS","开始 → 开始（SS）"},{"FF","完成 → 完成（FF）"},{"SF","开始 → 完成（SF）"}};
-    return labels.value(code,code);
-}
 inline QString categoryLabel(const QString &code) {
-    const QMap<QString,QString> labels{{"process","工艺"},{"material","材料"},{"drawing","图纸"},{"inspection","验收"},{"handover","移交"},{"legal","手续 / 法规"},{"logistics","物流"}};
+    const QMap<QString,QString> labels{{"process","工序衔接"},{"material","材料"},{"drawing","图纸"},{"inspection","验收"},{"handover","移交"},{"legal","手续 / 法规"},{"logistics","物流"}};
     return labels.value(code,code);
 }
 inline QTableWidget *table(const QStringList &headers,const QString &name) {

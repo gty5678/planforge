@@ -1,5 +1,6 @@
 #include "planforge/database.h"
 #include "interval_storage.h"
+#include "workface_binding.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -104,6 +105,24 @@ void Database::initialize() {
         s.execute("UPDATE tasks SET duration_minutes = CAST(ROUND(duration_days * 480) AS INTEGER) WHERE duration_minutes IS NULL");
         s.execute("INSERT OR IGNORE INTO schedule_settings(id, project_start) VALUES(1, ?)", {QDate::currentDate().toString(Qt::ISODate)});
 
+        s.execute(QString::fromUtf8(legacyCleanupSql));
+        // Older splits saved the bound workface as a prefix in the task name.
+        for (const auto &row:s.rows(QStringLiteral(
+            "SELECT t.id,t.name,p.name AS parent_name,w.name AS workface_name "
+            "FROM tasks t JOIN tasks p ON p.id=t.parent_id "
+            "JOIN task_resource_demands d ON d.task_id=t.id JOIN (%1) w ON w.id=d.resource_id "
+            "WHERE substr(t.name,1,length(w.name)+3)=w.name || ' · '")
+            .arg(QString::fromLatin1(workfaceResourcesSql)))) {
+            const auto name=row["name"].toString().mid(row["workface_name"].toString().size()+3);
+            if (cleanTaskName(name)==cleanTaskName(row["parent_name"].toString()))
+                s.execute("UPDATE tasks SET name=? WHERE id=?",{cleanTaskName(name),row["id"]});
+        }
+        for (const auto &row:s.rows("SELECT id,name FROM tasks WHERE name GLOB '*[（(]*'")) {
+            const auto name=row["name"].toString();
+            const auto cleaned=cleanTaskName(name);
+            if (cleaned!=name) s.execute("UPDATE tasks SET name=? WHERE id=?",{cleaned,row["id"]});
+        }
+
         const QStringList legacy{"calculated_start", "calculated_finish", "calculated_crew_id", "schedule_reason"};
         QStringList present, predicates;
         for (const auto &column : legacy) if (originalTaskColumns.contains(column)) {
@@ -130,6 +149,24 @@ void Database::initialize() {
         }
         for (const auto &column : present) s.execute("ALTER TABLE tasks DROP COLUMN " + column);
 
+        // Keep the legacy column for compatibility with projects created by earlier releases.
+        bool convertedRelations = false;
+        for (const auto &table : {QStringLiteral("dependencies"),
+                                  QStringLiteral("process_template_dependencies"),
+                                  QStringLiteral("work_template_step_dependencies")}) {
+            auto update = s.execute("UPDATE " + table + " SET relation_type = 'FS' WHERE relation_type IS NOT 'FS'");
+            convertedRelations |= update.numRowsAffected() > 0;
+            // Existing tables can still have the old CHECK constraint.
+            s.execute(QStringLiteral("CREATE TRIGGER IF NOT EXISTS %1_fs_insert BEFORE INSERT ON %1 "
+                                     "WHEN NEW.relation_type IS NOT 'FS' "
+                                     "BEGIN SELECT RAISE(ABORT, 'Only FS dependencies are supported'); END").arg(table));
+            s.execute(QStringLiteral("CREATE TRIGGER IF NOT EXISTS %1_fs_update BEFORE UPDATE OF relation_type ON %1 "
+                                     "WHEN NEW.relation_type IS NOT 'FS' "
+                                     "BEGIN SELECT RAISE(ABORT, 'Only FS dependencies are supported'); END").arg(table));
+        }
+        if (convertedRelations)
+            s.execute("UPDATE schedule_runs SET is_current = 0 WHERE is_current = 1");
+
         const QStringList trades{"杂工","泥瓦工","水电工","木工","油漆工","安装工"};
         const QStringList colors{"#78909C","#C97838","#1976D2","#8D6E63","#8E5AA9","#2E8B57"};
         if (s.rows("SELECT 1 FROM trade_definitions LIMIT 1").isEmpty())
@@ -144,7 +181,21 @@ void Database::initialize() {
             if (query.numRowsAffected()) ++order;
         }
         s.execute("DELETE FROM task_resource_demands WHERE resource_id IN (SELECT id FROM resources WHERE resource_type = 'crew')");
-        s.execute(QString::fromUtf8(legacyCleanupSql));
+    });
+}
+QMap<QString,int> Database::viewExpansionDepths() const {
+    QMap<QString,int> depths;
+    session([&](DatabaseSession &s) {
+        for (const auto &row : s.rows("SELECT view_name, visible_levels FROM view_expansion"))
+            depths.insert(row["view_name"].toString(), row["visible_levels"].toInt());
+    });
+    return depths;
+}
+void Database::setViewExpansionDepth(const QString &view, int visibleLevels) {
+    session([&](DatabaseSession &s) {
+        s.execute("INSERT INTO view_expansion(view_name, visible_levels) VALUES(?, ?) "
+                  "ON CONFLICT(view_name) DO UPDATE SET visible_levels = excluded.visible_levels",
+                  {view, visibleLevels});
     });
 }
 QVariantMap Database::settings() const {

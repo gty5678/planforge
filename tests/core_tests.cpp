@@ -24,6 +24,32 @@ private slots:
     void continuousCrewOccupancyCountsEachDayBeforeLaterWork() {
         WorkCalendar calendar;calendar.weekendWorking=true;Resource crew;crew.id=1;crew.name="班组";crew.type=ResourceType::Crew;Span occupied{civil(QDate(2026,11,2),QTime(8,0)),civil(QDate(2026,11,4),QTime(17,0))};Allocations allocations;allocations[1].append({occupied.start,occupied.finish,1,1,{occupied}});Activity next;next.id=2;next.durationMinutes=60;ScheduleOptions options;options.crewMaxConsecutiveDays=3;auto slot=earliestResourceSlot(calendar,next,civil(QDate(2026,11,5),QTime(8,0)),{crew},allocations,options);QCOMPARE(slot.dates.start,civil(QDate(2026,11,6),QTime(8,0)));
     }
+    void dailyCrewCapacityChecksAllDaysOfAnActivity() {
+        const QDate monday(2026,11,2);
+        const auto start=civil(monday,QTime(8,0));
+        Resource crew;
+        crew.id=10;
+        crew.name="施工班组";
+        crew.type=ResourceType::Crew;
+        crew.skills={"杂工"};
+        crew.dailyCapacity={{monday,2},{monday.addDays(2),2}};
+        Activity first;
+        first.id=1;
+        first.trade="杂工";
+        first.crewRequired=true;
+        first.durationMinutes=960;
+        Activity second=first;
+        second.id=2;
+        Activity third=first;
+        third.id=3;
+        third.durationMinutes=480;
+        const auto schedule=SchedulingEngine::calculate({first,second,third},{},start,WorkCalendar(),QVector<Resource>{crew});
+        QVERIFY(schedule.isComplete());
+        QCOMPARE(schedule.dates[1].start,start);
+        QCOMPARE(schedule.dates[2].start,civil(monday.addDays(2),QTime(8,0)));
+        QCOMPARE(schedule.dates[3].start,start);
+        for (int id:{1,2,3}) QCOMPARE(schedule.crewAssignments[id],crew.id);
+    }
     void zeroDurationSummaryOfEventsIsAllowed() {
         Activity summary;summary.id=1;summary.durationMinutes=0;Activity event;event.id=2;event.parentId=1;event.type=ActivityType::Milestone;event.durationMinutes=0;event.eventStatus=EventStatus::Occurred;event.eventTime=civil(QDate(2026,11,2),QTime(9,0));auto start=civil(QDate(2026,11,2),QTime(8,0));auto result=SchedulingEngine::calculate({summary,event},{},start);QVERIFY(result.isComplete());QCOMPARE(result.dates[1].start,event.eventTime);QCOMPARE(result.dates[1].finish,event.eventTime);QVERIFY_THROWS_EXCEPTION(std::invalid_argument, SchedulingEngine::calculate({summary},{},start));summary.durationMinutes=-1;QVERIFY_THROWS_EXCEPTION(std::invalid_argument, SchedulingEngine::calculate({summary,event},{},start));
     }
@@ -39,37 +65,46 @@ private slots:
         c.sessions={{QTime(7,0),QTime(10,0)}};
         QCOMPARE(c.dailyMinutes(),180);
     }
-    void relationships() {
+    void finishToStartWaitsForPredecessor() {
         Activity a; a.id=1; a.durationMinutes=480;
         Activity b; b.id=2; b.durationMinutes=240;
+        Activity independent; independent.id=3; independent.durationMinutes=960;
         const auto start=civil(QDate(2026,11,2),QTime(8,0));
-        auto run=[&](RelationType type){return SchedulingEngine::calculate({a,b},{{1,2,type}},start);};
-        QCOMPARE(run(RelationType::FS).dates[2].start,civil(QDate(2026,11,3),QTime(8,0)));
-        QCOMPARE(run(RelationType::SS).dates[2].start,start);
-        QCOMPARE(run(RelationType::FF).dates[2].finish,civil(QDate(2026,11,2),QTime(17,0)));
-        QCOMPARE(run(RelationType::SF).dates[2].finish,start.addMSecs(1));
+        const auto result=SchedulingEngine::calculate({a,b,independent},{{1,2}},start);
+        QCOMPARE(result.dates[1].finish,civil(QDate(2026,11,2),QTime(17,0)));
+        QCOMPARE(result.dates[2].start,civil(QDate(2026,11,3),QTime(8,0)));
+        QCOMPARE(result.dates[3].start,start);
+        QVERIFY(result.dates[2].start<result.dates[3].finish);
     }
-    void finishConstraintsCrossNonWorkingGaps() {
+    void finishToStartRejectsNegativeLag() {
+        Activity a; a.id=1; a.durationMinutes=480;
+        Activity b; b.id=2; b.durationMinutes=240;
+        const QVector<Dependency> dependencies{{1,2,-0.25,LagCalendar::Workday}};
+        const auto start=civil(QDate(2026,11,2),QTime(8,0));
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, SchedulingEngine::calculate({a,b},dependencies,start));
+    }
+    void finishToStartCycleIsRejected() {
+        Activity a; a.id=1; a.durationMinutes=60;
+        Activity b; b.id=2; b.durationMinutes=60;
+        const QVector<Dependency> dependencies{{1,2},{2,1}};
+        const auto start=civil(QDate(2026,11,2),QTime(8,0));
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, SchedulingEngine::calculate({a,b},dependencies,start));
+    }
+    void finishToStartResumesAfterCalendarGap() {
         const QDate monday(2026,11,2);
-        const auto start=civil(monday,QTime(8,0));
         Activity event;
         event.id=1;
         event.type=ActivityType::Milestone;
         event.eventStatus=EventStatus::Occurred;
         event.durationMinutes=0;
+        event.eventTime=civil(monday,QTime(12,30));
         Activity work;
         work.id=2;
         work.durationMinutes=60;
-        for (auto type:{RelationType::FF,RelationType::SF}) {
-            event.eventTime=civil(monday,QTime(12,30));
-            auto result=SchedulingEngine::calculate({event,work},{{1,2,type}},start);
-            QCOMPARE(result.dates[2].finish,civil(monday,QTime(13,0,0,1)));
-            event.eventTime=civil(monday,QTime(12,0));
-            result=SchedulingEngine::calculate({event,work},{{1,2,type}},start);
-            QCOMPARE(result.dates[2].finish,event.eventTime);
-        }
+        const auto result=SchedulingEngine::calculate({event,work},{{1,2}},civil(monday,QTime(8,0)));
+        QCOMPARE(result.dates[2].start,civil(monday,QTime(13,0)));
     }
-    void pathOpeningStillAppliesWithFinishToFinish() {
+    void pathOpeningStillAppliesWithFinishToStart() {
         const QDate monday(2026,11,2);
         Activity gate;
         gate.id=1;
@@ -86,7 +121,7 @@ private slots:
         transport.type=ActivityType::Logistics;
         transport.durationMinutes=60;
         transport.resources={path};
-        const auto result=SchedulingEngine::calculate({gate,transport},{{1,2,RelationType::FF}},civil(monday,QTime(8,0)));
+        const auto result=SchedulingEngine::calculate({gate,transport},{{1,2}},civil(monday,QTime(8,0)));
         QCOMPARE(result.dates[2].start,gate.eventTime);
     }
     void isolatedDemandOverCapacityIsBlockedOrReported() {

@@ -15,13 +15,47 @@ namespace {
 ChartProject project(int count=3) {
     ChartProject p;p.settings.projectStart=QDate(2026,11,2);p.tradeColors["泥瓦工"]="#228855";
     pf::Activity root;root.id=1;root.name="住宅施工";p.tasks.append(root);
-    for(int i=0;i<count;++i){pf::Activity t;t.id=i+2;t.parentId=1;t.name=QStringLiteral("墙面施工 %1").arg(i+1);t.trade="泥瓦工";p.tasks.append(t);p.schedule.dates[t.id]={pf::civil(p.settings.projectStart.addDays(i),QTime(8,0)),pf::civil(p.settings.projectStart.addDays(i),QTime(17,0))};if(i)p.dependencies.append({i+1,i+2,pf::RelationType::FS});}
+    for(int i=0;i<count;++i){pf::Activity t;t.id=i+2;t.parentId=1;t.name=QStringLiteral("墙面施工 %1").arg(i+1);t.trade="泥瓦工";p.tasks.append(t);p.schedule.dates[t.id]={pf::civil(p.settings.projectStart.addDays(i),QTime(8,0)),pf::civil(p.settings.projectStart.addDays(i),QTime(17,0))};if(i)p.dependencies.append({i+1,i+2});}
     p.schedule.dates[1]={p.schedule.dates[2].start,p.schedule.dates[count+1].finish};return p;
 }
 }
 class ChartTests:public QObject {
     Q_OBJECT
 private slots:
+    void networkDepthProjectsCrossBranchLinksAndExportsBothStyles() {
+        auto plan=project(4);
+        pf::Activity other;
+        other.id=6;
+        other.name="另一阶段";
+        plan.tasks.append(other);
+        plan.tasks[2].parentId=6;
+        plan.tasks[4].parentId=6;
+        plan.schedule.dates[1]={plan.schedule.dates[2].start,plan.schedule.dates[4].finish};
+        plan.schedule.dates[6]={plan.schedule.dates[3].start,plan.schedule.dates[5].finish};
+        ChartData prepared;
+        prepared.setProject(plan);
+        prepared.critical.taskIds={2,3};
+        QTemporaryDir output;
+        QVERIFY(output.isValid());
+        for (auto style : {NetworkWidget::Style::DoubleArrow,NetworkWidget::Style::SingleNode}) {
+            NetworkWidget widget(nullptr,style);
+            widget.setVisibleLevels(1);
+            widget.setPreparedData(prepared);
+            QCOMPARE(widget.nodeGeometry().keys(),(QList<int>{1,6}));
+            QCOMPARE(widget.networkData().sourceToDisplay.value(5),6);
+            QCOMPARE(widget.criticalTaskIds(),(QSet<int>{1,6}));
+            QCOMPARE(widget.links().size(),2);
+            QCOMPARE(widget.links().first().count,2);
+            QVERIFY(widget.links().first().summary);
+            const auto path=output.filePath("summary.png");
+            widget.exportFullImage(path);
+            QCOMPARE(QImage(path).size(),widget.fullContentSize());
+            widget.setVisibleLevels(2);
+            QCOMPARE(widget.nodeGeometry().keys(),(QList<int>{2,3,4,5}));
+            widget.setVisibleLevels(0);
+            QCOMPARE(widget.nodeGeometry().keys(),(QList<int>{2,3,4,5}));
+        }
+    }
     void singleNodeViewSharesScheduleButRendersAndExportsItsOwnStyle() {
         auto p=project(3);NetworkWidget doubleView;NetworkWidget singleView(nullptr,NetworkWidget::Style::SingleNode);doubleView.setData(p);singleView.setData(p);doubleView.resize(1200,500);singleView.resize(1200,500);doubleView.show();singleView.show();QTest::qWait(20);
         QCOMPARE(singleView.networkData().tasks.size(),doubleView.networkData().tasks.size());QCOMPARE(singleView.links().size(),doubleView.links().size());
@@ -29,12 +63,54 @@ private slots:
         auto first=singleView.grab().toImage();QVERIFY(first!=doubleView.grab().toImage());singleView.setShowCriticalPath(false);QTest::qWait(10);QVERIFY(first!=singleView.grab().toImage());singleView.setShowCriticalPath(true);
         QDir().mkpath(QStringLiteral(UI_RENDER_DIRECTORY));QVERIFY(singleView.grab().save(QStringLiteral(UI_RENDER_DIRECTORY)+"/network-single.png"));auto path=QStringLiteral(UI_RENDER_DIRECTORY)+"/network-single-full.png";singleView.exportFullImage(path);QCOMPARE(QImage(path).size(),singleView.fullContentSize());
     }
-    void eventNumberingPreservesAllFourConstraintEndpointsAndMilestones() {
-        for(auto type:{pf::RelationType::FS,pf::RelationType::SS,pf::RelationType::FF,pf::RelationType::SF}){
-            auto p=project(3);for(auto &relation:p.dependencies)relation.type=type;NetworkWidget widget;widget.setData(p);auto numbers=widget.eventNumbers();
-            for(const auto &relation:p.dependencies){auto a=numbers[relation.predecessor],b=numbers[relation.successor];int from=type==pf::RelationType::FS || type==pf::RelationType::FF?a.second:a.first;int to=type==pf::RelationType::FS || type==pf::RelationType::SS?b.first:b.second;QVERIFY(from<to);}
-            pf::Activity milestone;milestone.id=5;milestone.name="移交确认";milestone.type=pf::ActivityType::Milestone;milestone.durationMinutes=0;p.tasks.append(milestone);auto time=pf::civil(QDate(2026,11,6),QTime(8,0));p.schedule.dates[5]={time,time};widget.setData(p);QCOMPARE(widget.eventNumbers()[5].first,widget.eventNumbers()[5].second);
+    void eventNumberingConnectsFinishToStartAndUsesOneNumberForMilestones() {
+        auto plan=project(3);
+        pf::Activity milestone;
+        milestone.id=5;milestone.name="移交确认";milestone.type=pf::ActivityType::Milestone;milestone.durationMinutes=0;
+        plan.tasks.append(milestone);
+        auto time=pf::civil(QDate(2026,11,6),QTime(8,0));
+        plan.schedule.dates[5]={time,time};
+        plan.dependencies.append({4,5});
+        NetworkWidget widget;widget.setData(plan);
+        const auto numbers=widget.eventNumbers();
+        for (const auto &relation:plan.dependencies)
+            QVERIFY(numbers.value(relation.predecessor).second<numbers.value(relation.successor).first);
+        QCOMPARE(numbers.value(5).first,numbers.value(5).second);
+    }
+    void cyclicInferredDriverPreservesExplicitConstraintsAndEventNumbers() {
+        auto plan = project(4);
+        plan.dependencies.removeLast();
+        ChartData prepared;
+        prepared.setProject(plan);
+        prepared.critical.drivingLinks = {{4, 2, "resource"}, {4, 5, "availability"}};
+        for (auto style : {NetworkWidget::Style::DoubleArrow, NetworkWidget::Style::SingleNode}) {
+            NetworkWidget widget(nullptr, style);
+            widget.setPreparedData(prepared);
+            const auto links = widget.links();
+            QCOMPARE(links.size(), 3);
+            QCOMPARE(links.last().relation.successor, 5);
+            QCOMPARE(links.last().driverLabel, QStringLiteral("开放事件"));
+            const auto numbers = widget.eventNumbers();
+            QCOMPARE(numbers.size(), 4);
+            for (const auto &link : links)
+                QVERIFY(numbers.value(link.relation.predecessor).second < numbers.value(link.relation.successor).first);
         }
+    }
+    void explicitCycleStaysInNetworkViewAndClearsOnRecovery() {
+        auto cyclic = project();
+        cyclic.dependencies.append({4, 2});
+        NetworkWidget widget;
+        widget.setData(cyclic);
+        QCOMPARE(widget.links().size(), 3);
+        QVERIFY(widget.eventNumbers().isEmpty());
+        QVERIFY(widget.nodeGeometry().isEmpty());
+        QTemporaryDir dir;
+        const auto path = dir.filePath("network.png");
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, widget.exportFullImage(path));
+        widget.setData(project());
+        QCOMPARE(widget.eventNumbers().size(), 3);
+        widget.exportFullImage(path);
+        QVERIFY(QFile::exists(path));
     }
     void doubleArrowEventsAreNumberedAndWorkRemainsOnTrueTimeAxis() {
         auto p=project(3);NetworkWidget widget;widget.setData(p);auto numbers=widget.eventNumbers();QCOMPARE(numbers.size(),3);QSet<int> unique;

@@ -84,7 +84,7 @@ int Database::addRouteTemplateStep(RouteStep step) {
 }
 void Database::deleteRouteTemplateStep(int id){session([&](DatabaseSession &s){s.execute("DELETE FROM route_template_steps WHERE id=?",{id});});}
 RouteInstance Database::createRouteInstance(int routeId,QString name,std::optional<int> parent,QDateTime constraint) {
-    name=name.trimmed();if(name.isEmpty())throw std::invalid_argument("物流作业名称不能为空");RouteInstance result;
+    name=cleanTaskName(name);if(name.isEmpty())throw std::invalid_argument("物流作业名称不能为空");RouteInstance result;
     session([&](DatabaseSession &s){
         QVariant constraintValue=constraint.isValid()?QVariant(constraint.date().toString(Qt::ISODate)):QVariant(QMetaType::fromType<QString>());
         if(parent && !constraint.isValid()){auto rows=s.rows("SELECT constraint_start FROM tasks WHERE id=?",{*parent});if(!rows.isEmpty())constraintValue=rows.first()["constraint_start"];}
@@ -110,7 +110,7 @@ RouteInstance Database::createRouteInstance(int routeId,QString name,std::option
             if(available)break;if(route["alternative_route_id"].isNull())throw std::invalid_argument("首选路线当前不可用，且没有可用替代路线");selected=route["alternative_route_id"].toInt();
         }
         int next=s.rows("SELECT COALESCE(MAX(sort_order),0)+10 AS next FROM tasks").first()["next"].toInt();
-        auto insert=[&](const QString &taskName,int minutes,std::optional<int> taskParent,int order){return s.execute("INSERT INTO tasks(name,trade,duration,duration_days,duration_minutes,task_type,calendar_type,priority,parent_id,constraint_start,notes,sort_order,route_template_id) VALUES(?,?,?,?,?,'logistics','working',50,?,?,'',?,?)",{taskName,route["default_trade"],std::max(1,int(std::ceil(minutes/480.0))),minutes/480.0,minutes,idValue(taskParent),constraintValue,order,selected}).lastInsertId().toInt();};
+        auto insert=[&](const QString &taskName,int minutes,std::optional<int> taskParent,int order){return s.execute("INSERT INTO tasks(name,trade,duration,duration_days,duration_minutes,task_type,calendar_type,priority,parent_id,constraint_start,notes,sort_order,route_template_id) VALUES(?,?,?,?,?,'logistics','working',50,?,?,'',?,?)",{cleanTaskName(taskName),route["default_trade"],std::max(1,int(std::ceil(minutes/480.0))),minutes/480.0,minutes,idValue(taskParent),constraintValue,order,selected}).lastInsertId().toInt();};
         int total=0;for(const auto &step:steps)total+=step["duration_minutes"].toInt();result.summaryId=insert(name,total,parent,next);int index=0;
         for(const auto &step:steps) {
             ++index;int child=insert(QString::number(index)+". "+step["segment_name"].toString(),step["duration_minutes"].toInt(),result.summaryId,next+index);

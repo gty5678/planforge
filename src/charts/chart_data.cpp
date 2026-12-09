@@ -3,18 +3,11 @@
 #include <algorithm>
 #include <functional>
 #include <stdexcept>
+#include <utility>
 
 void ChartData::setProject(const ChartProject &value) {
     project=value;calendar=value.settings.calendar(value.calendarExceptions);tasks.clear();children_.clear();trades_.clear();descendantCounts_.clear();productiveIntervals.clear();
     for(const auto &task:value.tasks){tasks[task.id]=task;children_[task.parentId].append(task.id);}
-    for(auto &list:children_) {
-        const bool manual=std::any_of(list.cbegin(),list.cend(),[&](int id){return tasks[id].manualOrder;});
-        auto key=[&](int id){
-            const auto start=manual?QDateTime():value.schedule.dates.value(id).start;
-            return std::tuple(manual || !value.schedule.dates.contains(id),start,tasks[id].sortOrder,id);
-        };
-        std::sort(list.begin(),list.end(),[&](int a,int b){return key(a)<key(b);});
-    }
     QSet<int> visiting;
     std::function<void(int)> collect=[&](int id){
         if(trades_.contains(id))return;if(visiting.contains(id))throw std::invalid_argument("图表任务层级成环");visiting.insert(id);QSet<QString> trades;int descendants=0;
@@ -23,6 +16,7 @@ void ChartData::setProject(const ChartProject &value) {
         trades_[id]=trades;descendantCounts_[id]=descendants;visiting.remove(id);
     };
     for(const auto &task:value.tasks)collect(task.id);
+    orderChildren();
     auto crewCalendar=calendar.limitedDailyHours(std::min(value.settings.crewMaxDailyHours,calendar.dailyMinutes()/60.0));QMap<int,pf::Resource> crews;
     for(const auto &task:value.tasks)if(task.assignedCrew)crews[task.assignedCrew->id]=*task.assignedCrew;
     for(const auto &crew:crews)for(const auto &interval:pf::crewActualWorkIntervals(value.tasks,value.schedule,crew,crewCalendar,value.settings.crewMaxConsecutiveDays))productiveIntervals[interval.taskId].append(interval.dates);
@@ -34,6 +28,62 @@ void ChartData::setProject(const ChartProject &value) {
     }
     critical=pf::criticalPath(value.tasks,value.dependencies,value.schedule,calendar,value.settings.crewMaxDailyHours);
 }
+
+void ChartData::orderChildren() {
+    const auto &activities = std::as_const(tasks);
+    const auto &dates = project.schedule.dates;
+    auto branch = [&](int id) {
+        QVector<int> path;
+        auto task = activities.constFind(id);
+        while (task != activities.cend()) {
+            path.append(task->id);
+            task = task->parentId ? activities.constFind(*task->parentId) : activities.cend();
+        }
+        return path;
+    };
+    QHash<int, QSet<int>> predecessors;
+    for (const auto &relation : project.dependencies) {
+        const auto before = branch(relation.predecessor);
+        const auto after = branch(relation.successor);
+        auto a = before.crbegin(), b = after.crbegin();
+        // A leaf relationship can order the two sibling branches that contain its endpoints.
+        while (a != before.crend() && b != after.crend() && *a == *b) {
+            ++a;
+            ++b;
+        }
+        if (a == before.crend() || b == after.crend() ||
+            activities[*a].parentId != activities[*b].parentId) continue;
+        const auto start = dates.value(*a).start;
+        if (start.isValid() && start == dates.value(*b).start)
+            predecessors[*b].insert(*a);
+    }
+
+    for (auto &siblings : children_) {
+        const bool manual = std::any_of(siblings.cbegin(), siblings.cend(),
+                                       [&](int id) { return activities[id].manualOrder; });
+        auto key = [&](int id) {
+            const auto start = manual ? QDateTime() : dates.value(id).start;
+            return std::tuple(!start.isValid(), start, activities[id].sortOrder, id);
+        };
+        auto less = [&](int a, int b) { return key(a) < key(b); };
+        std::sort(siblings.begin(), siblings.end(), less);
+
+        QVector<int> ordered;
+        QSet<int> visited;
+        std::function<void(int)> append = [&](int id) {
+            // Contracting leaf dependencies to summary rows can produce a cycle.
+            if (visited.contains(id)) return;
+            visited.insert(id);
+            auto required = predecessors.value(id).values();
+            std::sort(required.begin(), required.end(), less);
+            for (int predecessor : required) append(predecessor);
+            ordered.append(id);
+        };
+        for (int id : std::as_const(siblings)) append(id);
+        siblings = std::move(ordered);
+    }
+}
+
 QVector<ChartRow> ChartData::rows(const QSet<int> &collapsed,std::optional<int> maxDepth,const QSet<int> &expanded) const {
     QVector<ChartRow> result;
     std::function<void(std::optional<int>,int)> visit=[&](std::optional<int> parent,int depth){for(int id:children_.value(parent)){

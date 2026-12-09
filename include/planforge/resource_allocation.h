@@ -14,7 +14,6 @@ struct ResourceSlot {
 };
 bool usesWorkCalendar(const Activity &task,const WorkCalendar &calendar);
 Span finishForTask(const Activity &task,QDateTime start,const WorkCalendar &calendar);
-QDateTime startForFinish(const Activity &task,QDateTime finish,const WorkCalendar &calendar);
 QVector<Resource> taskResources(const Activity &task);
 WorkCalendar resourceCalendar(const WorkCalendar &calendar,const QVector<Resource> &resources,QSet<QString> *restrictedNames=nullptr);
 QVector<Allocation> capacityBlockers(const QVector<Allocation> &allocations,const Span &span,double demand,double capacity);

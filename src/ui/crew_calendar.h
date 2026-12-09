@@ -6,6 +6,7 @@ class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QSpinBox;
 class QTableWidget;
 
 class CrewCalendarDialog:public QDialog {
@@ -15,11 +16,13 @@ public:
 private:
     pf::Database &database_;
     int crewId_;
+    double defaultCapacity_=1;
     pf::WorkCalendar projectCalendar_;
     QCalendarWidget *calendar_;
     QCheckBox *multiple_;
     QLabel *count_,*dateLabel_,*status_;
     QLineEdit *note_;
+    QSpinBox *capacity_;
     QPushButton *work_,*rest_,*restore_;
     QTableWidget *table_;
     QSet<QDate> selected_,formatted_;

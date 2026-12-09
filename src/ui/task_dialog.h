@@ -18,10 +18,11 @@ public:
     pf::Activity task() const;
     QVector<int> resourceIds() const;
     bool applyTradeToChildren() const;
+    pf::Database::DurationEdit durationEdit() const;
 private:
     pf::Activity original_;
-    bool zeroSummary_=false;
-    bool workfaceSummary_=false;
+    bool summary_=false;
+    bool splitSummary_=false;
     QLineEdit *name_;
     QComboBox *type_,*trade_,*calendar_,*eventStatus_,*process_,*occupancy_,*parent_,*durationUnit_;
     QTime dayStart_;
@@ -29,7 +30,7 @@ private:
     QDoubleSpinBox *duration_,*traffic_;
     QLabel *crewRequirement_;
     int durationFactor_=480;
-    QCheckBox *noisy_,*earliestEnabled_,*applyTrade_;
+    QCheckBox *noisy_,*earliestEnabled_,*applyTrade_,*independentCrew_;
     QDateEdit *earliest_;
     QDateTimeEdit *eventTime_;
     QPlainTextEdit *notes_;
@@ -37,3 +38,6 @@ private:
     void updateType();
     void save();
 };
+
+std::optional<int> createOperationTask(pf::Database &database,const pf::ProcessTemplate &operation,
+                                       std::optional<int> parentId,QWidget *parent);

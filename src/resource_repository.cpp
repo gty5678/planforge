@@ -41,8 +41,15 @@ QVector<Resource> Database::resources(std::optional<ResourceType> type) const {
             index[r.id]=result.size();result.append(r);
         }
         for (const auto &row:s.rows("SELECT resource_id,trade FROM crew_skills ORDER BY resource_id,trade")) if (index.contains(row["resource_id"].toInt())) result[index[row["resource_id"].toInt()]].skills.append(row["trade"].toString());
-        auto calendarRows=s.rows("SELECT resource_id,exception_date,is_working AS available FROM crew_calendar_exceptions UNION ALL SELECT ps.resource_id,pc.exception_date,pc.is_available AS available FROM path_segment_calendar_exceptions pc JOIN path_segments ps ON ps.id=pc.segment_id");
-        for (const auto &row:calendarRows) if (index.contains(row["resource_id"].toInt())) result[index[row["resource_id"].toInt()]].availabilityExceptions[QDate::fromString(row["exception_date"].toString(),Qt::ISODate)]=row["available"].toBool();
+        auto calendarRows=s.rows("SELECT resource_id,exception_date,is_working AS available,daily_capacity FROM crew_calendar_exceptions UNION ALL SELECT ps.resource_id,pc.exception_date,pc.is_available AS available,NULL FROM path_segment_calendar_exceptions pc JOIN path_segments ps ON ps.id=pc.segment_id");
+        for (const auto &row:calendarRows) {
+            auto resource=index.constFind(row["resource_id"].toInt());
+            if (resource==index.cend()) continue;
+            const auto date=QDate::fromString(row["exception_date"].toString(),Qt::ISODate);
+            auto &entry=result[*resource];
+            entry.availabilityExceptions[date]=row["available"].toBool();
+            if (!row["daily_capacity"].isNull()) entry.dailyCapacity[date]=row["daily_capacity"].toInt();
+        }
     }); return result;
 }
 QVector<Resource> Database::spatialObjects() const {
@@ -73,15 +80,54 @@ void Database::updateResource(int id,Resource resource,bool replaceSkills) {
 void Database::deleteResource(int id) {
     session([&](DatabaseSession &s){s.execute("UPDATE task_schedule_results SET crew_id=NULL WHERE crew_id=?",{id});s.execute("DELETE FROM resources WHERE id=?",{id});});
 }
-void Database::saveCrewCalendarExceptions(int id,const QVector<QDate> &dates,bool working,const QString &name) {
+QVector<MaterialDelivery> Database::materialDeliveries() const {
+    QVector<MaterialDelivery> deliveries;
+    session([&](DatabaseSession &s) {
+        for (const auto &row : s.rows("SELECT id,name,planned_arrival,quantity,unit,notes FROM material_deliveries ORDER BY planned_arrival,id")) {
+            const auto arrival = QDateTime::fromString(row["planned_arrival"].toString() + 'Z', Qt::ISODate);
+            deliveries.append({row["id"].toInt(),row["name"].toString(),arrival,
+                               row["quantity"].toDouble(),row["unit"].toString(),row["notes"].toString()});
+        }
+    });
+    return deliveries;
+}
+int Database::saveMaterialDelivery(MaterialDelivery delivery) {
+    delivery.name = delivery.name.trimmed();
+    delivery.unit = delivery.unit.trimmed();
+    if (delivery.name.isEmpty()) throw std::invalid_argument("请输入材料名称。");
+    if (!delivery.plannedArrival.isValid()) throw std::invalid_argument("请选择有效的计划进场时间。");
+    if (!std::isfinite(delivery.quantity) || delivery.quantity <= 0) throw std::invalid_argument("进场数量必须大于零。");
+    if (delivery.unit.isEmpty()) throw std::invalid_argument("请输入计量单位。");
+    const auto arrival = delivery.plannedArrival.toString("yyyy-MM-dd'T'HH:mm");
+    const auto notes = delivery.notes.isNull() ? QStringLiteral("") : delivery.notes.trimmed();
+    QVariantList values{delivery.name,arrival,delivery.quantity,delivery.unit,notes};
+    session([&](DatabaseSession &s) {
+        if (delivery.id == 0) {
+            delivery.id = s.execute("INSERT INTO material_deliveries(name,planned_arrival,quantity,unit,notes) VALUES(?,?,?,?,?)",values).lastInsertId().toInt();
+        } else {
+            values.append(delivery.id);
+            if (s.execute("UPDATE material_deliveries SET name=?,planned_arrival=?,quantity=?,unit=?,notes=? WHERE id=?",values).numRowsAffected() == 0)
+                throw std::invalid_argument("材料进场记录已不存在。");
+        }
+    });
+    return delivery.id;
+}
+void Database::deleteMaterialDelivery(int id) {
+    session([&](DatabaseSession &s) { s.execute("DELETE FROM material_deliveries WHERE id=?",{id}); });
+}
+void Database::saveCrewCalendarExceptions(int id,const QVector<QDate> &dates,bool working,const QString &name,
+    std::optional<int> capacity) {
     if (dates.isEmpty()) return;
+    if (capacity && (!working || *capacity<=0)) throw std::invalid_argument("上班日期的可用组数必须大于零");
     session([&](DatabaseSession &s){
         auto rows=s.rows("SELECT resource_type FROM resources WHERE id=?",{id});
         if (rows.isEmpty() || rows.first()["resource_type"].toString()!="crew") throw std::invalid_argument("只有班组可以设置上班日历");
         for (auto date:dates) {
             if (!date.isValid()) throw std::invalid_argument("无效班组日历日期");
-            s.execute("INSERT INTO crew_calendar_exceptions(resource_id,exception_date,is_working,name) VALUES(?,?,?,?) ON CONFLICT(resource_id,exception_date) DO UPDATE SET is_working=excluded.is_working,name=excluded.name",
-                {id,date.toString(Qt::ISODate),int(working),name.isNull()?QStringLiteral(""):name.trimmed()});
+            s.execute("INSERT INTO crew_calendar_exceptions(resource_id,exception_date,is_working,name,daily_capacity) VALUES(?,?,?,?,?) "
+                      "ON CONFLICT(resource_id,exception_date) DO UPDATE SET is_working=excluded.is_working,name=excluded.name,daily_capacity=excluded.daily_capacity",
+                {id,date.toString(Qt::ISODate),int(working),name.isNull()?QStringLiteral(""):name.trimmed(),
+                 capacity ? QVariant(*capacity) : QVariant()});
         }
     });
 }

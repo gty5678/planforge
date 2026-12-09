@@ -43,25 +43,35 @@ QVector<int> Database::flowDependencyIds(int id) const {
     });return result;
 }
 QVector<CalendarException> Database::crewCalendarExceptions(int id) const {
-    QVector<CalendarException> result;session([&](DatabaseSession &s){for(const auto &r:s.rows("SELECT * FROM crew_calendar_exceptions WHERE resource_id=? ORDER BY exception_date",{id}))result.append({QDate::fromString(r["exception_date"].toString(),Qt::ISODate),r["is_working"].toBool(),r["name"].toString()});});return result;
+    QVector<CalendarException> result;
+    session([&](DatabaseSession &s){
+        for(const auto &r:s.rows("SELECT * FROM crew_calendar_exceptions WHERE resource_id=? ORDER BY exception_date",{id})) {
+            CalendarException entry{QDate::fromString(r["exception_date"].toString(),Qt::ISODate),
+                                    r["is_working"].toBool(),r["name"].toString()};
+            if (!r["daily_capacity"].isNull()) entry.capacity=r["daily_capacity"].toInt();
+            result.append(entry);
+        }
+    });
+    return result;
 }
 QVector<ConstraintRow> Database::constraintOverview() const {
     auto all=tasks();QMap<int,QString> names;QSet<int> parents;
-    for(const auto &t:all){names[t.id]=t.name;if(t.parentId)parents.insert(*t.parentId);}
+    for(const auto &t:all)if(t.parentId)parents.insert(*t.parentId);
+    for(const auto &t:all)names[t.id]=t.displayName(parents.contains(t.id));
     QVector<ConstraintRow> rows;
-    for(const auto &d:dependencies()) rows.append({"temporal",d.category,names[d.successor],names[d.predecessor]+QStringLiteral(" → ")+token(d.type)+" + "+QString::number(d.lagDays)+" "+(d.calendar==LagCalendar::CalendarDay?QStringLiteral("自然日"):QStringLiteral("工作日"))+QStringLiteral(" → ")+names[d.successor],QStringLiteral("硬约束")});
+    for(const auto &d:dependencies()) rows.append({"temporal",d.category,names[d.successor],names[d.predecessor]+QStringLiteral(" → FS + ")+QString::number(d.lagDays)+" "+(d.calendar==LagCalendar::CalendarDay?QStringLiteral("自然日"):QStringLiteral("工作日"))+QStringLiteral(" → ")+names[d.successor],QStringLiteral("硬约束")});
     for(const auto &t:all) {
         if(parents.contains(t.id))continue;
-        if(t.earliestStart.isValid())rows.append({"temporal","date",t.name,QStringLiteral("不得早于 ")+t.earliestStart.toString("yyyy-MM-dd")+QStringLiteral(" 开始"),QStringLiteral("硬约束")});
-        if(t.noisy)rows.append({"calendar","noise",t.name,QStringLiteral("产生噪音，必须按工作日历执行并避开休息日"),QStringLiteral("硬约束")});
+        if(t.earliestStart.isValid())rows.append({"temporal","date",names[t.id],QStringLiteral("不得早于 ")+t.earliestStart.toString("yyyy-MM-dd")+QStringLiteral(" 开始"),QStringLiteral("硬约束")});
+        if(t.noisy)rows.append({"calendar","noise",names[t.id],QStringLiteral("产生噪音，必须按工作日历执行并避开休息日"),QStringLiteral("硬约束")});
         if(t.type==ActivityType::Milestone) {
             QString status=QStringLiteral("由关系计算");
             if(t.eventStatus==EventStatus::Pending)status=QStringLiteral("未满足，阻断后续");
             else if(t.eventStatus==EventStatus::Planned)status=QStringLiteral("预计 ")+t.eventTime.toString("yyyy-MM-dd'T'HH:mm");
             else if(t.eventStatus==EventStatus::Occurred)status=QStringLiteral("已发生 ")+t.eventTime.toString("yyyy-MM-dd'T'HH:mm");
-            rows.append({"state","event",t.name,QStringLiteral("事件状态成为后续任务的开始门槛"),status});
+            rows.append({"state","event",names[t.id],QStringLiteral("事件状态成为后续任务的开始门槛"),status});
         }
-        if(t.crewRequired)rows.append({"resource","crew",t.name,QStringLiteral("需要具备“")+t.trade+QStringLiteral("”能力的班组"),QStringLiteral("排程时自动分配")});
+        if(t.needsSharedCrew())rows.append({"resource","crew",names[t.id],QStringLiteral("需要具备“")+t.trade+QStringLiteral("”能力的班组"),QStringLiteral("排程时自动分配")});
         for(const auto &r:t.resources) {
             auto demand=r.demand;QString occupancy;
             if(r.type==ResourceType::Access && t.type!=ActivityType::Logistics) {
@@ -69,7 +79,7 @@ QVector<ConstraintRow> Database::constraintOverview() const {
                 else if(t.spatialOccupancy==SpatialOccupancy::Close){demand=r.capacity;occupancy=QStringLiteral("（完全封闭）");}
                 else {demand=t.trafficReduction;occupancy=QStringLiteral("（部分占道）");}
             }
-            rows.append({r.type==ResourceType::Workface || r.type==ResourceType::Access?"spatial":"resource",token(r.type),t.name,
+            rows.append({r.type==ResourceType::Workface || r.type==ResourceType::Access?"spatial":"resource",token(r.type),names[t.id],
                 QStringLiteral("占用 ")+r.name+occupancy+QStringLiteral("，需求 ")+QString::number(demand,'g')+QStringLiteral(" / 容量 ")+QString::number(r.capacity,'g'),r.enabled?QStringLiteral("可用"):QStringLiteral("资源已停用")});
         }
     }

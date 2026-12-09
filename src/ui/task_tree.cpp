@@ -35,4 +35,13 @@ void TaskTree::dropEvent(QDropEvent *event) {
     QTimer::singleShot(0,this,[this,source,parent,before]{if(moveRequested)moveRequested(*source,parent,before);});
 }
 void TaskTree::mousePressEvent(QMouseEvent *event){if(event->button()==Qt::LeftButton && !itemAt(event->position().toPoint())){clearSelection();setCurrentItem(nullptr);}QTreeWidget::mousePressEvent(event);}
+void TaskTree::mouseMoveEvent(QMouseEvent *event)
+{
+    const auto buttons = event->buttons();
+    if (buttons != Qt::NoButton && buttons != Qt::LeftButton) {
+        event->accept();
+        return;
+    }
+    QTreeWidget::mouseMoveEvent(event);
+}
 void TaskTree::keyPressEvent(QKeyEvent *event){if(event->key()==Qt::Key_Escape){clearSelection();setCurrentItem(nullptr);event->accept();return;}QTreeWidget::keyPressEvent(event);}

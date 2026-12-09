@@ -17,8 +17,10 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QStatusBar>
@@ -26,6 +28,50 @@
 #include <QTimer>
 #include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
+
+namespace {
+void addExpansionLevels(QComboBox *combo) {
+    combo->addItem("全部层级",0);
+    for (int levels=1;levels<=6;++levels)
+        combo->addItem(QStringLiteral("默认展开前 %1 层").arg(levels),levels);
+    combo->setToolTip("默认展开层级随工程自动保存；也可逐项展开或收起");
+}
+}
+
+void Window::applyTreeDepth() {
+    const int levels=depth_->currentData().toInt();
+    if (levels==0) {
+        tree_->expandAll();
+        return;
+    }
+    tree_->collapseAll();
+    if (levels>1) tree_->expandToDepth(levels-2);
+}
+
+void Window::applyGanttDepth() {
+    const int levels=ganttDepth_->currentData().toInt();
+    chart_->setMaxDepth(levels==0 ? std::nullopt : std::optional<int>(levels-1));
+}
+
+void Window::refreshProjectViews() {
+    resultsDirty_=!database_.currentScheduleRunId() && !database_.scheduleRuns().isEmpty();
+    const auto depths=database_.viewExpansionDepths();
+    {
+        QSignalBlocker treeBlocker(depth_), ganttBlocker(ganttDepth_);
+        depth_->setCurrentIndex(depth_->findData(depths.value("task_tree",1)));
+        ganttDepth_->setCurrentIndex(ganttDepth_->findData(depths.value("gantt",0)));
+    }
+    auto restoreNetworkDepth=[&](QComboBox *combo,NetworkWidget *network,const QString &key) {
+        const QSignalBlocker blocker(combo);
+        combo->setCurrentIndex(combo->findData(depths.value(key,0)));
+        network->setVisibleLevels(combo->currentData().toInt());
+    };
+    restoreNetworkDepth(networkDepth_,network_,"network");
+    restoreNetworkDepth(singleNetworkDepth_,singleNetwork_,"single_network");
+    refresh();
+    applyTreeDepth();
+    applyGanttDepth();
+}
 
 Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database_(path) {
     resize(1320,820);setMinimumSize(1000,650);setObjectName("mainWindow");
@@ -54,7 +100,7 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
     projectRow->addWidget(button(project,"settings","设置项目日期、工作时段、加班、班组工时上限和排程策略"));
     auto *trades=action("工种与颜色","manageTrades",[this]{if(manageTrades(database_,this))afterChange();});
     projectRow->addWidget(button(trades,"palette","新增、改名、删除工种并设置任务表和横道图颜色"));
-    auto *templates=action("作业模板库","manageTemplates",[this]{std::optional<int> scope;auto selected=selectedId();if(selected){auto task=database_.task(*selected);if(task)scope=task->parentId;}TemplateLibraryDialog dialog(database_,this,scope);dialog.exec();if(dialog.changed())afterChange(dialog.createdTask());});
+    auto *templates=action("工序库","manageTemplates",[this]{std::optional<int> scope;auto selected=selectedId();if(selected){auto task=database_.task(*selected);if(task)scope=task->parentId;}TemplateLibraryDialog dialog(database_,this,scope);dialog.exec();if(dialog.changed())afterChange(dialog.createdTask());});
     projectRow->addWidget(button(templates,"templates","维护标准作业模板、模板步骤和模板关系"));
     auto *resources=action("施工资源","manageResources",[this]{if(manageResources(database_,this))afterChange();});
     projectRow->addWidget(button(resources,"resources","维护班组、设备、检查人员及班组上班日历"));
@@ -78,36 +124,70 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
     action("编辑任务/事件","editTask",[this]{editTask();},true);
     taskRow->addWidget(button(action("按作业面拆分","splitTask",[this]{splitTaskByWorkfaces();},true),"split","勾选作业面并为每个作业面生成执行任务"));
     taskRow->addWidget(button(action("删除任务","deleteTask",[this]{deleteTask();},true),"delete","删除当前选中的任务及其下级任务"));
-    taskRow->addWidget(button(action("约束关系","relations",[this]{RelationsDialog dialog(database_,this);dialog.exec();if(dialog.changed())afterChange();}),"relations","维护任务之间的 FS、SS、FF、SF 约束关系"));
+    taskRow->addWidget(button(action("约束关系","relations",[this]{RelationsDialog dialog(database_,this);dialog.exec();if(dialog.changed())afterChange();}),"relations","维护任务和事件之间的完成后开始（FS）关系"));
     taskRow->addWidget(button(action("约束总览","constraints",[this]{showConstraints();}),"overview","查看时间、事件、班组、空间、设备和日历约束"));
-    taskRow->addWidget(button(action("从模板创建作业","fromTemplate",[this]{createFromTemplate();}),"template_add","从标准作业模板生成完整任务和事件链"));
-    taskRow->addWidget(button(action("建立流水关系","createFlow",[this]{createFlow();}),"flow","按相同作业面建立两道工序的交接"));
-    depth_=new QComboBox;depth_->setObjectName("treeDepth");depth_->addItem("全部层级",0);for(int n=1;n<=6;++n)depth_->addItem(QStringLiteral("默认展开前 %1 层").arg(n),n);
-    depth_->setToolTip("一次性设置任务表的展开深度；之后仍可逐项继续展开或收起");taskRow->addWidget(new QLabel("层级"));taskRow->addWidget(depth_);
-    action("全部展开","expandAll",[this]{QSignalBlocker blocker(depth_);depth_->setCurrentIndex(0);tree_->expandAll();});
-    taskRow->addWidget(button(action("全部收起","collapseAll",[this]{QSignalBlocker blocker(depth_);depth_->setCurrentIndex(1);tree_->collapseAll();}),"collapse","收起任务表中的全部下级任务"));
-    taskRow->addStretch();auto *hint=new QLabel("拖到任务中间成为子任务；拖到行间保持同级");hint->setStyleSheet("color: #687985;");taskRow->addWidget(hint);treeLayout->addLayout(taskRow);
-    tree_=new TaskTree;tree_->setObjectName("taskTree");tree_->setHeaderLabels({"任务名称","类型","模板继承","噪音","工种","执行班组","工期（汇总按自然日）","作业面/通行","占用资源","约束开始","计算开始","计算完成","排程原因","备注"});
+    taskRow->addWidget(button(action("从工序创建任务","fromTemplate",[this]{createFromTemplate();}),"template_add","按所选工序生成现场任务"));
+    depth_=new QComboBox;depth_->setObjectName("treeDepth");addExpansionLevels(depth_);
+    taskRow->addWidget(new QLabel("层级"));taskRow->addWidget(depth_);
+    action("全部展开","expandAll",[this]{if(depth_->currentIndex()==0)applyTreeDepth();else depth_->setCurrentIndex(0);});
+    taskRow->addWidget(button(action("全部收起","collapseAll",[this]{if(depth_->currentIndex()==1)applyTreeDepth();else depth_->setCurrentIndex(1);}),"collapse","收起任务表中的全部下级任务"));
+    taskRow->addStretch();
+    taskSearch_ = new QLineEdit;
+    taskSearch_->setObjectName("taskSearch");
+    taskSearch_->setAccessibleName("搜索任务");
+    taskSearch_->setPlaceholderText("输入任务名称");
+    taskSearch_->setClearButtonEnabled(true);
+    taskSearch_->setMinimumWidth(125);
+    taskSearch_->setMaximumWidth(240);
+    taskRow->addWidget(taskSearch_, 1);
+    nextTaskMatch_ = new QPushButton("定位下一条");
+    nextTaskMatch_->setObjectName("nextTaskMatch");
+    taskRow->addWidget(nextTaskMatch_);
+    taskSearchResult_ = new QLabel;
+    taskSearchResult_->setObjectName("taskSearchResult");
+    taskRow->addWidget(taskSearchResult_);
+    treeLayout->addLayout(taskRow);
+
+    tree_=new TaskTree;tree_->setObjectName("taskTree");tree_->setHeaderLabels({"任务名称","类型","所属工序 / 模板","噪音","工种","执行班组","工期（汇总按自然日）","作业面/通行","占用资源","约束开始","计算开始","计算完成","排程原因","备注"});
+    tree_->setToolTip("左键拖动任务：拖到行间排序，拖到行中成为子任务");
     tree_->setExpandsOnDoubleClick(false);tree_->header()->setSectionResizeMode(QHeaderView::Interactive);tree_->setAlternatingRowColors(true);tree_->setUniformRowHeights(true);treeLayout->addWidget(tree_,1);tabs->addTab(treePage,"任务表");
+    connect(taskSearch_, &QLineEdit::textChanged, this, [this] { updateTaskSearch(); });
+    connect(taskSearch_, &QLineEdit::returnPressed, this, [this] { updateTaskSearch(true); });
+    connect(nextTaskMatch_, &QPushButton::clicked, this, [this] { updateTaskSearch(true); });
+    auto *findTask = new QShortcut(QKeySequence::Find, this);
+    connect(findTask, &QShortcut::activated, this, [this, tabs, treePage] {
+        tabs->setCurrentWidget(treePage);
+        taskSearch_->setFocus();
+        taskSearch_->selectAll();
+    });
     chart_=new GanttWidget;chart_->setObjectName("ganttView");network_=new NetworkWidget;network_->setObjectName("networkView");singleNetwork_=new NetworkWidget(nullptr,NetworkWidget::Style::SingleNode);singleNetwork_->setObjectName("singleNetworkView");
     auto chartPage=[&](ChartView *view,bool network,bool single=false){
         auto *page=new QWidget;auto *layout=new QVBoxLayout(page);layout->setContentsMargins(0,0,0,0);layout->setSpacing(6);auto *row=new QHBoxLayout;row->setContentsMargins(0,0,0,0);
         row->addWidget(new QLabel(network?"时标网络图显示":"横道图显示"));
-        if(!network){auto *level=new QComboBox;level->setObjectName("ganttDepth");level->addItem("全部层级",-1);for(int n=0;n<6;++n)level->addItem(QStringLiteral("默认展开前 %1 层").arg(n+1),n);row->addWidget(level);
-            row->addWidget(button(action("全部展开","ganttExpand",[this,level]{QSignalBlocker blocker(level);level->setCurrentIndex(0);chart_->expandAll();}),"expand","展开横道图中的全部任务层级"));
-            row->addWidget(button(action("全部收起","ganttCollapse",[this,level]{QSignalBlocker blocker(level);level->setCurrentIndex(1);chart_->setMaxDepth(0);}),"collapse","收起横道图中的全部任务层级"));
+        if(!network){ganttDepth_=new QComboBox;ganttDepth_->setObjectName("ganttDepth");addExpansionLevels(ganttDepth_);row->addWidget(ganttDepth_);
+            row->addWidget(button(action("全部展开","ganttExpand",[this]{if(ganttDepth_->currentIndex()==0)applyGanttDepth();else ganttDepth_->setCurrentIndex(0);}),"expand","展开横道图中的全部任务层级"));
+            row->addWidget(button(action("全部收起","ganttCollapse",[this]{if(ganttDepth_->currentIndex()==1)applyGanttDepth();else ganttDepth_->setCurrentIndex(1);}),"collapse","收起横道图中的全部任务层级"));
             row->addWidget(button(action("导出完整横道图图片","exportGantt",[this]{exportChart(false);}),"export","按当前层级、展开状态和缩放比例导出完整横道图图片"));
-            connect(level,&QComboBox::currentIndexChanged,view,[this,level]{int depth=level->currentData().toInt();chart_->setMaxDepth(depth<0?std::nullopt:std::optional<int>(depth));});
+        } else {
+            auto *combo=new QComboBox;
+            combo->setObjectName(single?"singleNetworkDepth":"networkDepth");
+            combo->addItem("全部层级",0);
+            for (int levels=1;levels<=6;++levels)
+                combo->addItem(QStringLiteral("显示前 %1 层").arg(levels),levels);
+            combo->setToolTip("更深层级归并到汇总任务，选择随工程自动保存");
+            row->addWidget(combo);
+            if (single) singleNetworkDepth_=combo;
+            else networkDepth_=combo;
         }
         auto *critical=new QCheckBox(network?"突出关键路径":"显示关键路径");critical->setObjectName(network?(single?"singleNetworkCriticalPath":"networkCriticalPath"):"ganttCriticalPath");critical->setChecked(network);row->addWidget(critical);
         connect(critical,&QCheckBox::toggled,view,[this,view,network](bool show){if(network)static_cast<NetworkWidget*>(view)->setShowCriticalPath(show);else chart_->setShowCriticalPath(show);});
-        if(network)row->addWidget(button(action("导出完整时标网络图",single?"exportSingleNetwork":"exportNetwork",[this,single]{exportChart(true,single);}),"export","导出包含全部活动、时间刻度、逻辑关系和关键路径的 PNG 图片",false,false));
+        if(network)row->addWidget(button(action("导出完整时标网络图",single?"exportSingleNetwork":"exportNetwork",[this,single]{exportChart(true,single);}),"export","按当前层级、关键路径和缩放设置导出完整 PNG 图片",false,false));
         row->addStretch();row->addWidget(new QLabel("横向缩放"));row->addWidget(new QLabel("缩小"));
         auto *zoom=new QSlider(Qt::Horizontal);zoom->setObjectName(network?(single?"singleNetworkZoom":"networkZoom"):"ganttZoom");zoom->setRange(network?12:20,network?240:960);zoom->setValue(qRound(view->dayWidth()*(network?1:4)));zoom->setFixedWidth(network?240:260);zoom->setPageStep(network?10:8);
         zoom->setToolTip("滚轮缩放；Ctrl＋滚轮上下滚动；Shift＋滚轮左右滚动；按住中键拖动平移");row->addWidget(zoom);row->addWidget(new QLabel("放大"));
         connect(zoom,&QSlider::valueChanged,view,[view,network](int value){view->setDayWidth(value/(network?1.0:4.0));});connect(view,&ChartView::dayWidthChanged,zoom,[zoom,network](double width){QSignalBlocker blocker(zoom);zoom->setValue(qRound(width*(network?1:4)));});
         layout->addLayout(row);auto *legend=new QLabel;legend->setObjectName(network?(single?"singleNetworkLegend":"networkLegend"):"tradeLegend");legend->setWordWrap(true);legend->setStyleSheet("color: #52616b; padding-left: 4px;");layout->addWidget(legend);
-        if(single)legend->setText("□ 活动编号　上方：活动名称　下方：工期与时间类型　┄┄▶ FS/SS/FF/SF 逻辑约束　<span style='color:#D32F2F;'>红框：关键活动</span>　浅灰底：非工作日");else if(network)legend->setText("○ 事件编号　━━▶ 工作（上方名称、下方工期）　┄┄▶ 逻辑/搭接约束（FS/SS/FF/SF 与时距）　<span style='color:#D32F2F;'>━━▶ 关键线路</span>　浅灰底：非工作日");else tradeLegend_=legend;
+        if(single)legend->setText("□ 活动编号　上方：活动名称　下方：工期与时间类型　┄┄▶ 完成后开始（FS）　<span style='color:#D32F2F;'>红框：关键活动</span>　浅灰底：非工作日");else if(network)legend->setText("○ 事件编号　━━▶ 工作（上方名称、下方工期）　┄┄▶ 完成后开始（FS）及间隔　<span style='color:#D32F2F;'>━━▶ 关键线路</span>　浅灰底：非工作日");else tradeLegend_=legend;
         layout->addWidget(view,1);return page;
     };
     tabs->addTab(chartPage(chart_,false),"横道图");tabs->addTab(chartPage(network_,true),"双代号时标网络图");tabs->addTab(chartPage(singleNetwork_,true,true),"单代号时标网络图");
@@ -116,8 +196,23 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
     // Preserve C++ history switching without replacing the original project-tool layout.
     history_=new QComboBox;history_->setObjectName("scheduleHistory");history_->setMinimumContentsLength(12);history_->setMaximumWidth(210);history_->setFixedHeight(22);history_->setStyleSheet("QComboBox {padding:0px 4px;font-size:12px;border-radius:2px;}");history_->setToolTip("选择已保存的排程版本");statusBar()->addPermanentWidget(new QLabel("排程版本"));statusBar()->addPermanentWidget(history_);
     connect(tree_,&QTreeWidget::itemSelectionChanged,this,[this]{updateActions();});connect(tree_,&QTreeWidget::itemDoubleClicked,this,[this]{editTask();});
-    auto applyTreeDepth=[this]{int limit=depth_->currentData().toInt();refreshing_=true;for(QTreeWidgetItemIterator it(tree_);*it;++it){int depth=0;for(auto *p=(*it)->parent();p;p=p->parent())++depth;(*it)->setExpanded(limit==0 || depth<limit-1);}refreshing_=false;};
-    connect(depth_,&QComboBox::currentIndexChanged,this,applyTreeDepth);connect(depth_,&QComboBox::activated,this,applyTreeDepth);
+    auto saveExpansionLevel=[this](QComboBox *combo,const QString &view,auto apply) {
+        connect(combo,&QComboBox::currentIndexChanged,this,[this,combo,view,apply](int index) {
+            if (index<0) return;
+            try {
+                database_.setViewExpansionDepth(view,combo->itemData(index).toInt());
+            } catch (const std::exception &e) {
+                statusBar()->showMessage(QStringLiteral("显示层级保存失败：%1").arg(QString::fromUtf8(e.what())),5000);
+            }
+            apply();
+        });
+    };
+    saveExpansionLevel(depth_,"task_tree",[this]{applyTreeDepth();});
+    saveExpansionLevel(ganttDepth_,"gantt",[this]{applyGanttDepth();});
+    connect(depth_,&QComboBox::activated,this,&Window::applyTreeDepth);
+    connect(ganttDepth_,&QComboBox::activated,this,&Window::applyGanttDepth);
+    saveExpansionLevel(networkDepth_,"network",[this]{network_->setVisibleLevels(networkDepth_->currentData().toInt());});
+    saveExpansionLevel(singleNetworkDepth_,"single_network",[this]{singleNetwork_->setVisibleLevels(singleNetworkDepth_->currentData().toInt());});
     tree_->moveRequested=[this](int id,std::optional<int> parentId,std::optional<int> before){
         auto *parent=tree_->invisibleRootItem();
         if(parentId) {
@@ -140,5 +235,5 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
     };
     connect(history_,&QComboBox::currentIndexChanged,this,[this](int index){if(index<0)return;try{database_.setCurrentScheduleRun(history_->itemData(index).toInt());refresh();}catch(const std::exception &e){warn(e);}});
     connect(watcher_,&QFutureWatcher<CalculationOutcome>::finished,this,[this]{const auto outcome=watcher_->result();bool success=outcome.saved.has_value();if(success)resultsDirty_=false;refresh();updateActions();if(!success)QMessageBox::warning(this,"排程失败，已保留原当前版本",outcome.error);emit scheduleFinished(success);if(recalculateAgain_){recalculateAgain_=false;recalculate();}});
-    refresh();if(database_.projectSettings().autoRecalculate)QTimer::singleShot(0,this,&Window::recalculate);
+    refreshProjectViews();if(database_.projectSettings().autoRecalculate)QTimer::singleShot(0,this,&Window::recalculate);
 }

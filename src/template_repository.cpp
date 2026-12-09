@@ -11,7 +11,7 @@ using namespace pf;
 QString normalizedTrade(QString value){value=value.trimmed();return value.isEmpty()?QStringLiteral("杂工"):value;}
 QString text(QString value){return value.isNull()?QStringLiteral(""):value.trimmed();}
 void normalize(ProcessTemplate &p) {
-    p.name=p.name.trimmed();if(p.name.isEmpty())throw std::invalid_argument("工艺名称不能为空");p.defaultTrade=normalizedTrade(p.defaultTrade);p.notes=text(p.notes);
+    p.name=p.name.trimmed();if(p.name.isEmpty())throw std::invalid_argument("工序名称不能为空");p.defaultTrade=normalizedTrade(p.defaultTrade);p.notes=text(p.notes);
 }
 void normalize(WorkTemplateStep &s) {
     s.name=s.name.trimmed();if(s.name.isEmpty())throw std::invalid_argument("步骤名称不能为空");
@@ -23,7 +23,7 @@ void normalize(WorkTemplateStep &s) {
     s.defaultTrade=normalizedTrade(s.defaultTrade);s.notes=text(s.notes);
 }
 void validateRelation(const Dependency &d) {
-    token(d.type);token(d.calendar);
+    token(d.calendar);
     if(d.predecessor==d.successor || !std::isfinite(d.lagDays) || d.lagDays<0)throw std::invalid_argument("模板关系参数无效");
     const QStringList categories{"process","material","drawing","inspection","handover","legal","logistics"};
     if(!categories.contains(d.category))throw std::invalid_argument("未知关系类别");
@@ -35,7 +35,7 @@ void rejectCycle(const Rows &edges,int predecessor,int successor) {
     while(!pending.isEmpty()) {int id=pending.takeLast();if(id==predecessor)throw std::invalid_argument("模板关系会形成循环");if(seen.contains(id))continue;seen.insert(id);pending+=graph[id];}
 }
 Dependency dependency(const QVariantMap &row,const QString &pred,const QString &succ) {
-    Dependency d;d.id=row["id"].toInt();d.predecessor=row[pred].toInt();d.successor=row[succ].toInt();d.type=relationType(row["relation_type"].toString());d.lagDays=row["lag_days"].toDouble();d.calendar=lagCalendar(row["lag_unit"].toString());d.category=row["constraint_category"].toString();return d;
+    Dependency d;d.id=row["id"].toInt();d.predecessor=row[pred].toInt();d.successor=row[succ].toInt();d.lagDays=row["lag_days"].toDouble();d.calendar=lagCalendar(row["lag_unit"].toString());d.category=row["constraint_category"].toString();return d;
 }
 int syncWork(DatabaseSession &s) {
     s.execute("DELETE FROM dependencies WHERE source_type='work_template'");
@@ -48,7 +48,7 @@ int syncWork(DatabaseSession &s) {
     for(const auto &rule:rules)for(int instance:instances[rule["template_id"].toInt()]) {
         auto a=qMakePair(instance,rule["predecessor_step_id"].toInt()),b=qMakePair(instance,rule["successor_step_id"].toInt());
         if(!steps.contains(a) || !steps.contains(b))continue;
-        auto q=s.execute("INSERT OR IGNORE INTO dependencies(predecessor_id,successor_id,relation_type,lag_days,lag_unit,constraint_category,source_type,work_template_step_relation_id) VALUES(?,?,?,?,?,?,'work_template',?)",{steps[a],steps[b],rule["relation_type"],rule["lag_days"],rule["lag_unit"],rule["constraint_category"],rule["id"]});generated+=std::max(0,int(q.numRowsAffected()));
+        auto q=s.execute("INSERT OR IGNORE INTO dependencies(predecessor_id,successor_id,relation_type,lag_days,lag_unit,constraint_category,source_type,work_template_step_relation_id) VALUES(?,?,'FS',?,?,?,'work_template',?)",{steps[a],steps[b],rule["lag_days"],rule["lag_unit"],rule["constraint_category"],rule["id"]});generated+=std::max(0,int(q.numRowsAffected()));
     }
     return generated;
 }
@@ -68,7 +68,7 @@ int Database::copyProcessTemplateFrom(const Database &source,int templateId) {
         steps=s.rows("SELECT * FROM work_template_steps WHERE template_id=? ORDER BY sort_order,id",{templateId});
         rules=s.rows("SELECT * FROM work_template_step_dependencies WHERE template_id=? ORDER BY id",{templateId});
     });
-    if(templates.isEmpty())throw std::invalid_argument("来源工艺不存在");
+    if(templates.isEmpty())throw std::invalid_argument("来源工序不存在");
     int id=0;
     session([&](DatabaseSession &s){
         const auto &p=templates.first();
@@ -77,7 +77,7 @@ int Database::copyProcessTemplateFrom(const Database &source,int templateId) {
         id=s.execute("INSERT INTO process_templates(name,default_trade,notes) VALUES(?,?,?)",{name,p["default_trade"],p["notes"]}).lastInsertId().toInt();
         QMap<int,int> ids;
         for(const auto &step:steps)ids[step["id"].toInt()]=s.execute("INSERT INTO work_template_steps(template_id,name,task_type,role,default_trade,duration_minutes,calendar_type,has_noise,sort_order,notes,event_status) VALUES(?,?,?,?,?,?,?,?,?,?,?)",{id,step["name"],step["task_type"],step["role"],step["default_trade"],step["duration_minutes"],step["calendar_type"],step["has_noise"],step["sort_order"],step["notes"],step["event_status"]}).lastInsertId().toInt();
-        for(const auto &r:rules)s.execute("INSERT INTO work_template_step_dependencies(template_id,predecessor_step_id,successor_step_id,relation_type,lag_days,lag_unit,constraint_category) VALUES(?,?,?,?,?,?,?)",{id,ids.value(r["predecessor_step_id"].toInt()),ids.value(r["successor_step_id"].toInt()),r["relation_type"],r["lag_days"],r["lag_unit"],r["constraint_category"]});
+        for(const auto &r:rules)s.execute("INSERT INTO work_template_step_dependencies(template_id,predecessor_step_id,successor_step_id,relation_type,lag_days,lag_unit,constraint_category) VALUES(?,?,?,'FS',?,?,?)",{id,ids.value(r["predecessor_step_id"].toInt()),ids.value(r["successor_step_id"].toInt()),r["lag_days"],r["lag_unit"],r["constraint_category"]});
     });return id;
 }
 void Database::updateProcessTemplate(int id,ProcessTemplate p) {normalize(p);session([&](DatabaseSession &s){s.execute("UPDATE process_templates SET name=?,default_trade=?,notes=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",{p.name,p.defaultTrade,p.notes,id});});}
@@ -98,7 +98,7 @@ QVector<Dependency> Database::processTemplateDependencies() const {
 int Database::addProcessTemplateDependency(const Dependency &d) {
     validateRelation(d);int id=0;
     session([&](DatabaseSession &s){rejectCycle(s.rows("SELECT predecessor_template_id AS predecessor,successor_template_id AS successor FROM process_template_dependencies"),d.predecessor,d.successor);
-        id=s.execute("INSERT INTO process_template_dependencies(predecessor_template_id,successor_template_id,relation_type,lag_days,lag_unit,constraint_category) VALUES(?,?,?,?,?,?)",{d.predecessor,d.successor,token(d.type),d.lagDays,token(d.calendar),d.category}).lastInsertId().toInt();});return id;
+        id=s.execute("INSERT INTO process_template_dependencies(predecessor_template_id,successor_template_id,relation_type,lag_days,lag_unit,constraint_category) VALUES(?,?,'FS',?,?,?)",{d.predecessor,d.successor,d.lagDays,token(d.calendar),d.category}).lastInsertId().toInt();});return id;
 }
 void Database::deleteProcessTemplateDependency(int id) {session([&](DatabaseSession &s){s.execute("DELETE FROM dependencies WHERE source_type='process_template' AND template_relation_id=?",{id});s.execute("DELETE FROM process_template_dependencies WHERE id=?",{id});});}
 QVector<WorkTemplateStep> Database::workTemplateSteps(int id) const {
@@ -133,12 +133,12 @@ int Database::addWorkTemplateStepDependency(int templateId,const Dependency &d) 
         auto steps=s.rows("SELECT id,template_id FROM work_template_steps WHERE id IN (?,?)",{d.predecessor,d.successor});
         if(steps.size()!=2 || steps[0]["template_id"].toInt()!=templateId || steps[1]["template_id"].toInt()!=templateId)throw std::invalid_argument("两个步骤必须属于同一作业模板");
         rejectCycle(s.rows("SELECT predecessor_step_id AS predecessor,successor_step_id AS successor FROM work_template_step_dependencies WHERE template_id=?",{templateId}),d.predecessor,d.successor);
-        id=s.execute("INSERT INTO work_template_step_dependencies(template_id,predecessor_step_id,successor_step_id,relation_type,lag_days,lag_unit,constraint_category) VALUES(?,?,?,?,?,?,?)",{templateId,d.predecessor,d.successor,token(d.type),d.lagDays,token(d.calendar),d.category}).lastInsertId().toInt();
+        id=s.execute("INSERT INTO work_template_step_dependencies(template_id,predecessor_step_id,successor_step_id,relation_type,lag_days,lag_unit,constraint_category) VALUES(?,?,?,'FS',?,?,?)",{templateId,d.predecessor,d.successor,d.lagDays,token(d.calendar),d.category}).lastInsertId().toInt();
     });return id;
 }
 void Database::deleteWorkTemplateStepDependency(int id) {session([&](DatabaseSession &s){s.execute("DELETE FROM dependencies WHERE source_type='work_template' AND work_template_step_relation_id=?",{id});s.execute("DELETE FROM work_template_step_dependencies WHERE id=?",{id});});}
 int Database::createWorkTemplateInstance(int templateId,QString name,std::optional<int> parentId,QDateTime constraint) {
-    name=name.trimmed();if(name.isEmpty())throw std::invalid_argument("作业实例名称不能为空");int root=0;
+    name=cleanTaskName(name);if(name.isEmpty())throw std::invalid_argument("作业实例名称不能为空");int root=0;
     session([&](DatabaseSession &s){
         auto templates=s.rows("SELECT * FROM process_templates WHERE id=?",{templateId});if(templates.isEmpty())throw std::invalid_argument("作业模板不存在");const auto &p=templates.first();
         auto steps=s.rows("SELECT * FROM work_template_steps WHERE template_id=? ORDER BY sort_order,id",{templateId});if(steps.isEmpty())throw std::invalid_argument("作业模板没有步骤");
@@ -153,7 +153,7 @@ int Database::createWorkTemplateInstance(int templateId,QString name,std::option
         int index=0;
         for(const auto &step:steps) {
             int minutes=step["duration_minutes"].toInt();
-            s.execute("INSERT INTO tasks(parent_id,name,trade,duration,duration_days,duration_minutes,task_type,event_status,has_noise,calendar_type,priority,constraint_start,sort_order,notes,process_template_id,work_template_step_id,template_instance_id) VALUES(?,?,?,?,?,?,?,?,?,?,50,?,?,?,?,?,?)",{root,step["name"],step["default_trade"],std::max(1,int(std::ceil(minutes/480.0))),minutes/480.0,minutes,step["task_type"],step["event_status"],step["has_noise"],step["calendar_type"],date,(++index)*10,step["notes"],templateId,step["id"],root});
+            s.execute("INSERT INTO tasks(parent_id,name,trade,duration,duration_days,duration_minutes,task_type,event_status,has_noise,calendar_type,priority,constraint_start,sort_order,notes,process_template_id,work_template_step_id,template_instance_id) VALUES(?,?,?,?,?,?,?,?,?,?,50,?,?,?,?,?,?)",{root,cleanTaskName(step["name"].toString()),step["default_trade"],std::max(1,int(std::ceil(minutes/480.0))),minutes/480.0,minutes,step["task_type"],step["event_status"],step["has_noise"],step["calendar_type"],date,(++index)*10,step["notes"],templateId,step["id"],root});
         }
         syncWork(s);
     });return root;
@@ -164,45 +164,70 @@ int Database::syncProcessTemplateDependencies() {
     session([&](DatabaseSession &s){
         s.execute("DELETE FROM dependencies WHERE source_type='process_template'");
         auto rules=s.rows("SELECT * FROM process_template_dependencies ORDER BY id");
-        auto tasks=s.rows("SELECT id,parent_id,process_template_id,template_instance_id FROM tasks WHERE process_template_id IS NOT NULL ORDER BY sort_order,id");
+        const auto tasks=s.rows("SELECT id,parent_id,process_template_id,template_instance_id FROM tasks WHERE process_template_id IS NOT NULL ORDER BY sort_order,id");
+        QHash<int,QVector<int>> children;
+        for(const auto &row:s.rows("SELECT id,parent_id FROM tasks WHERE parent_id IS NOT NULL ORDER BY sort_order,id"))
+            children[row["parent_id"].toInt()].append(row["id"].toInt());
         QHash<int,QVector<int>> workfaces;
         for(const auto &binding:taskWorkfaces(s))
             workfaces[binding["task_id"].toInt()].append(binding["workface_id"].toInt());
+
+        struct Group {
+            QVector<int> unbound;
+            QVector<QPair<int,int>> spatial;
+            QHash<int,QVector<int>> byWorkface;
+        };
+        QSet<int> workflows;
+        for(const auto &task:tasks)
+            if(task["template_instance_id"]==task["id"]) workflows.insert(task["id"].toInt());
+
+        // Parent and workface identify the local chain. Match by identity so task
+        // order and incomplete workface coverage cannot connect different areas.
         using Scope=std::optional<int>;
-        QMap<QPair<Scope,int>,Rows> groups;std::set<Scope> scopes;
-        for(const auto &task:tasks){Scope scope=task["parent_id"].isNull()?std::nullopt:Scope(task["parent_id"].toInt());scopes.insert(scope);groups[{scope,task["process_template_id"].toInt()}].append(task);}
-        for(const auto &rule:rules)for(auto scope:scopes) {
-            auto before=groups[{scope,rule["predecessor_template_id"].toInt()}],after=groups[{scope,rule["successor_template_id"].toInt()}];
-            for(qsizetype i=0;i<std::min(before.size(),after.size());++i) {
-                auto a=s.rows("SELECT id FROM tasks WHERE parent_id=? ORDER BY sort_order,id",{before[i]["id"]}),b=s.rows("SELECT id FROM tasks WHERE parent_id=? ORDER BY sort_order,id",{after[i]["id"]});
-                QVector<QPair<QVariant,QVariant>> pairs;
-                bool workflow=before[i]["template_instance_id"]==before[i]["id"] && after[i]["template_instance_id"]==after[i]["id"];
-                if(workflow && !a.isEmpty() && !b.isEmpty())pairs.append({a.last()["id"],b.first()["id"]});
-                else if(!a.isEmpty() && !b.isEmpty()) {
-                    const auto hasBinding=[&](const QVariantMap &task){return workfaces.contains(task["id"].toInt());};
-                    if(std::any_of(a.cbegin(),a.cend(),hasBinding) || std::any_of(b.cbegin(),b.cend(),hasBinding)) {
-                        QHash<int,QVector<QVariant>> leftByWorkface,rightByWorkface;
-                        const auto index=[&](const Rows &children,QHash<int,QVector<QVariant>> &byWorkface){
-                            for(const auto &child:children) {
-                                const auto bindings=workfaces.value(child["id"].toInt());
-                                if(bindings.size()==1) byWorkface[bindings.first()].append(child["id"]);
-                            }
-                        };
-                        index(a,leftByWorkface);
-                        index(b,rightByWorkface);
-                        for(const auto &child:a) {
-                            const auto bindings=workfaces.value(child["id"].toInt());
-                            if(bindings.size()!=1) continue;
-                            const int face=bindings.first();
-                            if(leftByWorkface.value(face).size()==1 && rightByWorkface.value(face).size()==1)
-                                pairs.append({child["id"],rightByWorkface[face].first()});
-                        }
-                    } else if(a.size()==b.size()) {
-                        for(qsizetype j=0;j<a.size();++j) pairs.append({a[j]["id"],b[j]["id"]});
-                    }
+        QMap<QPair<Scope,int>,Group> groups;
+        std::set<Scope> scopes;
+        for(const auto &task:tasks) {
+            const Scope scope=task["parent_id"].isNull()?std::nullopt:Scope(task["parent_id"].toInt());
+            scopes.insert(scope);
+            const int id=task["id"].toInt();
+            auto &group=groups[{scope,task["process_template_id"].toInt()}];
+            const auto parts=children.value(id);
+            const auto candidates=parts.isEmpty()?QVector<int>{id}:parts;
+            bool hasWorkface=false;
+            if(!workflows.contains(id)) for(int candidate:candidates) {
+                const auto faces=workfaces.value(candidate);
+                hasWorkface|=!faces.isEmpty();
+                if(faces.size()!=1 || children.contains(candidate)) continue;
+                group.spatial.append({faces.first(),candidate});
+                group.byWorkface[faces.first()].append(candidate);
+            }
+            if(!hasWorkface) group.unbound.append(id);
+        }
+        for(const auto &rule:rules) {
+            const auto insert=[&](int left,int right) {
+                auto q=s.execute("INSERT OR IGNORE INTO dependencies(predecessor_id,successor_id,relation_type,lag_days,lag_unit,constraint_category,source_type,template_relation_id) VALUES(?,?,'FS',?,?,?,'process_template',?)",
+                    {left,right,rule["lag_days"],rule["lag_unit"],rule["constraint_category"],rule["id"]});
+                generated+=std::max(0,int(q.numRowsAffected()));
+            };
+            for(auto scope:scopes) {
+                const auto before=groups.constFind({scope,rule["predecessor_template_id"].toInt()});
+                const auto after=groups.constFind({scope,rule["successor_template_id"].toInt()});
+                if(before==groups.cend() || after==groups.cend()) continue;
+                for(const auto &[face,left]:before->spatial) {
+                    const auto right=after->byWorkface.constFind(face);
+                    if(right!=after->byWorkface.cend() && right->size()==1 && before->byWorkface.value(face).size()==1)
+                        insert(left,right->first());
                 }
-                else if(a.isEmpty() && b.isEmpty())pairs.append({before[i]["id"],after[i]["id"]});
-                for(const auto &[left,right]:pairs){auto q=s.execute("INSERT OR IGNORE INTO dependencies(predecessor_id,successor_id,relation_type,lag_days,lag_unit,constraint_category,source_type,template_relation_id) VALUES(?,?,?,?,?,?,'process_template',?)",{left,right,rule["relation_type"],rule["lag_days"],rule["lag_unit"],rule["constraint_category"],rule["id"]});generated+=std::max(0,int(q.numRowsAffected()));}
+                // Existing chains without workface bindings keep their positional matching.
+                for(qsizetype i=0;i<std::min(before->unbound.size(),after->unbound.size());++i) {
+                    const int left=before->unbound[i],right=after->unbound[i];
+                    const auto a=children.value(left),b=children.value(right);
+                    if(a.isEmpty() && b.isEmpty()) insert(left,right);
+                    else if(!a.isEmpty() && !b.isEmpty() && workflows.contains(left) && workflows.contains(right))
+                        insert(a.last(),b.first());
+                    else if(!a.isEmpty() && a.size()==b.size())
+                        for(qsizetype j=0;j<a.size();++j) insert(a[j],b[j]);
+                }
             }
         }
     });return generated;

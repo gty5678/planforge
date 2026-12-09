@@ -12,7 +12,6 @@ namespace pf {
 enum class CalendarType { Working, Elapsed };
 enum class ActivityType { Construction, Logistics, Waiting, Inspection, Milestone };
 enum class EventStatus { Derived, Pending, Planned, Occurred };
-enum class RelationType { FS, SS, FF, SF };
 enum class LagCalendar { Workday, CalendarDay };
 enum class SpatialOccupancy { Normal, Reduce, Close };
 enum class ResourceType { Resource, Crew, Workface, Access, Equipment, Inspector };
@@ -40,21 +39,30 @@ struct Resource {
     QDate availableUntil;
     bool isWorkface = false;
     QString notes;
+    QMap<QDate, int> dailyCapacity;
     bool servesAsWorkface() const {return type==ResourceType::Workface || (type==ResourceType::Access && isWorkface);}
 };
 struct Span { QDateTime start; QDateTime finish; };
+struct MaterialDelivery {
+    int id = 0;
+    QString name;
+    QDateTime plannedArrival;
+    double quantity = 1;
+    QString unit;
+    QString notes;
+};
 QString token(CalendarType value);
 QString token(ActivityType value);
 QString token(EventStatus value);
-QString token(RelationType value);
 QString token(LagCalendar value);
 QString token(SpatialOccupancy value);
 CalendarType calendarType(const QString &value);
 ActivityType activityType(const QString &value);
 EventStatus eventStatus(const QString &value);
-RelationType relationType(const QString &value);
 LagCalendar lagCalendar(const QString &value);
 SpatialOccupancy spatialOccupancy(const QString &value);
+QString cleanTaskName(QString name);
+
 struct Activity {
     int id = 0;
     QString name;
@@ -83,11 +91,15 @@ struct Activity {
     std::optional<Resource> assignedCrew;
     std::optional<QVector<Span>> previousProductiveIntervals;
     bool manualOrder = false;
+    bool independentCrew = false;
+
+    QString displayName(bool summary = false) const;
+    bool needsSharedCrew() const { return crewRequired && !independentCrew; }
 };
+// The successor can start after the predecessor finishes and the lag has elapsed.
 struct Dependency {
     int predecessor = 0;
     int successor = 0;
-    RelationType type = RelationType::FS;
     double lagDays = 0;
     LagCalendar calendar = LagCalendar::CalendarDay;
     QString category = QStringLiteral("process");

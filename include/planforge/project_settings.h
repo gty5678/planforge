@@ -21,6 +21,6 @@ struct ProjectSettings {
     WorkCalendar calendar(const QMap<QDate,bool> &exceptions = {}) const;
     ScheduleOptions scheduleOptions() const;
 };
-struct CalendarException {QDate date;bool working;QString name;};
+struct CalendarException {QDate date;bool working;QString name;std::optional<int> capacity = std::nullopt;};
 struct TradeDefinition {QString name;QString color;int sortOrder=0;};
 }

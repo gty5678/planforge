@@ -26,6 +26,10 @@ void validateResource(const Resource &r) {
     token(r.type);
     if (!std::isfinite(r.capacity) || !std::isfinite(r.demand) || r.capacity<0 || r.demand<0)
         throw std::invalid_argument("资源容量或需求无效");
+    for (auto it=r.dailyCapacity.cbegin();it!=r.dailyCapacity.cend();++it) {
+        if (r.type!=ResourceType::Crew || !it.key().isValid() || it.value()<=0)
+            throw std::invalid_argument("班组每日容量无效");
+    }
 }
 struct History {Span dates; QSet<int> workfaces; std::optional<int> parent;};
 struct Choice {ResourceSlot slot; int rank=0; double idle=0; int crewId=-1; QVector<Resource> resources;};
@@ -67,9 +71,10 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
     QMap<int,int> indegree; for (int id:leaves) indegree[id]=0;
     QSet<QPair<int,int>> relationPairs,availabilityPairs,stablePairs;
     for (const auto &d:dependencies) {
-        token(d.type); token(d.calendar);
+        token(d.calendar);
         if (!leaves.contains(d.predecessor) || !leaves.contains(d.successor)) throw std::invalid_argument("汇总任务不能参与任务关系，请只连接最末级任务");
-        if (!std::isfinite(d.lagDays)) throw std::invalid_argument("关系间隔无效");
+        if (!std::isfinite(d.lagDays) || d.lagDays < 0)
+            throw std::invalid_argument("关系间隔必须非负");
         incoming[d.successor].append(d); outgoing[d.predecessor].append(d.successor); ++indegree[d.successor]; relationPairs.insert({d.predecessor,d.successor});
     }
     auto leafOrder=leaves.values(); std::sort(leafOrder.begin(),leafOrder.end());
@@ -88,10 +93,11 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
         const auto &task=byId[id]; if (!task.previousDates) continue;
         QSet<int> resourceIds;
         if (preserve) for (const auto &r:taskResources(task)) if (r.capacity<=1 && r.demand>0) resourceIds.insert(r.id);
-        if (task.crewRequired && task.previousCrewId && resourcesById.contains(*task.previousCrewId)) {
+        if (task.needsSharedCrew() && task.previousCrewId && resourcesById.contains(*task.previousCrewId)) {
             const auto &crew=resourcesById[*task.previousCrewId];
             if (crew.type==ResourceType::Crew && crew.enabled && crew.skills.contains(task.trade)) {
-                priorCrew[id]=crew.id; if (preserve && crew.capacity<=1) resourceIds.insert(crew.id);
+                priorCrew[id]=crew.id;
+                if (preserve && crew.capacity<=1 && crew.dailyCapacity.isEmpty()) resourceIds.insert(crew.id);
             }
         }
         for (int resource:resourceIds) priorResourceTasks[resource].append({task.previousDates->start,task.previousDates->finish,id});
@@ -108,10 +114,10 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
     QVector<int> queue,order; std::optional<int> activeGroup;
     for (auto it=indegree.cbegin();it!=indegree.cend();++it) if (it.value()==0) queue.append(it.key());
     while (!queue.isEmpty()) {
-        auto queueKey=[&](int id){const auto &t=byId[id]; bool continues=options.optimizationGoal==OptimizationGoal::Continuity && groupContinuity && activeGroup && t.crewRequired && t.parentId && t.parentId==activeGroup; return std::tuple(continues?0:1,priority(id));};
+        auto queueKey=[&](int id){const auto &t=byId[id]; bool continues=options.optimizationGoal==OptimizationGoal::Continuity && groupContinuity && activeGroup && t.needsSharedCrew() && t.parentId && t.parentId==activeGroup; return std::tuple(continues?0:1,priority(id));};
         std::sort(queue.begin(),queue.end(),[&](int a,int b){return queueKey(a)<queueKey(b);});
         int id=queue.takeFirst(); order.append(id);
-        if (options.optimizationGoal==OptimizationGoal::Continuity && groupContinuity && byId[id].crewRequired && byId[id].parentId) activeGroup=byId[id].parentId;
+        if (options.optimizationGoal==OptimizationGoal::Continuity && groupContinuity && byId[id].needsSharedCrew() && byId[id].parentId) activeGroup=byId[id].parentId;
         for (int succ:outgoing[id]) if (--indegree[succ]==0) queue.append(succ);
     }
     if (order.size()!=leaves.size()) throw std::invalid_argument("任务关系中存在循环");
@@ -163,10 +169,9 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
         if (task.earliestStart.isValid()) constraints.append(calendar.nextWorkTime(task.earliestStart));
         else if (incoming[id].isEmpty() && stableIncoming[id].isEmpty()) constraints.append(baseline);
         for (const auto &d:incoming[id]) {
-            auto pred=result.dates[d.predecessor]; auto event=(d.type==RelationType::FS || d.type==RelationType::FF)?pred.finish:pred.start;
+            auto event=result.dates[d.predecessor].finish;
             event=d.calendar==LagCalendar::Workday?calendar.addMilliseconds(event,qRound64(d.lagDays*calendar.dailyMinutes()*60000)):event.addMSecs(qRound64(d.lagDays*86400000));
-            if (d.type==RelationType::FF || d.type==RelationType::SF) constraints.append(startForFinish(task,event,calendar));
-            else constraints.append(usesWorkCalendar(task,calendar)?calendar.nextWorkTime(event):event);
+            constraints.append(usesWorkCalendar(task,calendar)?calendar.nextWorkTime(event):event);
         }
         for (int pred:stableIncoming[id]) constraints.append(usesWorkCalendar(task,calendar)?calendar.nextWorkTime(result.dates[pred].finish):result.dates[pred].finish);
         for (int pred:availabilityIncoming[id]) constraints.append(calendar.nextWorkTime(result.dates[pred].finish));
@@ -177,7 +182,7 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
         for (const auto &r:selectedResources) if (r.type!=ResourceType::Crew) {fixed.append(r);if(r.type==ResourceType::Workface) workfaces.insert(r.id);}
         for (const auto &d:incoming[id]) if (result.crewAssignments.contains(d.predecessor) && byId[d.predecessor].trade==task.trade) predecessorCrews.insert(result.crewAssignments[d.predecessor]);
         QVector<std::optional<Resource>> candidates{std::nullopt};
-        if (task.crewRequired) {
+        if (task.needsSharedCrew()) {
             candidates.clear();
             if (options.optimizationGoal==OptimizationGoal::Stable && priorCrew.contains(id)) candidates.append(resourcesById[priorCrew[id]]);
             else for (const auto &r:pool) if (r.type==ResourceType::Crew && r.enabled && r.skills.contains(task.trade)) candidates.append(r);
@@ -308,6 +313,7 @@ ScheduleResult calculateOptimized(const QVector<Activity> &tasks,const QVector<D
     QMap<QPair<int,int>,int> relationGroupCounts;
     for (const auto &d:dependencies) {
         const auto &a=byId[d.predecessor];const auto &b=byId[d.successor];
+        if (a.independentCrew || b.independentCrew) continue;
         if (!a.parentId || !b.parentId || a.parentId==b.parentId || a.trade!=b.trade) continue;
         ++relationGroupCounts[{*a.parentId,*b.parentId}];
     }
@@ -333,14 +339,14 @@ ScheduleResult calculateOptimized(const QVector<Activity> &tasks,const QVector<D
     for (const auto &[transitionCount,relationCount,predecessorGroup,successorGroup]:scores) {
         Q_UNUSED(transitionCount);Q_UNUSED(relationCount);
         QVector<int> before,after;
-        for (int id:children[predecessorGroup]) if (leaves.contains(id)) before.append(id);
-        for (int id:children[successorGroup]) if (leaves.contains(id)) after.append(id);
+        for (int id:children[predecessorGroup]) if (leaves.contains(id) && !byId[id].independentCrew) before.append(id);
+        for (int id:children[successorGroup]) if (leaves.contains(id) && !byId[id].independentCrew) after.append(id);
         if (before.isEmpty() || after.isEmpty()) continue;
         bool cycle=false;
         for (int a:before) for (int b:after) if (reachable(outgoing,b,a)) cycle=true;
         if (cycle) continue;
         QVector<Dependency> barriers;
-        for (int a:before) for (int b:after) if (!dependencyPairs.contains({a,b})) barriers.append({a,b,RelationType::FS,0,LagCalendar::CalendarDay});
+        for (int a:before) for (int b:after) if (!dependencyPairs.contains({a,b})) barriers.append({a,b});
         if (barriers.isEmpty()) continue;
         auto candidate=calculateOptimized(tasks,dependencies+barriers,projectStart,calendar,resources,options,false,false);
         if (candidate.dates.keys()!=result.dates.keys()) continue;
@@ -355,7 +361,7 @@ ScheduleResult calculateOptimized(const QVector<Activity> &tasks,const QVector<D
             if (refined.dates.keys()==result.dates.keys() && quality(refined)<=bestQuality) result=refined;
         }
         for (int group:{selectedEdge->first,selectedEdge->second}) for (int id:children[group]) {
-            if (!leaves.contains(id)) continue;
+            if (!leaves.contains(id) || byId[id].independentCrew) continue;
             auto &reason=result.reasons[id];if (!reason.isEmpty()) reason+=QStringLiteral("；");reason+=QStringLiteral("按同一任务组连续施工优化");
         }
     }

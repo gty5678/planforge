@@ -22,7 +22,7 @@ public:
 using ControlLink=std::tuple<int,int,QString>;
 struct CriticalPathResult {
     QSet<int> taskIds;
-    std::set<ControlLink> processLinks;
+    std::set<std::pair<int,int>> processLinks;
     std::set<ControlLink> drivingLinks;
 };
 CriticalPathResult criticalPath(const QVector<Activity> &tasks,const QVector<Dependency> &dependencies,

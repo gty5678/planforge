@@ -54,6 +54,10 @@ private slots:
     }
     void reference() {
         QFETCH(QJsonObject,scenario);
+        const auto referenceDependencies=scenario["dependencies"].toArray();
+        for (const auto &row:referenceDependencies)
+            if (row.toObject()["relation_type"].toString("FS")!="FS")
+                QSKIP("Reference case uses relation types retired by the FS-only model.");
         try {
             WorkCalendar calendar;
             if (scenario["calendar"].isObject()) {
@@ -62,7 +66,7 @@ private slots:
                 calendar.sessions.clear();for (const auto &pair:c["sessions"].toArray()) {auto p=pair.toArray();calendar.sessions.append({QTime::fromString(p[0].toString(),Qt::ISODate),QTime::fromString(p[1].toString(),Qt::ISODate)});}
             }
             QVector<Activity> tasks;for (const auto &row:scenario["tasks"].toArray()) tasks.append(activity(row.toObject(),calendar.sessions.first().first));
-            QVector<Dependency> dependencies;for(const auto &row:scenario["dependencies"].toArray()) {auto d=row.toObject();dependencies.append({d["predecessor_id"].toInt(),d["successor_id"].toInt(),relationType(d["relation_type"].toString("FS")),d["lag_days"].toDouble(),lagCalendar(d["lag_unit"].toString("calendar_day")),d["constraint_category"].toString("process")});}
+            QVector<Dependency> dependencies;for(const auto &row:referenceDependencies) {auto d=row.toObject();dependencies.append({d["predecessor_id"].toInt(),d["successor_id"].toInt(),d["lag_days"].toDouble(),lagCalendar(d["lag_unit"].toString("calendar_day")),d["constraint_category"].toString("process")});}
             std::optional<QVector<Resource>> resources;
             if (scenario["available_resources"].isArray()) {resources=QVector<Resource>{};for(const auto &row:scenario["available_resources"].toArray()) resources->append(resource(row.toObject()));}
             ScheduleOptions options;auto o=scenario["options"].toObject();
@@ -87,7 +91,7 @@ private slots:
                 auto result=criticalPath(tasks,dependencies,schedule,calendar,daily);
                 QJsonArray ids,process,driving;
                 auto sorted=result.taskIds.values();std::sort(sorted.begin(),sorted.end());for(int id:sorted)ids.append(id);
-                for(const auto &[a,b,kind]:result.processLinks)process.append(QJsonArray{a,b,kind});
+                for(const auto &[a,b]:result.processLinks)process.append(QJsonArray{a,b,"FS"});
                 for(const auto &[a,b,kind]:result.drivingLinks)driving.append(QJsonArray{a,b,kind});
                 auto expected=scenario["expected"].toObject();
                 QVERIFY2(!scenario.contains("error"),"参考实现拒绝的关键路径输入被接受");
@@ -100,15 +104,7 @@ private slots:
             for(auto it=result.crewAssignments.cbegin();it!=result.crewAssignments.cend();++it) assignments[QString::number(it.key())]=it.value();
             for(auto it=result.reasons.cbegin();it!=result.reasons.cend();++it) reasons[QString::number(it.key())]=it.value();
             auto expected=scenario["expected"].toObject();
-            auto expectedDates=expected["dates"].toObject();
-            if (scenario["name"]=="test_scheduler.SchedulerTests.test_four_relationship_types") {
-                // The Python capture rounded task 5's SF finish back to the previous workday.
-                QCOMPARE(result.dates.value(5).finish,civil(QDate(2026,1,6),QTime(8,0,0,1)));
-                auto corrected=expectedDates["5"].toArray();
-                corrected[1]=QStringLiteral("2026-01-06T08:00");
-                expectedDates["5"]=corrected;
-            }
-            QCOMPARE(dates,expectedDates);QCOMPARE(assignments,expected["crew_assignments"].toObject());QCOMPARE(reasons,expected["reasons"].toObject());
+            QCOMPARE(dates,expected["dates"].toObject());QCOMPARE(assignments,expected["crew_assignments"].toObject());QCOMPARE(reasons,expected["reasons"].toObject());
         } catch (const std::exception &error) {QVERIFY2(scenario.contains("error"),error.what());}
     }
 };

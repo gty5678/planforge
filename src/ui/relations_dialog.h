@@ -3,6 +3,7 @@
 #include "planforge/database.h"
 class QTableWidget;
 class QLineEdit;
+class QListWidget;
 class QComboBox;
 class QDoubleSpinBox;
 class QPushButton;
@@ -15,7 +16,12 @@ private:
     pf::Database &database_;
     QTableWidget *table_;
     QLineEdit *search_;
-    QComboBox *predecessor_,*successor_,*type_,*unit_,*category_;
+    QWidget *editor_, *predecessorField_, *successorField_, *sequencePreview_;
+    QComboBox *workfaceSummary_;
+    QListWidget *workfaceOrder_;
+    QMap<int, QVector<pf::Activity>> workfaceTasks_;
+    bool workfaceSequence_ = false;
+    QComboBox *predecessor_,*successor_,*unit_,*category_;
     QDoubleSpinBox *lag_;
     QPushButton *save_,*cancel_;
     QLabel *searchResult_;
@@ -23,10 +29,13 @@ private:
     QVector<pf::Dependency> relations_;
     bool changed_=false;
     void reload();
-    void edit(bool existing);
+    void edit();
+    void startAdding(bool workfaceSequence);
+    void updateWorkfacePreview();
     void resetEditor();
     void saveEditor();
-    void addSuccessors();
+    void addBatch(bool multiplePredecessors);
+    void addWorkfaceFlow();
     void filter();
     void nextMatch();
     void remove(bool flow);

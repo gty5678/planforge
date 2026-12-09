@@ -26,7 +26,6 @@ QIcon actionIcon(const QString &name,const QString &color) {
     else if(name=="templates"){rect(7,8,27,22,3);rect(13,16,27,22,3);line(20,23,33,23);line(20,29,31,29);}
     else if(name=="template_add"){rect(7,8,24,29,3);line(13,17,25,17);line(13,24,23,24);plus(36,34,7);}
     else if(name=="overview"){rect(8,7,32,34,3);for(int y:{16,24,32}){circle(15,y,2);line(21,y,34,y);}}
-    else if(name=="flow"){rect(5,9,12,8);rect(19,21,12,8);rect(33,33,10,8);line(17,13,25,13);line(25,13,25,20);line(31,25,38,25);line(38,25,38,32);}
     else if(name=="workface"){rect(7,8,34,32);line(24,8,24,40);line(7,24,41,24);circle(15,16,2);circle(33,32,2);}
     else if(name=="resources"){circle(17,15,6);circle(32,17,5);p.drawArc(QRectF(7,22,22,18),0,180*16);p.drawArc(QRectF(23,24,18,15),0,180*16);}
     else if(name=="palette"){p.drawEllipse(QRectF(7,8,34,31));circle(17,17,2.5);circle(27,14,2.5);circle(35,21,2.5);circle(16,29,2.5);p.setBrush(QColor("#f4f6f8"));p.drawEllipse(QRectF(27,27,13,12));}

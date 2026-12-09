@@ -24,7 +24,7 @@ ChartProject workload(int count,QVector<pf::Resource> &resources) {
     for(int i=0;i<12;++i){pf::Resource crew;crew.id=i+1;crew.name=QStringLiteral("班组%1").arg(i+1);crew.type=pf::ResourceType::Crew;crew.skills={trades[i%3]};if(i==0)crew.availabilityExceptions[QDate(2026,11,4)]=false;resources.append(crew);}
     for(int i=0;i<4;++i){pf::Resource face;face.id=100+i;face.name=QStringLiteral("作业面%1").arg(i+1);face.type=pf::ResourceType::Workface;face.capacity=2;resources.append(face);}
     const int durations[]{30,60,120,240};
-    for(int i=0;i<count;++i){int group=i/20,root=100000+group;if(i%20==0){pf::Activity summary;summary.id=root;summary.name=QStringLiteral("施工区%1").arg(group+1);project.tasks.append(summary);}pf::Activity activity;activity.id=i+1;activity.parentId=root;activity.name=QStringLiteral("区%1工序%2").arg(group+1).arg(i%20+1);activity.trade=trades[i%3];activity.durationMinutes=durations[i%4];activity.crewRequired=true;activity.resources={resources[12+group%4]};project.tasks.append(activity);if(i%20)project.dependencies.append({i,i+1,pf::RelationType::FS});}
+    for(int i=0;i<count;++i){int group=i/20,root=100000+group;if(i%20==0){pf::Activity summary;summary.id=root;summary.name=QStringLiteral("施工区%1").arg(group+1);project.tasks.append(summary);}pf::Activity activity;activity.id=i+1;activity.parentId=root;activity.name=QStringLiteral("区%1工序%2").arg(group+1).arg(i%20+1);activity.trade=trades[i%3];activity.durationMinutes=durations[i%4];activity.crewRequired=true;activity.resources={resources[12+group%4]};project.tasks.append(activity);if(i%20)project.dependencies.append({i,i+1});}
     return project;
 }
 void validate(const ChartProject &project,const QVector<pf::Resource> &resources,const ChartData &prepared) {

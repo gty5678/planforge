@@ -23,7 +23,8 @@ CriticalPathResult criticalPath(const QVector<Activity> &tasks,const QVector<Dep
         for (const auto &r:taskResources(byId[id])) resources[r.id]=r;
         if (byId[id].assignedCrew && byId[id].assignedCrew->enabled) resources[byId[id].assignedCrew->id]=*byId[id].assignedCrew;
         selected[id]=resources.values();
-        for (auto it=resources.cbegin();it!=resources.cend();++it) if (it->capacity<=1 && it->demand>0) resourceTasks[it.key()].append(id);
+        for (auto it=resources.cbegin();it!=resources.cend();++it)
+            if (it->capacity<=1 && it->dailyCapacity.isEmpty() && it->demand>0) resourceTasks[it.key()].append(id);
     }
     QSet<QPair<int,int>> resourcePairs;
     for (auto ids:resourceTasks) {
@@ -59,11 +60,11 @@ CriticalPathResult criticalPath(const QVector<Activity> &tasks,const QVector<Dep
         for (const auto &d:incoming[succ]) {
             if (!schedule.dates.contains(d.predecessor)) continue;
             auto pred=schedule.dates[d.predecessor];
-            auto raw=(d.type==RelationType::FS || d.type==RelationType::FF)?pred.finish:pred.start;
+            auto raw=pred.finish;
             raw=d.calendar==LagCalendar::Workday?calendar.addMilliseconds(raw,qRound64(d.lagDays*calendar.dailyMinutes()*60000)):raw.addMSecs(qRound64(d.lagDays*86400000));
-            auto required=(d.type==RelationType::FF || d.type==RelationType::SF)?startForFinish(successor,raw,calendar):(usesWorkCalendar(successor,calendar)?calendar.nextWorkTime(raw):raw);
+            auto required=usesWorkCalendar(successor,calendar)?calendar.nextWorkTime(raw):raw;
             if (std::abs(required.msecsTo(successorStart))>60000) continue;
-            result.processLinks.insert({d.predecessor,succ,token(d.type)});include(d.predecessor);
+            result.processLinks.insert({d.predecessor,succ});include(d.predecessor);
         }
         for (int pred:resourceIncoming[succ]) {result.drivingLinks.insert({pred,succ,QStringLiteral("resource")});include(pred);}
         for (int pred:availabilityIncoming[succ]) {result.drivingLinks.insert({pred,succ,QStringLiteral("availability")});include(pred);}

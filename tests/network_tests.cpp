@@ -20,12 +20,12 @@ private slots:
     }
     void relationsCollapseAndNeverBecomeSelfLinks() {
         QVector<Activity> tasks{task(10),task(11,10),task(12,10),task(20),task(21,20),task(22,20)};ScheduleResult schedule;schedule.dates={{10,span(7,10)},{11,span(7,8)},{12,span(9,10)},{20,span(11,14)},{21,span(11,12)},{22,span(13,14)}};
-        QVector<Dependency> dependencies{{11,21},{12,22},{11,12}};auto network=collapsedNetworkData(tasks,dependencies,schedule);QCOMPARE(network.dependencies.size(),1);const auto &d=network.dependencies.first();QCOMPARE(d.relation.predecessor,10);QCOMPARE(d.relation.successor,20);QCOMPARE(d.relation.type,RelationType::FS);QCOMPARE(d.collapsedCount,2);
+        QVector<Dependency> dependencies{{11,21},{12,22},{11,12}};auto network=collapsedNetworkData(tasks,dependencies,schedule);QCOMPARE(network.dependencies.size(),1);const auto &d=network.dependencies.first();QCOMPARE(d.relation.predecessor,10);QCOMPARE(d.relation.successor,20);QCOMPARE(d.collapsedCount,2);
     }
-    void differentRelationTypesRemainSeparateAndPendingSummariesStayHidden() {
+    void parallelLinksCollapseAndPendingSummariesStayHidden() {
         QVector<Activity> tasks{task(10),task(11,10),task(12,10),task(20)};ScheduleResult schedule;schedule.dates={{11,span(7,8)},{20,span(9,9)}};
         auto hidden=collapsedNetworkData(tasks,{{11,20}},schedule);QCOMPARE(hidden.tasks.size(),1);QVERIFY(hidden.dependencies.isEmpty());
-        schedule.dates[10]=span(7,8);auto network=collapsedNetworkData(tasks,{{11,20,RelationType::FS},{12,20,RelationType::SS}},schedule);QCOMPARE(network.dependencies.size(),2);
+        schedule.dates[10]=span(7,8);auto network=collapsedNetworkData(tasks,{{11,20},{12,20}},schedule);QCOMPARE(network.dependencies.size(),1);QCOMPARE(network.dependencies.first().collapsedCount,2);
     }
 };
 QTEST_GUILESS_MAIN(NetworkTests)

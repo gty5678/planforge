@@ -10,7 +10,7 @@ int main(int argc,char **argv) {
     pf::Resource crew;crew.name="泥瓦一班";crew.type=pf::ResourceType::Crew;crew.skills={"泥瓦工"};db.addResource(crew);
     pf::Activity root;root.name="住宅施工";int parent=db.addTask(root);
     pf::Activity work;work.name="墙面施工";work.parentId=parent;work.trade="泥瓦工";work.durationMinutes=1440;int first=db.addTask(work);
-    work.name="现场验收";work.type=pf::ActivityType::Inspection;work.durationMinutes=240;int second=db.addTask(work);db.addDependency({first,second,pf::RelationType::FS,2});
+    work.name="现场验收";work.type=pf::ActivityType::Inspection;work.durationMinutes=240;int second=db.addTask(work);db.addDependency({first,second,2});
 #ifdef PLANFORGE_LARGE_SMOKE
     settings.planName="千项任务原生验收临时项目";settings.crewMaxDailyHours=6;settings.crewMaxConsecutiveDays=3;settings.optimizationGoal=pf::OptimizationGoal::Continuity;db.updateSettings(settings);
     const QStringList trades{"泥瓦工","水电工","安装工"};

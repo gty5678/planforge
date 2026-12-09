@@ -12,6 +12,7 @@ protected:
     void startDrag(Qt::DropActions actions) override;
     void dropEvent(QDropEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
 private:
     std::optional<int> dragged_;

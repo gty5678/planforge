@@ -9,6 +9,7 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QDateTimeEdit>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -32,6 +33,58 @@ namespace {
 void warning(QWidget *parent,const std::exception &error){QMessageBox::warning(parent,"操作失败",QString::fromUtf8(error.what()));}
 QTableWidget *table(const QStringList &headers){auto *t=new QTableWidget;t->setColumnCount(headers.size());t->setHorizontalHeaderLabels(headers);t->setEditTriggers(QAbstractItemView::NoEditTriggers);t->setSelectionBehavior(QAbstractItemView::SelectRows);t->setSelectionMode(QAbstractItemView::SingleSelection);t->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);t->horizontalHeader()->setStretchLastSection(true);return t;}
 void row(QTableWidget *table,int index,const QStringList &values){for(int col=0;col<values.size();++col)table->setItem(index,col,new QTableWidgetItem(values[col]));}
+
+bool editMaterialDelivery(pf::Database &db, QWidget *parent, pf::MaterialDelivery delivery) {
+    QDialog editor(parent);
+    editor.setObjectName("materialDeliveryEditor");
+    editor.setWindowTitle(delivery.id ? "编辑材料进场" : "新增材料进场");
+    editor.setStyleSheet(pythonApplicationStyle());
+    editor.resize(460, 320);
+    auto *layout = new QVBoxLayout(&editor);
+    auto *form = new QFormLayout;
+    layout->addLayout(form);
+
+    auto *name = new QLineEdit(delivery.name);
+    name->setObjectName("materialName");
+    const auto now = QDateTime::currentDateTime();
+    auto *arrival = new QDateTimeEdit;
+    arrival->setObjectName("materialArrival");
+    arrival->setTimeZone(QTimeZone::UTC); // Keep the project's wall-clock time across time zones.
+    arrival->setDateTime(delivery.id ? delivery.plannedArrival : pf::civil(now.date(), now.time()));
+    arrival->setCalendarPopup(true);
+    arrival->setDisplayFormat("yyyy-MM-dd HH:mm");
+    auto *quantity = new QDoubleSpinBox;
+    quantity->setObjectName("materialQuantity");
+    quantity->setDecimals(3);
+    quantity->setRange(0.001, 1000000000);
+    quantity->setValue(delivery.quantity);
+    auto *unit = new QLineEdit(delivery.unit);
+    unit->setObjectName("materialUnit");
+    unit->setPlaceholderText("例如：吨、立方米、件");
+    auto *notes = new QPlainTextEdit(delivery.notes);
+    notes->setMaximumHeight(90);
+    form->addRow("材料名称", name);
+    form->addRow("计划进场时间", arrival);
+    form->addRow("进场数量", quantity);
+    form->addRow("计量单位", unit);
+    form->addRow("备注", notes);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Save)->setText("保存");
+    buttons->button(QDialogButtonBox::Save)->setObjectName("saveMaterialDelivery");
+    buttons->button(QDialogButtonBox::Cancel)->setText("取消");
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &editor, &QDialog::reject);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &editor, [&] {
+        try {
+            db.saveMaterialDelivery({delivery.id,name->text(),arrival->dateTime(),quantity->value(),unit->text(),notes->toPlainText()});
+            editor.accept();
+        } catch (const std::exception &error) {
+            warning(&editor, error);
+        }
+    });
+    return editor.exec() == QDialog::Accepted;
+}
 }
 bool manageCalendar(pf::Database &db,QWidget *parent,std::optional<int> crewId,std::optional<int> segmentId) {
     if(crewId){CrewCalendarDialog dialog(db,*crewId,parent);dialog.exec();return dialog.changed();}
@@ -88,17 +141,109 @@ bool editResource(pf::Database &db,QWidget *parent,std::optional<int> id,pf::Res
 
 bool manageResources(pf::Database &db,QWidget *parent,bool spatial) {
     QDialog dialog(parent);dialog.setObjectName("resourceManager");dialog.setWindowTitle(spatial?"作业面与空间":"施工资源");dialog.setStyleSheet(pythonApplicationStyle());dialog.resize(850,540);auto *layout=new QVBoxLayout(&dialog);
-    QTabBar *categories=nullptr;if(!spatial){categories=new QTabBar;categories->setObjectName("resourceCategories");categories->setExpanding(false);categories->addTab("人员与班组");categories->addTab("设备");layout->addWidget(categories);}
+    QTabBar *categories=nullptr;
+    int equipmentTab=-1, materialTab=-1;
+    if(!spatial){
+        categories=new QTabBar;
+        categories->setObjectName("resourceCategories");
+        categories->setExpanding(false);
+        categories->addTab("人员与班组");
+        equipmentTab=categories->addTab("设备");
+        materialTab=categories->addTab("材料管理");
+        layout->addWidget(categories);
+    }
     auto *actions=new QHBoxLayout;layout->addLayout(actions);auto *entries=table({});entries->setObjectName("resourceTable");layout->addWidget(entries,1);QVector<pf::Resource> resources;bool changed=false;
+    QVector<pf::MaterialDelivery> deliveries;
     auto *calendar=new QPushButton("班组上班日历"),*schedule=new QPushButton("查看实际排班");calendar->setObjectName("班组日历");schedule->setObjectName("实际排班");
     auto *addButton=new QPushButton;addButton->setObjectName("新增");addButton->setProperty("primary",true);actions->addWidget(addButton);auto *editButton=new QPushButton("编辑所选");editButton->setObjectName("编辑");actions->addWidget(editButton);auto *deleteButton=new QPushButton("删除所选");deleteButton->setObjectName("删除");actions->addWidget(deleteButton);if(!spatial){actions->addWidget(calendar);actions->addWidget(schedule);}else{calendar->setParent(&dialog);schedule->setParent(&dialog);calendar->hide();schedule->hide();}actions->addStretch();
     const QMap<pf::ResourceType,QString> labels{{pf::ResourceType::Crew,"班组"},{pf::ResourceType::Equipment,"设备"},{pf::ResourceType::Inspector,"检查人员"},{pf::ResourceType::Workface,"作业面"},{pf::ResourceType::Access,"通行区域"}};
-    auto selectionChanged=[&]{int selected=entries->currentRow();bool valid=selected>=0 && selected<resources.size();editButton->setEnabled(valid);deleteButton->setEnabled(valid);bool crew=valid && resources[selected].type==pf::ResourceType::Crew;calendar->setEnabled(crew);schedule->setEnabled(crew);};
-    auto reload=[&]{bool equipment=categories && categories->currentIndex()==1;addButton->setText(spatial?QStringLiteral("新增空间"):equipment?QStringLiteral("新增设备"):QStringLiteral("新增人员/班组"));calendar->setVisible(!spatial && !equipment);schedule->setVisible(!spatial && !equipment);bool skills=!spatial && !equipment;entries->setColumnCount(skills?6:5);entries->setHorizontalHeaderLabels(skills?QStringList{"名称","类型","班组能力","并行容量","状态","备注"}:QStringList{"名称","类型","并行容量","状态","备注"});resources.clear();for(const auto &r:spatial?db.spatialObjects():db.operationalResources())if(!r.pathSegmentId && (spatial || (equipment?r.type==pf::ResourceType::Equipment:r.type!=pf::ResourceType::Equipment)))resources.append(r);entries->setRowCount(resources.size());for(int i=0;i<resources.size();++i){const auto &r=resources[i];QStringList values{r.name,labels.value(r.type)};if(skills)values.append(r.skills.join("、"));values.append({QString::number(r.capacity),r.enabled?QStringLiteral("可用"):QStringLiteral("停用"),r.notes});row(entries,i,values);}selectionChanged();};
-    auto edit=[&](bool existing){int selected=entries->currentRow();if(existing && (selected<0 || selected>=resources.size()))return;auto defaultType=spatial?pf::ResourceType::Workface:categories->currentIndex()==1?pf::ResourceType::Equipment:pf::ResourceType::Crew;if(editResource(db,&dialog,existing?std::optional<int>(resources[selected].id):std::nullopt,defaultType)){changed=true;reload();}};
-    QObject::connect(addButton,&QPushButton::clicked,&dialog,[&]{edit(false);});QObject::connect(editButton,&QPushButton::clicked,&dialog,[&]{edit(true);});QObject::connect(entries,&QTableWidget::cellDoubleClicked,&dialog,[&]{edit(true);});QObject::connect(entries,&QTableWidget::itemSelectionChanged,&dialog,selectionChanged);if(categories)QObject::connect(categories,&QTabBar::currentChanged,&dialog,[&]{reload();});
-    QObject::connect(deleteButton,&QPushButton::clicked,&dialog,[&]{int selected=entries->currentRow();if(selected<0)return;if(QMessageBox::question(&dialog,"删除资源","删除选中的资源？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;try{db.deleteResource(resources[selected].id);changed=true;reload();}catch(const std::exception &e){warning(&dialog,e);}});
-    QObject::connect(calendar,&QPushButton::clicked,&dialog,[&]{int selected=entries->currentRow();if(selected>=0 && resources[selected].type==pf::ResourceType::Crew){changed=manageCalendar(db,&dialog,resources[selected].id)||changed;reload();}});QObject::connect(schedule,&QPushButton::clicked,&dialog,[&]{int selected=entries->currentRow();if(selected>=0 && resources[selected].type==pf::ResourceType::Crew)showCrewWork(db,resources[selected].id,&dialog);});
+    auto materialsSelected=[&]{return categories && categories->currentIndex()==materialTab;};
+    auto equipmentSelected=[&]{return categories && categories->currentIndex()==equipmentTab;};
+    auto selectedRow=[&]{
+        const int selected=entries->currentRow();
+        const auto count=materialsSelected()?deliveries.size():resources.size();
+        return selected>=0 && selected<count?selected:-1;
+    };
+    auto selectionChanged=[&]{
+        const int selected=selectedRow();
+        editButton->setEnabled(selected>=0);
+        deleteButton->setEnabled(selected>=0);
+        const bool crew=!materialsSelected() && selected>=0 && resources[selected].type==pf::ResourceType::Crew;
+        calendar->setEnabled(crew);
+        schedule->setEnabled(crew);
+    };
+    auto reload=[&]{
+        const bool materials=materialsSelected(), equipment=equipmentSelected();
+        const bool skills=!spatial && !equipment && !materials;
+        calendar->setVisible(skills);
+        schedule->setVisible(skills);
+        if(materials){
+            addButton->setText("新增材料进场");
+            entries->setColumnCount(5);
+            entries->setHorizontalHeaderLabels({"材料名称","计划进场时间","进场数量","单位","备注"});
+            deliveries=db.materialDeliveries();
+            entries->setRowCount(deliveries.size());
+            for(int i=0;i<deliveries.size();++i){
+                const auto &delivery=deliveries[i];
+                row(entries,i,{delivery.name,delivery.plannedArrival.toString("yyyy-MM-dd HH:mm"),
+                               QString::number(delivery.quantity,'g',15),delivery.unit,delivery.notes});
+            }
+        }else{
+            addButton->setText(spatial?QStringLiteral("新增空间"):equipment?QStringLiteral("新增设备"):QStringLiteral("新增人员/班组"));
+            entries->setColumnCount(skills?6:5);
+            entries->setHorizontalHeaderLabels(skills?QStringList{"名称","类型","班组能力","并行容量","状态","备注"}:QStringList{"名称","类型","并行容量","状态","备注"});
+            resources.clear();
+            for(const auto &r:spatial?db.spatialObjects():db.operationalResources())
+                if(!r.pathSegmentId && (spatial || (equipment?r.type==pf::ResourceType::Equipment:r.type!=pf::ResourceType::Equipment)))
+                    resources.append(r);
+            entries->setRowCount(resources.size());
+            for(int i=0;i<resources.size();++i){
+                const auto &r=resources[i];
+                QStringList values{r.name,labels.value(r.type)};
+                if(skills)values.append(r.skills.join("、"));
+                values.append({QString::number(r.capacity),r.enabled?QStringLiteral("可用"):QStringLiteral("停用"),r.notes});
+                row(entries,i,values);
+            }
+        }
+        selectionChanged();
+    };
+    auto edit=[&](bool existing){
+        const int selected=selectedRow();
+        if(existing && selected<0)return;
+        if(materialsSelected()){
+            if(editMaterialDelivery(db,&dialog,existing?deliveries[selected]:pf::MaterialDelivery{})){
+                entries->setCurrentCell(-1,-1);
+                reload();
+            }
+            return;
+        }
+        auto defaultType=spatial?pf::ResourceType::Workface:equipmentSelected()?pf::ResourceType::Equipment:pf::ResourceType::Crew;
+        if(editResource(db,&dialog,existing?std::optional<int>(resources[selected].id):std::nullopt,defaultType)){
+            changed=true;
+            reload();
+        }
+    };
+    QObject::connect(addButton,&QPushButton::clicked,&dialog,[&]{edit(false);});QObject::connect(editButton,&QPushButton::clicked,&dialog,[&]{edit(true);});QObject::connect(entries,&QTableWidget::cellDoubleClicked,&dialog,[&]{edit(true);});QObject::connect(entries,&QTableWidget::itemSelectionChanged,&dialog,selectionChanged);
+    if(categories)QObject::connect(categories,&QTabBar::currentChanged,&dialog,[&]{entries->setCurrentCell(-1,-1);reload();});
+    QObject::connect(deleteButton,&QPushButton::clicked,&dialog,[&]{
+        const int selected=selectedRow();
+        if(selected<0)return;
+        const bool materials=materialsSelected();
+        if(QMessageBox::question(&dialog,materials?"删除材料进场":"删除资源",
+                                 materials?"删除选中的材料进场记录？":"删除选中的资源？",
+                                 QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        try{
+            if(materials){
+                db.deleteMaterialDelivery(deliveries[selected].id);
+                entries->setCurrentCell(-1,-1);
+            }else{
+                db.deleteResource(resources[selected].id);
+                changed=true;
+            }
+            reload();
+        }catch(const std::exception &e){warning(&dialog,e);}
+    });
+    QObject::connect(calendar,&QPushButton::clicked,&dialog,[&]{int selected=selectedRow();if(!materialsSelected() && selected>=0 && resources[selected].type==pf::ResourceType::Crew){changed=manageCalendar(db,&dialog,resources[selected].id)||changed;reload();}});QObject::connect(schedule,&QPushButton::clicked,&dialog,[&]{int selected=selectedRow();if(!materialsSelected() && selected>=0 && resources[selected].type==pf::ResourceType::Crew)showCrewWork(db,resources[selected].id,&dialog);});
     auto *close=new QDialogButtonBox(QDialogButtonBox::Close);close->button(QDialogButtonBox::Close)->setText("关闭");QObject::connect(close,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);layout->addWidget(close);reload();dialog.exec();return changed;
 }
 

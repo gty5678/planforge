@@ -11,7 +11,7 @@ public:
     std::optional<int> createdTask() const{return created_;}
 private:
     pf::Database &database_;
-    QTableWidget *templates_,*steps_,*stepRules_,*rules_,*instances_;
+    QTableWidget *templates_,*rules_,*instances_;
     QComboBox *selector_;
     QTabWidget *tabs_;
     std::optional<int> scope_,created_;
@@ -20,12 +20,10 @@ private:
     void importPublicTemplate();
     void exportPublicTemplate();
     void reload(std::optional<int> select=std::nullopt);
-    void reloadSteps();
+    void reloadInstances();
     void editTemplate(bool existing);
-    void editStep(bool existing);
-    void addRule(bool stepRule);
+    void addRule();
     void removeTemplate();
-    void removeStep();
-    void removeRule(bool stepRule);
+    void removeRule();
     void instantiate();
 };
