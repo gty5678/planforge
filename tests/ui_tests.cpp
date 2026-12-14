@@ -964,6 +964,53 @@ private slots:
         TaskDialog dialog(db,input);QVERIFY(!dialog.findChild<QDoubleSpinBox*>("durationValue")->isEnabled());QCOMPARE(dialog.task().durationMinutes,0);QCOMPARE(dialog.task().eventStatus,pf::EventStatus::Pending);QVERIFY(!dialog.task().eventTime.isValid());
         auto *type=dialog.findChild<QComboBox*>("taskType");type->setCurrentIndex(type->findData("inspection"));dialog.findChild<QComboBox*>("durationUnit")->setCurrentIndex(2);dialog.findChild<QDoubleSpinBox*>("durationValue")->setValue(10);QCOMPARE(dialog.task().eventStatus,pf::EventStatus::Derived);QCOMPARE(dialog.task().durationMinutes,10);
     }
+    void ganttMilestonesAreOptionalInViewAndExport() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        pf::Database db(dir.filePath("schedule.db"));
+        auto settings=db.projectSettings();
+        settings.autoRecalculate=false;
+        db.updateSettings(settings);
+        pf::Activity task;
+        task.name="主体养护";
+        task.type=pf::ActivityType::Waiting;
+        task.calendar=pf::CalendarType::Elapsed;
+        const int taskId=db.addTask(task);
+        pf::Activity event;
+        event.name="主体完成";
+        event.type=pf::ActivityType::Milestone;
+        event.durationMinutes=0;
+        const int eventId=db.addTask(event);
+        db.addDependency({taskId,eventId});
+        pf::SchedulingService(db).recalculate();
+
+        Window window(db.path());
+        auto *chart=window.findChild<GanttWidget*>("ganttView");
+        auto *milestones=window.findChild<QCheckBox*>("ganttShowMilestones");
+        auto *tree=window.findChild<TaskTree*>("taskTree");
+        QVERIFY(chart);
+        QVERIFY(milestones);
+        QVERIFY(tree);
+        QCOMPARE(tree->topLevelItemCount(),2);
+        QVERIFY(!milestones->isChecked());
+        QCOMPARE(chart->visibleRows().size(),1);
+        QCOMPARE(chart->visibleRows().first().id,taskId);
+        QVERIFY(chart->barRects(eventId).isEmpty());
+        const auto path=dir.filePath("gantt.png");
+        chart->exportFullImage(path);
+        QCOMPARE(QImage(path).height(),GanttWidget::HeaderHeight+GanttWidget::RowHeight);
+
+        milestones->click();
+        QCOMPARE(chart->visibleRows().size(),2);
+        QVERIFY(!chart->barRects(eventId).isEmpty());
+        chart->exportFullImage(path);
+        QCOMPARE(QImage(path).height(),GanttWidget::HeaderHeight+2*GanttWidget::RowHeight);
+
+        milestones->click();
+        QCOMPARE(chart->visibleRows().size(),1);
+        QVERIFY(chart->barRects(eventId).isEmpty());
+        QCOMPARE(tree->topLevelItemCount(),2);
+    }
     void rendersScheduledTreeAndScrollableChart() {
         QTemporaryDir dir;QVERIFY(dir.isValid());QString path=dir.filePath("schedule.db");pf::Database db(path);auto p=db.projectSettings();p.autoRecalculate=false;p.planName="界面回归验证";p.projectStart=QDate(2026,11,2);p.requiredFinish=QDate(2026,11,6);db.updateSettings(p);
         pf::Resource crew;crew.name="泥瓦一班";crew.type=pf::ResourceType::Crew;crew.skills={"泥瓦工"};db.addResource(crew);pf::Activity root;root.name="住宅施工";int parent=db.addTask(root);pf::Activity child;child.parentId=parent;child.name="墙面施工";child.trade="泥瓦工";child.durationMinutes=1440;int before=db.addTask(child);child.name="现场验收";child.type=pf::ActivityType::Inspection;child.durationMinutes=240;int after=db.addTask(child);db.addDependency({before,after,2});pf::SchedulingService(db).recalculate();
@@ -1046,7 +1093,9 @@ private slots:
     }
     void taskAndGanttRowsSortWithinHierarchyWithUndatedLast() {
         QTemporaryDir dir;auto path=dir.filePath("schedule.db");pf::Database db(path);auto settings=db.projectSettings();settings.autoRecalculate=false;settings.projectStart=QDate(2026,11,2);db.updateSettings(settings);pf::Resource crew;crew.name="排序验证班组";crew.type=pf::ResourceType::Crew;crew.skills={"杂工"};db.addResource(crew);pf::Activity task;task.name="待排汇总";int parent=db.addTask(task);task.parentId=parent;task.name="先录入的晚开始施工";task.earliestStart=pf::civil(QDate(2026,11,12),QTime(8,0));int late=db.addTask(task);task.name="后录入的早开始施工";task.earliestStart=pf::civil(QDate(2026,11,3),QTime(8,0));int early=db.addTask(task);task.name="未发生事件";task.type=pf::ActivityType::Milestone;task.durationMinutes=0;task.eventStatus=pf::EventStatus::Pending;int pending=db.addTask(task);task={};task.name="有日期的独立养护";task.type=pf::ActivityType::Waiting;task.calendar=pf::CalendarType::Elapsed;task.durationMinutes=60;int independent=db.addTask(task);pf::SchedulingService(db).recalculate();
-        Window window(path);auto *tree=window.findChild<TaskTree*>("taskTree");QCOMPARE(tree->topLevelItemCount(),2);QCOMPARE(tree->topLevelItem(0)->data(0,Qt::UserRole).toInt(),independent);auto *summary=tree->topLevelItem(1);QCOMPARE(summary->data(0,Qt::UserRole).toInt(),parent);QCOMPARE(summary->child(0)->data(0,Qt::UserRole).toInt(),early);QCOMPARE(summary->child(1)->data(0,Qt::UserRole).toInt(),late);QCOMPARE(summary->child(2)->data(0,Qt::UserRole).toInt(),pending);auto rows=window.findChild<GanttWidget*>("ganttView")->visibleRows();QVector<int> ids;for(auto row:rows)ids.append(row.id);QCOMPARE(ids,(QVector<int>{independent,parent,early,late,pending}));
+        Window window(path);
+        window.findChild<QCheckBox*>("ganttShowMilestones")->setChecked(true);
+        auto *tree=window.findChild<TaskTree*>("taskTree");QCOMPARE(tree->topLevelItemCount(),2);QCOMPARE(tree->topLevelItem(0)->data(0,Qt::UserRole).toInt(),independent);auto *summary=tree->topLevelItem(1);QCOMPARE(summary->data(0,Qt::UserRole).toInt(),parent);QCOMPARE(summary->child(0)->data(0,Qt::UserRole).toInt(),early);QCOMPARE(summary->child(1)->data(0,Qt::UserRole).toInt(),late);QCOMPARE(summary->child(2)->data(0,Qt::UserRole).toInt(),pending);auto rows=window.findChild<GanttWidget*>("ganttView")->visibleRows();QVector<int> ids;for(auto row:rows)ids.append(row.id);QCOMPARE(ids,(QVector<int>{independent,parent,early,late,pending}));
     }
     void equalStartRowsPutPrerequisitesBeforeDependentSummaries_data() {
         QTest::addColumn<bool>("manualOrder");
@@ -1098,6 +1147,7 @@ private slots:
         QCOMPARE(topLevel, (QVector<int>{arrival, installation, independent}));
         QCOMPARE(taskId(tree->topLevelItem(1)->child(0)), firstBatch);
 
+        window.findChild<QCheckBox*>("ganttShowMilestones")->setChecked(true);
         auto *chart = window.findChild<GanttWidget *>("ganttView");
         QVector<int> chartRows;
         for (const auto &row : chart->visibleRows()) chartRows.append(row.id);

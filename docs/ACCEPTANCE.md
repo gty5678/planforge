@@ -2,7 +2,7 @@
 
 2026-11-04 复核结论：主要业务已有对应实现，但操作细节仍曾发现遗漏；本轮新增回归并修正，最终 Windows Debug/Release 各 9/9、Python 115 项通过。不能据此认定全部功能完全等价。现存差异、15 组参考图与原生/跨平台未验证项见 [PARITY_AUDIT.md](PARITY_AUDIT.md)。
 
-更新：2026-11-03。当前先完成用户要求的本机工作；跨平台最终目标保留。原 MM 仓库及业务数据库未修改。测试只使用合成样本和独立临时库。
+以下为 2026-11-03 至 2026-11-04 的迁移验收记录。现行开发、构建、打包步骤和平台状态见 [README](../README.md)。本轮迁移测试使用合成样本和独立临时库，原 MM 仓库及业务数据库保持原状。
 
 ## 原版测试对应关系
 
@@ -20,12 +20,12 @@
 | application_service | 2 | project_tests 和 ui_tests 的版本发布、失败回滚、自动/手动重排 |
 | time_scaled_network | 4 | network_tests 的筛选、分段归并、关系和泳道；chart_tests 覆盖绘制输入 |
 
-## Windows 当前证据
+## Windows 历史验收证据
 
 - 最新界面补迁移：原版与 C++ 共 12 个主要窗口合成样本图已查看；主窗口、任务单位、模板实例、资源/日历/关系/空间等新交互已覆盖。msvc-debug 9/9（18.54 秒）、msvc-release 9/9（9.81 秒）、原 Python 115 项（17.374 秒）通过。范围见 UI_PARITY.md；早期原生冒烟不替代本次新界面的人工检查。
 
 - MSVC 2022、Qt 6.12.0、C++20、CMake/Ninja：Debug 和 Release 各 9/9 CTest 通过。网络标题修复后日志为 build/network-caption-after-debug.log（13.41 秒）和 build/network-caption-after-release.log（8.41 秒）；此前完整验收日志亦保留。原 Python 115 项再次通过（14.991 秒）。
-- 此前应用专用 production 目录独立配置和编译成功，BUILD_TESTING=OFF，CMakeCache 没有 Qt6Test_DIR。当前四项 preset 已移除单独 production 项，可用平台 Release preset 配合 -B build/production -DBUILD_TESTING=OFF。此前部署位于 dist/windows-x64-production，含 qwindows、qsqlite 和 VC++ 运行库安装包；未运行安装器或修改系统运行库。
+- 此前应用专用 production 目录独立配置和编译成功，BUILD_TESTING=OFF，CMakeCache 没有 Qt6Test_DIR。应用专用构建的现行命令见 [README](../README.md)。此前部署位于 dist/windows-x64-production，含 qwindows、qsqlite 和 VC++ 运行库安装包；未运行安装器或修改系统运行库。
 - 部署主程序在 PATH 仅含 Windows 系统目录时，使用 Windows 平台插件执行 --version 和 --help，退出码均为 0；报告为 build/production-cli-validation.json。这是当前主机的依赖加载验证，不能替代干净系统验证。
 - 数据库共有字段快照、旧架构升级、历史和旧任务结果共存、失败事务回滚、输出精确工作时段及冻结均有测试。差异与修复见 VALIDATION.md。
 - 三种排程策略、资源能力/容量、工艺关系、日历、每日工时和连续天数通过大样本约束检查。1000 和 5000 活动三种策略及完整 PNG 均通过；5000 连续策略排程约 594 秒。测量范围见 PERFORMANCE.md。

@@ -11,6 +11,7 @@ public:
     void setPreparedData(const ChartData &data);
     void setMaxDepth(std::optional<int> depth);
     void setShowCriticalPath(bool show);
+    void setShowMilestones(bool show);
     void setCollapsed(int id,bool collapsed);
     void expandAll();
     void collapseAll();
@@ -33,6 +34,7 @@ private:
     QSet<int> collapsed_,expanded_;
     std::optional<int> maxDepth_;
     bool showCritical_=false;
+    bool showMilestones_=false;
     QMap<int,QVector<QRectF>> bars_;
     QPair<QDate,QDate> dates_;
     void rebuildRows();

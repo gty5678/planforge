@@ -14,12 +14,31 @@ GanttWidget::GanttWidget(QWidget *parent):ChartView(LabelWidth,5,96,2,parent){da
 void GanttWidget::setData(const ChartProject &project){ChartData prepared;prepared.setProject(project);setPreparedData(prepared);}
 void GanttWidget::setPreparedData(const ChartData &prepared){data_=prepared;QSet<int> valid;for(const auto &task:prepared.project.tasks)valid.insert(task.id);collapsed_.intersect(valid);expanded_.intersect(valid);rebuildRows();}
 bool GanttWidget::collapsed(const ChartRow &row) const{return collapsed_.contains(row.id) || (maxDepth_ && row.depth>=*maxDepth_ && !expanded_.contains(row.id));}
-void GanttWidget::rebuildRows(){rows_=data_.rows(collapsed_,maxDepth_,expanded_);QVector<int> ids;for(const auto &row:rows_)ids.append(row.id);dates_=data_.dateRange(ids);scaleChanged();updateScrollbars();viewport()->update();emit hierarchyChanged();}
+void GanttWidget::rebuildRows() {
+    rows_=data_.rows(collapsed_,maxDepth_,expanded_);
+    if(!showMilestones_) {
+        rows_.erase(std::remove_if(rows_.begin(),rows_.end(),[this](const ChartRow &row) {
+            return !row.summary && data_.tasks.constFind(row.id)->type==pf::ActivityType::Milestone;
+        }),rows_.end());
+    }
+    QVector<int> ids;
+    for(const auto &row:rows_)ids.append(row.id);
+    dates_=data_.dateRange(ids);
+    scaleChanged();
+    updateScrollbars();
+    viewport()->update();
+    emit hierarchyChanged();
+}
 void GanttWidget::setMaxDepth(std::optional<int> depth){maxDepth_=depth;collapsed_.clear();expanded_.clear();rebuildRows();}
 void GanttWidget::setCollapsed(int id,bool value){if(value){collapsed_.insert(id);expanded_.remove(id);}else{collapsed_.remove(id);expanded_.insert(id);}rebuildRows();}
 void GanttWidget::expandAll(){collapsed_.clear();expanded_.clear();maxDepth_.reset();rebuildRows();}
 void GanttWidget::collapseAll(){for(const auto &row:data_.rows())if(row.summary)collapsed_.insert(row.id);expanded_.clear();rebuildRows();}
 void GanttWidget::setShowCriticalPath(bool value){showCritical_=value;viewport()->update();}
+void GanttWidget::setShowMilestones(bool show) {
+    if(showMilestones_==show)return;
+    showMilestones_=show;
+    rebuildRows();
+}
 QSize GanttWidget::fullContentSize() const{return {int(std::ceil(LabelWidth+(dates_.first.daysTo(dates_.second)+1)*dayWidth())),int(HeaderHeight+rows_.size()*RowHeight)};}
 double GanttWidget::timeX(QDateTime value) const{return LabelWidth+pf::civil(dates_.first,QTime(0,0)).secsTo(value)/86400.0*dayWidth();}
 void GanttWidget::scaleChanged(){bars_.clear();for(int i=0;i<rows_.size();++i)for(const auto &span:data_.productiveIntervals.value(rows_[i].id)){double x=timeX(span.start),width=timeX(span.finish)-x;bars_[rows_[i].id].append(QRectF(x,HeaderHeight+i*RowHeight+6,std::max(span.start==span.finish?5.0:2.0,width),16));}}

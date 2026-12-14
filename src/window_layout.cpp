@@ -167,7 +167,11 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
         if(!network){ganttDepth_=new QComboBox;ganttDepth_->setObjectName("ganttDepth");addExpansionLevels(ganttDepth_);row->addWidget(ganttDepth_);
             row->addWidget(button(action("全部展开","ganttExpand",[this]{if(ganttDepth_->currentIndex()==0)applyGanttDepth();else ganttDepth_->setCurrentIndex(0);}),"expand","展开横道图中的全部任务层级"));
             row->addWidget(button(action("全部收起","ganttCollapse",[this]{if(ganttDepth_->currentIndex()==1)applyGanttDepth();else ganttDepth_->setCurrentIndex(1);}),"collapse","收起横道图中的全部任务层级"));
-            row->addWidget(button(action("导出完整横道图图片","exportGantt",[this]{exportChart(false);}),"export","按当前层级、展开状态和缩放比例导出完整横道图图片"));
+            row->addWidget(button(action("导出完整横道图图片","exportGantt",[this]{exportChart(false);}),"export","按当前显示设置导出完整横道图图片"));
+            auto *milestones=new QCheckBox("显示里程碑");
+            milestones->setObjectName("ganttShowMilestones");
+            row->addWidget(milestones);
+            connect(milestones,&QCheckBox::toggled,chart_,&GanttWidget::setShowMilestones);
         } else {
             auto *combo=new QComboBox;
             combo->setObjectName(single?"singleNetworkDepth":"networkDepth");
