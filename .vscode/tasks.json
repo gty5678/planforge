@@ -127,8 +127,12 @@
     {
       "label": "Planforge: configure Windows Debug",
       "type": "process",
-      "command": "cmake",
+      "command": "cmd.exe",
       "args": [
+        "/d",
+        "/c",
+        ".vscode\\msvc.cmd",
+        "cmake",
         "--preset",
         "msvc-debug"
       ],
@@ -137,8 +141,12 @@
     {
       "label": "Planforge: build Windows Debug",
       "type": "process",
-      "command": "cmake",
+      "command": "cmd.exe",
       "args": [
+        "/d",
+        "/c",
+        ".vscode\\msvc.cmd",
+        "cmake",
         "--build",
         "--preset",
         "msvc-debug"
@@ -155,8 +163,12 @@
     {
       "label": "Planforge: test Windows Debug",
       "type": "process",
-      "command": "ctest",
+      "command": "cmd.exe",
       "args": [
+        "/d",
+        "/c",
+        ".vscode\\msvc.cmd",
+        "ctest",
         "--preset",
         "msvc-debug"
       ],
@@ -166,8 +178,12 @@
     {
       "label": "Planforge: configure Windows Release",
       "type": "process",
-      "command": "cmake",
+      "command": "cmd.exe",
       "args": [
+        "/d",
+        "/c",
+        ".vscode\\msvc.cmd",
+        "cmake",
         "--preset",
         "msvc-release"
       ],
@@ -176,8 +192,12 @@
     {
       "label": "Planforge: build Windows Release",
       "type": "process",
-      "command": "cmake",
+      "command": "cmd.exe",
       "args": [
+        "/d",
+        "/c",
+        ".vscode\\msvc.cmd",
+        "cmake",
         "--build",
         "--preset",
         "msvc-release"
@@ -194,8 +214,12 @@
     {
       "label": "Planforge: test Windows Release",
       "type": "process",
-      "command": "ctest",
+      "command": "cmd.exe",
       "args": [
+        "/d",
+        "/c",
+        ".vscode\\msvc.cmd",
+        "ctest",
         "--preset",
         "msvc-release"
       ],

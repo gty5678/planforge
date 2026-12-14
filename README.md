@@ -73,11 +73,11 @@ Windows 与 macOS 共用 C++20、CMake 3.24+、Ninja 和 Qt **6.12.0**。Qt 套�
 
 ### Windows 本地开发与 VS Code 调试
 
-安装 VS Code 的 C/C++ 和 CMake Tools 扩展，以及 MSVC 2022 Build Tools 的 C++ x64 工具链和 Windows SDK。关闭已有 VS Code 窗口，再从 **x64 Native Tools Command Prompt** 进入项目根目录并执行 `code .`，让构建任务继承编译器环境。Build Tools 可独立安装，无需 Visual Studio IDE。
+安装 VS Code 的 Microsoft C/C++ 扩展，以及 Visual Studio 2022 或 Build Tools 中的 MSVC x64 工具链、Windows SDK 和 C++ CMake 工具（含 Ninja）。用 VS Code 直接打开项目根目录即可。Windows 任务通过 `.vscode/msvc.cmd` 加载 x64 编译环境，无需从开发者命令提示符启动。需要在 VS Code 中切换预设时，可另装 CMake Tools 扩展。
 
 Qt 默认查找 `C:/Qt/6.12.0/msvc2022_64`。若安装在其他位置，在启动 VS Code 前用 `set "Qt6_ROOT=你的Qt套件绝对路径"` 指定套件目录。已有构建缓存若指向旧套件，可在 CMake Tools 清除对应配置的缓存并重新配置。
 
-在“运行和调试”选择 **Planforge: Windows Debug** 或 **Planforge: Windows Release** 后按 F5。启动任务会自动配置并构建对应版本。两项都使用项目目录的 `data/schedule.db`，任务列表也提供对应的 configure、build 和 test 入口。源码断点和变量检查使用 Debug，Release 用于运行优化构建。
+在“运行和调试”中选择 **Planforge: Windows Release**（`msvc-release`）或 **Planforge: Windows Debug**，按 F5 调试，按 Ctrl+F5 直接运行。启动任务会自动配置并构建对应版本。两项都使用项目目录的 `data/schedule.db`，任务列表也提供对应的 configure、build 和 test 入口。Release 保留编译优化并生成 `build/msvc-release/planforge.pdb`，可在 `src/main.cpp` 的 `QApplication app(argc, argv);` 处验证断点。若优化导致跳行或局部变量不可见，可切换到 Debug。
 
 在 x64 Native Tools 命令提示符中也可直接配置、构建、测试和启动。
 
