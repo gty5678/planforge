@@ -32,6 +32,9 @@ struct StoredScheduleResult {
     std::optional<double> freeFloat;
     QString reason;
     std::optional<QVector<Span>> productiveIntervals;
+    QMap<int,QVector<Span>> occupancy{};
+    std::optional<ExecutionStatus> executionStatus{};
+    std::optional<int> forecastMinutes{};
 };
 enum class SuccessorDependencyStatus { New, Existing, Conflict, Cycle, InvalidTask };
 struct WorkfaceSplit {int workfaceId;int durationMinutes;};
@@ -101,6 +104,13 @@ public:
     QVector<Activity> tasks(std::optional<int> scheduleRunId = std::nullopt) const;
     Rows taskRows() const;
     std::optional<Activity> task(int id) const;
+    void saveExecution(int id,const ActivityExecution &execution);
+    SiteConditions siteConditions() const;
+    void saveSiteConditions(const SiteConditions &site);
+    QString currentTimeline() const;
+    void saveProduction(int id,const ProductionModel &production,bool updateStandard=false);
+    std::optional<ProductionModel> productionStandard(int templateId) const;
+    void saveOccupancy(int id,OccupancyMode crew,const QVector<Resource> &demands);
     QVector<Activity> leafTasks() const;
     QVector<Activity> directChildren(int parentId) const;
     QVector<Activity> flowSummaries() const;
@@ -146,7 +156,7 @@ public:
     std::optional<int> currentScheduleRunId() const;
     void setCurrentScheduleRun(int id);
     int saveSchedule(const QMap<int, StoredScheduleResult> &results,
-        QString name = {}, QString statusDate = {}, QString optimizationGoal = {});
+        QString name = {}, QString statusDate = {}, QString optimizationGoal = {},const ScheduleResult *audit=nullptr);
 private:
     void initialize();
     QString path_;

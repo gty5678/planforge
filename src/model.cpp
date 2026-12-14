@@ -3,6 +3,8 @@
 #include "planforge/paths.h"
 #include <QRegularExpression>
 #include <stdexcept>
+#include <cmath>
+#include <limits>
 namespace {
 template<class T> QString encode(T value, std::initializer_list<std::pair<T, const char *>> entries) {
     for (const auto &[key, text]:entries) if (key==value) return QString::fromLatin1(text);
@@ -14,6 +16,50 @@ template<class T> T decode(const QString &value, std::initializer_list<std::pair
 }
 }
 namespace pf {
+std::optional<int> forecastMinutes(const Activity &task){
+    const auto &model=task.production;const auto &facts=task.execution;
+    if(model.mode<DurationMode::Fixed || model.mode>DurationMode::Physical)throw std::invalid_argument("工期模式无效");
+    if(model.mode!=DurationMode::QuantityDriven){
+        if(facts.actualStart.isValid())return facts.remainingDurationMinutes;
+        return task.durationMinutes;
+    }
+    if(!std::isfinite(model.quantity) || model.quantity<=0 || model.unit.trimmed().isEmpty() ||
+       !std::isfinite(model.unitsPerCrewHour) || model.unitsPerCrewHour<=0 || !std::isfinite(model.efficiency) || model.efficiency<=0 || model.efficiency>1)
+        throw std::invalid_argument("请填写正工程量、单位、正班组小时产量及 (0,1] 效率");
+    if(facts.completedQuantity.value_or(0)>model.quantity)throw std::invalid_argument("已完量超过工程量，请核对单位和总量");
+    if(facts.remainingDurationMinutes)return facts.remainingDurationMinutes;
+    if(facts.actualStart.isValid() && !facts.completedQuantity)return std::nullopt;
+    const double remaining=model.quantity-facts.completedQuantity.value_or(0);
+    if(remaining==0)return std::nullopt;
+    double minutes=std::ceil(remaining/model.unitsPerCrewHour/model.efficiency*60);
+    if(!std::isfinite(minutes) || minutes<1 || minutes>std::numeric_limits<int>::max())throw std::invalid_argument("预计工期超出分钟范围");
+    return int(minutes);
+}
+void ActivityExecution::validate(QDateTime boundary) const {
+    using enum ExecutionStatus;
+    if(status<Unknown || status>Cancelled)throw std::invalid_argument("未知施工状态");
+    const bool active=status==InProgress || status==Suspended;
+    if((active || status==Completed) && !actualStart.isValid())throw std::invalid_argument("请填写实际开工时间");
+    if((status==Unknown || status==NotStarted) && actualStart.isValid())throw std::invalid_argument("未确认开工不能填写实际开工时间");
+    if((status==Completed)!=actualFinish.isValid() || (actualFinish.isValid() && actualFinish<actualStart))
+        throw std::invalid_argument("仅完工任务必须填写不早于开工的实际完工时间");
+    if(boundary.isValid() && (actualStart>boundary || actualFinish>boundary))throw std::invalid_argument("实绩晚于基准时刻");
+    if(resumeAt.isValid() && (status!=Suspended || resumeAt<actualStart))throw std::invalid_argument("预计复工时间无效");
+    if(remainingDurationMinutes && (!active || *remainingDurationMinutes<=0))throw std::invalid_argument("仅在施或暂停可填正数剩余分钟");
+    if(!actualStart.isValid() && (completedQuantity || actualCrewId || !actualWorkIntervals.isEmpty()))throw std::invalid_argument("未开工不能填报施工记录");
+    if(completedQuantity && (!std::isfinite(*completedQuantity) || *completedQuantity<0))throw std::invalid_argument("已完工程量无效");
+    for(auto it=actualOccupancy.cbegin();it!=actualOccupancy.cend();++it){
+        if(it.key()<=0 || it.key()==actualCrewId)throw std::invalid_argument("实际占用资源无效或重复");
+        ActivityExecution check;check.status=status;check.actualStart=actualStart;check.actualFinish=actualFinish;
+        check.actualWorkIntervals=it.value();check.validate(boundary);
+    }
+    auto cursor=actualStart;
+    for(const auto &part:actualWorkIntervals){
+        if(!part.start.isValid() || part.start<cursor || part.finish<=part.start || (boundary.isValid() && part.finish>boundary) || (actualFinish.isValid() && part.finish>actualFinish))
+            throw std::invalid_argument("实际工作区间须有序、不重叠且在实绩范围内");
+        cursor=part.finish;
+    }
+}
 QString cleanTaskName(QString name) {
     static const QRegularExpression parentheses(QStringLiteral("[（(][^（）()]*[）)]"));
     while (name.contains(parentheses)) name.remove(parentheses);

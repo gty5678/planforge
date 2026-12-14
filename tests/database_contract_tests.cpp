@@ -14,6 +14,17 @@ Dependency getDependency(Database &db,int id){for(auto value:db.dependencies())i
 class DatabaseContractTests:public QObject {
     Q_OBJECT
 private slots:
+    void cancelledAndRejectedRunsKeepPreviousVersion(){
+        Fixture fixture;int id=task(fixture.db,"实绩与原子性");auto first=SchedulingService(fixture.db).recalculate();QVERIFY(first.runId>0);
+        std::atomic_bool cancel=true;auto cancelled=SchedulingService(fixture.db).recalculate(std::nullopt,&cancel);
+        QCOMPARE(cancelled.result.status,ScheduleStatus::Cancelled);QCOMPARE(fixture.db.currentScheduleRunId().value(),first.runId);
+        ActivityExecution facts;facts.status=ExecutionStatus::NotStarted;fixture.db.saveExecution(id,facts);
+        fixture.db.session([](DatabaseSession &session){session.execute("CREATE TRIGGER fail_audit BEFORE INSERT ON schedule_audit BEGIN SELECT RAISE(ABORT,'rollback'); END");});
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,SchedulingService(fixture.db).recalculate());
+        QCOMPARE(fixture.db.currentScheduleRunId().value(),first.runId);QCOMPARE(fixture.db.scheduleRuns().size(),1);
+        QCOMPARE(fixture.db.task(id)->execution.status,ExecutionStatus::NotStarted);
+        QCOMPARE(fixture.db.scheduleResults()[id].executionStatus.value(),ExecutionStatus::Unknown);
+    }
     void legacyRowsDecodeIntoTypedDomainValues() {
         Fixture f;f.db.session([](DatabaseSession &s){s.execute("INSERT INTO resources(id,name,resource_type) VALUES(3,'通道','access')");s.execute("INSERT INTO tasks(id,name,duration,duration_days,duration_minutes,task_type,calendar_type) VALUES(7,'运输',1,0.1875,90,'logistics','elapsed')");s.execute("INSERT INTO task_resource_demands(task_id,resource_id,demand_amount) VALUES(7,3,1)");});auto activity=*f.db.task(7);QCOMPARE(activity.type,ActivityType::Logistics);QCOMPARE(activity.durationMinutes,90);QCOMPARE(activity.calendar,CalendarType::Elapsed);QCOMPARE(activity.resources.size(),1);QCOMPARE(activity.resources[0].type,ResourceType::Access);int successor=task(f.db,"后续");int relation=f.db.addDependency({7,successor,1.5,LagCalendar::Workday});auto dependency=getDependency(f.db,relation);QCOMPARE(dependency.lagDays,1.5);QCOMPARE(dependency.calendar,LagCalendar::Workday);
     }

@@ -5,6 +5,49 @@
 // Native extension: material_deliveries.
 // Native extension: crew_calendar_exceptions.daily_capacity.
 static const char *schemaSql = R"PFSQL(
+        CREATE TABLE IF NOT EXISTS process_productivity (
+            template_id INTEGER PRIMARY KEY REFERENCES process_templates(id) ON DELETE CASCADE,
+            unit TEXT NOT NULL, hourly_rate REAL NOT NULL CHECK(hourly_rate>0), efficiency REAL NOT NULL CHECK(efficiency>0 AND efficiency<=1)
+        );
+        CREATE TABLE IF NOT EXISTS materials (
+            id INTEGER PRIMARY KEY, name TEXT NOT NULL, unit TEXT NOT NULL, opening_at TEXT NOT NULL, opening_stock REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS stock_entries (
+            material_id INTEGER NOT NULL REFERENCES materials(id), kind INTEGER NOT NULL CHECK(kind BETWEEN 0 AND 4),
+            quantity REAL NOT NULL CHECK(quantity>0), unit TEXT NOT NULL, entry_time TEXT,
+            task_id INTEGER REFERENCES tasks(id) ON DELETE RESTRICT
+        );
+        CREATE TABLE IF NOT EXISTS space_rules (
+            space_id INTEGER NOT NULL REFERENCES resources(id) ON DELETE RESTRICT,
+            flag INTEGER NOT NULL CHECK(flag BETWEEN 0 AND 5), value INTEGER NOT NULL CHECK(value IN (0,1)),
+            task_id INTEGER REFERENCES tasks(id) ON DELETE RESTRICT, confirmed_at TEXT,
+            requirement INTEGER NOT NULL CHECK(requirement IN (0,1))
+        );
+        CREATE TABLE IF NOT EXISTS schedule_audit (
+            run_id INTEGER PRIMARY KEY REFERENCES schedule_runs(id) ON DELETE CASCADE,
+            status INTEGER NOT NULL, timeline TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS schedule_occupancy (
+            run_id INTEGER NOT NULL REFERENCES schedule_runs(id) ON DELETE CASCADE,
+            task_id INTEGER NOT NULL, resource_id INTEGER NOT NULL, intervals TEXT NOT NULL,
+            PRIMARY KEY(run_id,task_id,resource_id)
+        );
+        CREATE TABLE IF NOT EXISTS task_production (
+            task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+            mode INTEGER NOT NULL CHECK(mode BETWEEN 0 AND 2), quantity REAL NOT NULL,
+            unit TEXT NOT NULL, hourly_rate REAL NOT NULL, efficiency REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS actual_occupancy (
+            task_id INTEGER NOT NULL REFERENCES activity_execution(task_id) ON DELETE CASCADE,
+            resource_id INTEGER NOT NULL REFERENCES resources(id) ON DELETE RESTRICT,
+            intervals TEXT NOT NULL, PRIMARY KEY(task_id,resource_id)
+        );
+        CREATE TABLE IF NOT EXISTS activity_execution (
+            task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+            status INTEGER NOT NULL CHECK(status BETWEEN 0 AND 5),
+            actual_start TEXT, actual_finish TEXT, resume_at TEXT, remaining_minutes INTEGER,
+            completed_quantity REAL, intervals TEXT NOT NULL, actual_crew_id INTEGER REFERENCES resources(id) ON DELETE RESTRICT
+        );
         CREATE TABLE IF NOT EXISTS material_deliveries (
             id INTEGER PRIMARY KEY,
             name TEXT NOT NULL,

@@ -25,6 +25,8 @@ private slots:
     void parallelLinksCollapseAndPendingSummariesStayHidden() {
         QVector<Activity> tasks{task(10),task(11,10),task(12,10),task(20)};ScheduleResult schedule;schedule.dates={{11,span(7,8)},{20,span(9,9)}};
         auto hidden=collapsedNetworkData(tasks,{{11,20}},schedule);QCOMPARE(hidden.tasks.size(),1);QVERIFY(hidden.dependencies.isEmpty());
+        schedule.status=ScheduleStatus::Partial;auto partial=collapsedNetworkData(tasks,{{11,20}},schedule);
+        QCOMPARE(partial.tasks.size(),2);QCOMPARE(partial.dependencies.size(),1);QCOMPARE(partial.sourceToDisplay[11],11);
         schedule.dates[10]=span(7,8);auto network=collapsedNetworkData(tasks,{{11,20},{12,20}},schedule);QCOMPARE(network.dependencies.size(),1);QCOMPARE(network.dependencies.first().collapsedCount,2);
     }
 };

@@ -7,6 +7,7 @@
 #include <QSet>
 #include <QStringList>
 #include <optional>
+#include <atomic>
 
 namespace pf {
 enum class CalendarType { Working, Elapsed };
@@ -15,6 +16,7 @@ enum class EventStatus { Derived, Pending, Planned, Occurred };
 enum class LagCalendar { Workday, CalendarDay };
 enum class SpatialOccupancy { Normal, Reduce, Close };
 enum class ResourceType { Resource, Crew, Workface, Access, Equipment, Inspector };
+enum class OccupancyMode { FullActivitySpan, ProductiveTime, StartPhase, FinishPhase, UntilReleaseEvent };
 enum class OptimizationGoal { Stable, Earliest, Continuity };
 enum class ResourceLevelingMode { Delay, AllowOverload };
 QString token(OptimizationGoal value);
@@ -40,9 +42,62 @@ struct Resource {
     bool isWorkface = false;
     QString notes;
     QMap<QDate, int> dailyCapacity;
+    OccupancyMode occupancy=OccupancyMode::FullActivitySpan;
+    int phaseMinutes=0;
+    std::optional<int> releaseEventId;
+    QDateTime releaseAt;
     bool servesAsWorkface() const {return type==ResourceType::Workface || (type==ResourceType::Access && isWorkface);}
 };
-struct Span { QDateTime start; QDateTime finish; };
+struct Span { QDateTime start; QDateTime finish; bool operator==(const Span &) const = default; };
+enum class SpaceFlag { HandedOver, Accessible, Restricted, Protected, Closed, Accepted };
+struct SpaceRule {
+    int spaceId=0;
+    SpaceFlag flag=SpaceFlag::Accessible;
+    bool value=true;
+    int taskId=0;
+    QDateTime confirmedAt;
+};
+struct Material {
+    int id=0;
+    QString name,unit;
+    QDateTime openingAt;
+    double openingStock=0;
+};
+enum class StockKind { Pending, Expected, Received, Consumed, Demand };
+struct StockEntry {
+    int materialId=0;
+    StockKind kind=StockKind::Pending;
+    double quantity=0;
+    QString unit;
+    QDateTime time;
+    int taskId=0;
+};
+struct SiteConditions {
+    QVector<SpaceRule> spaceChanges,spaceRequirements;
+    QVector<Material> materials;
+    QVector<StockEntry> stock;
+};
+QStringList stockLabels();
+QStringList spaceLabels();
+enum class ExecutionStatus { Unknown, NotStarted, InProgress, Suspended, Completed, Cancelled };
+enum class DurationMode { Fixed, QuantityDriven, Physical };
+struct ProductionModel {
+    DurationMode mode=DurationMode::Fixed;
+    double quantity=0;
+    QString unit;
+    double unitsPerCrewHour=0;
+    double efficiency=1;
+};
+struct ActivityExecution {
+    ExecutionStatus status=ExecutionStatus::Unknown;
+    QDateTime actualStart,actualFinish,resumeAt;
+    std::optional<int> remainingDurationMinutes;
+    std::optional<double> completedQuantity;
+    QVector<Span> actualWorkIntervals;
+    std::optional<int> actualCrewId;
+    QMap<int,QVector<Span>> actualOccupancy;
+    void validate(QDateTime boundary={}) const;
+};
 struct MaterialDelivery {
     int id = 0;
     QString name;
@@ -92,10 +147,14 @@ struct Activity {
     std::optional<QVector<Span>> previousProductiveIntervals;
     bool manualOrder = false;
     bool independentCrew = false;
+    ActivityExecution execution;
+    ProductionModel production;
+    OccupancyMode crewOccupancy=OccupancyMode::ProductiveTime;
 
     QString displayName(bool summary = false) const;
     bool needsSharedCrew() const { return crewRequired && !independentCrew; }
 };
+std::optional<int> forecastMinutes(const Activity &task);
 // The successor can start after the predecessor finishes and the lag has elapsed.
 struct Dependency {
     int predecessor = 0;
@@ -108,14 +167,25 @@ struct Dependency {
     std::optional<int> templateRelationId = std::nullopt;
     std::optional<int> workTemplateStepRelationId = std::nullopt;
 };
+enum class ScheduleStatus { Feasible, Partial, Infeasible, Diagnostic, Invalid, Cancelled };
 struct ScheduleResult {
+    ScheduleStatus status=ScheduleStatus::Feasible;
+    QMap<int,QStringList> violations;
+    QStringList siteTimeline;
+    QMap<int,QMap<int,double>> reservations;
+    QSet<int> impossible;
+    QMap<int,ActivityExecution> actuals;
+    QMap<int,Span> forecast;
+    QMap<int,QMap<int,QVector<Span>>> occupancy;
+    QMap<int,QStringList> historicalConflicts;
     QMap<int, Span> dates;
     QMap<int, QString> pending;
     QMap<int, QString> reasons;
     QMap<int, int> crewAssignments;
     QSet<int> pendingTaskIds;
     QMap<int,QVector<Span>> productiveIntervals;
-    bool isComplete() const { return pendingTaskIds.isEmpty(); }
+    bool isComplete() const { return status==ScheduleStatus::Feasible && pendingTaskIds.isEmpty(); }
+    bool publishable() const {return status==ScheduleStatus::Feasible || status==ScheduleStatus::Partial;}
 };
 struct ScheduleOptions {
     OptimizationGoal optimizationGoal = OptimizationGoal::Stable;
@@ -123,6 +193,7 @@ struct ScheduleOptions {
     std::optional<double> crewMaxDailyHours;
     int crewMaxConsecutiveDays = 0;
     ResourceLevelingMode resourceLevelingMode = ResourceLevelingMode::Delay;
+    const std::atomic_bool *cancelRequested=nullptr;
 };
 // UTC is a storage-neutral civil clock here, not a conversion from local time.
 inline QDateTime civil(QDate date, QTime time) { return QDateTime(date, time, QTimeZone::UTC); }

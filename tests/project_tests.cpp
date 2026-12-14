@@ -6,6 +6,31 @@ using namespace pf;
 class ProjectTests:public QObject {
     Q_OBJECT
 private slots:
+    void inventoryRoundTripAndAtomicEdit(){
+        QTemporaryDir dir;auto path=dir.filePath("stock.db");Database db(path);Activity task;task.name="领料";task.type=ActivityType::Waiting;int id=db.addTask(task);
+        auto start=civil(db.projectSettings().projectStart,QTime(8,0));SiteConditions site;site.materials={{1,"钢材","t",start,0}};
+        site.stock={{1,StockKind::Demand,25,"t",{},id},{1,StockKind::Expected,25,"t",start.addDays(1),0}};db.saveSiteConditions(site);
+        auto result=SchedulingService(db).recalculate();QVERIFY(result.runId>0);QVERIFY(result.result.dates[id].start>=start.addDays(1));
+        Database reopened(path);QCOMPARE(reopened.siteConditions().stock.size(),2);QVERIFY(reopened.currentTimeline().contains("预留 -25"));
+        site.stock.last().unit="kg";QVERIFY_THROWS_EXCEPTION(std::invalid_argument,reopened.saveSiteConditions(site));
+        QCOMPARE(reopened.siteConditions().stock.last().unit,QString("t"));QCOMPARE(reopened.currentScheduleRunId().value(),result.runId);
+    }
+    void siteTimelineAndLedgerSurviveReopen(){
+        QTemporaryDir dir;auto path=dir.filePath("site.db");Database db(path);Resource space;space.type=ResourceType::Workface;space.name="东区";
+        int room=db.addResource(space);Activity task;task.type=ActivityType::Waiting;task.name="保护";int id=db.addTask(task,{room});
+        SiteConditions site;site.spaceRequirements={{room,SpaceFlag::HandedOver,true,id,{}}};db.saveSiteConditions(site);
+        QCOMPARE(SchedulingService(db).recalculate().result.status,ScheduleStatus::Partial);
+        site.spaceChanges={{room,SpaceFlag::HandedOver,true,0,civil(db.projectSettings().projectStart,QTime(8,0))}};db.saveSiteConditions(site);
+        auto plan=SchedulingService(db).recalculate();QVERIFY(plan.runId>0);Database reopened(path);
+        QCOMPARE(reopened.siteConditions().spaceChanges.size(),1);QVERIFY(reopened.currentTimeline().contains("已移交"));
+        QCOMPARE(reopened.scheduleResults()[id].occupancy[room].size(),1);
+    }
+    void diagnosticCannotReplaceCurrentPlan(){
+        QTemporaryDir dir;Database db(dir.filePath("site.db"));Activity task;task.name="等待";task.type=ActivityType::Waiting;db.addTask(task);
+        auto first=SchedulingService(db).recalculate();auto settings=db.projectSettings();settings.resourceLevelingMode=ResourceLevelingMode::AllowOverload;
+        auto analysis=SchedulingService(db).recalculate(settings);QCOMPARE(analysis.runId,0);QCOMPARE(analysis.result.status,ScheduleStatus::Diagnostic);
+        QCOMPARE(db.currentScheduleRunId().value(),first.runId);
+    }
     void independentCrewSkipsPreviousAssignmentAndKeepsEquipmentConstraints() {
         QTemporaryDir dir;
         Database db(dir.filePath("schedule.db"));
@@ -157,8 +182,14 @@ private slots:
         int from=db.addPathNode({0,"入口"}),to=db.addPathNode({0,"出口"});PathSegment segment;segment.name="通行路段";segment.fromNodeId=from;segment.toNodeId=to;int segmentId=db.addPathSegment(segment);RouteTemplate route;route.name="运输路线";int routeId=db.addRouteTemplate(route);db.addRouteTemplateStep({0,routeId,segmentId,10});auto transport=db.createRouteInstance(routeId,"继承运输",id);
         db.session([&](DatabaseSession &s){auto rows=s.rows("SELECT constraint_start FROM tasks WHERE template_instance_id=? OR route_template_id=?",{instance,routeId});QCOMPARE(rows.size(),4);for(const auto &row:rows)QCOMPARE(row["constraint_start"].toString(),QStringLiteral("2026-11-02"));});QCOMPARE(transport.children.size(),1);
     }
-    void exactWorkLedgerSurvivesReopenAndBaselineFreeze() {
-        QTemporaryDir directory;auto path=directory.filePath("schedule.db");Database db(path);auto settings=db.projectSettings();settings.projectStart=QDate(2026,11,2);settings.crewMaxDailyHours=4;settings.crewMaxConsecutiveDays=2;db.updateSettings(settings);Resource crew;crew.name="限工时班组";crew.type=ResourceType::Crew;crew.skills={"杂工"};db.addResource(crew);Activity activity;activity.name="跨休息日施工";activity.durationMinutes=1440;int id=db.addTask(activity);auto first=SchedulingService(db).recalculate();QVERIFY(first.result.productiveIntervals.contains(id));auto ledger=first.result.productiveIntervals[id];QCOMPARE(ledger.size(),6);qint64 seconds=0;for(auto interval:ledger){QVERIFY(interval.start.date()!=QDate(2026,11,4));seconds+=interval.start.secsTo(interval.finish);}QCOMPARE(seconds,qint64(1440*60));Database reopened(path);auto stored=reopened.scheduleResults()[id];QVERIFY(stored.productiveIntervals);QCOMPARE(stored.productiveIntervals->size(),ledger.size());for(int i=0;i<ledger.size();++i){QCOMPARE((*stored.productiveIntervals)[i].start,ledger[i].start);QCOMPARE((*stored.productiveIntervals)[i].finish,ledger[i].finish);}settings.statusDate=QDate(2026,11,11);reopened.updateSettings(settings);reopened.saveCalendarException(QDate(2026,11,5),false,"后来调整的日历");auto frozen=SchedulingService(reopened).recalculate();QCOMPARE(frozen.result.dates[id].start,first.result.dates[id].start);QCOMPARE(frozen.result.dates[id].finish,first.result.dates[id].finish);QCOMPARE(frozen.result.productiveIntervals[id].size(),ledger.size());for(int i=0;i<ledger.size();++i)QCOMPARE(frozen.result.productiveIntervals[id][i].start,ledger[i].start);reopened.session([&](DatabaseSession &s){QSet<QString> columns;for(auto row:s.rows("PRAGMA table_info(tasks)"))columns.insert(row["name"].toString());QVERIFY(!columns.contains("productive_intervals"));});
+    void exactWorkLedgerSurvivesReopenWithoutFreezingForecast() {
+        QTemporaryDir directory;auto path=directory.filePath("schedule.db");Database db(path);auto settings=db.projectSettings();settings.projectStart=QDate(2026,11,2);settings.crewMaxDailyHours=4;settings.crewMaxConsecutiveDays=2;db.updateSettings(settings);Resource crew;crew.name="限工时班组";crew.type=ResourceType::Crew;crew.skills={"杂工"};db.addResource(crew);Activity activity;activity.name="跨休息日施工";activity.durationMinutes=1440;int id=db.addTask(activity);auto first=SchedulingService(db).recalculate();QVERIFY(first.result.productiveIntervals.contains(id));auto ledger=first.result.productiveIntervals[id];QCOMPARE(ledger.size(),6);qint64 seconds=0;for(auto interval:ledger){QVERIFY(interval.start.date()!=QDate(2026,11,4));seconds+=interval.start.secsTo(interval.finish);}QCOMPARE(seconds,qint64(1440*60));Database reopened(path);auto stored=reopened.scheduleResults()[id];QVERIFY(stored.productiveIntervals);QCOMPARE(stored.productiveIntervals->size(),ledger.size());for(int i=0;i<ledger.size();++i){QCOMPARE((*stored.productiveIntervals)[i].start,ledger[i].start);QCOMPARE((*stored.productiveIntervals)[i].finish,ledger[i].finish);}settings.statusDate=QDate(2026,11,11);reopened.updateSettings(settings);reopened.saveCalendarException(QDate(2026,11,5),false,"后来调整的日历");auto replanned=SchedulingService(reopened).recalculate();
+        QCOMPARE(replanned.result.dates[id].start.date(),settings.statusDate);
+        QCOMPARE(reopened.scheduleResults(first.runId)[id].dates->start,first.result.dates[id].start);
+        ActivityExecution facts;facts.status=ExecutionStatus::InProgress;facts.actualStart=first.result.dates[id].start;facts.remainingDurationMinutes=60;
+        reopened.saveExecution(id,facts);auto remaining=SchedulingService(reopened).recalculate();
+        QCOMPARE(remaining.result.forecast[id].finish.time(),QTime(9,0));QCOMPARE(Database(path).task(id)->execution.actualStart,facts.actualStart);
+        reopened.session([&](DatabaseSession &s){QSet<QString> columns;for(auto row:s.rows("PRAGMA table_info(tasks)"))columns.insert(row["name"].toString());QVERIFY(!columns.contains("productive_intervals"));});
     }
     void summaryContainingOnlyEventsKeepsItsZeroAggregate() {
         QTemporaryDir dir;Database db(dir.filePath("schedule.db"));auto settings=db.projectSettings();settings.projectStart=QDate(2026,11,2);db.updateSettings(settings);Activity root;root.name="验收事件汇总";int parent=db.addTask(root);Activity event;event.name="开工许可";event.parentId=parent;event.type=ActivityType::Milestone;event.durationMinutes=0;event.eventStatus=EventStatus::Pending;int id=db.addTask(event);QCOMPARE(db.task(parent)->durationMinutes,0);auto pending=SchedulingService(db).recalculate();QVERIFY(!pending.result.dates.contains(parent));QCOMPARE(pending.result.pendingTaskIds,QSet<int>{id});

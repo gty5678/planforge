@@ -1,9 +1,18 @@
 #include <QtTest>
 #include "planforge/project_settings.h"
+#include "planforge/scheduler.h"
 using namespace pf;
 class CalendarTests:public QObject {
     Q_OBJECT
 private slots:
+    void physicalRemainderStartsOnClosedDataDate(){
+        ProjectSettings settings;settings.statusDate=QDate(2026,11,8);settings.workSessions="07:30-12:00,13:00-17:00";
+        auto calendar=settings.calendar();auto start=civil(settings.statusDate.addDays(-3),QTime(7,30));
+        Activity work;work.id=1;work.production.mode=DurationMode::Physical;work.execution.status=ExecutionStatus::InProgress;
+        work.execution.actualStart=start;work.execution.remainingDurationMinutes=90;
+        auto result=SchedulingEngine::calculate({work},{},start,calendar,std::nullopt,settings.scheduleOptions());
+        QCOMPARE(result.forecast[1].finish,civil(settings.statusDate,QTime(9,0)));
+    }
     void fractionalWaitCrossesLunchAndCanBeSubtractedExactly() {
         WorkCalendar calendar;auto start=civil(QDate(2026,11,2),QTime(11,59,40));auto finish=calendar.addMilliseconds(start,28800);
         QCOMPARE(finish,civil(QDate(2026,11,2),QTime(13,0,8,800)));QCOMPARE(calendar.subtractMilliseconds(finish,28800),start);

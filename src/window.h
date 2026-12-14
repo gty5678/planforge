@@ -45,6 +45,8 @@ private:
     std::optional<int> focusAfter_;
     QSet<int> expandAfter_;
     bool recalculateAgain_=false;
+    std::atomic_bool cancelRequested_=false;
+    QAction *cancelSchedule_=nullptr;
     bool resultsDirty_=false;
     std::optional<int> selectedId() const;
     void afterChange(std::optional<int> focus = std::nullopt, bool recalculateAfterMove = false);

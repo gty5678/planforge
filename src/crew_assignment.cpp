@@ -3,10 +3,11 @@
 #include <algorithm>
 
 namespace pf {
-QVector<CrewWorkInterval> crewActualWorkIntervals(const QVector<Activity> &tasks,const ScheduleResult &schedule,
+QVector<CrewWorkInterval> crewPlannedWorkIntervals(const QVector<Activity> &tasks,const ScheduleResult &schedule,
     const Resource &crew,const WorkCalendar &calendar,int maxConsecutiveDays) {
     QVector<CrewWorkInterval> rows;
     for (const auto &task:tasks) {
+        if(schedule.actuals.value(task.id).status==ExecutionStatus::Completed)continue;
         int assigned=schedule.crewAssignments.value(task.id,task.assignedCrew?task.assignedCrew->id:-1);
         if (assigned!=crew.id || !schedule.dates.contains(task.id)) continue;
         auto span=schedule.dates[task.id];if(span.finish<=span.start)continue;

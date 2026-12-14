@@ -4,6 +4,7 @@
 namespace pf {
 struct Allocation { QDateTime start; QDateTime finish; double demand; int taskId; QVector<Span> productiveIntervals{}; };
 using Allocations = QMap<int, QVector<Allocation>>;
+QVector<Span> occupancyIntervals(const Resource &resource,Span span,const QVector<Span> &work,QDateTime retainedFrom={});
 struct ResourceSlot {
     Span dates;
     QSet<QString> delayed;

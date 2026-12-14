@@ -99,6 +99,18 @@ void Database::initialize() {
             if (!columns(s, match.captured(1)).contains(match.captured(2))) s.execute(sql);
         }
         // Native C++ output extension; NULL means an older run has no exact ledger.
+        if(!columns(s,"task_schedule_results").contains("execution_status"))s.execute("ALTER TABLE task_schedule_results ADD COLUMN execution_status INTEGER");
+        if(!columns(s,"task_schedule_results").contains("forecast_minutes"))s.execute("ALTER TABLE task_schedule_results ADD COLUMN forecast_minutes INTEGER");
+        if(!columns(s,"task_resource_demands").contains("occupancy")){
+            s.execute("ALTER TABLE task_resource_demands ADD COLUMN occupancy INTEGER NOT NULL DEFAULT 0 CHECK(occupancy BETWEEN 0 AND 4)");
+            s.execute("UPDATE task_resource_demands SET occupancy=1 WHERE resource_id IN (SELECT resource_id FROM crew_calendar_exceptions WHERE daily_capacity IS NOT NULL)");
+        }
+        if(!columns(s,"task_resource_demands").contains("phase_minutes"))s.execute("ALTER TABLE task_resource_demands ADD COLUMN phase_minutes INTEGER NOT NULL DEFAULT 0");
+        if(!columns(s,"task_resource_demands").contains("release_event_id"))s.execute("ALTER TABLE task_resource_demands ADD COLUMN release_event_id INTEGER REFERENCES tasks(id) ON DELETE RESTRICT");
+        if(!originalTaskColumns.contains("crew_occupancy")){
+            s.execute("ALTER TABLE tasks ADD COLUMN crew_occupancy INTEGER NOT NULL DEFAULT 1 CHECK(crew_occupancy IN (0,1))");
+            s.execute("UPDATE tasks SET crew_occupancy=0 WHERE id NOT IN (SELECT task_id FROM task_schedule_results WHERE crew_id IN (SELECT resource_id FROM crew_calendar_exceptions WHERE daily_capacity IS NOT NULL))");
+        }
         if(!columns(s,"task_schedule_results").contains("productive_intervals"))s.execute("ALTER TABLE task_schedule_results ADD COLUMN productive_intervals TEXT");
         s.execute("CREATE INDEX IF NOT EXISTS idx_tasks_process_template ON tasks(process_template_id)");
         s.execute("UPDATE tasks SET duration_days = duration WHERE duration_days IS NULL");
@@ -223,7 +235,7 @@ void Database::setCurrentScheduleRun(int id) {
         s.execute("UPDATE schedule_runs SET is_current = 1 WHERE id = ?", {id});
     });
 }
-int Database::saveSchedule(const QMap<int, StoredScheduleResult> &results, QString name, QString statusDate, QString optimizationGoal) {
+int Database::saveSchedule(const QMap<int, StoredScheduleResult> &results, QString name, QString statusDate, QString optimizationGoal,const ScheduleResult *audit) {
     if (name.isNull()) name = "排程 " + QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss");
     name = name.trimmed();
     if (name.isEmpty()) throw std::invalid_argument("排程版本名称不能为空");
@@ -235,12 +247,20 @@ int Database::saveSchedule(const QMap<int, StoredScheduleResult> &results, QStri
             {statusDate.isNull() ? settings["status_date"] : statusDate,
              optimizationGoal.isNull() ? settings["optimization_goal"] : optimizationGoal, name});
         runId = query.lastInsertId().toInt();
+        if(audit){
+            if(!audit->publishable())throw std::invalid_argument("不可发布诊断或无效排程");
+            s.execute("INSERT INTO schedule_audit(run_id,status,timeline) VALUES(?,?,?)",{runId,int(audit->status),QStringLiteral("")+audit->siteTimeline.join('\n')});
+            for(auto task=audit->occupancy.cbegin();task!=audit->occupancy.cend();++task)
+                for(auto resource=task->cbegin();resource!=task->cend();++resource)
+                    s.execute("INSERT INTO schedule_occupancy VALUES(?,?,?,?)",{runId,task.key(),resource.key(),detail::encodeIntervals(resource.value())});
+        }
         for (auto it=results.cbegin(); it!=results.cend(); ++it) {
             const auto &r = it.value();
-            s.execute("INSERT INTO task_schedule_results(run_id, task_id, start, finish, crew_id, total_float, free_float, reason_code, productive_intervals) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            s.execute("INSERT INTO task_schedule_results(run_id, task_id, start, finish, crew_id, total_float, free_float, reason_code, productive_intervals,execution_status,forecast_minutes) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 {runId, it.key(), r.dates ? QVariant(timestamp(r.dates->start)) : QVariant(QMetaType::fromType<QString>()),
                  r.dates ? QVariant(timestamp(r.dates->finish)) : QVariant(QMetaType::fromType<QString>()),
-                 r.crewId ? QVariant(*r.crewId) : nullInteger(), optionalNumber(r.totalFloat), optionalNumber(r.freeFloat), r.reason.isNull() ? QStringLiteral("") : r.reason,detail::encodeIntervals(r.productiveIntervals)});
+                 r.crewId ? QVariant(*r.crewId) : nullInteger(), optionalNumber(r.totalFloat), optionalNumber(r.freeFloat), r.reason.isNull() ? QStringLiteral("") : r.reason,detail::encodeIntervals(r.productiveIntervals),
+                 r.executionStatus?QVariant(int(*r.executionStatus)):nullInteger(),r.forecastMinutes?QVariant(*r.forecastMinutes):nullInteger()});
         }
     });
     return runId;

@@ -37,6 +37,7 @@
 #include "window.h"
 #include "ui/task_tree.h"
 #include "ui/task_dialog.h"
+#include <QDialogButtonBox>
 #include "ui/appearance.h"
 #include "ui/resource_dialogs.h"
 #include "ui/crew_calendar.h"
@@ -49,6 +50,18 @@
 class UiTests:public QObject {
     Q_OBJECT
 private slots:
+    void siteFormsSaveAndCancelWithoutPublishing(){
+        QTemporaryDir dir;pf::Database db(dir.filePath("site.db"));auto settings=db.projectSettings();settings.autoRecalculate=false;db.updateSettings(settings);
+        pf::Activity task;task.name="实绩录入";int id=db.addTask(task);Window window(db.path());auto *tree=window.findChild<TaskTree*>("taskTree");tree->setCurrentItem(tree->topLevelItem(0));
+        for(auto name:{"execution","production","occupancy","siteConditions"}){
+            auto *action=window.findChild<QAction*>(name);QVERIFY(action);QVERIFY(action->isEnabled());bool opened=false;
+            QTimer::singleShot(0,[&]{auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+                opened=true;if(QString(name)=="execution"){dialog->findChild<QComboBox*>()->setCurrentIndex(1);dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();}
+                else dialog->reject();});
+            action->trigger();QVERIFY(opened);
+        }
+        QCOMPARE(db.task(id)->execution.status,pf::ExecutionStatus::NotStarted);QVERIFY(db.scheduleRuns().isEmpty());
+    }
     void taskDragRequiresLeftButton_data() {
         QTest::addColumn<Qt::MouseButton>("button");
         QTest::newRow("left") << Qt::LeftButton;
@@ -1025,6 +1038,63 @@ private slots:
         QTemporaryDir dir;QVERIFY(dir.isValid());pf::Database db(dir.filePath("schedule.db"));
         QTimer::singleShot(0,[]{auto *manager=QApplication::activeModalWidget();QVERIFY(manager);QTimer::singleShot(0,[manager]{auto *editor=QApplication::activeModalWidget();QVERIFY(editor);editor->findChild<QLineEdit*>("resourceName")->setText("界面创建班组");auto *skills=editor->findChild<QListWidget*>("resourceSkills");QVERIFY(skills);for(int i=0;i<skills->count();++i)if(skills->item(i)->text()=="泥瓦工")skills->item(i)->setCheckState(Qt::Checked);editor->findChild<QPushButton*>("saveResource")->click();QTimer::singleShot(0,[manager]{qobject_cast<QDialog*>(manager)->accept();});});manager->findChild<QPushButton*>("新增")->click();});
         QVERIFY(manageResources(db,nullptr));auto crews=db.resources(pf::ResourceType::Crew);QCOMPARE(crews.size(),1);QCOMPARE(crews.first().name,QStringLiteral("界面创建班组"));QCOMPARE(crews.first().skills,QStringList{"泥瓦工"});
+    }
+    void newProjectCanAddFirstCrewAndFinishRecalculation() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        pf::Database source(dir.filePath("source.db"));
+        auto settings=source.projectSettings();
+        settings.autoRecalculate=false;
+        source.updateSettings(settings);
+        Window window(source.path());
+        window.show();
+        window.newProject(dir.filePath("new.planforge"));
+        auto *action=window.findChild<QAction*>("manageResources");
+        QVERIFY(action && action->isEnabled());
+        QSignalSpy completed(&window,&Window::scheduleFinished);
+
+        QTimer dismissWarning;
+        connect(&dismissWarning,&QTimer::timeout,&window,[]{
+            if(auto *warning=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){
+                QTest::qFail(qPrintable(warning->text()),__FILE__,__LINE__);
+                warning->reject();
+            }
+        });
+        dismissWarning.start(20);
+        QTimer::singleShot(0,&window,[]{
+            auto *manager=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(manager);
+            auto *add=manager->findChild<QPushButton*>("新增");
+            QVERIFY(add);
+            QTimer::singleShot(0,manager,[]{
+                auto *editor=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(editor);
+                auto closeEditor=qScopeGuard([editor]{if(editor->isVisible())editor->reject();});
+                auto *name=editor->findChild<QLineEdit*>("resourceName");
+                auto *skills=editor->findChild<QListWidget*>("resourceSkills");
+                auto *save=editor->findChild<QPushButton*>("saveResource");
+                QVERIFY(name && save);
+                QVERIFY(skills && skills->count()>0);
+                name->setText("新工程班组");
+                save->click();
+                QCOMPARE(QApplication::activeModalWidget(),editor);
+                auto *error=editor->findChild<QLabel*>("resourceSaveError");
+                QVERIFY(error && error->isVisible());
+                QVERIFY(error->text().contains("工种"));
+                skills->item(0)->setCheckState(Qt::Checked);
+                save->click();
+            });
+            add->click();
+            manager->accept();
+        });
+        action->trigger();
+
+        QTRY_COMPARE_WITH_TIMEOUT(completed.count(),1,5000);
+        QVERIFY(completed.first().first().toBool());
+        QVERIFY(action->isEnabled());
+        const auto crews=window.database().resources(pf::ResourceType::Crew);
+        QCOMPARE(crews.size(),1);
+        QCOMPARE(crews.first().name,QStringLiteral("新工程班组"));
     }
     void calendarAndRelationshipSearchUseStoredData() {
         QTemporaryDir dir;QVERIFY(dir.isValid());pf::Database db(dir.filePath("schedule.db"));

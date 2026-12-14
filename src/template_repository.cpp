@@ -57,14 +57,23 @@ namespace pf {
 QVector<ProcessTemplate> Database::processTemplates() const {
     QVector<ProcessTemplate> result;session([&](DatabaseSession &s){for(const auto &r:s.rows("SELECT * FROM process_templates ORDER BY name,id"))result.append({r["id"].toInt(),r["name"].toString(),r["default_trade"].toString(),r["notes"].toString()});});return result;
 }
+std::optional<ProductionModel> Database::productionStandard(int templateId) const {
+    std::optional<ProductionModel> result;
+    session([&](DatabaseSession &session){
+        auto rows=session.rows("SELECT * FROM process_productivity WHERE template_id=?",{templateId});
+        if(rows.isEmpty())return;
+        const auto &row=rows.first();result=ProductionModel{DurationMode::QuantityDriven,0,row["unit"].toString(),row["hourly_rate"].toDouble(),row["efficiency"].toDouble()};
+    });return result;
+}
 int Database::addProcessTemplate(ProcessTemplate p) {
     normalize(p);int id=0;session([&](DatabaseSession &s){id=s.execute("INSERT INTO process_templates(name,default_trade,notes) VALUES(?,?,?)",{p.name,p.defaultTrade,p.notes}).lastInsertId().toInt();});return id;
 }
 // Copy definitions as a snapshot; project tasks and cross-template links stay local.
 int Database::copyProcessTemplateFrom(const Database &source,int templateId) {
-    Rows templates,steps,rules;
+    Rows templates,steps,rules,standards;
     source.session([&](DatabaseSession &s){
         templates=s.rows("SELECT * FROM process_templates WHERE id=?",{templateId});
+        standards=s.rows("SELECT * FROM process_productivity WHERE template_id=?",{templateId});
         steps=s.rows("SELECT * FROM work_template_steps WHERE template_id=? ORDER BY sort_order,id",{templateId});
         rules=s.rows("SELECT * FROM work_template_step_dependencies WHERE template_id=? ORDER BY id",{templateId});
     });
@@ -75,6 +84,7 @@ int Database::copyProcessTemplateFrom(const Database &source,int templateId) {
         QString name=p["name"].toString(),base=name;int suffix=2;
         while(!s.rows("SELECT 1 FROM process_templates WHERE name=?",{name}).isEmpty())name=base+QStringLiteral("（副本 %1）").arg(suffix++);
         id=s.execute("INSERT INTO process_templates(name,default_trade,notes) VALUES(?,?,?)",{name,p["default_trade"],p["notes"]}).lastInsertId().toInt();
+        for(const auto &standard:standards)s.execute("INSERT INTO process_productivity(template_id,unit,hourly_rate,efficiency) VALUES(?,?,?,?)",{id,standard["unit"],standard["hourly_rate"],standard["efficiency"]});
         QMap<int,int> ids;
         for(const auto &step:steps)ids[step["id"].toInt()]=s.execute("INSERT INTO work_template_steps(template_id,name,task_type,role,default_trade,duration_minutes,calendar_type,has_noise,sort_order,notes,event_status) VALUES(?,?,?,?,?,?,?,?,?,?,?)",{id,step["name"],step["task_type"],step["role"],step["default_trade"],step["duration_minutes"],step["calendar_type"],step["has_noise"],step["sort_order"],step["notes"],step["event_status"]}).lastInsertId().toInt();
         for(const auto &r:rules)s.execute("INSERT INTO work_template_step_dependencies(template_id,predecessor_step_id,successor_step_id,relation_type,lag_days,lag_unit,constraint_category) VALUES(?,?,?,'FS',?,?,?)",{id,ids.value(r["predecessor_step_id"].toInt()),ids.value(r["successor_step_id"].toInt()),r["lag_days"],r["lag_unit"],r["constraint_category"]});

@@ -22,6 +22,13 @@ ChartProject project(int count=3) {
 class ChartTests:public QObject {
     Q_OBJECT
 private slots:
+    void completedSpanDoesNotInventCrewAttendance(){
+        auto plan=project(1);auto &facts=plan.schedule.actuals[2];facts.status=pf::ExecutionStatus::Completed;
+        facts.actualStart=plan.schedule.dates[2].start;facts.actualFinish=plan.schedule.dates[2].finish;
+        plan.schedule.productiveIntervals[2]={};pf::Resource crew;crew.id=3;plan.tasks[1].assignedCrew=crew;
+        ChartData data;data.setProject(plan);QCOMPARE(data.productiveIntervals[2].size(),1);
+        QVERIFY(pf::crewPlannedWorkIntervals(plan.tasks,plan.schedule,crew,data.calendar).isEmpty());
+    }
     void networkDepthProjectsCrossBranchLinksAndExportsBothStyles() {
         auto plan=project(4);
         pf::Activity other;

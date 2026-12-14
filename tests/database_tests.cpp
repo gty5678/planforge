@@ -36,9 +36,10 @@ QJsonObject snapshot(const Database &db) {
         for (const auto &table:s.rows("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")) {
             auto name=table["name"].toString();
             // These native tables are covered by UI round-trip tests.
-            if (name=="view_expansion" || name=="material_deliveries") continue;
-            const auto nativeColumns=name=="task_schedule_results"?QStringList{"productive_intervals"}:
-                                     name=="tasks"?QStringList{"manual_order","independent_crew"}:
+            if (name=="view_expansion" || name=="material_deliveries" || name=="activity_execution" || name=="actual_occupancy" || name=="process_productivity" || name=="task_production" || name=="space_rules" || name=="schedule_audit" || name=="schedule_occupancy" || name=="materials" || name=="stock_entries") continue;
+            const auto nativeColumns=name=="task_schedule_results"?QStringList{"productive_intervals","execution_status","forecast_minutes"}:
+                                     name=="tasks"?QStringList{"manual_order","independent_crew","crew_occupancy"}:
+                                     name=="task_resource_demands"?QStringList{"occupancy","phase_minutes","release_event_id"}:
                                      name=="crew_calendar_exceptions"?QStringList{"daily_capacity"}:QStringList{};
             // Names originate from SQLite schema, quote as identifiers.
             auto escaped=name; escaped.replace('"',"\"\""); escaped='"'+escaped+'"';
@@ -95,6 +96,41 @@ void expectFinishToStartRelations(QJsonObject &snapshot) {
 class DatabaseTests: public QObject {
     Q_OBJECT
 private slots:
+    void templateRateCanBeCopiedAndOverridden(){
+        QTemporaryDir dir;Database db(dir.filePath("production.db"));int process=db.addProcessTemplate({0,"砌筑"});
+        Activity task;task.name="砌筑";task.processTemplateId=process;int first=db.addTask(task);
+        db.saveProduction(first,{DurationMode::QuantityDriven,10,"m²",2,1},true);
+        auto copy=db.copyProcessTemplateFrom(db,process);auto standard=db.productionStandard(copy).value();standard.quantity=16;
+        task.processTemplateId=copy;int next=db.addTask(task);db.saveProduction(next,standard);QCOMPARE(forecastMinutes(db.task(next).value()).value(),480);
+        standard.unitsPerCrewHour=4;db.saveProduction(next,standard);QCOMPARE(forecastMinutes(db.task(next).value()).value(),240);
+        QCOMPARE(db.productionStandard(copy)->unitsPerCrewHour,2.0);
+    }
+    void productionAndOccupancyRoundTrip(){
+        QTemporaryDir dir;auto path=dir.filePath("prod.db");Database db(path);Resource machine;machine.type=ResourceType::Equipment;machine.name="泵";
+        int pump=db.addResource(machine);Activity task;task.name="泵送";int id=db.addTask(task,{pump});
+        machine.id=pump;machine.occupancy=OccupancyMode::ProductiveTime;db.saveOccupancy(id,OccupancyMode::FullActivitySpan,{machine});
+        db.saveProduction(id,{DurationMode::QuantityDriven,60,"m³",2.0,1.0});auto reopened=Database(path).task(id).value();
+        QCOMPARE(reopened.crewOccupancy,OccupancyMode::FullActivitySpan);QCOMPARE(reopened.resources.first().occupancy,OccupancyMode::ProductiveTime);
+        QCOMPARE(forecastMinutes(reopened).value(),1800);
+        Activity gate;gate.type=ActivityType::Milestone;gate.durationMinutes=0;gate.name="释放";
+        machine.occupancy=OccupancyMode::UntilReleaseEvent;machine.releaseEventId=db.addTask(gate);
+        db.saveOccupancy(id,OccupancyMode::ProductiveTime,{machine});
+        QCOMPARE(Database(path).task(id)->resources.first().releaseEventId,machine.releaseEventId);
+    }
+    void executionRoundTrip() {
+        QTemporaryDir dir;auto path=dir.filePath("site.planforge");Database db(path);
+        Activity task;task.name="实绩";int id=db.addTask(task);
+        QCOMPARE(db.task(id)->execution.status,ExecutionStatus::Unknown);
+        ActivityExecution facts;facts.status=ExecutionStatus::Completed;
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,db.saveExecution(id,facts));
+        facts.actualStart=civil(QDate(2026,11,2),QTime(7,15));facts.actualFinish=facts.actualStart.addSecs(600);
+        facts.actualWorkIntervals={{facts.actualStart,facts.actualFinish}};db.saveExecution(id,facts);
+        facts.actualWorkIntervals.first().finish=facts.actualFinish.addSecs(1);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,db.saveExecution(id,facts));
+        auto saved=Database(path).task(id)->execution;
+        QCOMPARE(saved.status,ExecutionStatus::Completed);QCOMPARE(saved.actualWorkIntervals.first().finish,facts.actualFinish);
+        QVERIFY(!saved.actualCrewId);
+    }
     void sharedTemplateCopyIsIndependent() {
         QTemporaryDir dir;
         Database shared(dir.filePath("public.db")),project(dir.filePath("project.db")),other(dir.filePath("other.db"));
@@ -163,6 +199,11 @@ private slots:
         QCOMPARE(actual.keys(),expected.keys());
         Database reopened(path);
         QCOMPARE(snapshot(reopened),actual);
+        for(const auto &activity:reopened.tasks()){
+            QCOMPARE(activity.execution.status,ExecutionStatus::Unknown);QVERIFY(!activity.execution.actualCrewId);
+            QCOMPARE(activity.production.mode,DurationMode::Fixed);
+        }
+        QVERIFY(reopened.siteConditions().materials.isEmpty());
     } catch (const std::exception &error) {
         QFAIL(error.what());
       }

@@ -3,7 +3,27 @@
 #include <stdexcept>
 
 namespace pf {
+QVector<Span> occupancyIntervals(const Resource &resource,Span span,const QVector<Span> &work,QDateTime retainedFrom){
+    if(resource.occupancy==OccupancyMode::ProductiveTime)return work;
+    if(resource.occupancy==OccupancyMode::StartPhase || resource.occupancy==OccupancyMode::FinishPhase){
+        qint64 seconds=qint64(resource.phaseMinutes)*60;
+        if(seconds<=0 || span.start.secsTo(span.finish)<seconds)throw std::invalid_argument("首尾占用分钟必须为正且不超过活动跨度");
+        if(resource.occupancy==OccupancyMode::StartPhase){
+            if(retainedFrom.isValid())return {};
+            span.finish=span.start.addSecs(seconds);
+        }else span.start=span.finish.addSecs(-seconds);
+        return {span};
+    }
+    if(resource.occupancy==OccupancyMode::UntilReleaseEvent){
+        if(!resource.releaseAt.isValid() || resource.releaseAt<span.finish)return {};
+        span.finish=resource.releaseAt;
+    }else if(resource.occupancy!=OccupancyMode::FullActivitySpan)throw std::invalid_argument("资源占用模式无效");
+    if(retainedFrom.isValid() && resource.type!=ResourceType::Crew)span.start=retainedFrom;
+    return span.start<span.finish?QVector<Span>{span}:QVector<Span>{};
+}
 bool usesWorkCalendar(const Activity &task,const WorkCalendar &calendar) {
+    if(task.production.mode==DurationMode::QuantityDriven)return true;
+    if(task.production.mode==DurationMode::Physical)return task.noisy && !calendar.ignoreNoiseRestrictions;
     return task.calendar!=CalendarType::Elapsed || (task.noisy && !calendar.ignoreNoiseRestrictions);
 }
 Span finishForTask(const Activity &task,QDateTime start,const WorkCalendar &calendar) {
@@ -14,7 +34,7 @@ Span finishForTask(const Activity &task,QDateTime start,const WorkCalendar &cale
 QVector<Resource> taskResources(const Activity &task) {
     QVector<Resource> selected;
     for (auto resource:task.resources) {
-        if (!resource.enabled || (task.independentCrew && resource.type==ResourceType::Crew)) continue;
+        if (task.independentCrew && resource.type==ResourceType::Crew) continue;
         if (resource.type==ResourceType::Access && task.type!=ActivityType::Logistics) {
             if (task.spatialOccupancy==SpatialOccupancy::Normal) resource.demand=0;
             else if (task.spatialOccupancy==SpatialOccupancy::Close) resource.demand=resource.capacity;
@@ -34,11 +54,15 @@ WorkCalendar resourceCalendar(const WorkCalendar &calendar,const QVector<Resourc
     return result;
 }
 QVector<Allocation> capacityBlockers(const QVector<Allocation> &allocations,const Span &span,double demand,double capacity) {
+    if(allocations.isEmpty() || span.finish<=span.start || demand<=0)return {};
     QVector<Allocation> overlaps;
-    QSet<QDateTime> points{span.start,span.finish};
     for (const auto &a:allocations) if (a.start<span.finish && span.start<a.finish) {
-        overlaps.append(a); points.insert(std::max(span.start,a.start)); points.insert(std::min(span.finish,a.finish));
+        overlaps.append(a);
     }
+    if(overlaps.isEmpty())return {};
+    if(overlaps.size()==1)return overlaps.first().demand+demand>capacity+1e-9?overlaps:QVector<Allocation>{};
+    QSet<QDateTime> points{span.start,span.finish};
+    for(const auto &part:overlaps){points.insert(std::max(span.start,part.start));points.insert(std::min(span.finish,part.finish));}
     auto sorted=points.values(); std::sort(sorted.begin(),sorted.end());
     for (qsizetype i=1;i<sorted.size();++i) {
         if (sorted[i]<=sorted[i-1]) continue;
@@ -50,6 +74,9 @@ QVector<Allocation> capacityBlockers(const QVector<Allocation> &allocations,cons
 }
 
 namespace {
+bool diagnostic(const Resource &resource,const ScheduleOptions &options){
+    return options.resourceLevelingMode==ResourceLevelingMode::AllowOverload && resource.type!=ResourceType::Access && resource.type!=ResourceType::Workface;
+}
 struct CapacityConflict {
     bool demandExceedsCapacity;
     QDateTime retry;
@@ -90,7 +117,7 @@ ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &t
     ResourceSlot result;
     if (task.durationMinutes>0) for (const auto &r:resources) {
         if (!r.dailyCapacity.isEmpty() || r.demand<=r.capacity+1e-9) continue;
-        if (options.resourceLevelingMode==ResourceLevelingMode::AllowOverload) result.overloaded.insert(r.name);
+        if (diagnostic(r,options)) result.overloaded.insert(r.name);
         else result.capacityExceeded.insert(r.name);
     }
     if (!result.capacityExceeded.isEmpty()) return result;
@@ -140,53 +167,27 @@ ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &t
             if (result.dates.start!=base.start || result.dates.finish!=base.finish) result.calendarDelayed.unite(restricted);
         }
         QVector<QDateTime> finishes;
-        QSet<QString> dailyOverloads;
-        std::optional<QVector<Span>> productive;
-        for (const auto &r:resources) {
-            if (!r.dailyCapacity.isEmpty()) {
-                if (!productive) {
-                    productive=usesWorkCalendar(task,activityCalendar)
-                        ? activityCalendar.intervals(result.dates.start,result.dates.finish) : QVector<Span>{result.dates};
+        QSet<QString> overloads;
+        auto work=usesWorkCalendar(task,activityCalendar)?activityCalendar.intervals(result.dates.start,result.dates.finish):QVector<Span>{result.dates};
+        for(const auto &resource:resources){
+            if(resource.demand<=0)continue;
+            const auto retainedFrom=task.execution.actualStart.isValid()?civil(options.statusDate,calendar.sessions.first().first):QDateTime();
+            const auto occupied=occupancyIntervals(resource,result.dates,work,retainedFrom);
+            const auto &prior=allocations.value(resource.id);
+            for(const auto &part:occupied){
+                auto conflict=dailyCapacityConflict(resource,prior,part);
+                if(!conflict)continue;
+                if(diagnostic(resource,options))overloads.insert(resource.name);
+                else if(!conflict->retry.isValid() || conflict->retry<=result.dates.start){
+                    result.capacityExceeded.insert(resource.name);return result;
+                }else{
+                    result.delayed.insert(resource.name);finishes.append(conflict->retry);
                 }
-                QVector<Allocation> occupied;
-                for (const auto &allocation:allocations.value(r.id)) {
-                    if (allocation.start>=result.dates.finish || result.dates.start>=allocation.finish) continue;
-                    if (allocation.productiveIntervals.isEmpty()) occupied.append(allocation);
-                    else for (const auto &interval:allocation.productiveIntervals) {
-                        if (interval.start<result.dates.finish && result.dates.start<interval.finish)
-                            occupied.append({interval.start,interval.finish,allocation.demand,allocation.taskId});
-                    }
-                }
-                std::optional<CapacityConflict> conflict;
-                for (const auto &interval:*productive) {
-                    conflict=dailyCapacityConflict(r,occupied,interval);
-                    if (conflict) break;
-                }
-                if (!conflict) continue;
-                if (options.resourceLevelingMode==ResourceLevelingMode::AllowOverload) {
-                    dailyOverloads.insert(r.name);
-                } else if (!conflict->retry.isValid() && conflict->demandExceedsCapacity) {
-                    result.capacityExceeded.insert(r.name);
-                    return result;
-                } else {
-                    result.delayed.insert(r.name);
-                    finishes.append(conflict->retry);
-                }
-                continue;
-            }
-            auto blockers=capacityBlockers(allocations.value(r.id),result.dates,r.demand,r.capacity);
-            if (blockers.isEmpty()) continue;
-            if (options.resourceLevelingMode==ResourceLevelingMode::AllowOverload) result.overloaded.insert(r.name);
-            else {
-                result.delayed.insert(r.name);
-                for (const auto &a:blockers) if (a.finish>result.dates.start) finishes.append(a.finish);
+                break;
             }
         }
-        if (finishes.isEmpty()) {
-            result.overloaded.unite(dailyOverloads);
-            if (productive) result.productiveIntervals=std::move(*productive);
-            else result.productiveIntervals=usesWorkCalendar(task,activityCalendar)
-                ? activityCalendar.intervals(result.dates.start,result.dates.finish) : QVector<Span>{result.dates};
+        if(finishes.isEmpty()){
+            result.overloaded.unite(overloads);result.productiveIntervals=std::move(work);
             return result;
         }
         start=*std::min_element(finishes.begin(),finishes.end());

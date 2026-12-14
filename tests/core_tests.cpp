@@ -5,6 +5,131 @@ using namespace pf;
 class CoreTests : public QObject {
     Q_OBJECT
 private slots:
+    void phasesAndExplicitReleaseUseHalfOpenSpans(){
+        auto start=civil(QDate(2026,11,2),QTime(8,0));Resource pump;pump.id=5;pump.type=ResourceType::Equipment;
+        Activity work;work.id=1;work.resources={pump};Activity next=work;next.id=2;next.durationMinutes=30;
+        Activity gate;gate.id=3;gate.type=ActivityType::Milestone;gate.durationMinutes=0;gate.eventStatus=EventStatus::Planned;gate.eventTime=start.addDays(1);
+        auto run=[&]{return SchedulingEngine::calculate({work,next,gate},{},start);};auto &demand=work.resources.first();
+        demand.occupancy=OccupancyMode::StartPhase;demand.phaseMinutes=60;QCOMPARE(run().dates[2].start,start.addSecs(3600));
+        demand.occupancy=OccupancyMode::FinishPhase;QCOMPARE(run().occupancy[1][5].first().start.time(),QTime(16,0));QCOMPARE(run().dates[2].start,start);
+        demand.occupancy=OccupancyMode::UntilReleaseEvent;demand.releaseEventId=3;
+        auto result=run();QCOMPARE(result.status,ScheduleStatus::Feasible);QCOMPARE(result.dates[2].start,gate.eventTime);
+        gate.eventStatus=EventStatus::Pending;QVERIFY(run().pendingTaskIds.contains(2));
+        demand.releaseEventId=1;QVERIFY(run().reasons[1].contains("自锁"));
+    }
+    void historicalCapacityIsReportedWithoutMovingWork(){
+        auto start=civil(QDate(2026,11,2),QTime(8,0));Resource pump;pump.id=4;pump.name="泵";pump.type=ResourceType::Equipment;
+        Activity first;first.id=1;first.resources={pump};auto &facts=first.execution;facts.status=ExecutionStatus::Completed;
+        facts.actualStart=start;facts.actualFinish=start.addSecs(600);facts.actualOccupancy[4]={{start,facts.actualFinish}};
+        Activity second=first;second.id=2;auto result=SchedulingEngine::calculate({first,second},{},start);
+        QVERIFY(result.historicalConflicts.contains(0));QCOMPARE(result.dates[2].start,start);QVERIFY(result.violations.isEmpty());
+    }
+    void derivedClosingAndPausedHold(){
+        auto start=civil(QDate(2026,11,2),QTime(8,0));Resource room;room.id=4;room.type=ResourceType::Workface;room.deactivationEventId=2;
+        Activity task;task.id=1;task.resources={room};Activity gate;gate.id=2;gate.type=ActivityType::Milestone;gate.durationMinutes=0;
+        QVERIFY(SchedulingEngine::calculate({task,gate},{},start).pendingTaskIds.contains(1));
+        task.resources[0].deactivationEventId.reset();Activity held=task;held.id=3;held.execution.status=ExecutionStatus::Suspended;held.execution.actualStart=start;
+        ScheduleOptions options;options.statusDate=start.date().addDays(1);
+        auto run=[&]{return SchedulingEngine::calculate({task,held},{},start,{},std::nullopt,options);};
+        QVERIFY(run().pendingTaskIds.contains(1));held.resources[0].occupancy=OccupancyMode::ProductiveTime;
+        QCOMPARE(run().dates[1].start,start.addDays(1));
+        ScheduleModel model{{task},{},start};model.site.spaceChanges={{4,SpaceFlag::Protected,true,0,start}};
+        QVERIFY(SchedulingEngine::calculate(model).pendingTaskIds.contains(1));
+    }
+    void inventoryCannotBorrowFutureReservations(){
+        auto start=civil(QDate(2026,11,2),QTime(8,0));Activity first,second;first.id=1;second.id=2;first.earliestStart=start.addDays(1);
+        ScheduleModel model{{first,second},{},start};auto &site=model.site;site.materials={{1,"钢材","t",start,40}};
+        site.stock={{1,StockKind::Demand,25,"t",{},1},{1,StockKind::Demand,25,"t",{},2},{1,StockKind::Pending,20,"t",{},0}};
+        auto run=[&]{return SchedulingEngine::calculate(model);};auto partial=run();QVERIFY(partial.pendingTaskIds.contains(2));QVERIFY(partial.reasons[2].contains("10"));
+        site.stock.last()={1,StockKind::Expected,20,"t",start.addDays(2),0};auto scheduled=run();
+        QCOMPARE(scheduled.status,ScheduleStatus::Feasible);QCOMPARE(scheduled.dates[2].start,start.addDays(2));
+        QCOMPARE(scheduled.reservations[2][1],25.0);QCOMPARE(run().reservations,scheduled.reservations);
+        site.stock.last().quantity=5;QVERIFY(run().pendingTaskIds.contains(2));
+        site.stock.last().unit="kg";QVERIFY_THROWS_EXCEPTION(std::invalid_argument,run());
+    }
+    void inventoryFactsSurviveCancellation(){
+        auto start=civil(QDate(2026,11,2),QTime(8,0));Activity task;task.id=1;task.execution.status=ExecutionStatus::InProgress;
+        task.execution.actualStart=start;task.execution.remainingDurationMinutes=90;ScheduleOptions options;options.statusDate=start.date().addDays(1);
+        ScheduleModel model{{task},{},start};auto &site=model.site;site.materials={{1,"钢材","t",start,15}};
+        site.stock={{1,StockKind::Demand,25,"t",{},1},{1,StockKind::Consumed,10,"t",start,1}};
+        auto run=[&]{return SchedulingEngine::calculate(model,options);};QCOMPARE(run().reservations[1][1],15.0);
+        site.stock.last().time=start.addSecs(600);QVERIFY(run().pendingTaskIds.contains(1));
+        site.stock.append({1,StockKind::Received,10,"t",start.addSecs(600),0});QCOMPARE(run().reservations[1][1],15.0);
+        model.tasks[0].execution.status=ExecutionStatus::Cancelled;model.tasks[0].execution.remainingDurationMinutes.reset();
+        auto cancelled=run();QVERIFY(cancelled.reservations.isEmpty());QVERIFY(cancelled.siteTimeline.last().contains("实际余额 15"));
+        site.materials[0].openingStock=-1;QVERIFY(run().historicalConflicts.contains(0));
+    }
+    void spaceRequiresPositiveEvidenceAndRespectsRelease(){
+        auto start=civil(QDate(2026,11,2),QTime(8,0));Resource room;room.id=10;room.type=ResourceType::Workface;
+        Activity task;task.id=1;task.resources={room};Activity release;release.id=2;release.durationMinutes=60;
+        ScheduleModel model{{task,release},{},start};auto &site=model.site;
+        site.spaceRequirements={{10,SpaceFlag::Accepted,true,1,{}},{10,SpaceFlag::Closed,false,1,{}}};
+        auto run=[&]{return SchedulingEngine::calculate(model);};QVERIFY(run().pendingTaskIds.contains(1));
+        site.spaceChanges={{10,SpaceFlag::Accepted,true,0,start},{10,SpaceFlag::Closed,true,0,start},{10,SpaceFlag::Closed,false,2,{}}};
+        auto result=run();QCOMPARE(result.status,ScheduleStatus::Feasible);QCOMPARE(result.dates[1].start,start.addSecs(3600));
+        site.spaceChanges.last().taskId=1;QVERIFY(run().reasons[1].contains("自锁"));
+        site.spaceChanges.last()={10,SpaceFlag::Closed,false,0,start.addSecs(600)};QCOMPARE(run().dates[1].start,start.addSecs(600));
+    }
+    void productionUsesRemainingSingleCrewHours(){
+        Activity task;task.id=1;task.crewRequired=true;task.production={DurationMode::QuantityDriven,600,"m²",3.75,0.8};
+        Resource crew;crew.id=10;crew.type=ResourceType::Crew;crew.skills={task.trade};
+        QCOMPARE(forecastMinutes(task).value(),12000);auto start=civil(QDate(2026,11,2),QTime(8,0));
+        task.execution.status=ExecutionStatus::InProgress;task.execution.actualStart=start;task.execution.completedQuantity=240;
+        ScheduleOptions options;options.statusDate=start.date().addDays(1);
+        auto result=SchedulingEngine::calculate({task},{},start,{},QVector<Resource>{crew},options);
+        QCOMPARE(result.status,ScheduleStatus::Feasible);QCOMPARE(result.crewAssignments[1],10);QCOMPARE(result.forecast[1].finish,WorkCalendar().addMinutes(start.addDays(1),7200));
+        task.execution.remainingDurationMinutes=80;QCOMPARE(forecastMinutes(task).value(),80);
+        task.production.unitsPerCrewHour=0;QVERIFY_THROWS_EXCEPTION(std::invalid_argument,forecastMinutes(task));
+        task.execution={};task.production.mode=DurationMode::Physical;QCOMPARE(finishForTask(task,start,{}).finish.time(),QTime(16,0));
+    }
+    void occupancyIndependentOfDailyCapacity(){
+        auto start=civil(QDate(2026,11,2),QTime(8,0));Resource machine;machine.id=3;machine.type=ResourceType::Equipment;
+        Activity work;work.id=1;work.resources={machine};Activity lunch=work;lunch.id=2;lunch.calendar=CalendarType::Elapsed;lunch.durationMinutes=60;
+        Activity gate;gate.id=3;gate.type=ActivityType::Milestone;gate.durationMinutes=0;gate.eventStatus=EventStatus::Occurred;gate.eventTime=start.addSecs(14400);
+        auto run=[&]{return SchedulingEngine::calculate({work,lunch,gate},{{3,2}},start);};
+        QCOMPARE(run().dates[2].start.time(),QTime(17,0));work.resources[0].occupancy=OccupancyMode::ProductiveTime;
+        QCOMPARE(run().dates[2].start,gate.eventTime);work.resources[0].dailyCapacity[start.date()]=1;
+        auto result=run();QCOMPARE(result.dates[2].start,gate.eventTime);QCOMPARE(result.occupancy[1][3].size(),2);QCOMPARE(result.status,ScheduleStatus::Feasible);
+    }
+    void stableAlternativesAndIndependentValidation(){
+        auto start=civil(QDate(2026,11,2),QTime(8,0));Activity task;task.id=1;task.crewRequired=true;
+        Resource old;old.type=ResourceType::Crew;old.id=3;old.skills={task.trade};old.availableUntil=start.date().addDays(-1);
+        Resource other=old;other.id=4;other.availableUntil={};task.previousCrewId=3;task.previousDates=Span{start,start.addDays(1)};
+        ScheduleModel model{{task},{},start,{},QVector<Resource>{old,other}};
+        auto result=SchedulingEngine::calculate(model);QCOMPARE(result.crewAssignments[1],4);QCOMPARE(result.status,ScheduleStatus::Feasible);
+        result.dates[1].finish=start;SchedulingEngine::validate(model,{},result);QCOMPARE(result.status,ScheduleStatus::Invalid);
+        Resource required;required.id=12;required.enabled=false;model.tasks[0].resources={required};
+        QCOMPARE(SchedulingEngine::calculate(model).status,ScheduleStatus::Partial);
+    }
+    void occurredIsNotMovedByConflictingProcess(){
+        auto start=civil(QDate(2026,11,2),QTime(8,0));Activity work,event;work.id=1;event.id=2;
+        event.type=ActivityType::Milestone;event.durationMinutes=0;event.eventStatus=EventStatus::Occurred;event.eventTime=start;
+        auto result=SchedulingEngine::calculate({work,event},{{1,2}},start);
+        QVERIFY(result.historicalConflicts.contains(2));QCOMPARE(result.dates[2].start,start);
+        event.eventStatus=EventStatus::Planned;QVERIFY(SchedulingEngine::calculate({work,event},{{1,2}},start).pendingTaskIds.contains(2));
+    }
+    void remainingAndActualFinishDriveSuccessors(){
+        Activity first,next;first.id=1;next.id=2;auto start=civil(QDate(2026,11,2),QTime(8,0));
+        ScheduleModel model{{first,next},{{1,2}},start};ScheduleOptions options;options.statusDate=start.date().addDays(1);
+        auto &facts=model.tasks[0].execution;facts.status=ExecutionStatus::InProgress;facts.actualStart=start;
+        auto run=[&]{return SchedulingEngine::calculate(model,options);};
+        QCOMPARE(run().pendingTaskIds.size(),2);facts.remainingDurationMinutes=60;
+        auto result=run();QCOMPARE(result.actuals[1].actualStart,start);QCOMPARE(result.forecast[2].start,start.addDays(1).addSecs(3600));
+        facts.status=ExecutionStatus::Suspended;QCOMPARE(run().pendingTaskIds.size(),2);
+        facts.resumeAt=start.addDays(2);QCOMPARE(run().forecast[1].start,facts.resumeAt);
+        facts={};facts.status=ExecutionStatus::Completed;facts.actualStart=start;facts.actualFinish=start.addSecs(1800);
+        result=run();QCOMPARE(result.dates[1].finish,facts.actualFinish);QVERIFY(!result.forecast.contains(1));QCOMPARE(result.dates[2].start,start.addDays(1));
+        facts={};facts.status=ExecutionStatus::Cancelled;QVERIFY(run().pendingTaskIds.contains(2));
+    }
+    void expiredPlanIsNotEvidence() {
+        Activity task;task.id=1;
+        auto start=civil(QDate(2026,11,2),QTime(8,0));
+        task.previousDates=Span{start,start.addDays(1)};
+        ScheduleOptions options;options.statusDate=start.date().addDays(3);
+        auto result=SchedulingEngine::calculate(ScheduleModel{{task},{},start},options);
+        QCOMPARE(result.dates[1].start,start.addDays(3));
+        QVERIFY(result.reasons[1].contains("未知"));
+    }
     void publicEntryRejectsUnknownStrategyEnums() {
         ScheduleOptions options;options.optimizationGoal=static_cast<OptimizationGoal>(99);QVERIFY_THROWS_EXCEPTION(std::invalid_argument,SchedulingEngine::calculate({}, {},civil(QDate(2026,11,2),QTime(8,0)),WorkCalendar(),std::nullopt,options));options.optimizationGoal=OptimizationGoal::Stable;options.resourceLevelingMode=static_cast<ResourceLevelingMode>(99);QVERIFY_THROWS_EXCEPTION(std::invalid_argument,SchedulingEngine::calculate({}, {},civil(QDate(2026,11,2),QTime(8,0)),WorkCalendar(),std::nullopt,options));
     }
@@ -142,9 +267,11 @@ private slots:
 
         options.resourceLevelingMode=ResourceLevelingMode::AllowOverload;
         const auto overloaded=SchedulingEngine::calculate({transport},{},start,{},std::nullopt,options);
-        QVERIFY(overloaded.isComplete());
-        QCOMPARE(overloaded.dates[1].start,start);
-        QVERIFY(overloaded.reasons[1].contains(QStringLiteral("允许资源超负荷")));
+        QCOMPARE(overloaded.status,ScheduleStatus::Diagnostic);
+        QVERIFY(!overloaded.dates.contains(1));
+        transport.resources[0].type=ResourceType::Equipment;
+        auto diagnostic=SchedulingEngine::calculate({transport},{},start,{},std::nullopt,options);
+        QCOMPARE(diagnostic.status,ScheduleStatus::Diagnostic);QVERIFY(!diagnostic.violations.isEmpty());
     }
     void earliestFinishDoesNotDropScheduledTasks() {
         const QDate monday(2026,11,2);
@@ -177,7 +304,7 @@ private slots:
 
         ScheduleOptions options;
         const auto stable=SchedulingEngine::calculate({closing,transport,work},{},at(8),{},std::nullopt,options);
-        QCOMPARE(stable.pendingTaskIds,QSet<int>{2});
+        QVERIFY(stable.isComplete());
         options.optimizationGoal=OptimizationGoal::Earliest;
         const auto earliest=SchedulingEngine::calculate({closing,transport,work},{},at(8),{},std::nullopt,options);
         QVERIFY(earliest.isComplete());

@@ -141,12 +141,17 @@ QMap<int,StoredScheduleResult> Database::scheduleResults(std::optional<int> runI
         if (runs.isEmpty()) {if(runId)throw std::invalid_argument("排程版本不存在");return;}
         for (const auto &row:s.rows("SELECT * FROM task_schedule_results WHERE run_id=?",{runs.first()["id"]})) {
             StoredScheduleResult r;
+            if(!row["execution_status"].isNull())r.executionStatus=ExecutionStatus(row["execution_status"].toInt());
+            if(!row["forecast_minutes"].isNull())r.forecastMinutes=row["forecast_minutes"].toInt();
             auto start=QDateTime::fromString(row["start"].toString(),Qt::ISODate),finish=QDateTime::fromString(row["finish"].toString(),Qt::ISODate);
             if (start.isValid() && finish.isValid()) r.dates=Span{civil(start.date(),start.time()),civil(finish.date(),finish.time())};
             if (!row["crew_id"].isNull())r.crewId=row["crew_id"].toInt();
             if (!row["total_float"].isNull())r.totalFloat=row["total_float"].toDouble();
             if (!row["free_float"].isNull())r.freeFloat=row["free_float"].toDouble();
             r.reason=row["reason_code"].toString();r.productiveIntervals=detail::decodeIntervals(row["productive_intervals"]);result[row["task_id"].toInt()]=r;
+        }
+        for(const auto &row:s.rows("SELECT * FROM schedule_occupancy WHERE run_id=?",{runs.first()["id"]})){
+            int id=row["task_id"].toInt();if(result.contains(id))result[id].occupancy[row["resource_id"].toInt()]=detail::decodeIntervals(row["intervals"]).value();
         }
     });return result;
 }

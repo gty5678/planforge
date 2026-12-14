@@ -108,18 +108,18 @@ bool manageCalendar(pf::Database &db,QWidget *parent,std::optional<int> crewId,s
 void showCrewWork(pf::Database &db,int crewId,QWidget *parent) {
     auto crews=db.resources(pf::ResourceType::Crew);auto found=std::find_if(crews.begin(),crews.end(),[&](const auto &c){return c.id==crewId;});if(found==crews.end())return;const auto crew=*found;
     auto settings=db.projectSettings();auto calendar=settings.calendar(db.calendarExceptionMap());calendar=calendar.limitedDailyHours(std::min(settings.crewMaxDailyHours,calendar.dailyMinutes()/60.0));pf::ScheduleResult result;for(const auto &t:db.tasks()){if(t.previousDates)result.dates[t.id]=*t.previousDates;if(t.previousCrewId)result.crewAssignments[t.id]=*t.previousCrewId;if(t.previousProductiveIntervals)result.productiveIntervals[t.id]=*t.previousProductiveIntervals;}
-    auto intervals=pf::crewActualWorkIntervals(db.tasks(),result,crew,calendar,settings.crewMaxConsecutiveDays);
+    auto intervals=pf::crewPlannedWorkIntervals(db.tasks(),result,crew,calendar,settings.crewMaxConsecutiveDays);
     bool inferred=false;for(const auto &task:db.tasks())if(result.crewAssignments.value(task.id,-1)==crewId && result.dates.contains(task.id) && !result.productiveIntervals.contains(task.id))inferred=true;
-    QDialog dialog(parent);dialog.setWindowTitle("实际排班 - "+crew.name);dialog.resize(1180,680);dialog.setStyleSheet(pythonApplicationStyle());auto *rootLayout=new QVBoxLayout(&dialog);
+    QDialog dialog(parent);dialog.setWindowTitle("预计排班 - "+crew.name);dialog.resize(1180,680);dialog.setStyleSheet(pythonApplicationStyle());auto *rootLayout=new QVBoxLayout(&dialog);
     auto *description=new QLabel("这里显示当前排程真正分配给该班组的工作时间，不是考勤记录。休息日、夜间和午休不会计入工作日历任务；自然连续任务按连续占用时间显示。");description->setWordWrap(true);rootLayout->addWidget(description);
     QMap<QDate,double> hours;double totalHours=0;for(const auto &r:intervals){hours[r.dates.start.date()]+=r.hours;totalHours+=r.hours;}
-    auto *summary=new QLabel(intervals.isEmpty()?QStringLiteral("当前排程尚未给该班组安排工作。"):QStringLiteral("共 %1 个实际工作日，%2 小时；从 %3 到 %4").arg(hours.size()).arg(totalHours).arg(intervals.first().dates.start.toString("yyyy-MM-dd HH:mm"),intervals.last().dates.finish.toString("yyyy-MM-dd HH:mm")));summary->setObjectName("crewWorkSummary");summary->setStyleSheet("font-size:15px;font-weight:600;");rootLayout->addWidget(summary);
+    auto *summary=new QLabel(intervals.isEmpty()?QStringLiteral("当前排程尚未给该班组安排工作。"):QStringLiteral("共 %1 个预计工作日，%2 小时；从 %3 到 %4").arg(hours.size()).arg(totalHours).arg(intervals.first().dates.start.toString("yyyy-MM-dd HH:mm"),intervals.last().dates.finish.toString("yyyy-MM-dd HH:mm")));summary->setObjectName("crewWorkSummary");summary->setStyleSheet("font-size:15px;font-weight:600;");rootLayout->addWidget(summary);
     auto *layout=new QHBoxLayout;rootLayout->addLayout(layout,1);auto *datePanel=new QVBoxLayout;auto *dates=new QCalendarWidget;dates->setObjectName("crewWorkCalendar");dates->setGridVisible(true);dates->setMinimumWidth(390);dates->setVerticalHeaderFormat(QCalendarWidget::NoVerticalHeader);if(!hours.isEmpty())dates->setSelectedDate(hours.firstKey());datePanel->addWidget(dates);
     auto *legend=new QHBoxLayout;for(const auto &[text,color,foreground]:QVector<std::tuple<QString,QString,QString>>{{"全天排班","#a9dfb5","#175c2c"},{"部分时段","#ffe3a1","#795400"}}){auto *label=new QLabel("■ "+text);label->setStyleSheet("background:"+color+";color:"+foreground+";padding:5px 8px;border-radius:4px;");legend->addWidget(label);}legend->addStretch();datePanel->addLayout(legend);
     auto *daySummary=new QLabel;daySummary->setObjectName("crewWorkDaySummary");daySummary->setWordWrap(true);daySummary->setStyleSheet("font-size:14px;font-weight:600;");datePanel->addWidget(daySummary);auto *all=new QPushButton("查看全部日期");all->setObjectName("showAllCrewWork");datePanel->addWidget(all);
-    auto *source=new QLabel(inferred?QStringLiteral("此版本的工作时段按当前日历推算；重新排程后可查看精确记录。"):QStringLiteral("工作时段按所选排程版本的精确记录显示。"));source->setObjectName("workIntervalsSource");source->setWordWrap(true);source->setMaximumWidth(390);datePanel->addWidget(source);datePanel->addStretch();layout->addLayout(datePanel,2);auto *entries=table({"日期","星期","实际时间段","工时","执行任务","作业面/路径"});layout->addWidget(entries,3);
+    auto *source=new QLabel(inferred?QStringLiteral("此版本的工作时段按当前日历推算；重新排程后可查看精确记录。"):QStringLiteral("工作时段按所选排程版本的精确记录显示。"));source->setObjectName("workIntervalsSource");source->setWordWrap(true);source->setMaximumWidth(390);datePanel->addWidget(source);datePanel->addStretch();layout->addLayout(datePanel,2);auto *entries=table({"日期","星期","预计时间段","工时","执行任务","作业面/路径"});layout->addWidget(entries,3);
     for(auto it=hours.cbegin();it!=hours.cend();++it){bool full=it.value()>=8-1e-9;QTextCharFormat format;format.setBackground(QColor(full?"#a9dfb5":"#ffe3a1"));format.setForeground(QColor(full?"#175c2c":"#795400"));format.setFontWeight(700);dates->setDateTextFormat(it.key(),format);}
-    auto refresh=[&](bool showAll){entries->setRowCount(0);QSet<int> tasks;double dailyHours=0;for(const auto &r:intervals){if(!showAll && r.dates.start.date()!=dates->selectedDate())continue;tasks.insert(r.taskId);dailyHours+=r.hours;int index=entries->rowCount();entries->insertRow(index);row(entries,index,{r.dates.start.toString("yyyy-MM-dd"),"星期"+QStringLiteral("一二三四五六日").mid(r.dates.start.date().dayOfWeek()-1,1),r.dates.start.toString("HH:mm")+"–"+r.dates.finish.toString("HH:mm"),QStringLiteral("%1 小时").arg(r.hours),r.taskName,r.location.isEmpty()?QStringLiteral("—"):r.location});}daySummary->setText(showAll?QStringLiteral("全部排班：%1 个工作日，%2 小时").arg(hours.size()).arg(totalHours):entries->rowCount()?QStringLiteral("%1：%2 小时，%3 项任务").arg(dates->selectedDate().toString(Qt::ISODate)).arg(dailyHours).arg(tasks.size()):QStringLiteral("%1：当天没有实际排班").arg(dates->selectedDate().toString(Qt::ISODate)));};
+    auto refresh=[&](bool showAll){entries->setRowCount(0);QSet<int> tasks;double dailyHours=0;for(const auto &r:intervals){if(!showAll && r.dates.start.date()!=dates->selectedDate())continue;tasks.insert(r.taskId);dailyHours+=r.hours;int index=entries->rowCount();entries->insertRow(index);row(entries,index,{r.dates.start.toString("yyyy-MM-dd"),"星期"+QStringLiteral("一二三四五六日").mid(r.dates.start.date().dayOfWeek()-1,1),r.dates.start.toString("HH:mm")+"–"+r.dates.finish.toString("HH:mm"),QStringLiteral("%1 小时").arg(r.hours),r.taskName,r.location.isEmpty()?QStringLiteral("—"):r.location});}daySummary->setText(showAll?QStringLiteral("全部排班：%1 个工作日，%2 小时").arg(hours.size()).arg(totalHours):entries->rowCount()?QStringLiteral("%1：%2 小时，%3 项任务").arg(dates->selectedDate().toString(Qt::ISODate)).arg(dailyHours).arg(tasks.size()):QStringLiteral("%1：当天没有预计排班").arg(dates->selectedDate().toString(Qt::ISODate)));};
     QObject::connect(dates,&QCalendarWidget::selectionChanged,&dialog,[&]{refresh(false);});QObject::connect(all,&QPushButton::clicked,&dialog,[&]{refresh(true);});refresh(false);auto *close=new QDialogButtonBox(QDialogButtonBox::Close);close->button(QDialogButtonBox::Close)->setText("关闭");QObject::connect(close,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);rootLayout->addWidget(close);dialog.exec();
 }
 bool editResource(pf::Database &db,QWidget *parent,std::optional<int> id,pf::ResourceType defaultType) {
@@ -134,8 +134,41 @@ bool editResource(pf::Database &db,QWidget *parent,std::optional<int> id,pf::Res
     auto *skills=new QListWidget;skills->setObjectName("resourceSkills");skills->setMaximumHeight(120);for(const auto &trade:db.trades()){auto *item=new QListWidgetItem(trade.name,skills);item->setFlags(item->flags()|Qt::ItemIsUserCheckable);item->setCheckState(original.skills.contains(trade.name)?Qt::Checked:Qt::Unchecked);}
     auto *availability=new QLabel;availability->setWordWrap(true);auto sync=[&]{bool crew=type->currentData()=="crew";skills->setEnabled(crew);availability->setText(crew?QStringLiteral("班组默认跟随项目工作日历；保存后可在资源列表中维护具体上班日期。"):QStringLiteral("当前按该资源或空间在计划期内所有日期均可用。"));};QObject::connect(type,&QComboBox::currentIndexChanged,&editor,sync);sync();
     auto *notes=new QPlainTextEdit(original.notes);notes->setMaximumHeight(90);form->addRow("名称",name);form->addRow("类型",type);form->addRow("并行容量",capacity);form->addRow("状态",enabled);if(!spatial)form->addRow("班组工种能力",skills);else skills->setParent(&editor);skills->setVisible(!spatial);form->addRow(QString(),availability);form->addRow("备注",notes);
-    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);buttons->button(QDialogButtonBox::Save)->setText("保存");buttons->button(QDialogButtonBox::Save)->setObjectName("saveResource");buttons->button(QDialogButtonBox::Cancel)->setText("取消");auto *layout=new QVBoxLayout(&editor);layout->addLayout(form);layout->addStretch();layout->addWidget(buttons);QObject::connect(buttons,&QDialogButtonBox::rejected,&editor,&QDialog::reject);
-    QObject::connect(buttons,&QDialogButtonBox::accepted,&editor,[&]{try{auto r=original;r.name=name->text();r.type=pf::resourceType(type->currentData().toString());r.capacity=capacity->value();r.enabled=enabled->isChecked();r.notes=notes->toPlainText();r.skills.clear();for(int i=0;i<skills->count();++i)if(skills->item(i)->checkState()==Qt::Checked)r.skills.append(skills->item(i)->text());if(r.type==pf::ResourceType::Crew && r.skills.isEmpty())throw std::invalid_argument("班组至少需要勾选一个工种能力。");if(id)db.updateResource(*id,r);else db.addResource(r);editor.accept();}catch(const std::exception &e){warning(&editor,e);}});
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);buttons->button(QDialogButtonBox::Save)->setText("保存");buttons->button(QDialogButtonBox::Save)->setObjectName("saveResource");buttons->button(QDialogButtonBox::Cancel)->setText("取消");
+    auto *error=new QLabel;
+    error->setObjectName("resourceSaveError");
+    error->setTextFormat(Qt::PlainText);
+    error->setWordWrap(true);
+    error->setStyleSheet("color: #a32121;");
+    error->hide();
+    auto *layout=new QVBoxLayout(&editor);
+    layout->addLayout(form);
+    layout->addStretch();
+    layout->addWidget(error);
+    layout->addWidget(buttons);
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&editor,&QDialog::reject);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&editor,[&]{
+        try {
+            auto r=original;
+            r.name=name->text();
+            r.type=pf::resourceType(type->currentData().toString());
+            r.capacity=capacity->value();
+            r.enabled=enabled->isChecked();
+            r.notes=notes->toPlainText();
+            r.skills.clear();
+            for(int i=0;i<skills->count();++i)
+                if(skills->item(i)->checkState()==Qt::Checked)r.skills.append(skills->item(i)->text());
+            if(r.type==pf::ResourceType::Crew && r.skills.isEmpty()){
+                skills->setFocus();
+                throw std::invalid_argument("班组至少需要勾选一个工种能力。");
+            }
+            if(id)db.updateResource(*id,r);else db.addResource(r);
+            editor.accept();
+        } catch(const std::exception &e) {
+            error->setText(QString::fromUtf8(e.what()));
+            error->show();
+        }
+    });
     return editor.exec()==QDialog::Accepted;
 }
 
@@ -150,11 +183,12 @@ bool manageResources(pf::Database &db,QWidget *parent,bool spatial) {
         categories->addTab("人员与班组");
         equipmentTab=categories->addTab("设备");
         materialTab=categories->addTab("材料管理");
+        categories->setTabToolTip(materialTab,"旧进场备忘，不计库存。排程材料请在“现场 → 空间、材料与时间线”管理。");
         layout->addWidget(categories);
     }
     auto *actions=new QHBoxLayout;layout->addLayout(actions);auto *entries=table({});entries->setObjectName("resourceTable");layout->addWidget(entries,1);QVector<pf::Resource> resources;bool changed=false;
     QVector<pf::MaterialDelivery> deliveries;
-    auto *calendar=new QPushButton("班组上班日历"),*schedule=new QPushButton("查看实际排班");calendar->setObjectName("班组日历");schedule->setObjectName("实际排班");
+    auto *calendar=new QPushButton("班组上班日历"),*schedule=new QPushButton("查看预计排班");calendar->setObjectName("班组日历");schedule->setObjectName("预计排班");
     auto *addButton=new QPushButton;addButton->setObjectName("新增");addButton->setProperty("primary",true);actions->addWidget(addButton);auto *editButton=new QPushButton("编辑所选");editButton->setObjectName("编辑");actions->addWidget(editButton);auto *deleteButton=new QPushButton("删除所选");deleteButton->setObjectName("删除");actions->addWidget(deleteButton);if(!spatial){actions->addWidget(calendar);actions->addWidget(schedule);}else{calendar->setParent(&dialog);schedule->setParent(&dialog);calendar->hide();schedule->hide();}actions->addStretch();
     const QMap<pf::ResourceType,QString> labels{{pf::ResourceType::Crew,"班组"},{pf::ResourceType::Equipment,"设备"},{pf::ResourceType::Inspector,"检查人员"},{pf::ResourceType::Workface,"作业面"},{pf::ResourceType::Access,"通行区域"}};
     auto materialsSelected=[&]{return categories && categories->currentIndex()==materialTab;};

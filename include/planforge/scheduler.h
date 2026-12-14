@@ -9,9 +9,11 @@ struct ScheduleModel {
     QDateTime projectStart;
     WorkCalendar calendar{};
     std::optional<QVector<Resource>> availableResources = std::nullopt;
+    SiteConditions site{};
 };
 class SchedulingEngine {
 public:
+    static void validate(const ScheduleModel &model,const ScheduleOptions &options,ScheduleResult &result);
     static ScheduleResult calculate(const ScheduleModel &model,const ScheduleOptions &options = {});
     static ScheduleResult calculate(const QVector<Activity> &tasks,
         const QVector<Dependency> &dependencies, QDateTime projectStart,
@@ -35,6 +37,10 @@ struct CrewWorkInterval {
     Span dates;
     double hours;
 };
-QVector<CrewWorkInterval> crewActualWorkIntervals(const QVector<Activity> &tasks,const ScheduleResult &schedule,
+QVector<CrewWorkInterval> crewPlannedWorkIntervals(const QVector<Activity> &tasks,const ScheduleResult &schedule,
     const Resource &crew,const WorkCalendar &calendar,int maxConsecutiveDays = 0);
+inline QVector<CrewWorkInterval> crewActualWorkIntervals(const QVector<Activity> &tasks,const ScheduleResult &schedule,
+    const Resource &crew,const WorkCalendar &calendar,int limit=0) {
+    return crewPlannedWorkIntervals(tasks,schedule,crew,calendar,limit);
+}
 }

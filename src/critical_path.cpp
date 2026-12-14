@@ -19,6 +19,7 @@ CriticalPathResult criticalPath(const QVector<Activity> &tasks,const QVector<Dep
     QMap<int,QVector<Resource>> selected;
     QMap<int,QVector<int>> resourceTasks,resourceIncoming,availabilityIncoming;
     for (int id:dated) {
+        if(schedule.actuals.value(id).status==ExecutionStatus::Completed)continue;
         QMap<int,Resource> resources;
         for (const auto &r:taskResources(byId[id])) resources[r.id]=r;
         if (byId[id].assignedCrew && byId[id].assignedCrew->enabled) resources[byId[id].assignedCrew->id]=*byId[id].assignedCrew;

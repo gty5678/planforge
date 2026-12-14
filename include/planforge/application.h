@@ -8,7 +8,7 @@ struct SavedSchedule {int runId;ScheduleResult result;};
 class SchedulingService {
 public:
     explicit SchedulingService(Database &database):database_(database){}
-    SavedSchedule recalculate(std::optional<ProjectSettings> settings = std::nullopt);
+    SavedSchedule recalculate(std::optional<ProjectSettings> settings = std::nullopt,const std::atomic_bool *cancel=nullptr);
 private:
     Database &database_;
 };

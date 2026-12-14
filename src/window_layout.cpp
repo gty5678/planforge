@@ -2,6 +2,7 @@
 #include "ui/appearance.h"
 #include "ui/icons.h"
 #include "ui/task_tree.h"
+#include "ui/site_dialog.h"
 #include "ui/project_dialog.h"
 #include "ui/relations_dialog.h"
 #include "ui/resource_dialogs.h"
@@ -122,6 +123,21 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
     taskRow->addWidget(button(action("新增任务/事件","addTask",[this]{addTask(false);}),"task_add","新增任务或事件；有选中任务时新增同级任务",true));
     taskRow->addWidget(button(action("新增子任务","addChild",[this]{addTask(true);},true),"subtask_add","在当前选中任务下新增子任务"));
     action("编辑任务/事件","editTask",[this]{editTask();},true);
+    auto *siteMenu=menuBar()->addMenu("现场");
+    cancelSchedule_=siteMenu->addAction("取消本次排程",this,[this]{cancelRequested_=true;recalculateAgain_=false;});
+    cancelSchedule_->setEnabled(false);
+    siteMenu->addAction(action("空间、材料与时间线…","siteConditions",[this]{
+        try{if(editSite(this,database_))afterChange();}catch(const std::exception &error){warn(error);}
+    }));
+    siteMenu->addAction(action("所选任务工期与生产率…","production",[this]{
+        try{if(auto id=selectedId();id && editProduction(this,database_,*id))afterChange(*id);}catch(const std::exception &error){warn(error);}
+    },true));
+    siteMenu->addAction(action("所选任务资源占用…","occupancy",[this]{
+        try{if(auto id=selectedId();id && editOccupancy(this,database_,*id))afterChange(*id);}catch(const std::exception &error){warn(error);}
+    },true));
+    siteMenu->addAction(action("填报所选任务实绩…","execution",[this]{
+        try{if(auto id=selectedId();id && editExecution(this,database_,*id))afterChange(*id);}catch(const std::exception &error){warn(error);}
+    },true));
     taskRow->addWidget(button(action("按作业面拆分","splitTask",[this]{splitTaskByWorkfaces();},true),"split","勾选作业面并为每个作业面生成执行任务"));
     taskRow->addWidget(button(action("删除任务","deleteTask",[this]{deleteTask();},true),"delete","删除当前选中的任务及其下级任务"));
     taskRow->addWidget(button(action("约束关系","relations",[this]{RelationsDialog dialog(database_,this);dialog.exec();if(dialog.changed())afterChange();}),"relations","维护任务和事件之间的完成后开始（FS）关系"));
@@ -238,6 +254,13 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
         }
     };
     connect(history_,&QComboBox::currentIndexChanged,this,[this](int index){if(index<0)return;try{database_.setCurrentScheduleRun(history_->itemData(index).toInt());refresh();}catch(const std::exception &e){warn(e);}});
-    connect(watcher_,&QFutureWatcher<CalculationOutcome>::finished,this,[this]{const auto outcome=watcher_->result();bool success=outcome.saved.has_value();if(success)resultsDirty_=false;refresh();updateActions();if(!success)QMessageBox::warning(this,"排程失败，已保留原当前版本",outcome.error);emit scheduleFinished(success);if(recalculateAgain_){recalculateAgain_=false;recalculate();}});
+    connect(watcher_,&QFutureWatcher<CalculationOutcome>::finished,this,[this]{const auto outcome=watcher_->result();bool success=outcome.saved && outcome.saved->runId>0;if(success)resultsDirty_=false;refresh();updateActions();if(!outcome.saved)QMessageBox::warning(this,"排程失败，已保留原当前版本",outcome.error);
+        else if(outcome.saved->result.status==pf::ScheduleStatus::Cancelled)statusBar()->showMessage("已取消排程，保留原版本",5000);
+        else if(!success){
+            const auto &result=outcome.saved->result;QStringList messages;
+            for(const auto &issues:result.violations)messages+=issues;
+            for(int id:result.pendingTaskIds)messages<<QString::number(id)+"："+result.reasons.value(id);
+            QMessageBox::information(this,result.status==pf::ScheduleStatus::Diagnostic?"需求诊断（不可执行，未发布）":"约束冲突（未发布）",messages.isEmpty()?"未发现超额需求":messages.join("\n"));
+        }emit scheduleFinished(success);if(recalculateAgain_){recalculateAgain_=false;recalculate();}});
     refreshProjectViews();if(database_.projectSettings().autoRecalculate)QTimer::singleShot(0,this,&Window::recalculate);
 }

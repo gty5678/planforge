@@ -23,7 +23,7 @@ NetworkData collapsedNetworkData(const QVector<Activity> &tasks,const QVector<De
     QSet<int> summaries;
     for(auto it=children.cbegin();it!=children.cend();++it) {
         if(it->size()<2)continue;bool allLeaves=true;for(int id:it.value())if(children.contains(id))allLeaves=false;
-        if(allLeaves)summaries.insert(it.key());
+        if(allLeaves && (dated(schedule,it.key()) || schedule.status!=ScheduleStatus::Partial))summaries.insert(it.key());
     }
     for(int summary:summaries)for(int child:children[summary])result.sourceToDisplay[child]=summary;
     QSet<int> display=summaries;
