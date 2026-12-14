@@ -1,0 +1,51 @@
+# PFL v1 工程求解快照
+
+基于 887587b 的 model.h、scheduler.h、calendar.h 和 SchedulingService。GUI 默认导出 .pfl，.pf 和 .txt 使用相同的文本协议。GUI 工程以 SQLite 为准，不自动同步。参见 [住宅装修](../examples/construction.pf) 和 [现场规则](SITE_SCHEDULING.md)。
+
+## 词法与边界
+
+UTF-8，可有首 BOM，LF 或 CRLF。最多 16 MiB、每行 65536 个 UTF-16 码元、100000 条记录。拒绝 NUL。规范输出无 BOM、LF、末尾换行。format 丢弃注释和排版，不覆盖输入。空行忽略，双引号外 # 至行尾为注释。首分区 [FORMAT] 必有 version=1，不兼容版本直接拒绝。分区可重复和前向引用，单例键全局唯一。大小写敏感。每行先写位置参数，后接任意顺序 key=value，用空格或制表符分隔。字符串用双引号，支持 \\"、\\\\、\\n、\\t（分别为引号、反斜线、换行和制表符）。声明的 name 和 notes 须加引号。工种、单位等标签也可用无空白裸词。列表以逗号分隔，空列表 []，skills 可整体加引号，元素中不能含逗号。空字符串 ""、0、false、缺省分别处理。无宏或执行能力。
+
+日期 YYYY-MM-DD，时刻 YYYY-MM-DDTHH:mm[:ss[.zzz]]，工程民用时钟，UTC 容器，不接受时区。布尔 true/false。数值为有限十进制，可带十进制指数，整数为 int32。ID 正整数，拒绝前导零。T 与 EV 共享空间，C 班组、E 设备、S 作业面、R 通道/检查员/一般资源共享空间，M 材料独立。引用前缀必须匹配。工期 min/h/wd/d 分别乘 1/60/480/1440，要求整分钟，d 限自然时间；工作日 lag 乘当日日历标准分钟，自然日乘 86400000 毫秒，均由引擎 qRound64 到毫秒。
+
+## 字段映射和测试矩阵
+
+下表每行开头为分区及位置参数。! 必填，? 缺省为空，其他等号为缺省值。未特别说明的字段影响计算或校验，* 为展示、追溯或编辑信息。枚举对应同名领域 token。测试见 text_tests（解析、领域、往返）和 cli_tests（状态、数据库、比较）。
+
+|分区及位置|字段、类型和语义|
+|---|---|
+|FORMAT|version=1 必填|
+|PROJECT|name=""*，start! 时刻，data_date? 日期，objective=stable/earliest/continuity，resource_leveling=delay/allow_overload，crew_max_daily_hours=8 (0,24] 或 none 对应 nullopt，crew_max_consecutive_days=0 非负整数，pool=explicit 或 inferred（空池与 nullopt），source_db? 字符串*，source_run? 整数*|
+|CALENDAR|workdays=Mon,Tue,Wed,Thu,Fri 或追加 ,Sat,Sun，sessions=08:00-12:00,13:00-17:00 有序不重叠，ignore_noise=false。当前周历不能单开每周六，示例用指定日期补班|
+|CALENDAR_EXCEPTIONS 日期|working! 布尔|
+|RESOURCES ID|name! 字符串，type! crew/equipment/workface/access/inspector/resource，capacity=1 非负，班组 crew_demand=1 正数，enabled=true，skills=[]，available_from? available_until? 日期，activation? deactivation? EV，is_workface=false，notes=""*|
+|RESOURCE_AVAILABILITY 资源 日期|available! 布尔|
+|RESOURCE_CAPACITY 资源 日期|capacity! 正整数，不隐式更改占用|
+|TASKS T|name! 字符串，parent? T，type=work/logistics/inspection/wait，duration=480min，mode=fixed/quantity/physical，quantity=0，unit=""，productivity=0 每小时，efficiency=1，calendar=working/elapsed，trade=杂工，crew_required 默认 work 和 logistics 为 true，其余 false，independent_crew=false，crew_occupancy=productive/full，noisy=false，earliest? 时刻，priority=50 整数，sort_order=0 整数，manual_order=false*，spatial=reduce/normal/close，traffic_reduction=1 非负，notes=""*|
+|EVENTS EV|name、parent、earliest、priority、sort_order、manual_order、notes、calendar、trade 同任务；status=derived/pending/planned/occurred，time? 时刻，仅后两者必填。工期恒零|
+|DEPENDENCIES 活动 -> 活动|仅 FS，lag_days=0 非负且至多 3650000，calendar=calendar_day/workday，category=process/material/drawing/inspection/handover/legal/logistics*，source=manual/process_template/work_template/workface_flow/route_template*|
+|REQUIREMENTS T 资源|demand=1 正数，occupancy=full/productive/start/finish/until_release，首尾模式须 phase_minutes 正整数，释放模式须 release EV|
+|ACTUALS T|status! unknown/not_started/in_progress/suspended/completed/cancelled，缺记录即 unknown，start? finish? resume? 时刻，completed? 非负，remaining_minutes? 正整数，crew? C|
+|ACTUAL_WORK T / ACTUAL_OCCUPANCY T 资源|start! finish! 实际半开区间，有序且不重叠，实际占用每区间 1 单位|
+|SPACE_STATE 空间|at! 确认时刻，handed_over/accessible/restricted/protected/closed/accepted 中恰一个布尔属性|
+|SPACE_EFFECTS 活动 空间 / SPACE_CONDITIONS 活动 空间|同上布尔属性，分别为完成触发和前置条件，无 at|
+|MATERIALS M|name! 字符串，unit! 标签，opening! 实盘余额，opening_at! 时刻|
+|DELIVERIES M|quantity! 正数，unit! 标签，status! pending/expected/received，source? EV，time? 时刻。预计时间与事件二选一，实收必填时间，待到货无时间|
+|MATERIAL_DEMANDS T M / ACTUAL_CONSUMPTION T M|quantity! 正数，unit! 严格同材料，实耗另须 time!|
+|PREVIOUS_PLAN 活动|start? finish? 成对，crew? C，intervals? 逗号分隔的 开始/结束 时刻对，[] 表示已知空。仅日期和班组参与当前稳定性计算，区间用于追溯|
+
+父子深度最多 128，priority 最小为 -2147483647。汇总由 parent 推导，禁止作为关系端点、填报实绩或生产率。工程量按单共享班组计算，人工剩余优先，零余量不生成完工。合法缺货、等待释放、暂停缺复工时间保留待排语义。不得用历史偏好填充实绩。记录次序在实际区间、空间和库存账本中保留。
+
+数据库导出展开两类模板 FS，按项目设置合并加班与例外。仅快照，不备份模板/关联行号、路径拓扑及 pathSegmentId、UI 配置、要求完工日、颜色、历史版本或旧进场备忘。assignedCrew 是历史显示投影，releaseAt 是求解中间值，取消指针是运行控制，均不入文件。分段后汇总任务保留的资源绑定可通过 REQUIREMENTS 往返，只有末级活动占用容量。
+
+GUI 导入预览确认后，可把已展开的生成关系转为独立手工 FS，保留端点、间隔、日历和类别。含 PREVIOUS_PLAN 的新工程将这些输入单独存入 imported_plan_preferences，首次发布后由正式排程结果接替。旧工程无需更新架构。CLI 的 import-db 仍采用严格导入策略，详见 [AI 操作步骤](AI_WORKFLOW.md)。
+
+错误按文件、行列（从 1 开始，UTF-16）、长度、分区、实体和中文消息报告。PFL100 词法/结构/未知字段，PFL200 重复，PFL300 引用，PFL400 类型/范围，PFL500 领域，PFL600 存储，PFL700 I/O 或编码，PFL800 参数，PFL900 运行错误。错误不产生可执行输入。
+
+## 边界和覆盖
+
+- [最小示例](../examples/minimal.pf) 对照直接构造的固定工期模型。[阻断示例](../examples/blocked.pf) 包含前向引用，[错误示例](../examples/invalid.pf) 用于诊断。住宅示例中补班为 12 月 19 日。12 月 14 日 08:00 实盘前的 30 m³ 消耗只抵扣需求，T101 预留 30 m³，按单班组每小时 1.5 m³ 预测剩余 1200 分钟。
+- [综合样本](../examples/coverage.pf) 覆盖暂停、完工、取消、手工剩余、区间、资源开放与关闭、阶段和释放、保护、到货、历史区间及连续工作上限。阶段分钟必须为正，能否装入实际排得的跨度由引擎检查。任务独立班组不使用共享池。固定需求不指定班组。inferred 要求声明的每项资源均被任务绑定，explicit 可为空。工种按集合排序。空间允许作业面或通道。开工实绩、材料出入库、盘点及空间确认受基准日首班时刻约束。晚于基准时刻的已发生事件依引擎保留并报告历史冲突。
+- 时间和数量边界详见 [现场语义](SITE_SCHEDULING.md)。project 的工时默认值取 GUI 项目设置 8 小时，none 对应直接调用 ScheduleOptions 的空值。生产率、数量须为正，效率 (0,1]，剩余分钟向上取整。期初可为负，保留历史异常。日历时段限整分钟。实绩工作和占用必须落在实际跨度内。阶段、日历及模板来源以外的作者信息不参与求解。
+- 规范输出按整数 ID、FS 端点排序；保留 sort_order 和有业务顺序的账本，允许重复分区。编码后超过同样的行长、记录或文件限制会拒绝输出。每次最多收集约 100 个错误。validate 的 PFL501（待发生）、PFL502（暂停待复工）为 warning。文件格式新增不兼容含义须提升版本。
+- 数据库存储覆盖和流程见 [AI 操作步骤](AI_WORKFLOW.md)，输出与退出码见 [结果契约](RESULT_SCHEMA.md)。

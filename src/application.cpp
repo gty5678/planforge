@@ -2,15 +2,20 @@
 #include <algorithm>
 
 namespace pf {
-SavedSchedule SchedulingService::recalculate(std::optional<ProjectSettings> settings,const std::atomic_bool *cancel) {
-    const auto p=settings.value_or(database_.projectSettings());
+ScheduleModel SchedulingService::loadModel(const ProjectSettings &p) {
     database_.syncProcessTemplateDependencies();database_.syncWorkTemplateDependencies();
     auto tasks=database_.tasks();
     auto key=[](const Activity &task){return std::tuple(!task.previousDates,task.previousDates?task.previousDates->start:QDateTime(),task.sortOrder,task.id);};
     std::sort(tasks.begin(),tasks.end(),[&](const auto &a,const auto &b){return key(a)<key(b);});
     const auto calendar=p.calendar(database_.calendarExceptionMap());
+    return {tasks,database_.dependencies(),civil(p.projectStart,calendar.sessions.first().first),calendar,database_.resources(),database_.siteConditions()};
+}
+SavedSchedule SchedulingService::recalculate(std::optional<ProjectSettings> settings,const std::atomic_bool *cancel) {
+    const auto p=settings.value_or(database_.projectSettings());
+    auto model=loadModel(p);
+    const auto &tasks=model.tasks;
     auto options=p.scheduleOptions();options.cancelRequested=cancel;
-    auto result=SchedulingEngine::calculate(ScheduleModel{tasks,database_.dependencies(),civil(p.projectStart,calendar.sessions.first().first),calendar,database_.resources(),database_.siteConditions()},options);
+    auto result=SchedulingEngine::calculate(model,options);
     if(!result.publishable())
         return {0,std::move(result)};
     QMap<int,StoredScheduleResult> stored;

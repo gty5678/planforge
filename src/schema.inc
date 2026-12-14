@@ -143,7 +143,8 @@ static const char *schemaSql = R"PFSQL(
             UNIQUE (predecessor_step_id, successor_step_id)
         );
 
-        CREATE TABLE IF NOT EXISTS tasks (
+)PFSQL"
+R"PFSQL(        CREATE TABLE IF NOT EXISTS tasks (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             parent_id INTEGER,
             name TEXT NOT NULL,

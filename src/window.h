@@ -65,4 +65,6 @@ private:
     void updateTaskSearch(bool jump = false);
     void warn(const std::exception &error);
     void projectFileDialog(int mode);
+    void importPflDialog(QString path={});
+    void exportPflDialog();
 };

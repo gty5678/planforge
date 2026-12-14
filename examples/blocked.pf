@@ -1,0 +1,10 @@
+[FORMAT]
+version=1
+[PROJECT]
+start=2026-12-01T08:00
+[DEPENDENCIES]
+EV2 -> T1
+[TASKS]
+T1 name="验收" type=inspection
+[EVENTS]
+EV2 name="移交" status=pending

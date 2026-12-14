@@ -1,0 +1,158 @@
+#include "planforge/text/pfl.h"
+#include <QtTest>
+#include <tuple>
+using namespace pf;
+using namespace pf::text;
+namespace {
+QByteArray sample(QString file){
+    QFile f(QString(EXAMPLES_DIR)+file+".pf");
+    if(!f.open(QIODevice::ReadOnly))return {};
+    return f.readAll();
+}
+QByteArray header="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-10-01T08:00\n";
+}
+// Compare input fields independently of the writer and of whether a particular
+// scheduling candidate happens to exercise each option.
+namespace {
+auto resourceFields(const Resource &v){
+    return std::tie(v.id,v.name,v.type,v.capacity,v.demand,v.enabled,v.skills,v.availabilityExceptions,
+        v.activationEventId,v.deactivationEventId,v.availableFrom,v.availableUntil,v.isWorkface,v.notes,
+        v.dailyCapacity,v.occupancy,v.phaseMinutes,v.releaseEventId);
+}
+auto activityFields(const Activity &a){
+    const auto &x=a.execution;const auto &p=a.production;
+    return std::tie(a.id,a.name,a.durationMinutes,a.parentId,a.calendar,a.type,a.eventStatus,a.eventTime,
+        a.earliestStart,a.noisy,a.trade,a.notes,a.priority,a.sortOrder,a.spatialOccupancy,a.trafficReduction,
+        a.crewRequired,a.previousDates,a.previousCrewId,a.previousProductiveIntervals,a.manualOrder,
+        a.independentCrew,a.crewOccupancy,p.mode,p.quantity,p.unit,p.unitsPerCrewHour,p.efficiency,
+        x.status,x.actualStart,x.actualFinish,x.resumeAt,x.remainingDurationMinutes,x.completedQuantity,
+        x.actualWorkIntervals,x.actualCrewId,x.actualOccupancy);
+}
+template<class Rows,class Project>
+bool sameRows(const Rows &a,const Rows &b,Project fields){
+    return std::equal(a.cbegin(),a.cend(),b.cbegin(),b.cend(),[&](auto &x,auto &y){return fields(x)==fields(y);});
+}
+void sameInput(const Input &a,const Input &b){
+    auto settings=[](const Input &v){
+        auto &c=v.model.calendar;auto &o=v.options;
+        return std::tie(v.name,v.sourceDb,v.sourceRun,v.model.projectStart,c.sessions,c.exceptions,c.weekendWorking,
+            c.ignoreNoiseRestrictions,o.optimizationGoal,o.statusDate,o.crewMaxDailyHours,o.crewMaxConsecutiveDays,o.resourceLevelingMode);
+    };
+    QVERIFY(settings(a)==settings(b));
+    auto &l=a.model;auto &r=b.model;
+    QCOMPARE(bool(l.availableResources),bool(r.availableResources));
+    if(l.availableResources)QVERIFY(sameRows(*l.availableResources,*r.availableResources,resourceFields));
+    QVERIFY(sameRows(l.tasks,r.tasks,activityFields));
+    for(int i=0;i<l.tasks.size();++i)QVERIFY(sameRows(l.tasks[i].resources,r.tasks[i].resources,resourceFields));
+    QVERIFY(sameRows(l.dependencies,r.dependencies,[](auto &d){
+        return std::tie(d.predecessor,d.successor,d.lagDays,d.calendar,d.category,d.sourceType);
+    }));
+    auto space=[](auto &s){return std::tie(s.spaceId,s.flag,s.value,s.taskId,s.confirmedAt);};
+    QVERIFY(sameRows(l.site.spaceChanges,r.site.spaceChanges,space));
+    QVERIFY(sameRows(l.site.spaceRequirements,r.site.spaceRequirements,space));
+    QVERIFY(sameRows(l.site.materials,r.site.materials,[](auto &m){
+        return std::tie(m.id,m.name,m.unit,m.openingAt,m.openingStock);
+    }));
+    QVERIFY(sameRows(l.site.stock,r.site.stock,[](auto &s){
+        return std::tie(s.materialId,s.kind,s.quantity,s.unit,s.time,s.taskId);
+    }));
+}
+}
+class TextTests:public QObject {
+    Q_OBJECT
+private slots:
+    void invalid(){
+        for(QByteArray tail:QList<QByteArray>{
+            "unknown=false","objective=fast","start=2026-01-01T00:00","name=\"\\r\"","name=\"x",
+            "crew_max_daily_hours=NaN","crew_max_daily_hours=1e500","data_date=2026-02-29",
+            "[TASKS]\nT01 name=\"x\"","[TASKS]\nT1 name=\"x\" duration=1d","[TASKS]\nT1 name=\"x\" priority=9999999999999",
+            "[TASKS]\nT1 name=\"x\" parent=T1","[TASKS]\nT1 name=\"a\" name=\"b\"","[TASKS]\nT1 name=\"x\"\n[EVENTS]\nEV1 name=\"x\"",
+            "[TASKS]\nT1 name=\"a\"\nT2 name=\"b\"\n[DEPENDENCIES]\nT1 -> T2\nT2 -> T1",
+            "[TASKS]\nT1 name=\"a\"\n[ACTUALS]\nT1 status=unknown start=2026-10-01T08:00",
+            "[TASKS]\nT1 name=\"a\" mode=quantity unit=t productivity=0 quantity=4",
+            "[RESOURCES]\nS1 name=\"x\" type=crew","[TASKS]\nT1 name=\"x\" earliest=2026-10-01T08:00Z",
+            "[EVENTS]\nEV1 name=\"a\" status=pending time=2026-01-01T00:00",
+            "[TASKS]\nT1 name=\"a\"\n[DEPENDENCIES]\nT1 -> EV1 lag_days=-1",
+            QByteArray(65537,'#'),QByteArray(2,'\0'),QByteArray(1,'\xff')}){
+            auto r=parse(header+tail);QVERIFY2(!r.input && !r.diagnostics.isEmpty(),tail.constData());
+        }
+        QVERIFY(!parse("[FORMAT]\n[PROJECT]\nstart=2026-01-01T08:00").input);
+        QVERIFY(!parse("[FORMAT]\nversion=2").input);
+        auto r=parse(header+"[TASKS]\n  T1 name=\"x\" duration=inf\nT2 name=\"x\" priority=false","x");
+        QCOMPARE(r.diagnostics.size(),2);
+        QCOMPARE(r.diagnostics.first().at.line,6);QCOMPARE(r.diagnostics.first().at.column,24);
+        QCOMPARE(r.diagnostics.last().at.line,7);
+        auto bad=parse(sample("invalid"));QCOMPARE(bad.diagnostics.first().code,"PFL300");
+        QCOMPARE(bad.diagnostics.first().at.column,7);
+    }
+    void roundtrip(){
+        for(auto file:{"minimal","construction","blocked","coverage"}){
+            auto bytes=sample(file).replace("\r\n","\n");
+            auto p=parse("\xef\xbb\xbf"+bytes.replace("\n","\r\n"));
+            QVERIFY2(p.input,p.diagnostics.isEmpty()?"":qPrintable(p.diagnostics.first().message));
+            auto &i=*p.input;
+            auto normalized=encode(i);
+            QVERIFY(normalized.endsWith('\n') && !normalized.contains('\r'));
+            auto again=parse(normalized);QVERIFY(again.input);
+            sameInput(i,*again.input);
+            QCOMPARE(encode(*again.input),normalized);
+            auto solve=[](auto &v){return report(v,SchedulingEngine::calculate(v.model,v.options));};
+            auto first=solve(i);QCOMPARE(solve(*again.input),first);QCOMPARE(solve(i),first);
+        }
+    }
+    void eventCalendar(){
+        auto p=parse(header+"[EVENTS]\nEV3 name=\"派生\" calendar=elapsed earliest=2026-10-04T12:34:56.001");
+        QVERIFY(p.input);
+        auto &i=*p.input;
+        auto result=SchedulingEngine::calculate(i.model,i.options);
+        QCOMPARE(result.forecast[3].start,civil(QDate(2026,10,4),QTime(12,34,56,1)));
+        auto again=parse(encode(i));QVERIFY(again.input);sameInput(i,*again.input);
+    }
+    void directModel(){
+        Input direct;direct.options.crewMaxDailyHours=8;
+        direct.model.availableResources.emplace();
+        direct.model.projectStart=civil(QDate(2026,12,1),QTime(8,0));
+        Activity a;a.name="养护";a.durationMinutes=120;a.type=ActivityType::Waiting;
+        a.id=1;a.calendar=CalendarType::Elapsed;
+        direct.model.tasks.append(a);
+        auto p=parse(sample("minimal"));QVERIFY(p.input);
+        sameInput(direct,*p.input);
+        QCOMPARE(encode(direct),encode(*p.input));
+        auto result=SchedulingEngine::calculate(direct.model,direct.options);
+        QCOMPARE(report(direct,result),report(*p.input,SchedulingEngine::calculate(p.input->model,p.input->options)));
+    }
+    void history(){
+        auto p=parse(header+"[RESOURCES]\nC1 type=crew name=\"A\" skills=杂工\nC2 type=crew name=\"B\" skills=杂工\n"
+            "[TASKS]\nT1 name=\"x\"\n[PREVIOUS_PLAN]\nT1 crew=C2 start=2026-09-01T08:00 finish=2026-09-01T17:00");
+        QVERIFY(p.input);
+        auto round=parse(encode(*p.input));QVERIFY(round.input);
+        auto result=SchedulingEngine::calculate(round.input->model,round.input->options);
+        QCOMPARE(result.crewAssignments[1],2);
+        QVERIFY(result.actuals.isEmpty());
+        QCOMPARE(result.forecast[1].start,round.input->model.projectStart);
+    }
+    void model(){
+        auto p=parse(sample("construction"));QVERIFY(p.input);
+        auto &i=*p.input;const auto &a=i.model.tasks.first();
+        QCOMPARE(a.id,101);QCOMPARE(a.production.quantity,60.);QCOMPARE(a.execution.completedQuantity.value(),30.);
+        QCOMPARE(forecastMinutes(a).value(),1200);
+        auto result=SchedulingEngine::calculate(i.model,i.options);
+        QCOMPARE(result.status,ScheduleStatus::Feasible);
+        QCOMPARE(result.reservations[101][301],30.);
+        QCOMPARE(result.forecast[101].start,civil(QDate(2026,12,14),QTime(8,0)));
+        auto unknown=parse(header+"pool=inferred crew_max_daily_hours=none\n[TASKS]\nT1 name=\"a\" crew_required=false\n[PREVIOUS_PLAN]\nT1 intervals=[]");
+        QVERIFY(unknown.input);
+        auto again=parse(encode(*unknown.input));QVERIFY(again.input);
+        sameInput(*unknown.input,*again.input);
+        auto &m=unknown.input->model;
+        QVERIFY(!m.availableResources && !unknown.input->options.crewMaxDailyHours);
+        QVERIFY(m.tasks.first().previousProductiveIntervals.has_value());
+        QCOMPARE(m.tasks.first().execution.status,ExecutionStatus::Unknown);
+        QVERIFY(!m.tasks.first().execution.actualStart.isValid());
+        std::atomic_bool cancel=true;
+        i.options.cancelRequested=&cancel;
+        QCOMPARE(exitCode(SchedulingEngine::calculate(i.model,i.options).status),14);
+    }
+};
+QTEST_GUILESS_MAIN(TextTests)
+#include "text_tests.moc"

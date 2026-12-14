@@ -95,6 +95,9 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
     auto *openFile=action("打开工程…","openProject",[this]{projectFileDialog(1);});openFile->setShortcut(QKeySequence::Open);fileMenu->addAction(openFile);
     auto *saveAs=action("工程另存为…","saveProjectAs",[this]{projectFileDialog(2);});saveAs->setShortcut(QKeySequence::SaveAs);fileMenu->addAction(saveAs);
     auto *saved=action("保存工程（自动保存）","saveProject",[this]{statusBar()->showMessage("所有修改已自动保存到当前工程文件",5000);});saved->setShortcut(QKeySequence::Save);fileMenu->addAction(saved);
+    fileMenu->addSeparator();
+    fileMenu->addAction(action("导入 PFL…","importPfl",[this]{importPflDialog();}));
+    fileMenu->addAction(action("导出 PFL 求解快照…","exportPfl",[this]{exportPflDialog();}));
     auto *projectRow=new QHBoxLayout;
     projectRow->addWidget(new QLabel("项目工具"));
     auto *project=action("项目设置","projectSettings",[this]{ProjectDialog dialog(database_.projectSettings(),this);if(dialog.exec()==QDialog::Accepted){try{database_.updateSettings(dialog.settings());afterChange();}catch(const std::exception &e){warn(e);}}});

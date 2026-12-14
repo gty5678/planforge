@@ -1,0 +1,6 @@
+[FORMAT]
+version=1
+[PROJECT]
+start=2026-12-01T08:00
+[TASKS]
+T1 name="养护" type=wait duration=2h calendar=elapsed

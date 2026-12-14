@@ -1,4 +1,5 @@
 #include "project_file.h"
+#include "ui/pfl_dialog.h"
 #include <QTemporaryDir>
 #include "window.h"
 #include "ui/task_tree.h"
@@ -355,11 +356,31 @@ void Window::newProject(const QString &path) {
     pf::Database empty(temporary.filePath("new.db"));
     pf::saveProjectFile(empty,path);openProject(path);
 }
+void Window::importPflDialog(QString path){
+    if(busy())return;
+    try{
+        if(path.isEmpty())path=pf::ui::choosePfl(this,QFileInfo(database_.path()).absolutePath());
+        const auto project=pf::ui::importPfl(this,path);
+        if(project.isEmpty())return;
+        openProject(project);
+        statusBar()->showMessage("PFL 已导入独立工程，请点击“重新排期”计算日期。",10000);
+    }catch(const std::exception &error){warn(error);}
+}
+void Window::exportPflDialog(){
+    if(busy())return;
+    try{
+        const auto file=pf::ui::exportPfl(this,database_.path());
+        if(!file.isEmpty())statusBar()->showMessage("已导出求解快照（不含模板库和排程历史）  "+file,10000);
+    }catch(const std::exception &error){warn(error);}
+}
 void Window::projectFileDialog(int mode) {
-    const QString filter="Planforge 工程 (*.planforge);;旧版数据库 (*.db);;所有文件 (*)";
+    const QString filter=mode==1?"Planforge 工程 (*.planforge *.pfl *.pf);;PFL 工程描述 (*.pfl *.pf *.txt);;旧版数据库 (*.db);;所有文件 (*)"
+                                :"Planforge 工程 (*.planforge);;旧版数据库 (*.db);;所有文件 (*)";
     auto path=mode==1?QFileDialog::getOpenFileName(this,"打开工程",QFileInfo(database_.path()).absolutePath(),filter)
         :QFileDialog::getSaveFileName(this,mode==0?"新建工程":"工程另存为",QFileInfo(database_.path()).absolutePath()+"/新工程.planforge",filter);
     if(path.isEmpty()) return;
+    if(mode==1 && pf::ui::isPflFile(path)){importPflDialog(path);return;}
+    if(mode!=1 && pf::ui::isPflFile(path)){QMessageBox::warning(this,"工程文件","请使用“导出 PFL 求解快照”保存文本文件。");return;}
     if(mode!=1 && QFileInfo(path).suffix().isEmpty()) path+=".planforge";
     try{if(mode==0)newProject(path);else if(mode==1)openProject(path);else saveProjectAs(path);}
     catch(const std::exception &error){warn(error);}

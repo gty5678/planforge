@@ -8,7 +8,7 @@
 
 namespace pf {
 inline void addProjectPathOptions(QCommandLineParser &parser) {
-    parser.addPositionalArgument("project", "要打开的 .planforge 工程文件", "[project]");
+    parser.addPositionalArgument("project", "要打开的 .planforge 工程或要导入的 .pfl 文件", "[project]");
     parser.addOption({"database", "打开指定 SQLite 项目数据库", "path"});
     parser.addOption({"data-dir", "使用指定数据目录中的 schedule.db（不存在时创建）", "directory"});
 }

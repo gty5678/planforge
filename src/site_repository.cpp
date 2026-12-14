@@ -18,7 +18,9 @@ SiteConditions Database::siteConditions() const {
 void Database::saveSiteConditions(const SiteConditions &site){
     auto settings=projectSettings();auto calendar=settings.calendar();
     validateSite({tasks(),dependencies(),civil(settings.projectStart,calendar.sessions.first().first),calendar,resources(),site},settings.scheduleOptions());
-    session([&](DatabaseSession &session){
+    session([&](DatabaseSession &session){writeSite(session,site);});
+}
+void Database::writeSite(DatabaseSession &session,const SiteConditions &site){
         session.execute("DELETE FROM space_rules");
         session.execute("DELETE FROM stock_entries");session.execute("DELETE FROM materials");
         for(const auto &material:site.materials)
@@ -30,7 +32,6 @@ void Database::saveSiteConditions(const SiteConditions &site){
         for(bool requirement:{false,true})for(const auto &rule:requirement?site.spaceRequirements:site.spaceChanges)
             session.execute("INSERT INTO space_rules(space_id,flag,value,task_id,confirmed_at,requirement) VALUES(?,?,?,?,?,?)",
                 {rule.spaceId,int(rule.flag),int(rule.value),rule.taskId?QVariant(rule.taskId):QVariant(),rule.confirmedAt.toString(Qt::ISODateWithMs),int(requirement)});
-    });
 }
 QString Database::currentTimeline() const {
     QString text;

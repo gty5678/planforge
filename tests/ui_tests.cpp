@@ -9,6 +9,7 @@
 #include "ui/project_dialog.h"
 #include "startup_options.h"
 #include "project_file.h"
+#include "cli/snapshot.h"
 #include <QAction>
 #include <QComboBox>
 #include "charts/gantt_widget.h"
@@ -32,6 +33,7 @@
 #include <QSpinBox>
 #include <QSlider>
 #include <QTemporaryDir>
+#include <QFileDialog>
 #include <QTimer>
 #include <memory>
 #include "window.h"
@@ -817,6 +819,139 @@ private slots:
         TaskDialog taskDialog(db,*db.task(before),&window);save(taskDialog,"task-editor");taskDialog.close();ProjectDialog project(settings,&window);save(project,"project");project.close();TemplateLibraryDialog templates(db,&window);save(templates,"templates");templates.close();RelationsDialog relations(db,&window);save(relations,"relations");relations.close();PathNetworkDialog paths(db,&window);save(paths,"paths");paths.close();
         auto captureModal=[&](const QString &name){QTimer::singleShot(0,[&,name]{auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());QVERIFY(dialog);save(*dialog,name);dialog->reject();});};captureModal("resources");QVERIFY(!manageResources(db,&window));captureModal("calendar");QVERIFY(!manageCalendar(db,&window));captureModal("trades");QVERIFY(!manageTrades(db,&window));captureModal("constraints");window.findChild<QAction*>("constraints")->trigger();
         int crewId=db.resources(pf::ResourceType::Crew).first().id;captureModal("crew-work");showCrewWork(db,crewId,&window);CrewCalendarDialog crewCalendar(db,crewId,&window);save(crewCalendar,"crew-calendar");crewCalendar.close();
+    }
+    void independentPflProjectKeepsPreferencesUntilPublication(){
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        auto parsed=pf::text::parse(R"pfl([FORMAT]
+version=1
+[PROJECT]
+start=2026-12-01T08:00
+[RESOURCES]
+C1 type=crew name="甲" skills=杂工
+C2 type=crew name="乙" skills=杂工
+[TASKS]
+T1 name="作业"
+T2 name="检查" type=inspection
+[DEPENDENCIES]
+T1 -> T2 source=process_template lag_days=0.25 calendar=workday category=inspection
+[PREVIOUS_PLAN]
+T1 start=2026-10-01T08:00 finish=2026-10-01T17:00 crew=C2 intervals=[]
+)pfl");
+        QVERIFY(parsed.input);
+        auto path=dir.filePath("首排偏好.planforge");
+        pf::snapshot::importFile(*parsed.input,path,false,pf::snapshot::ImportPolicy::IndependentProject);
+        pf::Database db(path);
+        QVERIFY(db.scheduleRuns().isEmpty());
+        const auto task=db.task(1).value();
+        QCOMPARE(task.previousCrewId.value(),2);
+        QVERIFY(task.previousProductiveIntervals && task.previousProductiveIntervals->isEmpty());
+        QVERIFY(!task.execution.actualStart.isValid());
+        const auto link=db.dependencies().first();
+        QCOMPARE(link.sourceType,"manual");
+        QCOMPARE(link.lagDays,0.25);
+        QCOMPARE(link.calendar,pf::LagCalendar::Workday);
+        QCOMPARE(link.category,"inspection");
+        const auto saved=pf::SchedulingService(db).recalculate();
+        QVERIFY(saved.runId>0);
+        QCOMPARE(saved.result.crewAssignments.value(1),2);
+        QCOMPARE(db.task(1)->previousDates->start.date(),QDate(2026,12,1));
+        QCOMPARE(db.scheduleRuns().size(),1);
+    }
+    void pflMenuRoundTrip(){
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        const auto original=dir.filePath("原工程.planforge");
+        const auto snapshot=dir.filePath("施工快照.pfl");
+        const auto target=dir.filePath("新工程.planforge");
+        pf::Database db(original);
+        auto settings=db.projectSettings();settings.autoRecalculate=false;
+        settings.projectStart=QDate(2026,12,1);settings.planName="住宅楼施工计划";db.updateSettings(settings);
+        pf::Resource machine;machine.name="搅拌机";machine.type=pf::ResourceType::Equipment;
+        const int rid=db.addResource(machine);
+        pf::Activity a;a.name="一层施工";a.type=pf::ActivityType::Inspection;
+        int root=db.addTask(a,{rid});
+        a.parentId=root;a.name="基层检查";a.durationMinutes=480*30;
+        int first=db.addTask(a,{rid});
+        a.name="验收";a.durationMinutes=120;int second=db.addTask(a);
+        db.addDependency({first,second});
+        auto saved=pf::SchedulingService(db).recalculate();
+        QVERIFY(saved.result.isComplete());
+        Window window(original);window.show();
+        auto *exportAction=window.findChild<QAction*>("exportPfl");
+        auto *importAction=window.findChild<QAction*>("importPfl");
+        QVERIFY(exportAction && importAction);
+        const auto nativeDisabled=QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        auto restore=qScopeGuard([&]{QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,nativeDisabled);});
+        QString openPath=snapshot,error;
+        bool confirmed=false,cancel=false;
+        QTimer respond;
+        QElapsedTimer timeout;timeout.start();
+        connect(&respond,&QTimer::timeout,&window,[&]{
+            auto *modal=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!modal)return;
+            if(timeout.elapsed()>10000){error="等待对话框超时 "+modal->windowTitle();modal->reject();return;}
+            if(auto *file=qobject_cast<QFileDialog*>(modal)){
+                const auto path=file->acceptMode()==QFileDialog::AcceptOpen?openPath:
+                    file->defaultSuffix()=="pfl"?snapshot:target;
+                auto *edit=file->findChild<QLineEdit*>("fileNameEdit");
+                if(!edit){error="无法设置文件名";file->reject();return;}
+                edit->setText(QDir::toNativeSeparators(path));
+                QMetaObject::invokeMethod(file,"accept");
+            }else if(auto *box=qobject_cast<QMessageBox*>(modal)){
+                if(box->windowTitle()=="导入 PFL"){
+                    confirmed=box->informativeText().contains("历史偏好");
+                    if(!cancel)for(auto *button:box->buttons()){
+                        if(box->buttonRole(button)==QMessageBox::AcceptRole){button->click();return;}
+                    }
+                }else error=box->text();
+                box->reject();
+            }
+        });
+        respond.start(30);
+        exportAction->trigger();
+        QVERIFY2(error.isEmpty(),qPrintable(error));QVERIFY(QFileInfo::exists(snapshot));
+        QCOMPARE(window.database().path(),original);
+        cancel=true;importAction->trigger();
+        QVERIFY2(confirmed,qPrintable(error));QVERIFY(!QFileInfo::exists(target));
+        QCOMPARE(window.database().path(),original);
+        cancel=false;importAction->trigger();
+        QVERIFY2(error.isEmpty(),qPrintable(error));
+        QCOMPARE(window.database().path(),target);
+        QVERIFY(window.database().scheduleRuns().isEmpty());
+        auto activity=window.database().task(first).value();
+        QVERIFY(activity.previousDates);QCOMPARE(*activity.previousDates,saved.result.dates[first]);
+        QCOMPARE(activity.execution.status,pf::ExecutionStatus::Unknown);
+        QCOMPARE(window.database().dependencies().size(),1);
+        openPath=dir.filePath("错误.pfl");
+        QFile invalid(openPath);QVERIFY(invalid.open(QIODevice::WriteOnly));
+        invalid.write("[FORMAT]\nversion=2\n");invalid.close();
+        importAction->trigger();
+        QVERIFY2(error.contains("PFL100") && error.contains("第 2 行"),qPrintable(error));
+        QCOMPARE(window.database().path(),target);
+        respond.stop();
+        QSignalSpy finished(&window,&Window::scheduleFinished);
+        window.recalculate();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(),1,10000);
+        QVERIFY(finished.first().first().toBool());
+        QCOMPARE(window.database().scheduleRuns().size(),1);
+        QCOMPARE(db.scheduleRuns().size(),1);
+        QCOMPARE(window.database().scheduleResults()[second].dates.value(),saved.result.dates[second]);
+        auto *tree=window.findChild<TaskTree*>("taskTree");
+        auto *gantt=window.findChild<GanttWidget*>("ganttView");
+        QVERIFY(tree && gantt);
+        auto *parent=tree->topLevelItem(0);QVERIFY(parent);
+        QCOMPARE(parent->childCount(),2);
+        parent->setExpanded(false);QVERIFY(!parent->isExpanded());
+        parent->setExpanded(true);QVERIFY(parent->isExpanded());
+        QDir().mkpath(UI_RENDER_DIRECTORY);
+        QVERIFY(window.grab().save(QString(UI_RENDER_DIRECTORY)+"/pfl-import.png"));
+        window.findChild<QTabWidget*>()->setCurrentIndex(1);
+        QCoreApplication::processEvents();
+        QVERIFY(gantt->isVisible());
+        auto *bar=gantt->horizontalScrollBar();QVERIFY(bar->maximum()>0);
+        bar->setValue(bar->maximum()/2);QVERIFY(bar->value()>0);
+        QCoreApplication::processEvents();
+        QVERIFY(window.grab().save(QString(UI_RENDER_DIRECTORY)+"/pfl-gantt.png"));
     }
     void projectFilesRoundTripAndFailedOpenPreservesCurrentProject() {
         QTemporaryDir dir;

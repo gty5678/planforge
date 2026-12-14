@@ -1,0 +1,401 @@
+#include "common.h"
+#include "planforge/site_conditions.h"
+#include <QRegularExpression>
+#include <algorithm>
+#include <cmath>
+#include <tuple>
+#include <climits>
+#include <stdexcept>
+
+namespace pf::text {
+QString activityId(const Activity &t){return (t.type==ActivityType::Milestone?"EV":"T")+QString::number(t.id);}
+QString resourceId(const Resource &r){return prefix(r.type)+QString::number(r.id);}
+QString executionName(ExecutionStatus s){return executions.at(int(s));}
+
+namespace {
+void require(bool ok,QString message){
+    if(!ok)throw std::invalid_argument(message.toStdString());
+}
+QDateTime parseTime(QString s){
+    static const QRegularExpression re(R"(^[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{3})?)?$)");
+    if(!re.match(s).hasMatch())return {};
+    return QDateTime::fromString(s+"Z",Qt::ISODateWithMs);
+}
+struct Symbols {
+    QMap<int,QString> tasks,resources,materials;
+};
+struct Reader {
+    Record row;
+    const Symbols &symbols;
+    Location here;
+    Reader(Record record,const Symbols &s):row(std::move(record)),symbols(s),here(row.at){}
+    bool has(QString key)const{return row.fields.contains(key);}
+    [[noreturn]] void fail(QString message,QString code="PFL400")const{throw Diagnostic{here,code,message};}
+    QString get(QString key,QString fallback={},bool label=false,bool quoted=false){
+        if(!has(key)){
+            here=row.at;
+            if(fallback.isNull())fail("缺少字段 "+key,"PFL100");
+            return fallback;
+        }
+        auto f=row.fields.take(key);here=f.at;
+        if((!label && f.quoted) || (quoted && !f.quoted))fail(key+" 引号使用错误");
+        return f.value;
+    }
+    QString name(){
+        auto s=get("name",{},true,true);
+        if(s.trimmed().isEmpty())fail("名称为空");
+        return s;
+    }
+    void finish(){
+        if(!row.fields.isEmpty()){
+            here=row.fields.first().at;fail("未知或不适用字段 "+row.fields.firstKey(),"PFL100");
+        }
+    }
+    int choice(QString key,const QStringList &list,int fallback=-1){
+        auto v=get(key,list.value(fallback));
+        int i=int(list.indexOf(v));
+        if(i<0)fail(key+" 应为 "+list.join("|"));
+        return i;
+    }
+    bool boolean(QString key,int fallback=-1){return choice(key,{"false","true"},fallback)!=0;}
+    int integer(QString key,int minimum=1){
+        auto s=get(key);bool ok;
+        static const QRegularExpression digits("^-?[0-9]+$");
+        int i=s.toInt(&ok);
+        if(!digits.match(s).hasMatch() || !ok || i<minimum)fail("整数值超出范围 "+key);
+        return i;
+    }
+    double decimal(QString s,bool negative=false){
+        static const QRegularExpression re(R"(^-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$)");
+        bool ok;
+        double n=s.toDouble(&ok);
+        if(!ok || !re.match(s).hasMatch() || !std::isfinite(n) || (!negative && n<0))fail("无效数值 "+s);
+        return n;
+    }
+    double number(QString key,double fallback=0){return has(key)?decimal(get(key)):fallback;}
+    int duration(bool natural){
+        auto s=get("duration","480min");
+        for(auto [unit,factor]:std::initializer_list<std::pair<QString,int>>{{"min",1},{"wd",480},{"h",60},{"d",1440}}){
+            if(!s.endsWith(unit))continue;
+            if(unit=="d" && !natural)fail("d 仅用于自然时长");
+            double n=decimal(s.chopped(unit.size()))*factor;
+            if(n>INT_MAX || n!=std::floor(n))fail("须为范围内的整分钟");
+            return int(n);
+        }
+        fail("未知工期单位");
+    }
+    QDate date(QString key){
+        auto s=get(key);auto d=QDate::fromString(s,Qt::ISODate);
+        if(!d.isValid() || d.toString(Qt::ISODate)!=s)fail("无效日期 "+key);
+        return d;
+    }
+    QDateTime time(QString key,bool optional=false){
+        if(optional && !has(key))return {};
+        auto t=parseTime(get(key));
+        if(!t.isValid())fail("无效民用时刻 "+key);
+        return t;
+    }
+    Span span(){
+        Span s{time("start"),time("finish")};
+        if(s.start>s.finish)fail("结束早于开始");
+        return s;
+    }
+    int id(QString key,QString allowed,bool declare=false){
+        auto s=get(key);
+        static const QRegularExpression re("^(EV|[TCESRM])([1-9][0-9]*)$");
+        auto match=re.match(s);
+        auto p=match.captured(1);
+        int n=match.captured(2).toInt();
+        if(!n || !allowed.split('|').contains(p))fail("编号或类型错误 "+s,"PFL300");
+        const auto &table=p=="M"?symbols.materials:(p=="T" || p=="EV")?symbols.tasks:symbols.resources;
+        if(!declare && table.value(n)!=s)fail("引用未定义或类型错误 "+s,"PFL300");
+        return n;
+    }
+    void optionalId(QString key,QString allowed,std::optional<int> &dest){if(has(key))dest=id(key,allowed);}
+};
+const QString resourceKinds="C|E|S|R";
+void project(Reader &r,Input &input){
+    auto &m=input.model;auto &o=input.options;
+    input.name=r.get("name","",true,true);
+    input.sourceDb=r.get("source_db","",true,true);
+    if(r.has("source_run"))input.sourceRun=r.integer("source_run");
+    m.projectStart=r.time("start");
+    o.optimizationGoal=optimizationGoal(r.get("objective","stable"));
+    o.resourceLevelingMode=resourceLevelingMode(r.get("resource_leveling","delay"));
+    if(r.has("data_date"))o.statusDate=r.date("data_date");
+    if(r.has("crew_max_consecutive_days"))o.crewMaxConsecutiveDays=r.integer("crew_max_consecutive_days",0);
+    auto hours=r.get("crew_max_daily_hours","8");
+    if(hours!="none"){
+        auto h=r.decimal(hours);require(h>0 && h<=24,"每日工时范围 (0,24]");o.crewMaxDailyHours=h;
+    }
+    if(!r.choice("pool",{"explicit","inferred"},0))m.availableResources.emplace();
+}
+void calendar(Reader &r,WorkCalendar &c){
+    c.weekendWorking=r.choice("workdays",{weekdays,allDays},0)!=0;
+    c.ignoreNoiseRestrictions=r.boolean("ignore_noise",0);
+    if(r.has("sessions")){
+        auto s=r.get("sessions");
+        static const QRegularExpression re(R"(^[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2}(?:,[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2})*$)");
+        if(!re.match(s).hasMatch() || s.contains("24:"))r.fail("无效工作时段");
+        const auto entries=s.split(',');
+        require(std::is_sorted(entries.cbegin(),entries.cend()),"工作时段须按开始时间排列");
+        c.sessions=WorkCalendar::parseSessions(s);
+        c.validate();
+    }
+}
+void activity(Reader &r,Activity &a,bool event){
+    a.name=r.name();r.optionalId("parent","T",a.parentId);
+    a.earliestStart=r.time("earliest",true);
+    if(r.has("priority"))a.priority=r.integer("priority",-INT_MAX);
+    if(r.has("sort_order"))a.sortOrder=r.integer("sort_order",INT_MIN);
+    a.manualOrder=r.boolean("manual_order",0);a.notes=r.get("notes","",true,true);
+    a.calendar=calendarType(r.get("calendar","working"));
+    a.trade=r.get("trade","杂工",true);
+    if(event){
+        a.type=ActivityType::Milestone;a.durationMinutes=0;
+        a.eventStatus=eventStatus(r.get("status","derived"));a.eventTime=r.time("time",true);
+        require(a.eventTime.isValid()==(a.eventStatus==EventStatus::Occurred || a.eventStatus==EventStatus::Planned),"仅已发生或预计事件必须设置时刻");
+        return;
+    }
+    a.type=activityType(r.get("type","work"));
+    require(a.type!=ActivityType::Milestone,"事件应在 EVENTS 声明");
+    a.noisy=r.boolean("noisy",0);
+    a.crewRequired=r.boolean("crew_required",a.type==ActivityType::Construction || a.type==ActivityType::Logistics);
+    a.independentCrew=r.boolean("independent_crew",0);
+    a.crewOccupancy=OccupancyMode(r.choice("crew_occupancy",{"full","productive"},1));
+    a.spatialOccupancy=spatialOccupancy(r.get("spatial","reduce"));
+    a.trafficReduction=r.number("traffic_reduction",1);
+    auto &p=a.production;
+    p.mode=DurationMode(r.choice("mode",modes,0));
+    a.durationMinutes=r.duration(a.calendar==CalendarType::Elapsed || p.mode==DurationMode::Physical);
+    if(p.mode==DurationMode::QuantityDriven){
+        p.quantity=r.number("quantity");p.unit=r.get("unit","",true);
+        p.unitsPerCrewHour=r.number("productivity");p.efficiency=r.number("efficiency",1);
+        require(a.needsSharedCrew(),"工程量模式要求共享班组");
+    }
+}
+void resource(Reader &r,Resource &v){
+    v.name=r.name();v.type=resourceType(r.get("type"));
+    require(resourceId(v)==r.row.at.entity,"资源类型和前缀不符");
+    v.capacity=r.number("capacity",1);
+    if(v.type==ResourceType::Crew){
+        v.demand=r.number("crew_demand",1);
+        require(v.demand>0,"班组容量需求须为正");
+    }
+    v.enabled=r.boolean("enabled",1);
+    v.notes=r.get("notes","",true,true);v.isWorkface=r.boolean("is_workface",0);
+    if(r.has("available_from"))v.availableFrom=r.date("available_from");
+    if(r.has("available_until"))v.availableUntil=r.date("available_until");
+    require(!v.availableUntil.isValid() || v.availableFrom<=v.availableUntil,"资源日期倒置");
+    r.optionalId("activation","EV",v.activationEventId);r.optionalId("deactivation","EV",v.deactivationEventId);
+    if(r.has("skills") && r.row.fields["skills"].quoted && r.row.fields["skills"].value=="[]")
+        r.fail("空列表应使用不带引号的 []");
+    auto skills=r.get("skills","[]",true);
+    if(skills!="[]"){
+        v.skills=skills.split(',');
+        require(v.type==ResourceType::Crew && !v.skills.contains("") && !v.skills.removeDuplicates(),"无效或重复工种");
+        v.skills.sort();
+    }
+}
+void previous(Reader &r,Activity &a){
+    if(r.has("start") || r.has("finish"))a.previousDates=r.span();
+    r.optionalId("crew","C",a.previousCrewId);
+    if(!r.has("intervals"))return;
+    auto &parts=a.previousProductiveIntervals.emplace();
+    auto list=r.get("intervals");
+    if(list=="[]")return;
+    for(auto pair:list.split(',')){
+        auto times=pair.split('/');
+        Span s{parseTime(times.value(0)),parseTime(times.value(1))};
+        require(times.size()==2 && s.start.isValid() && s.finish>s.start &&
+            (parts.isEmpty() || s.start>=parts.last().finish) &&
+            (!a.previousDates || (s.start>=a.previousDates->start && s.finish<=a.previousDates->finish)),"历史区间无效");
+        parts.append(s);
+    }
+}
+void actual(Reader &r,ActivityExecution &x){
+    x.status=ExecutionStatus(r.choice("status",executions));
+    x.actualStart=r.time("start",true);x.actualFinish=r.time("finish",true);x.resumeAt=r.time("resume",true);
+    if(r.has("completed"))x.completedQuantity=r.number("completed");
+    if(r.has("remaining_minutes"))x.remainingDurationMinutes=r.integer("remaining_minutes");
+    r.optionalId("crew","C",x.actualCrewId);
+}
+void checkGraph(const QMap<int,Activity> &tasks,const QVector<Dependency> &links,bool tree){
+    QMap<int,QList<int>> next;QMap<int,int> count,depth;
+    for(auto &t:tasks){
+        count[t.id]+=0;
+        if(tree && t.parentId){next[*t.parentId]<<t.id;++count[t.id];}
+    }
+    if(!tree)for(auto &d:links){next[d.predecessor]<<d.successor;++count[d.successor];}
+    auto ready=count.keys(0);
+    while(!ready.isEmpty()){
+        int id=ready.takeLast();count.remove(id);
+        if(tree && depth[id]>128)throw id;
+        for(int child:next.value(id)){
+            depth[child]=depth[id]+1;
+            if(!--count[child])ready<<child;
+        }
+    }
+    if(!count.isEmpty())throw count.firstKey();
+}
+}
+
+void convert(const Document &records,ParseResult &out,Location root){
+    Input input;
+    auto &m=input.model;auto &site=m.site;auto &errors=out.diagnostics;
+    Symbols names;
+    QMap<int,Activity> tasks;
+    QMap<int,Resource> resources;
+    QMap<int,Material> materials;
+    QMap<int,Location> actualAt;
+    QSet<int> summaries,used;
+    QSet<QString> seen;
+    Location siteAt=root;
+    auto unique=[&](Reader &r,QString suffix=""){
+        auto key=r.row.at.section+"/"+r.row.at.entity+"/"+suffix;
+        if(seen.contains(key))r.fail("重复记录 "+key,"PFL200");
+        seen.insert(key);
+    };
+    auto pass=[&](auto visit){
+        for(const auto &row:records){
+            Reader r(row,names);
+            try{visit(r,row.at.section);}
+            catch(const Diagnostic &d){errors.append(d);}
+            catch(const std::invalid_argument &e){errors.append({r.here,"PFL500",QString::fromUtf8(e.what())});}
+            if(errors.size()>=100)break;
+        }
+    };
+    pass([&](Reader &r,QString s){
+        if(s!="TASKS" && s!="EVENTS" && s!="RESOURCES" && s!="MATERIALS")return;
+        auto &table=s=="RESOURCES"?names.resources:s=="MATERIALS"?names.materials:names.tasks;
+        int id=r.id("@id",s=="TASKS"?"T":s=="EVENTS"?"EV":s=="MATERIALS"?"M":resourceKinds,true);
+        if(table.contains(id))r.fail("编号冲突 "+table[id],"PFL200");
+        table[id]=r.row.at.entity;
+    });
+    if(!errors.isEmpty())return;
+    pass([&](Reader &r,QString s){
+        if(s=="PROJECT")project(r,input);
+        else if(s=="CALENDAR")calendar(r,m.calendar);
+        else if(s=="CALENDAR_EXCEPTIONS"){
+            unique(r);auto d=r.date("@date");m.calendar.exceptions[d]=r.boolean("working");
+        }else if(s=="TASKS" || s=="EVENTS"){
+            int id=r.id("@id","T|EV");auto &a=tasks[id];a.id=id;
+            input.locations[id]=r.row.at;activity(r,a,s=="EVENTS");
+            if(a.parentId)summaries.insert(*a.parentId);
+        }else if(s=="RESOURCES"){
+            int id=r.id("@id",resourceKinds);resources[id].id=id;resource(r,resources[id]);
+        }else if(s=="MATERIALS"){
+            int id=r.id("@id","M");siteAt=r.row.at;
+            materials[id]={id,r.name(),r.get("unit",{},true),r.time("opening_at"),r.decimal(r.get("opening"),true)};
+            require(!input.options.statusDate.isValid() || materials[id].openingAt<=civil(input.options.statusDate,m.calendar.sessions.first().first),"期初晚于基准时刻");
+        }else if(s=="RESOURCE_AVAILABILITY" || s=="RESOURCE_CAPACITY"){
+            auto &v=resources[r.id("@id",resourceKinds)];
+            auto d=r.date("@date");unique(r,d.toString(Qt::ISODate));
+            if(s=="RESOURCE_CAPACITY")v.dailyCapacity[d]=r.integer("capacity");
+            else v.availabilityExceptions[d]=r.boolean("available");
+        }else return;
+        r.finish();
+    });
+    if(!m.projectStart.isValid() && errors.isEmpty())errors.append({root,"PFL100","缺少 PROJECT start"});
+    if(!errors.isEmpty())return;
+    auto boundary=civil(input.options.statusDate,m.calendar.sessions.first().first);
+    m.site.materials=materials.values();
+    if(m.availableResources)m.availableResources=resources.values();
+    pass([&](Reader &r,QString s){
+        auto leaf=[&](QString key="@id",QString allowed="T"){
+            int id=r.id(key,allowed);
+            require(!summaries.contains(id),"不能引用汇总任务");
+            return id;
+        };
+        if(s=="DEPENDENCIES"){
+            Dependency d;
+            d.predecessor=leaf("@id","T|EV");r.get("@arrow");d.successor=leaf("@to","T|EV");
+            unique(r,QString::number(d.successor));
+            d.calendar=lagCalendar(r.get("calendar","calendar_day"));d.lagDays=r.number("lag_days");
+            if(d.lagDays>3650000)r.fail("间隔超限");
+            const QStringList categories{"process","material","drawing","inspection","handover","legal","logistics"};
+            const QStringList sources{"manual","process_template","work_template","workface_flow","route_template"};
+            d.category=categories[r.choice("category",categories,0)];d.sourceType=sources[r.choice("source",sources,0)];
+            m.dependencies.append(d);
+        }else if(s=="REQUIREMENTS"){
+            // Split work keeps shared bindings on the parent for editing. Only leaves consume capacity.
+            auto &a=tasks[r.id("@id","T")];auto v=resources.value(r.id("@resource",resourceKinds));
+            unique(r,resourceId(v));used.insert(v.id);
+            require(v.type!=ResourceType::Crew,"共享班组由引擎分配");
+            v.demand=r.number("demand",1);require(v.demand>0,"需求须为正数");
+            v.occupancy=OccupancyMode(r.choice("occupancy",occupations,0));
+            if(v.occupancy==OccupancyMode::StartPhase || v.occupancy==OccupancyMode::FinishPhase)v.phaseMinutes=r.integer("phase_minutes");
+            if(v.occupancy==OccupancyMode::UntilReleaseEvent)v.releaseEventId=r.id("release","EV");
+            a.resources.append(v);
+        }else if(s=="ACTUALS"){
+            unique(r);auto &a=tasks[leaf()];actualAt[a.id]=r.row.at;actual(r,a.execution);
+        }else if(s=="ACTUAL_WORK" || s=="ACTUAL_OCCUPANCY"){
+            auto &a=tasks[leaf()];auto &x=a.execution;
+            auto &parts=s=="ACTUAL_WORK"?x.actualWorkIntervals:x.actualOccupancy[r.id("@resource",resourceKinds)];
+            auto span=r.span();
+            require(span.finish>span.start && (parts.isEmpty() || span.start>=parts.last().finish),"实际区间须有序且不重叠");
+            parts.append(span);actualAt[a.id]=r.row.at;
+        }else if(s=="PREVIOUS_PLAN"){
+            unique(r);previous(r,tasks[r.id("@id","T|EV")]);
+        }else if(s.startsWith("SPACE_")){
+            siteAt=r.row.at;SpaceRule rule;
+            if(s=="SPACE_STATE")rule.confirmedAt=r.time("at");
+            else rule.taskId=leaf("@id","T|EV");
+            rule.spaceId=r.id(rule.taskId?"@resource":"@id","S|R");
+            auto type=resources[rule.spaceId].type;
+            require(type==ResourceType::Workface || type==ResourceType::Access,"要求作业面或通道");
+            require(!boundary.isValid() || rule.confirmedAt<=boundary,"确认时间晚于基准时刻");
+            int found=0;
+            for(auto key:flags)if(r.has(key)){
+                ++found;rule.flag=SpaceFlag(flags.indexOf(key));rule.value=r.boolean(key);
+            }
+            require(found==1,"每行须有一个空间属性");
+            (s=="SPACE_CONDITIONS"?site.spaceRequirements:site.spaceChanges).append(rule);
+        }else if(s=="DELIVERIES" || s=="ACTUAL_CONSUMPTION" || s=="MATERIAL_DEMANDS"){
+            siteAt=r.row.at;StockEntry entry;
+            if(s=="DELIVERIES"){
+                entry.kind=StockKind(r.choice("status",deliveries));
+                if(r.has("source"))entry.taskId=r.id("source","EV");
+            }else{
+                entry.kind=s=="ACTUAL_CONSUMPTION"?StockKind::Consumed:StockKind::Demand;
+                entry.taskId=leaf();
+            }
+            entry.materialId=r.id(s=="DELIVERIES"?"@id":"@material","M");
+            entry.quantity=r.decimal(r.get("quantity"));require(entry.quantity>0,"数量必须为正");
+            entry.unit=r.get("unit",{},true);
+            require(materials[entry.materialId].unit==entry.unit,"材料单位不匹配");
+            entry.time=r.time("time",true);
+            if(entry.kind==StockKind::Expected)require(entry.time.isValid()!=bool(entry.taskId),"预计时间与来源事件二选一");
+            else if(entry.kind==StockKind::Consumed || entry.kind==StockKind::Received)
+                require(entry.time.isValid() && (!boundary.isValid() || entry.time<=boundary),"实际时间缺失或晚于基准时刻");
+            else require(!entry.time.isValid(),"此类记录不能有时刻");
+            site.stock.append(entry);
+        }else return;
+        r.finish();
+    });
+    if(!errors.isEmpty())return;
+    if(!m.availableResources && used.size()!=resources.size())errors.append({root,"PFL500","推导资源池要求所有资源均有需求"});
+    for(bool tree:{true,false}){
+        try{checkGraph(tasks,m.dependencies,tree);}
+        catch(int id){errors.append({input.locations[id],"PFL500",tree?"父级循环或层级超过 128":"FS 关系循环"});}
+    }
+    for(auto &a:tasks){
+        try{
+            if(summaries.contains(a.id))require(a.production.mode==DurationMode::Fixed,"汇总不能设置生产率");
+            else if(a.type!=ActivityType::Milestone)require(a.durationMinutes>0,"末级活动工期须为正");
+            a.execution.validate(boundary);forecastMinutes(a);
+            std::sort(a.resources.begin(),a.resources.end(),[](auto &x,auto &y){return x.id<y.id;});
+        }catch(const std::invalid_argument &e){
+            errors.append({actualAt.value(a.id,input.locations[a.id]),"PFL500",QString::fromUtf8(e.what())});
+        }
+    }
+    if(!errors.isEmpty())return;
+    m.tasks=tasks.values();
+    std::sort(m.dependencies.begin(),m.dependencies.end(),[](auto &a,auto &b){
+        return std::tie(a.predecessor,a.successor)<std::tie(b.predecessor,b.successor);
+    });
+    try{validateSite(m,input.options);}
+    catch(const std::invalid_argument &e){errors.append({siteAt,"PFL500",QString::fromUtf8(e.what())});return;}
+    out.input=std::move(input);
+}
+}

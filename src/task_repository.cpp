@@ -234,6 +234,19 @@ QVector<Activity> Database::tasks(std::optional<int> scheduleRunId) const {
             execution.actualWorkIntervals=detail::decodeIntervals(row["intervals"]).value();
             execution.validate();
         }
+        // Explicit history always wins. An imported preference is only used until the first publication.
+        if(!scheduleRunId && !session.rows("SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='imported_plan_preferences' AND NOT EXISTS (SELECT 1 FROM schedule_runs)").isEmpty()){
+            for(const auto &row:session.rows("SELECT * FROM imported_plan_preferences")){
+                auto id=row["task_id"].toInt();
+                if(!index.contains(id))throw std::runtime_error("导入的历史偏好引用了不存在的任务");
+                auto &task=result[index.value(id)];
+                if(!row["start"].toString().isEmpty())
+                    task.previousDates=Span{parseTime(row["start"]),parseTime(row["finish"])};
+                if(!row["crew_id"].isNull())task.previousCrewId=row["crew_id"].toInt();
+                task.previousProductiveIntervals=detail::decodeIntervals(row["intervals"]);
+            }
+        }
     });
     const auto prior=scheduleResults(scheduleRunId);
     for(auto &task:result)if(prior.contains(task.id)) {

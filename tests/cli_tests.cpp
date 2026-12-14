@@ -1,0 +1,177 @@
+#include "planforge/application.h"
+#include "planforge/text/pfl.h"
+#include <QtTest>
+#include <QProcess>
+#include <QSqlError>
+using namespace pf;
+using namespace pf::text;
+
+namespace {
+QString sample(QString name){return QString(EXAMPLES_DIR)+name+".pf";}
+QByteArray bytes(QString path){QFile f(path);if(!f.open(QIODevice::ReadOnly))return {};return f.readAll();}
+QString save(QString path,QByteArray body){
+    QFile file(path);
+    if(!file.open(QIODevice::WriteOnly) || file.write(body)!=body.size())return {};
+    return path;
+}
+}
+class CliTests:public QObject {
+    Q_OBJECT
+    QTemporaryDir dir;
+    QString path(QString filename){return dir.filePath(filename);}
+    QJsonObject call(QStringList arguments,int status=0){
+        QProcess child;
+        child.setWorkingDirectory(dir.path());
+        child.start(CLI_PATH,arguments+QStringList{"--json"});
+        if(!child.waitForFinished(30000)){QTest::qFail("CLI timeout",__FILE__,__LINE__);return {};}
+        auto data=child.readAllStandardOutput(),error=child.readAllStandardError();
+        auto doc=QJsonDocument::fromJson(data);
+        if(!doc.isObject() || !error.isEmpty() || child.exitCode()!=status || child.exitStatus()!=QProcess::NormalExit)
+            QTest::qFail((arguments.join(' ').toUtf8()+"\n"+data.left(600)+error).constData(),__FILE__,__LINE__);
+        return doc.object();
+    }
+private slots:
+    void commands(){
+        auto src=sample("construction");auto original=bytes(src);
+        auto parsed=parse(original);QVERIFY(parsed.input);
+        auto &input=*parsed.input;
+        auto result=call({"solve",src});
+        QCOMPARE(result,report(input,SchedulingEngine::calculate(input.model,input.options)));
+        QCOMPARE(call({"solve",src}),result);
+        QCOMPARE(call({"validate",src})["status"].toString(),"valid");
+        auto one=call({"explain",src,"--task","T103"})["tasks"].toArray();
+        QCOMPARE(one.size(),1);QCOMPARE(one.first().toObject()["id"].toString(),"T103");
+        auto output=path("normal.pf");
+        call({"format",src,"--output",output});
+        QCOMPARE(bytes(output),encode(input));QCOMPARE(call({"solve",output}),result);
+        call({"solve",src,"--output",path("result.json")});
+        QCOMPARE(QJsonDocument::fromJson(bytes(path("result.json"))).object(),result);
+        call({"solve",src,"--output",path("missing/output")},3);
+        call({"format",src,"--output",src},3);
+        call({"explain",src,"--task","EV101"},4);
+        call({"validate",sample("invalid")},4);
+        call({"validate",save(path("bad"),QByteArray(1,'\xff'))},3);
+        call({"solve",path("missing")},3);
+        call({"solve",src,"--other"},2);
+        call({"solve",src,"--output"},2);
+        call({"--version"});call({"--help"});
+        QVERIFY(!QFileInfo::exists(path("data/schedule.db")));
+        QCOMPARE(bytes(src),original);
+    }
+    void statuses(){
+        QByteArray header="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-01T08:00\n";
+        auto warning=call({"validate",sample("blocked")})["diagnostics"].toArray();
+        QVERIFY(!warning.isEmpty());QCOMPARE(warning.first().toObject()["severity"].toString(),"warning");
+        auto partial=call({"solve",sample("blocked")},10);
+        QCOMPARE(partial["status"].toString(),"partial");
+        QVERIFY(partial["summary"].toObject()["forecast_finish"].isNull());
+        auto diagnostic=save(path("diagnostic"),header+"resource_leveling=allow_overload\n[TASKS]\nT1 name=\"x\" type=wait");
+        call({"solve",diagnostic},13);
+        auto impossible=save(path("over"),header+"[TASKS]\nT1 name=\"x\" type=wait\n[RESOURCES]\nE1 type=equipment name=\"e\"\n[REQUIREMENTS]\nT1 E1 demand=2");
+        call({"solve",impossible},11);
+        auto invalid=save(path("invalid"),header+"[EVENTS]\nEV1 name=\"a\" status=planned time=2026-12-02T08:00 earliest=2026-12-03T08:00");
+        auto rejected=call({"solve",invalid},12);
+        QVERIFY(!rejected["violations"].toArray().isEmpty());
+        QVERIFY(call({"compare",sample("minimal"),invalid})["finish_delta_ms"].isNull());
+    }
+    void scenarios(){
+        auto src=sample("construction");auto original=bytes(src);
+        auto equal=call({"compare",src,src});
+        for(auto key:{"fact_changes","assumption_changes","task_changes","comparison_limits"})
+            QVERIFY(equal[key].toArray().isEmpty());
+        QCOMPARE(equal["finish_delta_ms"].toInteger(),0);
+        auto alt=save(path("alt.pf"),QByteArray(original).replace("2026-12-16T08:00","2026-12-23T08:00"));
+        auto diff=call({"compare",src,alt});
+        QVERIFY(diff["fact_changes"].toArray().isEmpty());
+        QVERIFY(!diff["assumption_changes"].toArray().isEmpty());
+        QVERIFY(!diff["task_changes"].toArray().isEmpty());
+        auto fact=save(path("facts.pf"),QByteArray(original).replace("opening=80","opening=81").replace("completed=30","completed=31"));
+        diff=call({"compare",src,fact});
+        QCOMPARE(diff["fact_changes"].toArray().size(),2);
+        QVERIFY(diff["assumption_changes"].toArray().isEmpty());
+        QVERIFY(diff["finish_delta_ms"].isNull());
+        QVERIFY(call({"compare",src,sample("blocked")})["finish_delta_ms"].isNull());
+        call({"compare",src,alt,"--output",alt},3);
+        auto changed=save(path("confirmed.pf"),QByteArray(original).replace("2026-12-13T17:00","2026-12-13T16:00"));
+        auto actual=call({"compare",src,changed})["fact_changes"].toArray();
+        QSet<QString> categories;
+        for(auto item:actual)categories.insert(item.toObject()["entity"].toString());
+        QVERIFY(categories.contains("EVENTS") && categories.contains("SPACE_STATE") && categories.contains("ACTUAL_CONSUMPTION"));
+        QCOMPARE(bytes(src),original);
+    }
+    void database(){
+        auto src=sample("construction"),dbpath=path("new.planforge"),out=path("back.pf");
+        call({"import-db",src,"--output",dbpath,"--dry-run"});
+        QVERIFY(!QFileInfo::exists(dbpath));
+        call({"import-db",src,"--output",dbpath});
+        auto original=bytes(dbpath);
+        call({"export-db",dbpath,"--output",dbpath+"-wal"},3);
+        call({"import-db",src,"--output",dbpath},5);
+        call({"export-db",dbpath,"--output",out});
+        QCOMPARE(bytes(dbpath),original);QCOMPARE(call({"solve",src}),call({"solve",out}));
+        Database db(dbpath);QVERIFY(!db.currentScheduleRunId());
+        auto saved=SchedulingService(db).recalculate();
+        auto parsed=parse(bytes(src));QVERIFY(parsed.input);
+        QCOMPARE(report(*parsed.input,saved.result),call({"solve",src}));
+        original=bytes(dbpath);
+        call({"export-db",dbpath,"--output",out});
+        QCOMPARE(bytes(dbpath),original);
+        auto history=parse(bytes(out));QVERIFY(history.input);
+        QCOMPARE(history.input->sourceRun,saved.runId);
+        QVERIFY(history.input->model.tasks.first().previousDates.has_value());
+        auto rejected=path("rejected.db");
+        call({"import-db",out,"--output",rejected},5);
+        auto duplicate=save(path("dup.pf"),bytes(src).replace("砌筑二班","砌筑一班"));
+        call({"import-db",duplicate,"--output",rejected},5);
+        call({"import-db",sample("invalid"),"--output",rejected},4);
+        QVERIFY(!QFileInfo::exists(rejected));
+    }
+    void migrationAndTemplates(){
+        auto file=path("old.db"),out=path("expanded.pf");
+        Database db(file);
+        int a=db.addProcessTemplate({0,"甲"}),b=db.addProcessTemplate({0,"乙"});
+        db.addProcessTemplateDependency({a,b,0.5,LagCalendar::Workday,"handover"});
+        Activity parent;parent.name="分区";
+        Activity child;child.parentId=db.addTask(parent);
+        child.name="甲";child.processTemplateId=a;
+        int id=db.addTask(child);
+        child.name="乙";child.processTemplateId=b;
+        db.addTask(child);
+        db.session([&](DatabaseSession &s){
+            s.execute("DELETE FROM dependencies");
+            s.execute("ALTER TABLE tasks ADD COLUMN calculated_start TEXT");
+            s.execute("ALTER TABLE tasks ADD COLUMN calculated_finish TEXT");
+            s.execute("UPDATE tasks SET calculated_start='2026-09-07T08:00',calculated_finish='2026-09-07T17:00' WHERE id=?",{id});
+        });
+        auto original=bytes(file);
+        call({"export-db",file,"--output",out});
+        QCOMPARE(bytes(file),original);
+        QVERIFY(db.dependencies().isEmpty());
+        auto parsed=parse(bytes(out));QVERIFY(parsed.input);
+        const auto &m=parsed.input->model;
+        QCOMPARE(m.dependencies.size(),1);
+        QCOMPARE(m.dependencies.first().sourceType,"process_template");
+        QCOMPARE(m.dependencies.first().lagDays,0.5);
+        QVERIFY(m.tasks[1].previousDates);
+        QCOMPARE(m.tasks[1].execution.status,ExecutionStatus::Unknown);
+    }
+    void wal(){
+        auto file=path("wal.db"),out=path("wal.pf");
+        Database db(file);
+        auto connection=QSqlDatabase::addDatabase("QSQLITE","writer");
+        connection.setDatabaseName(file);QVERIFY(connection.open());
+        {
+            QSqlQuery q(connection);
+            QVERIFY(q.exec("PRAGMA journal_mode=WAL"));q.finish();
+            QVERIFY(q.exec("UPDATE schedule_settings SET plan_name='WAL'"));
+            auto original=bytes(file);auto log=bytes(file+"-wal");QVERIFY(!log.isEmpty());
+            call({"export-db",file,"--output",out});
+            QCOMPARE(bytes(file),original);QCOMPARE(bytes(file+"-wal"),log);
+            auto input=parse(bytes(out));QVERIFY(input.input);
+            QCOMPARE(input.input->name,"WAL");
+        }
+        connection.close();connection={};QSqlDatabase::removeDatabase("writer");
+    }
+};
+QTEST_GUILESS_MAIN(CliTests)
+#include "cli_tests.moc"

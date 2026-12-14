@@ -106,6 +106,7 @@ public:
     std::optional<Activity> task(int id) const;
     void saveExecution(int id,const ActivityExecution &execution);
     SiteConditions siteConditions() const;
+    static void writeSite(DatabaseSession &session,const SiteConditions &site);
     void saveSiteConditions(const SiteConditions &site);
     QString currentTimeline() const;
     void saveProduction(int id,const ProductionModel &production,bool updateStandard=false);

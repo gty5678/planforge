@@ -12,6 +12,14 @@
 
 本项目是 Python / PySide6 版工程计划横道图（MM）的 C++ 迁移工程。目标为 Windows、macOS、Linux，统一使用 CMake + Ninja。
 
+## PFL 文本工程与命令行
+
+在启动页或“文件 → 导入 PFL…”选择 `.pfl`、`.pf` 或 `.txt`。核对任务、事件和资源数量后，选择一个尚未使用的 `.planforge` 文件名。程序会打开新工程，点击“重新排期”计算日期。历史偏好只用于首次重排，生成的模板及流水关系经确认转为手工 FS 关系。导入失败或取消时不替换当前工程。
+
+“文件 → 导出 PFL 求解快照…”会把当前工程的排程输入、现场记录和历史偏好写入 `.pfl`。完整备份请使用“工程另存为…”。快照不包含模板库、路径拓扑和历史版本。涉及路径启停等无法在独立新库中恢复的设置，导入时会给出错误。
+
+构建同一 preset 后可运行 `planforge-cli validate examples/construction.pf --json` 或 `planforge-cli solve examples/construction.pf --output result.json`。Windows 在 `build/msvc-release/planforge-cli.exe`，Linux 在 `build/linux/planforge-cli`，macOS 构建目录为 `build/macos`。文本求解无需窗口或项目数据库。导出仅含求解快照，导入只能创建独立新库。参阅 [PFL v1 规范](docs/LANGUAGE_SPEC.md)、[JSON 契约](docs/RESULT_SCHEMA.md) 和 [AI 操作步骤](docs/AI_WORKFLOW.md)。
+
 ## 工程文件
 
 无参数启动时选择“新建工程”或“打开工程”。每个项目保存为一个 `.planforge` 文件，包含任务、关系、资源、日历、模板和排程历史，可直接复制、备份或传给其他电脑上的 Planforge。

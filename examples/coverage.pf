@@ -1,0 +1,61 @@
+[FORMAT]
+version=1
+[PROJECT]
+name="房 # = -> \"X\" \\ \n\t"
+start=2026-10-01T07:00
+data_date=2026-10-12
+objective=continuity
+crew_max_daily_hours=7.5
+crew_max_consecutive_days=4
+[CALENDAR]
+workdays=Mon,Tue,Wed,Thu,Fri,Sat,Sun sessions=07:00-15:00 ignore_noise=true
+[RESOURCE_CAPACITY]
+C1 2026-10-13 capacity=2
+[RESOURCE_AVAILABILITY]
+C1 2026-10-13 available=true
+[RESOURCES]
+C1 type=crew crew_demand=0.75 name="A" skills="工 种,安装"
+R2 type=access name="过道" capacity=3 activation=EV10 deactivation=EV11 is_workface=true available_from=2026-09-01 available_until=2027-01-01 notes="通行"
+E3 type=equipment name="机器"
+R4 type=inspector name="检验" enabled=false
+S5 type=workface name="作业"
+[REQUIREMENTS]
+T1 R2 occupancy=start phase_minutes=10 demand=0.5
+T1 E3 occupancy=finish phase_minutes=5
+T1 S5 occupancy=until_release release=EV11
+[TASKS]
+T9 name="组"
+T1 name="A" type=logistics parent=T9 trade="工 种" priority=9 sort_order=-1 manual_order=true noisy=true spatial=close traffic_reduction=0.5 crew_occupancy=full earliest=2026-10-02T07:00 notes="A"
+T2 name="B" independent_crew=true
+T3 name="C" type=inspection
+T4 name="D" duration=0.125wd type=wait
+T5 name="E" type=wait duration=1d mode=physical calendar=elapsed
+[EVENTS]
+EV10 name="开" status=occurred time=2026-10-01T07:00
+EV11 name="关" status=planned time=2026-10-25T07:00
+EV12 name="推导" calendar=elapsed
+[DEPENDENCIES]
+T1 -> EV12 lag_days=0.123456789123456 calendar=workday source=work_template category=legal
+[ACTUALS]
+T1 status=suspended start=2026-10-01T07:00:00.123 resume=2026-10-13T07:00 remaining_minutes=60 crew=C1
+T2 status=completed start=2026-10-01T09:00 finish=2026-10-01T10:00
+T3 status=cancelled
+[ACTUAL_WORK]
+T1 start=2026-10-01T07:00:00.123 finish=2026-10-01T08:00
+[ACTUAL_OCCUPANCY]
+T1 E3 start=2026-10-01T07:00:00.123 finish=2026-10-01T08:00
+[PREVIOUS_PLAN]
+T1 start=2026-10-02T07:00 finish=2026-10-02T08:00 crew=C1 intervals=2026-10-02T07:00/2026-10-02T08:00
+T4 intervals=[]
+[SPACE_STATE]
+R2 closed=false at=2026-10-01T07:00
+[SPACE_EFFECTS]
+EV11 R2 protected=true
+[SPACE_CONDITIONS]
+T1 R2 closed=false
+[MATERIALS]
+M1 name="材料" unit=t opening=0 opening_at=2026-10-01T07:00
+[DELIVERIES]
+M1 status=received quantity=2 unit=t time=2026-10-02T07:00
+M1 status=pending quantity=3 unit=t
+M1 status=expected quantity=3 unit=t time=2026-10-23T07:00
