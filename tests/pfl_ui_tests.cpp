@@ -130,10 +130,9 @@ private slots:
         QTimer::singleShot(0,[]{
             auto *dialog=QApplication::activeModalWidget();
             QVERIFY(dialog);
-            auto *table=dialog->findChild<QTableWidget *>();
-            QVERIFY(table);
-            for(int i=0;i<table->rowCount();++i)
-                if(table->item(i,0)->text()=="name")table->item(i,1)->setText("新吊车");
+            auto *name=dialog->findChild<QLineEdit *>("name");
+            QVERIFY(name);
+            name->setText("新吊车");
             dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
         });
         resourceTree->itemDoubleClicked(equipment.first(),1);

@@ -1,0 +1,12 @@
+#pragma once
+#include "planforge/text/project_document.h"
+#include <QWidget>
+
+namespace pf::ui {
+void projectSettings(QWidget *,text::ProjectDocument &);
+void calendarEditor(QWidget *,text::ProjectDocument &,QString resource={});
+void manage(QWidget *,text::ProjectDocument &,QString section,QString selected={});
+void taskSite(QWidget *,text::ProjectDocument &,int id);
+void splitFaces(QWidget *,text::ProjectDocument &,int id);
+void flowFaces(QWidget *,text::ProjectDocument &,int id);
+}

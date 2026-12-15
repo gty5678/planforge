@@ -1,0 +1,511 @@
+#include "pfl_forms.h"
+#include <QCalendarWidget>
+#include <QCheckBox>
+#include <QTextCharFormat>
+#include <QColorDialog>
+#include <QComboBox>
+#include <QDateTimeEdit>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+namespace pf::ui {
+using namespace text;
+namespace {
+using Change=ProjectDocument::Change;
+bool checked(QWidget *parent,const QVector<Diagnostic> &errors){
+    if(errors.empty())return true;
+    QMessageBox::warning(parent,"无法提交",errors.first().message);
+    return false;
+}
+QString value(const Record &r,QString key){return r.fields.value(key).value;}
+void put(Record &r,QString key,QString v,bool quoted=false){
+    if(value(r,key)==v)return;
+    if(v.isEmpty())r.fields.remove(key);
+    else r.fields[key]={{},v,quoted};
+}
+class Form:public QDialog {
+    QFormLayout *fields=new QFormLayout;
+    QVector<std::function<void()>> collect;
+public:
+    Form(QWidget *parent,QString title):QDialog(parent){
+        setWindowTitle(title);
+        auto *layout=new QVBoxLayout(this);
+        auto *scroll=new QScrollArea;
+        auto *page=new QWidget;
+        page->setLayout(fields);
+        scroll->setWidgetResizable(true);
+        scroll->setWidget(page);
+        layout->addWidget(scroll);
+        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+        layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,this,&QDialog::accept);
+        connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);
+        resize(560,590);
+    }
+    void row(QString label,QWidget *widget){fields->addRow(label,widget);}
+    QLineEdit *line(Record &r,QString key,QString label,bool quoted=false,QString hint={}){
+        auto *w=new QLineEdit(value(r,key));
+        w->setObjectName(key);
+        w->setPlaceholderText(hint);
+        row(label,w);
+        collect.append([=,&r]{
+            if(w->isModified() || w->text()!=value(r,key))put(r,key,w->text(),quoted);
+        });
+        return w;
+    }
+    void choice(Record &r,QString key,QString label,QStringList options,QString fallback={}){
+        auto *box=new QComboBox;
+        box->setObjectName(key);
+        box->addItems(options);
+        auto initial=r.fields.contains(key)?value(r,key):fallback;
+        if(!options.contains(initial))box->insertItem(0,initial);
+        box->setCurrentText(initial);
+        row(label,box);
+        collect.append([=,&r]{
+            if(box->currentText()!=initial)put(r,key,box->currentText());
+        });
+    }
+    void flag(Record &r,QString key,QString label,bool fallback=false){
+        auto *box=new QCheckBox;
+        box->setObjectName(key);
+        bool initial=r.fields.contains(key)?value(r,key)=="true":fallback;
+        box->setChecked(initial);
+        row(label,box);
+        collect.append([=,&r]{
+            if(box->isChecked()!=initial)put(r,key,box->isChecked()?"true":"false");
+        });
+    }
+    void reference(Record &r,QString key,QString label,const Document &source,QStringList sections){
+        auto *box=new QComboBox;
+        box->setObjectName(key);
+        box->addItem("—",QString());
+        for(const auto &item:source)if(sections.contains(item.at.section))
+            box->addItem(item.at.entity+"  "+value(item,"name"),item.at.entity);
+        box->setCurrentIndex(std::max(0,box->findData(value(r,key))));
+        row(label,box);
+        collect.append([=,&r]{put(r,key,box->currentData().toString());});
+    }
+    bool submit(){
+        if(exec()!=Accepted)return false;
+        for(auto &f:collect)f();
+        return true;
+    }
+};
+}
+void projectSettings(QWidget *parent,ProjectDocument &doc){
+    auto input=doc.snapshot();
+    if(!input)return;
+    auto rev=doc.revision();
+    Record settings;
+    auto source=doc.records();
+    for(const auto &r:source)if(r.at.section=="PROJECT" || r.at.section=="CALENDAR")
+        settings.fields.insert(r.fields);
+
+    Form form(parent,"项目设置");
+    form.line(settings,"name","工程名称",true);
+    auto *start=new QDateTimeEdit(input->model.projectStart);
+    start->setObjectName("projectStart");
+    start->setDisplayFormat("yyyy-MM-dd HH:mm:ss.zzz");
+    start->setCalendarPopup(true);
+    form.row("开工时刻",start);
+    form.line(settings,"required_finish","要求完工",false,"yyyy-MM-dd");
+    form.line(settings,"data_date","基准日",false,"yyyy-MM-dd");
+    form.choice(settings,"objective","优化目标",{"stable","earliest","continuity"},"stable");
+    form.choice(settings,"resource_leveling","资源平衡",{"delay","allow_overload"},"delay");
+    form.line(settings,"crew_max_daily_hours","班组每日工时",false,"默认 8，无上限填 none");
+    form.line(settings,"crew_max_consecutive_days","连续工作天数");
+    QString weekdays="Mon,Tue,Wed,Thu,Fri";
+    form.choice(settings,"workdays","工作日",{weekdays,weekdays+",Sat,Sun"},weekdays);
+    QStringList sessions;
+    for(auto [a,b]:input->model.calendar.sessions)sessions<<a.toString("HH:mm")+"-"+b.toString("HH:mm");
+    form.line(settings,"sessions","有效班次",false,sessions.join(','));
+    form.flag(settings,"ignore_noise","忽略噪音限制");
+    while(form.submit()){
+        if(start->dateTime()!=input->model.projectStart)put(settings,"start",timestamp(start->dateTime()));
+        QVector<Change> changes;
+        auto remaining=settings.fields;
+        for(const auto &r:source)if(r.at.section=="PROJECT" || r.at.section=="CALENDAR"){
+            auto next=r;
+            for(auto key:r.fields.keys()){
+                remaining.remove(key);
+                if(settings.fields.contains(key))next.fields[key]=settings.fields.value(key);
+                else next.fields.remove(key);
+            }
+            if(next.fields.empty())changes.append(Change{r,{}});
+            else changes.append(Change{r,next});
+        }
+        for(auto [key,f]:remaining.asKeyValueRange()){
+            Record r;
+            r.at.section=QStringList{"sessions","workdays","ignore_noise"}.contains(key)?"CALENDAR":"PROJECT";
+            r.fields[key]=f;
+            changes.append(Change{{},r});
+        }
+        if(checked(parent,doc.applyChanges(rev,changes)) || rev!=doc.revision())break;
+    }
+}
+void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
+    if(!doc.snapshot())return;
+    auto rev=doc.revision();
+    auto source=doc.records();
+    Form form(parent,resource.isEmpty()?"项目日历":resource+" 资源日历");
+    auto *month=new QCalendarWidget;
+    month->setSelectedDate(doc.snapshot()->model.projectStart.date());
+    form.row("选择日期",month);
+    auto *days=new QListWidget;
+    days->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    form.row("批量日期",days);
+    auto *add=new QPushButton("加入日期（可跨月）");
+    form.row("",add);
+    QObject::connect(add,&QPushButton::clicked,&form,[=]{
+        auto day=month->selectedDate().toString(Qt::ISODate);
+        if(days->findItems(day,Qt::MatchExactly).empty())days->addItem(day);
+    });
+    auto *mode=new QComboBox;
+    mode->addItems({"上班","休息","恢复默认"});
+    form.row("出勤",mode);
+    auto *note=new QLineEdit;
+    form.row("备注",note);
+    auto *capacity=new QLineEdit(&form);
+    if(!resource.isEmpty()){
+        form.row("每日容量（整数）",capacity);
+        form.row("",new QLabel("项目休息日仍然有效。空容量沿用默认值。"));
+    }else capacity->hide();
+    auto section=resource.isEmpty()?"CALENDAR_EXCEPTIONS":"RESOURCE_AVAILABILITY";
+    auto field=resource.isEmpty()?"working":"available";
+    QMap<QPair<QString,QString>,Record> existing;
+    for(const auto &r:source)if((r.at.section==section || (!resource.isEmpty() && r.at.section=="RESOURCE_CAPACITY")) &&
+            value(r,"@id")==resource){
+        existing[{r.at.section,value(r,"@date")}]=r;
+        QTextCharFormat style;
+        style.setBackground(QColor(value(r,field)=="false"?"#ffd6d6":"#ccefe4"));
+        month->setDateTextFormat(QDate::fromString(value(r,"@date"),Qt::ISODate),style);
+    }
+    auto load=[&]{
+        auto date=month->selectedDate().toString(Qt::ISODate);
+        auto r=existing.value({section,date});
+        mode->setCurrentIndex(r.fields.empty()?2:value(r,field)=="true"?0:1);
+        note->setText(value(r,"name"));
+        capacity->setText(value(existing.value({"RESOURCE_CAPACITY",date}),"capacity"));
+    };
+    load();
+    QObject::connect(month,&QCalendarWidget::selectionChanged,&form,load);
+    if(!form.submit())return;
+    if(!days->count())add->click();
+    QVector<Change> changes;
+    for(int i=0;i<days->count();++i){
+        auto day=days->item(i)->text();
+        auto set=[&](QString type,QString key,QString v){
+            auto record=existing.value({type,day});
+            Change change;
+            if(!record.fields.empty())change.before=record;
+            if(!v.isEmpty()){
+                record.at.section=type;
+                put(record,"@date",day);
+                put(record,"@id",resource);
+                put(record,key,v);
+                if(type==section)put(record,"name",note->text(),true);
+                change.after=record;
+            }
+            if(change.before || change.after)changes.append(change);
+        };
+        set(section,field,mode->currentIndex()==2?"":mode->currentIndex()==0?"true":"false");
+        if(!resource.isEmpty())set("RESOURCE_CAPACITY","capacity",mode->currentIndex()==2?"":capacity->text());
+    }
+    checked(parent,doc.applyChanges(rev,changes));
+}
+namespace {
+const QMap<QString,QString> titles{
+    {"TRADES","工种与颜色"},{"RESOURCES","施工资源"},{"PROCESSES","工序库"},{"WORK_STEPS","模板步骤"},
+    {"PROCESS_LINKS","工序衔接"},{"STEP_LINKS","步骤关系"},{"DEPENDENCIES","完成后开始（FS）"},
+    {"PATH_NODES","路径节点"},{"PATH_SEGMENTS","通行路段"},{"ROUTES","运输路线"},{"ROUTE_STEPS","路线步骤"},
+    {"ACTUALS","施工实绩"},{"ACTUAL_WORK","实际工作区间"},{"ACTUAL_OCCUPANCY","实际占用"},
+    {"REQUIREMENTS","资源需求"},{"MATERIALS","材料库存"},{"MATERIAL_DEMANDS","材料需求"},
+    {"DELIVERIES","到货"},{"ACTUAL_CONSUMPTION","实际消耗"},{"SPACE_STATE","空间状态"},
+    {"SPACE_EFFECTS","完成效果"},{"SPACE_CONDITIONS","空间前提"}
+};
+void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::optional<Record> original){
+    auto rev=doc.revision();
+    auto source=doc.records();
+    auto r=original.value_or(Record{});
+    r.at.section=section;
+    auto id=QString::number(doc.nextId(section));
+    Form f(parent,titles.value(section));
+    auto name=[&]{return f.line(r,"name","名称",true);};
+    auto notes=[&]{f.line(r,"notes","备注",true);};
+    auto order=[&]{f.line(r,"sort_order","排序");};
+    auto trade=[&]{f.line(r,"trade","默认工种",true,"杂工");};
+    auto ref=[&](QString field,QString label,QString type){f.reference(r,field,label,source,{type});};
+    auto link=[&]{
+        f.line(r,"lag_days","间隔天数",false,"0");
+        f.choice(r,"calendar","间隔日历",{"calendar_day","workday"},"calendar_day");
+        f.choice(r,"category","类别",{"process","material","drawing","inspection","handover","legal","logistics"},"process");
+    };
+    auto span=[&]{
+        f.line(r,"start","实际开始",false,"yyyy-MM-ddTHH:mm:ss");
+        f.line(r,"finish","实际结束");
+    };
+    Record access;
+    access.at.section="RESOURCES";
+    if(section=="TRADES"){
+        auto old=value(r,"name");
+        name();
+        auto *color=f.line(r,"color","颜色",true);
+        auto *pick=new QPushButton("选择颜色");
+        f.row("",pick);
+        QObject::connect(pick,&QPushButton::clicked,&f,[&]{
+            auto c=QColorDialog::getColor(QColor(color->text()),&f);
+            if(c.isValid())color->setText(c.name());
+        });
+        order();
+        while(f.submit()){
+            bool valid=true;
+            int index=value(r,"sort_order").isEmpty()?0:value(r,"sort_order").toInt(&valid);
+            if(!valid || value(r,"name").trimmed().isEmpty() || !QColor(value(r,"color")).isValid()){
+                QMessageBox::warning(parent,"工种","请输入名称、有效颜色和整数排序");
+                continue;
+            }
+            if(checked(parent,doc.changeTrade(rev,old,value(r,"name"),value(r,"color"),index)) || rev!=doc.revision())break;
+        }
+        return;
+    }
+    if(section=="RESOURCES"){
+        name();
+        if(!original){
+            put(r,"type","equipment");
+            f.choice(r,"type","类别",{"crew","equipment","access","workface","inspector","resource"});
+        }else f.row("类别",new QLabel(value(r,"type")));
+        f.line(r,"capacity","容量",false,"1");
+        f.line(r,"skills","班组技能",true,"多个工种用英文逗号分隔");
+        f.line(r,"crew_demand","班组需求量");
+        f.flag(r,"enabled","启用",true);
+        f.flag(r,"is_workface","兼作作业面");
+        f.line(r,"available_from","启用日期",false,"yyyy-MM-dd");
+        f.line(r,"available_until","停用日期",false,"yyyy-MM-dd");
+        ref("activation","启用事件","EVENTS");
+        ref("deactivation","停用事件","EVENTS");
+        notes();
+    }else if(section=="DEPENDENCIES"){
+        f.reference(r,"@id","前置",source,{"TASKS","EVENTS"});
+        f.reference(r,"@to","后继",source,{"TASKS","EVENTS"});
+        put(r,"@arrow","->");
+        link();
+    }else if(section=="PROCESSES" || section=="WORK_STEPS"){
+        name();trade();notes();
+        if(section=="PROCESSES"){
+            f.line(r,"productivity","每班组小时产量");
+            f.line(r,"unit","计量单位",true);
+            f.line(r,"efficiency","效率",false,"1");
+        }else{
+            ref("process","所属工序","PROCESSES");
+            f.choice(r,"role","步骤作用",{"prerequisite","execution","postcondition","output"},"execution");
+            f.choice(r,"type","类型",{"work","logistics","wait","inspection","milestone"},"work");
+            f.choice(r,"calendar","日历",{"working","elapsed"},"working");
+            f.choice(r,"status","事件状态",{"derived","pending","planned","occurred"},"derived");
+            f.flag(r,"noisy","噪音");
+            f.line(r,"duration_minutes","工期（分钟）",false,"480");
+            order();
+        }
+    }else if(section=="PROCESS_LINKS" || section=="STEP_LINKS"){
+        auto type=section=="PROCESS_LINKS"?"PROCESSES":"WORK_STEPS";
+        ref("from","前置",type);ref("to","后继",type);link();
+    }else if(section=="PATH_NODES"){
+        name();notes();
+        f.choice(r,"type","节点类型",{"junction","entrance","loading","elevator","stair","workface"},"junction");
+    }else if(section=="PATH_SEGMENTS"){
+        name();notes();
+        ref("from","起点","PATH_NODES");ref("to","终点","PATH_NODES");
+        f.choice(r,"direction","方向",{"two_way","forward"},"two_way");
+        f.line(r,"travel_minutes","通行分钟",false,"10");
+        if(!original){
+            put(access,"@id","R"+QString::number(doc.nextId("RESOURCES")));
+            put(access,"type","access");
+            put(r,"resource",value(access,"@id"));
+            f.line(access,"capacity","新通道容量",false,"1");
+            f.flag(access,"enabled","启用通道",true);
+            f.flag(access,"is_workface","兼作作业面");
+        }else f.row("通道",new QLabel(value(r,"resource")+"（在施工资源中调整容量和启停）"));
+    }else if(section=="ROUTES"){
+        name();notes();trade();
+        ref("alternative","替代路线","ROUTES");
+    }else if(section=="ROUTE_STEPS"){
+        ref("route","路线","ROUTES");
+        ref("segment","路段","PATH_SEGMENTS");
+        order();
+        f.line(r,"duration_minutes","工期（分钟）");
+        f.line(r,"demand","需求量",false,"1");
+        f.flag(r,"reverse","反向");
+    }else if(section=="MATERIALS"){
+        name();
+        f.line(r,"unit","单位",true);
+        f.line(r,"opening","期初库存");
+        f.line(r,"opening_at","期初时刻");
+    }else if(section.startsWith("SPACE_")){
+        if(section=="SPACE_STATE"){
+            ref("@id","空间","RESOURCES");
+            f.line(r,"at","确认时刻");
+        }else{
+            f.reference(r,"@id","任务或事件",source,{"TASKS","EVENTS"});
+            ref("@resource","空间","RESOURCES");
+        }
+        for(auto key:QStringList{"handed_over","accessible","restricted","protected","closed","accepted"})
+            f.choice(r,key,key,{"","true","false"});
+        f.row("",new QLabel("每条规则只选一项属性。"));
+    }else{
+        if(section!="DELIVERIES")ref("@id","施工任务","TASKS");
+        if(section=="ACTUALS"){
+            if(!original)put(r,"status","not_started");
+            f.choice(r,"status","执行状态",{"unknown","not_started","in_progress","suspended","completed","cancelled"});
+            span();
+            f.line(r,"resume","复工时刻");
+            f.line(r,"completed","完成量");
+            f.line(r,"remaining_minutes","剩余分钟");
+            ref("crew","实际班组","RESOURCES");
+        }else if(section=="ACTUAL_WORK")span();
+        else if(section=="REQUIREMENTS" || section=="ACTUAL_OCCUPANCY"){
+            ref("@resource","资源","RESOURCES");
+            f.line(r,"demand","数量",false,"1");
+            if(section=="ACTUAL_OCCUPANCY")span();
+            else{
+                f.choice(r,"occupancy","占用阶段",{"full","productive","start","finish","until_release"},"full");
+                f.line(r,"phase_minutes","阶段分钟");
+                ref("release","释放事件","EVENTS");
+            }
+        }else{
+            ref(section=="DELIVERIES"?"@id":"@material","材料","MATERIALS");
+            f.line(r,"quantity","数量");
+            f.line(r,"unit","单位",true);
+            if(section!="MATERIAL_DEMANDS")f.line(r,"time","时刻");
+            if(section=="DELIVERIES"){
+                if(!original)put(r,"status","pending");
+                f.choice(r,"status","到货状态",{"pending","expected","received"});
+                ref("source","来源事件","EVENTS");
+            }
+        }
+    }
+    while(f.submit()){
+        if(!original){
+            if(section=="RESOURCES"){
+                auto type=value(r,"type");
+                put(r,"@id",(type=="crew"?"C":type=="equipment"?"E":type=="workface"?"S":"R")+id);
+            }else if(section=="MATERIALS")put(r,"@id","M"+id);
+            else if(QStringList{"PROCESSES","WORK_STEPS","STEP_LINKS","PROCESS_LINKS","PATH_NODES","PATH_SEGMENTS","ROUTES","ROUTE_STEPS"}.contains(section))
+                put(r,"@id",id);
+        }
+        QVector<Change> changes{{original,r}};
+        if(!access.fields.isEmpty()){
+            put(access,"name",value(r,"name"),true);
+            changes.append(Change{{},access});
+        }
+        if(checked(parent,doc.applyChanges(rev,changes)) || rev!=doc.revision())break;
+    }
+}
+}
+void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selected){
+    if(!doc.snapshot())return;
+    if(!selected.isEmpty()){
+        for(const auto &r:doc.records())if(r.at.section==section && r.at.entity==selected){
+            editBusiness(parent,doc,section,r);
+            return;
+        }
+        return;
+    }
+    QDialog dialog(parent);
+    dialog.setWindowTitle(titles.value(section));
+    auto *layout=new QVBoxLayout(&dialog);
+    auto *filter=new QLineEdit;
+    filter->setPlaceholderText("搜索名称、编号或属性");
+    layout->addWidget(filter);
+    auto *list=new QTreeWidget;
+    list->setHeaderLabels({"编号 / 日期","名称 / 对象","详情"});
+    layout->addWidget(list);
+    auto *actions=new QHBoxLayout;
+    layout->addLayout(actions);
+    Document entries;
+    quint64 rev=0;
+    auto reload=[&]{
+        rev=doc.revision();
+        entries.clear();
+        list->clear();
+        for(const auto &r:doc.records())if(r.at.section==section){
+            QStringList details;
+            for(auto [key,field]:r.fields.asKeyValueRange())
+                if(key!="@id" && key!="name")details<<key+"="+field.value;
+            QStringList cells{r.at.entity,value(r,"name"),details.join("   ")};
+            if(!cells.join(" ").contains(filter->text(),Qt::CaseInsensitive))continue;
+            auto *item=new QTreeWidgetItem(list,cells);
+            if(section=="TRADES")item->setForeground(1,QColor(value(r,"color")));
+            entries.append(r);
+        }
+        list->resizeColumnToContents(2);
+    };
+    auto button=[&](QString title,auto operation){
+        auto *b=new QPushButton(title);
+        actions->addWidget(b);
+        QObject::connect(b,&QPushButton::clicked,&dialog,[&,operation]{
+            if(rev!=doc.revision()){reload();return;}
+            operation(list->indexOfTopLevelItem(list->currentItem()));
+            reload();
+        });
+        return b;
+    };
+    button("新增",[&](int){editBusiness(&dialog,doc,section,{});});
+    auto *edit=button("编辑",[&](int i){if(i>=0)editBusiness(&dialog,doc,section,entries[i]);});
+    QObject::connect(list,&QTreeWidget::itemDoubleClicked,edit,&QPushButton::click);
+    if(section=="RESOURCES")button("资源日历",[&](int i){if(i>=0)calendarEditor(&dialog,doc,entries[i].at.entity);});
+    button("删除",[&](int i){
+        if(i<0)return;
+        auto r=entries[i];
+        QStringList refs;
+        if(section=="RESOURCES")for(const auto &row:doc.records())if(row.at.section!=section)
+            for(const auto &field:row.fields)if(!field.quoted && field.value==r.at.entity)
+                refs<<row.at.section+" "+row.at.entity;
+        if(!refs.empty()){QMessageBox::information(&dialog,"请先处理资源引用",refs.join("\n"));return;}
+        if(QMessageBox::question(&dialog,"删除确认","删除"+titles.value(section)+" "+r.at.entity+" "+value(r,"name")+"？")!=QMessageBox::Yes)return;
+        checked(&dialog,section=="TRADES"?doc.changeTrade(rev,value(r,"name"),{},{},0):doc.applyChanges(rev,{{r,{}}}));
+    });
+    auto *close=new QPushButton("关闭（已确认的修改保留在内存中）");
+    actions->addWidget(close);
+    QObject::connect(close,&QPushButton::clicked,&dialog,&QDialog::accept);
+    QObject::connect(filter,&QLineEdit::textChanged,&dialog,reload);
+    reload();
+    dialog.resize(820,510);
+    dialog.exec();
+}
+void taskSite(QWidget *parent,ProjectDocument &doc,int id){
+    auto rev=doc.revision();
+    for(auto r:doc.records())if(r.at.section=="TASKS" && r.at.entity=="T"+QString::number(id)){
+        auto original=r;
+        Form form(parent,"工期与生产率");
+        form.choice(r,"mode","工期模式",{"fixed","quantity","physical"},"fixed");
+        form.line(r,"quantity","工程量");
+        form.line(r,"unit","单位",true);
+        form.line(r,"productivity","单位 / 班组小时");
+        form.line(r,"efficiency","效率",false,"1");
+        form.choice(r,"crew_occupancy","班组占用",{"full","productive"},"productive");
+        auto *sync=new QCheckBox("同步至所属工序标准");
+        sync->setEnabled(r.fields.contains("process"));
+        form.row("",sync);
+        if(!form.submit())return;
+        QVector<Change> changes{{original,r}};
+        if(sync->isChecked())for(auto p:doc.records())if(p.at.section=="PROCESSES" && p.at.entity==value(r,"process")){
+            auto before=p;
+            for(auto k:{"unit","productivity","efficiency"})put(p,k,value(r,k),QString(k)=="unit");
+            changes.append(Change{before,p});
+        }
+        checked(parent,doc.applyChanges(rev,changes));
+        return;
+    }
+}
+}

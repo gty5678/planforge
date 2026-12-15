@@ -1,4 +1,7 @@
 #include "pfl_window.h"
+#include "pfl_forms.h"
+#include "task_tree.h"
+#include <QMenuBar>
 #include "pfl_charts.h"
 #include <QFile>
 #include <QSaveFile>
@@ -59,7 +62,7 @@ class PflWindow final:public QMainWindow {
     std::shared_ptr<std::atomic_bool> cancel;
     std::optional<ScheduleResult> current;
     QMap<int,QTreeWidgetItem *> taskRows;
-    QTreeWidget *rows=new QTreeWidget;
+    TaskTree *rows=new TaskTree;
     GanttWidget *gantt=new GanttWidget;
     NetworkWidget *network=new NetworkWidget;
     QTabWidget *tabs=new QTabWidget;
@@ -352,7 +355,7 @@ class PflWindow final:public QMainWindow {
             state->setText("排程失败 "+result.termination);
             return;
         }
-        auto data=prepareCharts(input,result);
+        auto prepared=prepareCharts(input,result);
 
         if(result.inputDigest!=text::fingerprint(input))return;
         crewCalendar->clear();
@@ -372,9 +375,9 @@ class PflWindow final:public QMainWindow {
             }
         }
 
-        gantt->setPreparedData(data);
-        network->setPreparedData(data);
-        single->setPreparedData(data);
+        gantt->setPreparedData(prepared);
+        network->setPreparedData(prepared);
+        single->setPreparedData(prepared);
         for(auto *chart:QList<ChartView *>{gantt,network,single})chart->setEnabled(true);
         current=result;
         updateActions();
@@ -390,8 +393,8 @@ class PflWindow final:public QMainWindow {
         try{
             if(save){
                 QSaveFile file(target);
-                auto data=text::resultFile(*current,path);
-                if(!file.open(QIODevice::WriteOnly) || file.write(data)!=data.size() || !file.commit())
+                auto bytes=text::resultFile(*current,path);
+                if(!file.open(QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.commit())
                     QMessageBox::warning(this,"保存失败",file.errorString());
             }else{
                 QFile file(target);
@@ -454,6 +457,33 @@ public:
         records->setColumnWidth(0,220);
         tabs->addTab(records,"工程记录");
         tabs->addTab(crewCalendar,"班组工作区间");
+        auto run=[this](auto action){
+            auto rev=doc.revision();
+            if(!doc.snapshot())return;
+            action();
+            if(doc.revision()!=rev)refresh();
+        };
+        auto *settings=menuBar()->addMenu("项目");
+        settings->addAction("项目设置",this,[=,this]{run([this]{projectSettings(this,doc);});});
+        settings->addAction("项目日历",this,[=,this]{run([this]{calendarEditor(this,doc);});});
+        auto group=[=,this](QMenu *menu,QList<QPair<QString,QString>> items){
+            for(auto [title,key]:items)menu->addAction(title,this,[=,this]{
+                run([=,this]{manage(this,doc,key);});
+            })->setObjectName(key);
+        };
+        group(settings,{{"工种与颜色","TRADES"},{"施工资源","RESOURCES"},{"约束关系","DEPENDENCIES"}});
+        group(menuBar()->addMenu("工序模板"),{{"工序库","PROCESSES"},{"工序衔接","PROCESS_LINKS"},
+            {"模板步骤","WORK_STEPS"},{"步骤关系","STEP_LINKS"}});
+        group(menuBar()->addMenu("路径与空间"),{{"路径节点","PATH_NODES"},{"通行路段","PATH_SEGMENTS"},
+            {"运输路线","ROUTES"},{"路线步骤","ROUTE_STEPS"},{"空间状态","SPACE_STATE"},
+            {"空间前提","SPACE_CONDITIONS"},{"完成效果","SPACE_EFFECTS"}});
+        auto *site=menuBar()->addMenu("现场");
+        site->addAction("选中任务的生产率",this,[=,this]{
+            if(auto *item=rows->currentItem())run([=,this]{taskSite(this,doc,item->data(0,Qt::UserRole).toInt());});
+        });
+        group(site,{{"施工实绩","ACTUALS"},{"实际工作区间","ACTUAL_WORK"},{"资源需求","REQUIREMENTS"},
+            {"实际占用","ACTUAL_OCCUPANCY"},{"材料库存","MATERIALS"},{"材料需求","MATERIAL_DEMANDS"},
+            {"到货","DELIVERIES"},{"实际消耗","ACTUAL_CONSUMPTION"}});
         auto *bar=addToolBar("工程");
         bar->addAction("新建",this,[this]{choose(true);});
         bar->addAction("打开",this,[this]{choose(false);});
@@ -579,15 +609,8 @@ public:
                 return;
             }
         });
-        connect(resourcesView,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item){
-            const auto key=item->text(0);
-            for(int i=0;i<doc.records().size();++i){
-                const auto &record=doc.records()[i];
-                if(record.at.section=="RESOURCES" && record.at.entity==key){
-                    editRecord(i);
-                    break;
-                }
-            }
+        connect(resourcesView,&QTreeWidget::itemDoubleClicked,this,[=,this](QTreeWidgetItem *item){
+            run([=,this]{manage(this,doc,"RESOURCES",item->text(0));});
         });
         for(auto *chart:QList<ChartView *>{gantt,network,single}){
             auto *controls=addToolBar(chart->objectName());
