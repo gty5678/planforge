@@ -487,6 +487,7 @@ public:
                 run([=,this]{manage(this,doc,key);});
             })->setObjectName(key);
         };
+        settings->addAction("约束总览",this,[=,this]{run([this]{overview(this,doc);});})->setObjectName("constraints");
         group(settings,{{"工种与颜色","TRADES"},{"施工资源","RESOURCES"},{"约束关系","DEPENDENCIES"}});
         group(menuBar()->addMenu("工序模板"),{{"工序库","PROCESSES"},{"工序衔接","PROCESS_LINKS"},
             {"模板步骤","WORK_STEPS"},{"步骤关系","STEP_LINKS"}});
