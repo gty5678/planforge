@@ -1,5 +1,8 @@
 #include "planforge/database.h"
 #include "interval_storage.h"
+#include "planforge/result_codec.h"
+#include <QCryptographicHash>
+#include <QDataStream>
 #include "workface_binding.h"
 #include <QDir>
 #include <QFileInfo>
@@ -101,6 +104,8 @@ void Database::initialize() {
         // Native C++ output extension; NULL means an older run has no exact ledger.
         if(!columns(s,"actual_occupancy").contains("demand"))
             s.execute("ALTER TABLE actual_occupancy ADD COLUMN demand REAL NOT NULL DEFAULT 1 CHECK(demand>0)");
+        if(!columns(s,"schedule_audit").contains("result_v1"))
+            s.execute("ALTER TABLE schedule_audit ADD COLUMN result_v1 BLOB");
         if(!columns(s,"task_schedule_results").contains("execution_status"))s.execute("ALTER TABLE task_schedule_results ADD COLUMN execution_status INTEGER");
         if(!columns(s,"task_schedule_results").contains("forecast_minutes"))s.execute("ALTER TABLE task_schedule_results ADD COLUMN forecast_minutes INTEGER");
         if(!columns(s,"task_resource_demands").contains("occupancy")){
@@ -237,6 +242,66 @@ void Database::setCurrentScheduleRun(int id) {
         s.execute("UPDATE schedule_runs SET is_current = 1 WHERE id = ?", {id});
     });
 }
+QByteArray Database::inputDigest(const ProjectSettings &p) const {
+    // Hash only editable inputs. Publishing changes the current run and hence
+    // the next solve's baseline, but does not itself edit the project.
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    QByteArray buffer;
+    QDataStream out(&buffer,QIODevice::WriteOnly);
+    out.setVersion(QDataStream::Qt_6_0);
+    out<<p.projectStart<<p.statusDate<<p.weekendWorking<<p.ignoreNoiseRestrictions<<p.workSessions
+       <<p.requiredFinish<<p.optimizationGoal<<p.overtimeLunch<<p.overtimeNight<<p.overtimeHoliday
+       <<p.crewMaxDailyHours<<p.crewMaxConsecutiveDays<<p.resourceLevelingMode;
+    session([&](DatabaseSession &s){
+        for(QString table:{"tasks","dependencies","resources","task_resource_demands","task_production",
+            "activity_execution","actual_occupancy","crew_skills","crew_calendar_exceptions","calendar_exceptions",
+            "materials","stock_entries","space_rules","path_nodes","path_segments","path_segment_calendar_exceptions",
+            "process_templates","process_template_dependencies","work_template_steps","work_template_step_dependencies"}){
+            out<<table<<s.rows("SELECT * FROM "+table+" ORDER BY rowid");
+        }
+    });
+    hash.addData(buffer);
+    return hash.result();
+}
+ScheduleResult Database::loadSchedule(std::optional<int> requested) const {
+    auto run=requested?requested:currentScheduleRunId();
+    ScheduleResult result;
+    result.status=ScheduleStatus::Invalid;
+    result.termination="no_saved_run";
+    if(!run)return result;
+    Rows audit;
+    session([&](DatabaseSession &s){
+        audit=s.rows("SELECT * FROM schedule_audit WHERE run_id=?",{*run});
+    });
+    if(!audit.isEmpty() && !audit.first()["result_v1"].isNull()){
+        result=decodeSchedule(audit.first()["result_v1"].toByteArray());
+        result.stale=result.inputDigest.isEmpty() || result.inputDigest!=inputDigest(projectSettings());
+        return result;
+    }
+    // No joins to today's tasks or facts. A missing status is non-publishable.
+    result.legacy=true;
+    result.termination="legacy_unknown";
+    if(!audit.isEmpty()){
+        result.siteTimeline=audit.first()["timeline"].toString().split('\n',Qt::SkipEmptyParts);
+        int code=audit.first()["status"].toInt();
+        if(code>=0 && code<=int(ScheduleStatus::Cancelled))result.status=ScheduleStatus(code);
+    }
+    const auto rows=scheduleResults(*run);
+    for(auto [id,row]:rows.asKeyValueRange()){
+        if(row.dates){
+            result.dates[id]=*row.dates;
+            result.objectives.subsetFinish=std::max(result.objectives.subsetFinish,row.dates->finish);
+            if(row.forecastMinutes)result.forecast[id]=*row.dates;
+        }
+        if(row.forecastMinutes)result.remainingMinutes[id]=*row.forecastMinutes;
+        if(row.executionStatus)result.actuals[id].status=*row.executionStatus;
+        if(row.crewId)result.crewAssignments[id]=*row.crewId;
+        if(row.productiveIntervals)result.productiveIntervals[id]=*row.productiveIntervals;
+        if(!row.occupancy.isEmpty())result.occupancy[id]=row.occupancy;
+        result.reasons[id]=row.reason;
+    }
+    return result;
+}
 int Database::saveSchedule(const QMap<int, StoredScheduleResult> &results, QString name, QString statusDate, QString optimizationGoal,const ScheduleResult *audit) {
     if (name.isNull()) name = "排程 " + QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss");
     name = name.trimmed();
@@ -251,7 +316,7 @@ int Database::saveSchedule(const QMap<int, StoredScheduleResult> &results, QStri
         runId = query.lastInsertId().toInt();
         if(audit){
             if(!audit->publishable())throw std::invalid_argument("不可发布诊断或无效排程");
-            s.execute("INSERT INTO schedule_audit(run_id,status,timeline) VALUES(?,?,?)",{runId,int(audit->status),QStringLiteral("")+audit->siteTimeline.join('\n')});
+            s.execute("INSERT INTO schedule_audit(run_id,status,timeline,result_v1) VALUES(?,?,?,?)",{runId,int(audit->status),QStringLiteral("")+audit->siteTimeline.join('\n'),encodeSchedule(*audit)});
             for(auto task=audit->occupancy.cbegin();task!=audit->occupancy.cend();++task)
                 for(auto resource=task->cbegin();resource!=task->cend();++resource)
                     s.execute("INSERT INTO schedule_occupancy VALUES(?,?,?,?)",{runId,task.key(),resource.key(),detail::encodeIntervals(resource.value())});

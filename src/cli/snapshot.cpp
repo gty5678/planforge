@@ -61,10 +61,10 @@ void insert(DatabaseSession &s,const text::Input &input,ImportPolicy policy){
     QStringList sessions;
     for(auto [a,b]:c.sessions)sessions<<a.toString("HH:mm")+"-"+b.toString("HH:mm");
     s.execute("UPDATE schedule_settings SET plan_name=?,project_start=?,weekend_working=?,ignore_noise_restrictions=?,"
-              "work_sessions=?,status_date=?,optimization_goal=?,crew_max_daily_hours=?,crew_max_consecutive_days=?,"
+              "work_sessions=?,required_finish=?,status_date=?,optimization_goal=?,crew_max_daily_hours=?,crew_max_consecutive_days=?,"
               "resource_leveling_mode=?,auto_recalculate=0 WHERE id=1",
               {nonnull(input.name),date(m.projectStart.date()),int(c.weekendWorking),int(c.ignoreNoiseRestrictions),
-               sessions.join(','),date(o.statusDate),token(o.optimizationGoal),*o.crewMaxDailyHours,o.crewMaxConsecutiveDays,token(o.resourceLevelingMode)});
+               sessions.join(','),date(o.requiredFinish),date(o.statusDate),token(o.optimizationGoal),*o.crewMaxDailyHours,o.crewMaxConsecutiveDays,token(o.resourceLevelingMode)});
     for(auto [d,working]:c.exceptions.asKeyValueRange())
         s.execute("INSERT INTO calendar_exceptions(exception_date,is_working) VALUES(?,?)",{date(d),int(working)});
     auto trade=[&](QString name){
@@ -143,30 +143,6 @@ void insert(DatabaseSession &s,const text::Input &input,ImportPolicy policy){
     }
     Database::writeSite(s,m.site);
 }
-}
-text::ParseResult readFile(const QString &path){
-    QFile file(path);
-    if(file.open(QIODevice::ReadOnly)){
-        auto bytes=file.read(text::maxBytes+1);
-        if(file.error()==QFile::NoError)return text::parse(bytes,path);
-    }
-    return {std::nullopt,{{{path,{},{}},"PFL700",file.errorString()}}};
-}
-bool sameFile(const QString &input,const QString &output){
-    QFileInfo from(input),to(output);
-    std::error_code ec;
-    auto resolved=[](const QFileInfo &file){
-        auto directory=file.absoluteDir();
-        auto parent=directory.canonicalPath();
-        auto path=QDir(parent.isEmpty()?directory.absolutePath():parent).filePath(file.fileName());
-#ifdef Q_OS_WIN
-        return path.toCaseFolded();
-#else
-        return path;
-#endif
-    };
-    return resolved(from)==resolved(to) || (from.exists() && to.exists() &&
-        std::filesystem::equivalent(from.filesystemFilePath(),to.filesystemFilePath(),ec));
 }
 QByteArray exportFile(QString path){
     QTemporaryDir dir;check(dir.isValid(),dir.errorString());

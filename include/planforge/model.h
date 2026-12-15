@@ -188,8 +188,60 @@ struct ScheduleConflict {
     QVector<int> blockers;
     Span window;
     int materialId=0;
+    QDateTime releaseAt{},readyAt{};
+    std::optional<double> required{},available{};
+    QString source="forecast";
+    bool binding=false;
+    int spaceId=0;
+    std::optional<SpaceFlag> flag{};
+    std::optional<bool> state{};
+    int eventId=0;
+};
+using CauseMap=QMap<int,QVector<ScheduleConflict>>;
+struct TimelineEntry {
+    QString kind,source;
+    int entityId=0,taskId=0;
+    QDateTime time;
+    std::optional<double> quantity{};
+    QString unit{};
+    std::optional<SpaceFlag> flag{};
+    std::optional<bool> state{};
+};
+struct ResourceUsage {
+    Span window;
+    double peak=0,loadHours=0,capacityHours=0;
+    std::optional<double> utilization;
+    int bindingCount=0;
+};
+struct ObjectiveValues {
+    int scheduled=0,pending=0,switches=0;
+    qint64 pendingPenalty=0;
+    bool locationProxy=false;
+    QDateTime finish,subsetFinish;
+    std::optional<qint64> startDeviationMs,finishDeviationMs,crewIdleMs,lateDays;
+    std::optional<int> crewChanges;
+};
+struct SearchInfo {
+    OptimizationGoal requested=OptimizationGoal::Stable,strategy=OptimizationGoal::Stable;
+    int selectedCandidate=0;
+    QString fallbackReason;
+    bool fallback=false;
+    int maxCandidates=0,repairDepth=0,horizonDays=0,timeoutMs=0;
+    qint64 maxIterations=0,elapsedMs=0;
+    std::optional<qint64> finishCostMs;
+    QMap<int,CauseMap> attempts;
 };
 struct ScheduleResult {
+    ObjectiveValues objectives;
+    SearchInfo search;
+    CauseMap causes,hardIssues,factIssues;
+    QVector<TimelineEntry> timeline;
+    QMap<int,ResourceUsage> usage;
+    QMap<int,QVector<int>> pendingRoots,downstream;
+    QMap<int,int> remainingMinutes;
+    QByteArray inputDigest;
+    bool legacy=false,stale=false;
+
     ScheduleStatus status=ScheduleStatus::Feasible;
     QMap<int,QStringList> violations;
     QStringList siteTimeline;
@@ -224,6 +276,7 @@ struct ScheduleOptions {
     qint64 maxIterations=1000000000;
     int horizonDays=36600;
     int timeoutMs=0;
+    QDate requiredFinish{};
 };
 // UTC is a storage-neutral civil clock here, not a conversion from local time.
 inline QDateTime civil(QDate date, QTime time) { return QDateTime(date, time, QTimeZone::UTC); }

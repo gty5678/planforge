@@ -2,6 +2,7 @@
 #include <QtTest>
 #include <QTemporaryDir>
 #include "planforge/application.h"
+#include "planforge/result_codec.h"
 using namespace pf;
 namespace {
 struct Fixture {QTemporaryDir directory;Database db{directory.filePath("schedule.db")};};
@@ -14,6 +15,31 @@ Dependency getDependency(Database &db,int id){for(auto value:db.dependencies())i
 class DatabaseContractTests:public QObject {
     Q_OBJECT
 private slots:
+    void resultSnapshotSurvivesEditingAndReopening(){
+        Fixture fixture;
+        auto &db=fixture.db;
+        int id=task(db,"现场记录");
+        ActivityExecution x;x.status=ExecutionStatus::Suspended;
+        x.actualStart=civil(QDate(2026,10,2),QTime(9,0));
+        db.saveExecution(id,x);
+        auto saved=SchedulingService(db).recalculate();
+        QCOMPARE(saved.result.status,ScheduleStatus::Partial);
+        auto loaded=Database(db.path()).loadSchedule(saved.runId);
+        QVERIFY(!loaded.stale && !loaded.legacy);
+        QCOMPARE(encodeSchedule(loaded),encodeSchedule(saved.result));
+        db.saveExecution(id,{});
+        auto historical=db.loadSchedule();
+        QVERIFY(historical.stale);
+        QCOMPARE(historical.actuals[id].status,ExecutionStatus::Suspended);
+        QCOMPARE(historical.conflicts[id].first().code,"RESUME_UNKNOWN");
+        auto next=SchedulingService(db).recalculate();
+        QVERIFY(next.runId!=saved.runId);
+        QVERIFY(!db.loadSchedule().stale);
+        QVERIFY(db.loadSchedule(saved.runId).stale);
+        db.session([&](DatabaseSession &s){s.execute("UPDATE schedule_audit SET result_v1=? WHERE run_id=?",
+                                                    {QByteArray("invalid"),next.runId});});
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,db.loadSchedule());
+    }
     void cancelledAndRejectedRunsKeepPreviousVersion(){
         Fixture fixture;int id=task(fixture.db,"实绩与原子性");auto first=SchedulingService(fixture.db).recalculate();QVERIFY(first.runId>0);
         std::atomic_bool cancel=true;auto cancelled=SchedulingService(fixture.db).recalculate(std::nullopt,&cancel);

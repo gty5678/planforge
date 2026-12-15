@@ -1,5 +1,18 @@
 # 本机迁移验收清单
 
+## 2026-12-15 排程引擎 P1
+
+基于 a2b3bda。P0 原始桌面配置 11 组通过。P1 在 macOS arm64 上通过桌面 12 组、纯文本 7 组和无 GUI 存储版 10 组 CTest。复现命令见 [引擎分层](ENGINE.md)。保留原有 scheduler_parity_tests 的 9 个退役关系样例跳过，未修改期望快照。未在本机运行 Windows 或 Linux。
+
+| 项目 | 验收证据 |
+| --- | --- |
+| P1-01 | engine_tests 直接检查编译图、候选、资源窗口、WBS 和评价。预算不足、取消后再算不留预留。P0 反例及原有对照继续通过。 |
+| P1-02 | selectedConstraints、spaceAndCalendar、capacityAndIdle 检查分时满足、多容量、无预填班组、日历及相邻但不控制的反例。CLI 断言尾段占用、跨任务释放、修复历史和待排根因。 |
+| P1-03 | strategies、realLocations 及 CLI 场景比较覆盖基准、空档、截止日期、作业面和无效候选。历史日期不构成人为等待下界。 |
+| P1-04 | CLI 与 API、服务发布和窗口读取接口按业务 JSON 对比，仅移除 elapsed_ms。数据库覆盖旧库、部分结果、重开、输入变化、损坏和事务回滚。图表及离屏 UI 回归通过。 |
+
+examples 下 construction、minimal 返回 0，blocked、coverage 返回 10，invalid 返回 4。另配置关闭测试的纯文本版本并求解 construction。使用 otool 检查纯文本 CLI 与纯引擎基准的 Qt 依赖均仅含 QtCore。数据见 [性能记录](PERFORMANCE.md)。
+
 ## 2026-12-15 排程引擎 P0
 
 验收基线为 `5530ea0`。回归入口与复现命令见 [验证记录](VALIDATION.md)。本轮不涉及 P1 的构建分层、目标函数或完整结果存储。

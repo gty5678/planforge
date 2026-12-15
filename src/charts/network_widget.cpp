@@ -106,7 +106,8 @@ void NetworkWidget::rebuildNetwork() {
         const int a = network_.sourceToDisplay.value(left, left);
         const int b = network_.sourceToDisplay.value(right, right);
         if (a == b || !display.contains(a) || !display.contains(b) || criticalPairs_.contains({a,b})) continue;
-        const auto label=kind=="resource"?QStringLiteral("资源驱动"):QStringLiteral("开放事件");
+        const auto label=kind=="resource"?QStringLiteral("资源驱动"):kind=="release"?QStringLiteral("释放事件"):
+            kind=="space"?QStringLiteral("空间状态"):kind=="material"?QStringLiteral("材料到货"):QStringLiteral("开放事件");
         if (summaries.contains(a) || summaries.contains(b)) {
             links_.append({{a,b},1,label,true,true});
             criticalPairs_.insert({a,b});

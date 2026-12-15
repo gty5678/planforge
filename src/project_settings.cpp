@@ -28,7 +28,7 @@ WorkCalendar ProjectSettings::calendar(const QMap<QDate,bool> &exceptions) const
     c.validate();return c;
 }
 ScheduleOptions ProjectSettings::scheduleOptions() const {
-    ScheduleOptions options;options.optimizationGoal=optimizationGoal;options.statusDate=statusDate;options.crewMaxDailyHours=crewMaxDailyHours;
+    ScheduleOptions options;options.optimizationGoal=optimizationGoal;options.statusDate=statusDate;options.requiredFinish=requiredFinish;options.crewMaxDailyHours=crewMaxDailyHours;
     options.crewMaxConsecutiveDays=crewMaxConsecutiveDays;options.resourceLevelingMode=resourceLevelingMode;return options;
 }
 }

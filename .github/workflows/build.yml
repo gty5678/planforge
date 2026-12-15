@@ -60,3 +60,15 @@ jobs:
         with:
           name: planforge-${{ matrix.os }}
           path: out/
+  headless:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.0'
+          cache: true
+      - run: cmake --preset linux -B build/headless -DPLANFORGE_BUILD_GUI=OFF -DPLANFORGE_BUILD_STORAGE=OFF
+      - run: cmake --build build/headless --parallel 3
+      - run: ctest --test-dir build/headless --output-on-failure
+      - run: build/headless/planforge_engine_benchmark

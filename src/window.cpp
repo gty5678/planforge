@@ -78,25 +78,12 @@ void Window::updateTaskSearch(bool jump) {
 void Window::refresh() {
     auto selected=focusAfter_?focusAfter_:selectedId();QSet<int> expanded;for(QTreeWidgetItemIterator it(tree_);*it;++it)if((*it)->childCount()>0 && (*it)->isExpanded())expanded.insert((*it)->data(0,Qt::UserRole).toInt());
     expanded.unite(expandAfter_);expandAfter_.clear();
-    tasks_=database_.tasks();dependencies_=database_.dependencies();result_={};auto stored=database_.scheduleResults();
+    tasks_=database_.tasks();dependencies_=database_.dependencies();result_=database_.loadSchedule();
     QSet<int> parents;
     for(const auto &t:tasks_)if(t.parentId)parents.insert(*t.parentId);
-    for(const auto &task:tasks_){
-        int id=task.id;const auto row=stored.value(id);
-        if(row.dates)result_.dates[id]=*row.dates;
-        if(row.forecastMinutes && row.dates)result_.forecast[id]=*row.dates;
-        if(row.executionStatus==pf::ExecutionStatus::Completed && row.dates){
-            auto &snapshot=result_.actuals[id];snapshot.status=pf::ExecutionStatus::Completed;
-            snapshot.actualStart=row.dates->start;snapshot.actualFinish=row.dates->finish;
-        }
-        result_.reasons[id]=row.reason;
-        if(row.crewId)result_.crewAssignments[id]=*row.crewId;
-        if(row.productiveIntervals)result_.productiveIntervals[id]=*row.productiveIntervals;
-        if(!row.dates && row.executionStatus!=pf::ExecutionStatus::Cancelled){
-            result_.pending[id]=row.reason;if(!parents.contains(id))result_.pendingTaskIds.insert(id);
-        }
-    }
-    if(!result_.pendingTaskIds.isEmpty())result_.status=pf::ScheduleStatus::Partial;
+    const bool outdated=result_.stale || result_.legacy;
+    QMap<int,QString> crewNames;
+    for(const auto &crew:database_.resources(pf::ResourceType::Crew))crewNames[crew.id]=crew.name;
     const auto settings=database_.projectSettings();
     ChartProject project{tasks_,dependencies_,result_,settings,database_.calendarExceptionMap(),{}};
     QStringList legend;
@@ -118,16 +105,15 @@ void Window::refresh() {
         QString type=summary?QStringLiteral("汇总任务（%1项）").arg(children.size()):task.type==pf::ActivityType::Milestone?QStringLiteral("事件·")+eventLabels.value(task.eventStatus):types.value(task.type);
         QString source;auto templateName=task.processTemplateId?templateNames.value(*task.processTemplateId):QString();
         if(!templateName.isEmpty()){if(task.templateInstanceId && *task.templateInstanceId==id)source="模板实例 · "+templateName;else if(task.templateInstanceId && task.workTemplateStepId){source="继承步骤 · "+templateName;auto step=stepNames.value(*task.workTemplateStepId);if(!step.isEmpty())source+=" / "+step;}else source="所属工序 · "+templateName;}
-        const auto snapshot=stored.value(id);
-        QString duration;int minutes=snapshot.forecastMinutes.value_or(task.durationMinutes);
+        QString duration;int minutes=result_.remainingMinutes.value(id,task.durationMinutes);
         if(!summary && task.type!=pf::ActivityType::Milestone && (settings.statusDate.isValid() || task.execution.status!=pf::ExecutionStatus::Unknown)){
             const QStringList labels{"未知","未开始","在施","暂停","完工","取消"};
-            type+=" · 现场"+labels.value(int(task.execution.status));
+            type+=(outdated?" · 当前输入":" · 现场")+labels.value(int(task.execution.status));
         }
         if(summary && result_.dates.contains(id)){auto span=result_.dates[id];duration=QString::number(pf::WorkCalendar::naturalDaysBetween(span.start.date(),span.finish.date()))+" 自然日";}
         else if(task.type==pf::ActivityType::Milestone)duration="0（里程碑）";
-        else if(snapshot.executionStatus==pf::ExecutionStatus::Completed)duration="实际完工";
-        else if(!snapshot.forecastMinutes && task.production.mode==pf::DurationMode::QuantityDriven)duration="待估算";
+        else if(result_.actuals.value(id).status==pf::ExecutionStatus::Completed)duration="实际完工";
+        else if(!result_.remainingMinutes.contains(id) && task.production.mode==pf::DurationMode::QuantityDriven)duration="待估算";
         else if(!minutes)duration="待确认";
         else if(minutes<60)duration=QStringLiteral("%1分钟").arg(minutes);
         else if(minutes%60==0)duration=QStringLiteral("%1小时 / %2工日").arg(minutes/60.0,0,'g',6).arg(minutes/480.0,0,'g',6);
@@ -136,34 +122,56 @@ void Window::refresh() {
         auto span=result_.dates.value(id);
         QString crew=QStringLiteral("—");
         if (!summary) {
-            if (task.independentCrew) crew=QStringLiteral("独立班组");
-            else if (task.assignedCrew) crew=task.assignedCrew->name;
+            if (result_.crewAssignments.contains(id)){
+                int assigned=result_.crewAssignments.value(id);
+                crew=crewNames.value(assigned,QString("C%1").arg(assigned));
+            }else if (task.independentCrew) crew=QStringLiteral("独立班组");
             else if (task.needsSharedCrew()) crew=QStringLiteral("待计算");
         }
         QStringList values{task.displayName(summary),type,source.isEmpty()?QStringLiteral("—"):source,task.noisy && !summary?QStringLiteral("有"):QStringLiteral("—"),trade,crew,duration,spaces.join("、"),resources.join("、"),task.earliestStart.toString("yyyy-MM-dd HH:mm"),span.start.toString("yyyy-MM-dd HH:mm"),span.finish.toString("yyyy-MM-dd HH:mm"),result_.reasons.value(id),task.notes};
-        for(int col=0;col<values.size();++col){item->setText(col,values[col]);item->setToolTip(col,values[col]);}item->setToolTip(TaskTree::Name,task.notes);if(summary){auto font=item->font(0);font.setBold(true);item->setFont(0,font);}for(int child:children)append(child,item);item->setExpanded(expanded.contains(id));
+        for(int col=0;col<values.size();++col){item->setText(col,values[col]);item->setToolTip(col,values[col]);}item->setToolTip(TaskTree::Name,task.notes);
+        QStringList controls;
+        for(const auto &c:result_.causes.value(id))if(c.binding){
+            QString label=c.code;
+            if(c.resourceId)label+=QString(" · 资源 %1").arg(c.resourceId);
+            if(c.materialId)label+=QString(" · 材料 %1").arg(c.materialId);
+            for(int other:c.blockers)label+=QString(" · 任务 %1").arg(other);
+            controls.append(label);
+        }
+        if(!controls.isEmpty())item->setToolTip(TaskTree::Reason,QString("控制条件：%1").arg(controls.join("，")));
+        if(summary){auto font=item->font(0);font.setBold(true);item->setFont(0,font);}for(int child:children)append(child,item);item->setExpanded(expanded.contains(id));
     };
     for(int id:prepared.childIds())append(id,nullptr);if(selected)selectTask(*selected);focusAfter_.reset();
     updateTaskSearch();
     const int minimumWidths[]={220,90,110,60,80,120,120,150,140,110,130,130,180,180};
     for(int column=0;column<TaskTree::ColumnCount;++column){tree_->resizeColumnToContents(column);tree_->setColumnWidth(column,std::max(minimumWidths[column],tree_->columnWidth(column)));}
     QSignalBlocker historyBlock(history_);history_->clear();auto current=database_.currentScheduleRunId();int index=-1;for(const auto &run:database_.scheduleRuns()){history_->addItem(run["name"].toString(),run["id"]);if(current && run["id"].toInt()==*current)index=history_->count()-1;}history_->setCurrentIndex(index);
-    setWindowTitle(QFileInfo(database_.path()).fileName()+" — Planforge");QDateTime latest;
-    for(const auto &task:tasks_)if(!parents.contains(task.id) && result_.dates.contains(task.id)){auto finish=result_.dates[task.id].finish;if(!latest.isValid() || finish>latest)latest=finish;}
+    setWindowTitle(QFileInfo(database_.path()).fileName()+" — Planforge");const auto latest=result_.objectives.subsetFinish;
     QString color="#17324d",detail=latest.isValid()?latest.toString("yyyy-MM-dd HH:mm"):QStringLiteral("尚无排程结果");QStringList latestNames;
     for(const auto &task:tasks_)if(!parents.contains(task.id) && result_.dates.contains(task.id) && result_.dates[task.id].finish==latest)latestNames.append(task.displayName());
     QString tip=latest.isValid()?QStringLiteral("最晚完成任务：")+latestNames.join("、"):QStringLiteral("当前没有已计算完成时间的末级任务");
     deadline_->clear();deadline_->setToolTip(QString());
     if(!latest.isValid())color="#687985";
-    else if(settings.requiredFinish.isValid() && result_.pendingTaskIds.isEmpty()){
+    else if(settings.requiredFinish.isValid() && result_.isComplete() && !outdated){
         auto days=settings.requiredFinish.daysTo(latest.date());color=days>0?"#b42318":"#18733c";
         auto status=days>0?QStringLiteral("延期 %1 天").arg(days):days<0?QStringLiteral("提前 %1 天").arg(-days):QStringLiteral("按期");detail+="　"+status;
         deadline_->setText(days==0?QStringLiteral("预计按期完成"):QStringLiteral("预计")+status);deadline_->setStyleSheet("color: "+color+"; font-weight: 700; padding: 0 10px;");
         deadline_->setToolTip(QStringLiteral("当前预计完成：%1；要求完工：%2").arg(latest.toString("yyyy-MM-dd HH:mm"),settings.requiredFinish.toString(Qt::ISODate)));tip+="\n"+deadline_->toolTip();
     }
     if(latest.isValid() && !result_.pendingTaskIds.isEmpty()){detail+=QStringLiteral("　%1 项待排").arg(result_.pendingTaskIds.size());color="#a15c00";tip+=QStringLiteral("\n另有 %1 个末级任务尚未排入计划").arg(result_.pendingTaskIds.size());}
+    if(!result_.legacy && result_.search.selectedCandidate){
+        const auto &v=result_.objectives;
+        tip+=QString("\n策略 %1 · 已校验 %2 个候选 · 转场 %3%4")
+            .arg(pf::token(result_.search.strategy)).arg(result_.verified).arg(v.switches).arg(v.locationProxy?"（含代理指标）":"");
+        if(result_.search.finishCostMs && *result_.search.finishCostMs>0)
+            tip+=QString("\n比本次最快完整方案晚 %1 小时").arg(*result_.search.finishCostMs/3600000.,0,'g',5);
+    }
     finish_->setText((result_.pendingTaskIds.isEmpty()?"项目预计完成\n":"已排部分最晚完成\n")+detail);finish_->setToolTip(tip);finish_->setStyleSheet("background: "+color+"; color: white; border-radius: 7px; padding: 5px 14px; font-size: 15px; font-weight: 700;");
     if(resultsDirty_){finish_->setText("项目预计完成（待重排）\n"+detail);finish_->setStyleSheet("background: #D9822B; color: white; border-radius: 7px; padding: 5px 14px; font-size: 15px; font-weight: 700;");deadline_->setText("排程结果待更新");}
+    if(outdated){
+        finish_->setText((result_.legacy?"旧版结果（信息不完整）\n":"历史结果（输入已变化，待重排）\n")+detail);
+        deadline_->setText("排程结果待更新");
+    }
     tradeLegend_->setText(QStringLiteral("工种颜色：")+legend.join("　")+QStringLiteral("　深蓝色：混合工种汇总　<span style='color:#D32F2F;'>■</span> 关键路径（开启时）"));
     chart_->setPreparedData(prepared);network_->setPreparedData(prepared);singleNetwork_->setPreparedData(prepared);
     updateActions();statusBar()->showMessage(QStringLiteral("数据保存在：%1%2").arg(database_.path(),settings.autoRecalculate?QString():QStringLiteral(" · 手动重排模式")));

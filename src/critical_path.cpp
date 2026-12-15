@@ -6,6 +6,8 @@
 
 namespace pf {
 CriticalPathResult criticalPath(const ScheduleModel &model,const ScheduleResult &schedule,const ScheduleOptions &options){
+    if(!schedule.causes.isEmpty() || schedule.legacy || schedule.stale)
+        return criticalPath(model.tasks,model.dependencies,schedule,model.calendar,options.crewMaxDailyHours);
     auto m=SchedulingEngine::normalize(model,options);
     QMap<int,Resource> pool;
     if(m.availableResources)for(const auto &r:*m.availableResources)pool.insert(r.id,r);
@@ -19,6 +21,44 @@ CriticalPathResult criticalPath(const ScheduleModel &model,const ScheduleResult 
 CriticalPathResult criticalPath(const QVector<Activity> &tasks,const QVector<Dependency> &dependencies,
     const ScheduleResult &schedule,const WorkCalendar &calendar,std::optional<double> crewMaxDailyHours) {
     CriticalPathResult result;
+    if(schedule.legacy || schedule.stale)return result;
+    if(!schedule.causes.isEmpty() || !schedule.termination.isEmpty()){
+        // Traverse only evidence from the selected, verified pass. No proximity tolerance.
+        if(!schedule.publishable())return result;
+        QMap<int,int> parents;
+        for(const auto &task:tasks)if(task.parentId)parents[task.id]=*task.parentId;
+        QVector<int> queue;
+        auto include=[&](int id){
+            if(!result.taskIds.contains(id) && schedule.dates.contains(id)){
+                result.taskIds.insert(id);queue.append(id);
+            }
+        };
+        for(auto [id,span]:schedule.dates.asKeyValueRange())
+            if(span.finish==schedule.objectives.subsetFinish)include(id);
+        while(!queue.isEmpty()){
+            auto id=queue.takeLast();
+            for(const auto &cause:schedule.causes.value(id)){
+                if(!cause.binding)continue;
+                for(int pred:cause.blockers){
+                    if(cause.code=="FS")result.processLinks.insert({pred,id});
+                    else result.drivingLinks.insert({pred,id,cause.code=="CAPACITY"?"resource":
+                        cause.code=="ACTIVATION"?"availability":cause.spaceId?"space":"material"});
+                    include(pred);
+                }
+                if(cause.eventId){
+                    result.drivingLinks.insert({cause.eventId,id,"release"});
+                    include(cause.eventId);
+                }
+            }
+        }
+        for(int id:result.taskIds.values()){
+            while(parents.contains(id) && !result.taskIds.contains(parents[id])){
+                id=parents[id];result.taskIds.insert(id);
+            }
+        }
+        return result;
+    }
+    // Compatibility only for callers providing bare spans, without a solve result.
     QMap<int,Activity> byId; QSet<int> parents,leaves,dated;
     for (const auto &task:tasks) {byId[task.id]=task;if(task.parentId) parents.insert(*task.parentId);}
     for (const auto &task:tasks) if (!parents.contains(task.id)) {

@@ -1,0 +1,34 @@
+#pragma once
+#include "planforge/scheduler.h"
+
+namespace pf::engine {
+using Edges=QMap<int,QVector<int>>;
+struct Repair {
+    QVector<int> promote;
+    QMap<int,int> avoidCrew;
+    QSet<int> unresolved;
+};
+
+// Compiled once from normalized inputs. Heuristic ordering edges are private
+// to each serial pass and never enter this graph or independent verification.
+struct Compiled {
+    ScheduleModel model;
+    SiteConditions site;
+    QMap<int,Activity> byId;
+    Edges children,outgoing;
+    QSet<int> leaves;
+    QVector<int> leafOrder;
+    QMap<int,Resource> resources;
+    QMap<int,QVector<Dependency>> incoming;
+    QMap<int,QVector<SpaceRule>> spaceNeeds;
+    QMap<int,QMap<int,double>> materialNeeds;
+    explicit Compiled(const ScheduleModel &normalized);
+};
+bool reachable(const Edges &,int start,int target);
+ScheduleResult serial(const Compiled &,const QVector<Dependency> &,const ScheduleOptions &,bool grouped,const Repair &);
+ObjectiveValues evaluate(const Compiled &,const ScheduleOptions &,const ScheduleResult &);
+bool better(const ScheduleResult &,const ScheduleResult &,OptimizationGoal);
+int location(const Activity &);
+void analyze(const Compiled &,const ScheduleOptions &,ScheduleResult &);
+void summarizeWbs(const Compiled &,ScheduleResult &);
+}

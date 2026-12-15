@@ -202,7 +202,7 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
             if (single) singleNetworkDepth_=combo;
             else networkDepth_=combo;
         }
-        auto *critical=new QCheckBox(network?"突出关键路径":"显示关键路径");critical->setObjectName(network?(single?"singleNetworkCriticalPath":"networkCriticalPath"):"ganttCriticalPath");critical->setChecked(network);row->addWidget(critical);
+        auto *critical=new QCheckBox(network?"突出关键路径":"显示关键路径");critical->setToolTip("按本次求解的控制约束回溯，未计算 CPM 总时差或自由时差");critical->setObjectName(network?(single?"singleNetworkCriticalPath":"networkCriticalPath"):"ganttCriticalPath");critical->setChecked(network);row->addWidget(critical);
         connect(critical,&QCheckBox::toggled,view,[this,view,network](bool show){if(network)static_cast<NetworkWidget*>(view)->setShowCriticalPath(show);else chart_->setShowCriticalPath(show);});
         if(network)row->addWidget(button(action("导出完整时标网络图",single?"exportSingleNetwork":"exportNetwork",[this,single]{exportChart(true,single);}),"export","按当前层级、关键路径和缩放设置导出完整 PNG 图片",false,false));
         row->addStretch();row->addWidget(new QLabel("横向缩放"));row->addWidget(new QLabel("缩小"));

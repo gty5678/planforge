@@ -84,6 +84,7 @@ struct CapacityConflict {
     QDateTime retry;
     QVector<int> blockers;
     Span window;
+    double available=0;
 };
 
 std::optional<CapacityConflict> dailyCapacityConflict(const Resource &resource,
@@ -102,15 +103,16 @@ std::optional<CapacityConflict> dailyCapacityConflict(const Resource &resource,
         }
 
         const auto finish=boundary.isValid()?std::min(span.finish,boundary):span.finish;
-        if(resource.demand>capacity+1e-9)return CapacityConflict{boundary,{},{start,finish}};
+        if(resource.demand>capacity+1e-9)return CapacityConflict{boundary,{},{start,finish},capacity};
         const auto blockers=capacityBlockers(allocations,{start,finish},resource.demand,capacity,&calendar);
         if (!blockers.isEmpty()) {
             auto retry=boundary;
             for (const auto &blocker:blockers) {
                 if (!retry.isValid() || blocker.finish<retry) retry=blocker.finish;
             }
-            CapacityConflict conflict{retry,{},{start,std::min(retry,finish)}};
+            CapacityConflict conflict{retry,{},{start,std::min(retry,finish)},capacity};
             for(const auto &blocker:blockers){
+                conflict.available-=blocker.demand;
                 conflict.blockers.append(blocker.taskId);
                 conflict.window.start=std::max(conflict.window.start,blocker.start);
             }
@@ -142,7 +144,9 @@ ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &t
         if (diagnostic(r,options)) result.overloaded.insert(r.name);
         else {
             result.capacityExceeded.insert(r.name);
-            result.conflicts.append({"DEMAND_EXCEEDS_CAPACITY",r.id,{},{}});
+            ScheduleConflict gap{"DEMAND_EXCEEDS_CAPACITY",r.id,{},{}};
+            gap.required=r.demand;gap.available=r.capacity;
+            result.conflicts.append(gap);
         }
     }
     if (!result.capacityExceeded.isEmpty()) return result;
@@ -187,6 +191,9 @@ ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &t
             }
             if(end<result.dates.finish){
                 start=activityCalendar.nextWorkTime(end);
+                ScheduleConflict c{"CREW_CALENDAR",crew->id,{}, {end,start}};
+                c.readyAt=start;
+                result.conditions.append(c);
                 result.calendarDelayed.insert(crew->name);
                 continue;
             }
@@ -219,6 +226,10 @@ ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &t
             }
             if (violation.isValid()) {
                 activityCalendar.exceptions[violation]=false;
+                ScheduleConflict rest{"CREW_REST",crew->id,{},
+                    {civil(violation,QTime(0,0)),civil(violation.addDays(1),QTime(0,0))}};
+                if(result.dates.start.date()==violation)rest.readyAt=activityCalendar.nextWorkTime(result.dates.start);
+                result.conditions.append(rest);
                 result.calendarDelayed.insert(crew->name+QStringLiteral("连续工作上限")); continue;
             }
         }
@@ -240,7 +251,13 @@ ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &t
                 if(resource.availableFrom.isValid())open=std::max(open,civil(resource.availableFrom,QTime(0,0)));
                 if(part.start<open){
                     auto next=advance(task,resource,open,activityCalendar);
-                    if(next<=result.dates.start){result.unavailable=true;return result;}
+                    ScheduleConflict gate{"RESOURCE_AVAILABLE",resource.id,{},part};
+                    gate.releaseAt=open;gate.readyAt=next;
+                    if(resource.activationAt==open && resource.activationEventId){
+                        gate.code="ACTIVATION";gate.blockers.append(*resource.activationEventId);
+                    }
+                    if(next<=result.dates.start){result.conflicts.append(gate);result.unavailable=true;return result;}
+                    result.conditions.append(gate);
                     finishes.append(next);
                     break;
                 }
@@ -249,17 +266,46 @@ ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &t
                 if(diagnostic(resource,options))overloads.insert(resource.name);
                 else {
                     result.conflicts.append({"CAPACITY",resource.id,conflict->blockers,conflict->window});
+                    auto &cause=result.conflicts.last();
+                    cause.required=resource.demand;cause.available=conflict->available;
+                    cause.releaseAt=conflict->retry;
                     if(!conflict->retry.isValid()){
                         result.capacityExceeded.insert(resource.name);return result;
                     }
                     auto next=advance(task,resource,conflict->retry,activityCalendar);
                     if(next<=result.dates.start){result.unavailable=true;return result;}
+                    cause.readyAt=next;
                     result.delayed.insert(resource.name);finishes.append(next);
                 }
                 break;
             }
         }
         if(finishes.isEmpty()){
+            for(auto &cause:result.conflicts)
+                if(cause.readyAt.isValid() && (continuousCrew || usesWorkCalendar(task,activityCalendar)))
+                    cause.readyAt=activityCalendar.nextWorkTime(cause.readyAt);
+            if(result.dates.start>logicalStart && (continuousCrew || usesWorkCalendar(task,activityCalendar))){
+                auto ready=activityCalendar.nextWorkTime(logicalStart);
+                if(ready>logicalStart){
+                    bool identified=false;
+                    for(const auto &r:resources){
+                        auto single=resourceCalendar(calendar,{r});
+                        if(r.type==ResourceType::Crew && options.crewMaxDailyHours)
+                            single=single.limitedDailyHours(*options.crewMaxDailyHours);
+                        auto next=single.nextWorkTime(logicalStart);
+                        if(next<=calendar.nextWorkTime(logicalStart))continue;
+                        ScheduleConflict c{r.type==ResourceType::Crew?"CREW_CALENDAR":"RESOURCE_CALENDAR",r.id,{}, {logicalStart,next}};
+                        c.readyAt=next;
+                        result.conditions.append(c);
+                        identified|=next==ready;
+                    }
+                    if(!identified){
+                        ScheduleConflict c{"WORK_CALENDAR",0,{}, {logicalStart,ready}};
+                        c.readyAt=ready;
+                        result.conditions.append(c);
+                    }
+                }
+            }
             result.overloaded.unite(overloads);result.productiveIntervals=std::move(work);
             return result;
         }

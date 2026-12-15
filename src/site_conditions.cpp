@@ -60,7 +60,7 @@ Timeline changes(const SiteConditions &site,const SpaceRule &need,const Schedule
     return timeline;
 }
 }
-QDateTime spaceOpening(const SiteConditions &site,int taskId,const Span &span,const ScheduleResult &result,QString &reason,const WorkCalendar *control){
+QDateTime spaceOpening(const SiteConditions &site,int taskId,const Span &span,const ScheduleResult &result,QString &reason,const WorkCalendar *control,QVector<ScheduleConflict> *trace){
     for(const auto &need:site.spaceRequirements){
         if(control)control->poll();
         if(need.taskId!=taskId)continue;
@@ -71,7 +71,22 @@ QDateTime spaceOpening(const SiteConditions &site,int taskId,const Span &span,co
         if(matches)continue;
         reason=QString("空间 %1：%2 需为%3（状态未知、冲突或未满足）").arg(need.spaceId).arg(spaceLabels()[int(need.flag)],need.value?"是":"否");
         while(next!=timeline.cend() && next->mask!=expected)++next;
-        return next==timeline.cend()?QDateTime():next.key();
+        const auto opening=next==timeline.cend()?QDateTime():next.key();
+        if(trace){
+            ScheduleConflict c{opening.isValid()?"SPACE_READY":"SPACE_WINDOW",need.spaceId,{},span};
+            c.spaceId=need.spaceId;c.flag=need.flag;c.state=need.value;
+            c.readyAt=c.releaseAt=opening;
+            c.source=opening.isValid()?(next->actual?"fact":"forecast"):"unknown";
+            for(const auto &change:site.spaceChanges){
+                if(!change.taskId || change.spaceId!=need.spaceId || change.flag!=need.flag)continue;
+                auto time=result.dates.value(change.taskId).finish;
+                if(opening.isValid() ? (!next->actual && time==opening && change.value==need.value)
+                                    : (change.value!=need.value || !time.isValid()))
+                    c.blockers.append(change.taskId);
+            }
+            trace->append(c);
+        }
+        return opening;
     }
     return span.start;
 }
@@ -84,7 +99,15 @@ void auditSite(const ScheduleModel &model,ScheduleResult &result){
             .arg(spaceLabels()[int(change.flag)],change.value?"是":"否",change.taskId?QString("预测 · 任务 %1 完成").arg(change.taskId):"事实");
     }
     for(auto it=result.forecast.cbegin();it!=result.forecast.cend();++it){
-        QString reason;if(spaceOpening(site,it.key(),result.dates.value(it.key()),result,reason,&model.calendar)!=it->start)result.violations[it.key()]<<reason;
+        QString reason;
+        QVector<ScheduleConflict> trace;
+        if(spaceOpening(site,it.key(),result.dates.value(it.key()),result,reason,&model.calendar,&trace)!=it->start){
+            result.violations[it.key()]<<reason;
+            if(!trace.isEmpty()){
+                trace.last().code="SPACE_VIOLATION";
+                result.hardIssues[it.key()].append(trace.last());
+            }
+        }
     }
     result.siteTimeline.sort();
 }

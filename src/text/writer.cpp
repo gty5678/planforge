@@ -40,6 +40,7 @@ static QByteArray render(const Input &input,bool decisions){
     w.line("FORMAT","version=1");
     auto setting=[&](QString key,QString v){w.line("PROJECT",key+"="+v);};
     setting("name",quote(input.name));setting("start",timestamp(m.projectStart));
+    if(o.requiredFinish.isValid())setting("required_finish",day(o.requiredFinish));
     if(o.statusDate.isValid())setting("data_date",day(o.statusDate));
     setting("objective",token(o.optimizationGoal));setting("resource_leveling",token(o.resourceLevelingMode));
     setting("crew_max_daily_hours",o.crewMaxDailyHours?n(*o.crewMaxDailyHours):"none");

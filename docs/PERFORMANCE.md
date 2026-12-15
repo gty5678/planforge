@@ -39,3 +39,16 @@ python tools/verify_benchmark_png.py --directories build/benchmarks/5000-stable-
 可用 `python tools/verify_benchmark_png.py` 对三种 1000 活动导出逐块验证 CRC、格式/尺寸、完整 zlib 流和 SHA256；上面的 --directories 命令检查三种 5000 活动导出。报告写到 build/benchmarks/png-validation.json，每次覆盖为本次检查的图片集合，无需分配整张解压图片。此脚本只用于开发验证，应用运行不依赖 Python。
 
 Windows 可执行文件加 `.exe`。报告、视口图、完整导出及 `png-validation.json` 位于已忽略的 `build/benchmarks`。这些验证不代替四类关系、事件、日历、历史升级等独立 CTest 回归，也不证明 macOS/Linux 已通过。
+
+## P1 纯引擎与桌面抽测（2026-12-15）
+
+macOS 27.2.1 arm64，Apple M6，AppleClang 21.0.0，Qt 6.12.0，Ninja Release。按 [构建说明](ENGINE.md) 运行 build/headless/planforge_engine_benchmark。每行一个 JSON 对象。QCoreApplication 下单次计时只覆盖 calculate，含规范化、求解、校验和分析。默认 stable 无基准，首个候选使用 earliest 顺序。所有场景均构造并校验 1 个候选，feasible、completed、待排 0、违规 0。
+
+| 合成场景 | 末级数量 | 耗时 ms | 完成时刻 |
+| --- | ---: | ---: | --- |
+| 30 分钟 FS 链 | 1000 | 11.85 | 2027-01-27 12:00 |
+| 同一工序链 | 10000 | 68.04 | 2029-03-23 17:00 |
+| 同时就绪，独占同一设备 | 200 | 19.27 | 2026-11-18 12:00 |
+| 预计事件触发到货及空间开放，逐项预留 | 301 | 7.45 | 2026-11-27 15:00 |
+
+原桌面基准另运行 build/macos/planforge_benchmark --tasks 1000 --goal stable --output ui-final.json。1050 行、950 条依赖，validated=true，排程 170 ms，图表准备 1 ms，横道预览 15 ms，网络预览 26 ms。本次未启用完整 PNG 导出。链式场景的就绪集合很小，不能外推为一万个竞争任务的耗时。以上均为本机单次观察。

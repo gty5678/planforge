@@ -64,15 +64,30 @@ Ledger ledger(const SiteConditions &site,const Material &material,const Schedule
 }
 }
 QDateTime materialOpening(const SiteConditions &site,const ScheduleResult &result,const QMap<int,double> &needs,
-                          QDateTime earliest,QDateTime boundary,QString &reason,const WorkCalendar *control){
+                          QDateTime earliest,QDateTime boundary,QString &reason,const WorkCalendar *control,QVector<ScheduleConflict> *trace){
     if(needs.isEmpty())return earliest;
     for(const auto &material:site.materials){
         if(!needs.contains(material.id))continue;
         auto changes=ledger(site,material,result,boundary,control);double balance=material.openingStock;
-        const double demand=needs[material.id];QDateTime safe;
+        const double demand=needs[material.id];QDateTime safe;double openingBalance=0;
         for(auto it=changes.cbegin();it!=changes.cend();++it){
             balance+=it->received+it->expected-it->consumed-it->reserved;
-            if(balance+1e-9<demand)safe={};else if(!safe.isValid())safe=it.key();
+            if(balance+1e-9<demand)safe={};else if(!safe.isValid()){safe=it.key();openingBalance=balance;}
+        }
+        if(trace){
+            ScheduleConflict c{safe.isValid()?"MATERIAL_READY":"MATERIAL_SHORTAGE",0,{}, {},material.id};
+            c.releaseAt=c.readyAt=safe;
+            c.required=demand;c.available=safe.isValid()?openingBalance:balance;
+            c.source=safe.isValid()?"fact":"unknown";
+            for(const auto &e:site.stock){
+                if(e.materialId!=material.id || e.kind!=StockKind::Expected)continue;
+                auto at=e.taskId?result.dates.value(e.taskId).finish:e.time;
+                if(at.isValid() && at>=boundary && at>=material.openingAt && at<=safe)c.source="forecast";
+                if(e.taskId && at==safe && (!safe.isValid() || (at>=boundary && at>=material.openingAt)))c.blockers.append(e.taskId);
+            }
+            if(!safe.isValid())for(auto [other,reserved]:result.reservations.asKeyValueRange())
+                if(reserved.contains(material.id))c.blockers.append(other);
+            trace->append(c);
         }
         if(!safe.isValid()){
             reason=QString("%1 需 %2 %3，尚缺 %4 %3；等待确认到货或调整预留顺序").arg(material.name).arg(demand).arg(material.unit).arg(demand-balance);
@@ -85,18 +100,32 @@ QDateTime materialOpening(const SiteConditions &site,const ScheduleResult &resul
 void auditStock(const ScheduleModel &model,const ScheduleOptions &options,ScheduleResult &result){
     const auto boundary=civil(options.statusDate,model.calendar.sessions.first().first);
     for(auto it=result.forecast.cbegin();it!=result.forecast.cend();++it){
-        if(outstanding(model.site,it.key(),&model.calendar)!=result.reservations.value(it.key()))result.violations[it.key()]<<"材料预留与剩余需求不符";
+        if(outstanding(model.site,it.key(),&model.calendar)!=result.reservations.value(it.key())){
+            result.hardIssues[it.key()].append({"RESERVATION_MISMATCH",0,{},it.value()});
+            result.violations[it.key()]<<"材料预留与剩余需求不符";
+        }
     }
     for(const auto &material:model.site.materials){
         auto changes=ledger(model.site,material,result,boundary,&model.calendar);
         double actual=material.openingStock,forecast=actual;
         for(auto it=changes.cbegin();it!=changes.cend();++it){
             model.calendar.poll();
-            if(it.key()<material.openingAt && it->reserved>0)result.violations[0]<<"预留早于期初盘点";
+            if(it.key()<material.openingAt && it->reserved>0){
+                result.hardIssues[0].append({"RESERVATION_BEFORE_OPENING",0,{}, {it.key(),material.openingAt},material.id});
+                result.violations[0]<<"预留早于期初盘点";
+            }
             actual+=it->received-it->consumed;forecast+=it->received+it->expected-it->consumed-it->reserved;
             const auto label=it.key().toString(Qt::ISODate)+"  "+material.name+" ("+material.unit+")";
-            if(actual<-1e-9)result.historicalConflicts[0]<<label+" 实际负库存";
-            if(forecast<-1e-9 && (it->reserved>0 || forecast<actual-1e-9))result.violations[0]<<label+" 预测库存不足";
+            if(actual<-1e-9){
+                ScheduleConflict c{"NEGATIVE_STOCK",0,{}, {it.key(),{}},material.id};
+                c.source="fact";c.available=actual;result.factIssues[0].append(c);
+                result.historicalConflicts[0]<<label+" 实际负库存";
+            }
+            if(forecast<-1e-9 && (it->reserved>0 || forecast<actual-1e-9)){
+                ScheduleConflict c{"STOCK_DEFICIT",0,{}, {it.key(),{}},material.id};
+                c.available=forecast;result.hardIssues[0].append(c);
+                result.violations[0]<<label+" 预测库存不足";
+            }
             result.siteTimeline<<label+QString("  实收 +%1 实耗 -%2 预计到货 +%3 预留 -%4  实际余额 %5 预测余额 %6%7")
                 .arg(it->received).arg(it->consumed).arg(it->expected).arg(it->reserved).arg(actual).arg(forecast).arg(actual<0?"（实际负库存）":"");
         }

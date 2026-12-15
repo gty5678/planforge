@@ -6,7 +6,7 @@ struct Allocation { QDateTime start; QDateTime finish; double demand; int taskId
 using Allocations = QMap<int, QVector<Allocation>>;
 QVector<Span> occupancyIntervals(const Resource &resource,Span span,const QVector<Span> &work,QDateTime retainedFrom={});
 struct ResourceSlot {
-    QVector<ScheduleConflict> conflicts;
+    QVector<ScheduleConflict> conflicts,conditions;
     Span dates;
     QSet<QString> delayed;
     QSet<QString> calendarDelayed;

@@ -63,7 +63,9 @@
 
 ## 开发、构建与打包
 
-Windows 与 macOS 共用 C++20、CMake 3.24+、Ninja 和 Qt **6.12.0**。Qt 套件需包含 Core、Widgets、Sql、Concurrent、Test 及 QSQLITE 插件。PNG 分条导出优先使用系统 zlib，找不到时使用同版本 Qt 的 ZlibPrivate。每个 preset 使用独立的 `build/<配置名>` 目录，配置、构建和测试使用同名 preset。
+只需要核心与文本 CLI 时，见 [Headless 构建、求解阶段与三种目标](docs/ENGINE.md)。纯文本构建只依赖 QtCore，启用测试时另需 QtTest。
+
+桌面版 Windows 与 macOS 共用 C++20、CMake 3.24+、Ninja 和 Qt **6.12.0**。Qt 套件需包含 Core、Widgets、Sql、Concurrent、Test 及 QSQLITE 插件。PNG 分条导出优先使用系统 zlib，找不到时使用同版本 Qt 的 ZlibPrivate。每个 preset 使用独立的 `build/<配置名>` 目录，配置、构建和测试使用同名 preset。
 
 | 平台 | 工具链 | Debug | Release |
 | --- | --- | --- | --- |
@@ -196,7 +198,7 @@ Windows 与 macOS 统一使用 Qt Fusion 控件样式、固定浅色调色板、
 
 ## 分层
 
-`include/planforge` 定义领域输入和结果；`src/calendar.cpp` 与 `src/scheduler.cpp` 不依赖 Widgets；`src/window.cpp` 和 `src/ui` 提供 Widgets 界面。排程输出不写回任务定义。预计工作时段按排程版本保存在可空的 `task_schedule_results.productive_intervals` 输出列，避免仅凭起止日期重新猜测休息日；旧版本无记录时保留兼容回退，并在班组预计排班窗口标识为推算。时间使用 UTC 容器表示不带时区的工程民用时间，不依赖本机 DST。
+`include/planforge` 定义领域输入和结果；`src/calendar.cpp` 与 `src/scheduler.cpp` 不依赖 Widgets；`src/window.cpp` 和 `src/ui` 提供 Widgets 界面。排程输出不写回任务定义。完整排程按版本保存，窗口通过 `Database::loadSchedule()` 读取，详见[结果迁移](docs/MIGRATION.md#p1-排程版本)。预计工作时段按排程版本保存在可空的 `task_schedule_results.productive_intervals` 输出列，避免仅凭起止日期重新猜测休息日；旧版本无记录时保留兼容回退，并在班组预计排班窗口标识为推算。时间使用 UTC 容器表示不带时区的工程民用时间，不依赖本机 DST。
 
 `planforge_storage` 使用 QtSql/SQLite，`Database::session()` 统一管理连接、外键、提交和异常回滚。测试使用构建目录下的独立临时数据库。新建库与旧库迁移由 C++ 执行，不需要 Python。测试样本生成方式见 [数据库对照样本](tests/fixtures/database/README.md)。
 

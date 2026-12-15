@@ -15,7 +15,7 @@ UTF-8，可有首 BOM，LF 或 CRLF。最多 16 MiB、每行 65536 个 UTF-16 �
 |分区及位置|字段、类型和语义|
 |---|---|
 |FORMAT|version=1 必填|
-|PROJECT|name=""*，start! 时刻，data_date? 日期，objective=stable/earliest/continuity，resource_leveling=delay/allow_overload，crew_max_daily_hours=8 (0,24] 或 none 对应 nullopt，crew_max_consecutive_days=0 非负整数，pool=explicit 或 inferred（空池与 nullopt），source_db? 字符串*，source_run? 整数*|
+|PROJECT|name=""*，start! 时刻，data_date? 日期，required_finish? 日期，objective=stable/earliest/continuity，resource_leveling=delay/allow_overload，crew_max_daily_hours=8 (0,24] 或 none 对应 nullopt，crew_max_consecutive_days=0 非负整数，pool=explicit 或 inferred（空池与 nullopt），source_db? 字符串*，source_run? 整数*|
 |CALENDAR|workdays=Mon,Tue,Wed,Thu,Fri 或追加 ,Sat,Sun，sessions=08:00-12:00,13:00-17:00 有序不重叠，ignore_noise=false。当前周历不能单开每周六，示例用指定日期补班|
 |CALENDAR_EXCEPTIONS 日期|working! 布尔|
 |RESOURCES ID|name! 字符串，type! crew/equipment/workface/access/inspector/resource，capacity=1 非负，班组 crew_demand=1 正数，enabled=true，skills=[]，available_from? available_until? 日期，activation? deactivation? EV，is_workface=false，notes=""*|
@@ -56,3 +56,7 @@ GUI 导入预览确认后，可把已展开的生成关系转为独立手工 FS�
 - C++ 调用可用 Activity.requirements 和 ResourceRequirement 引用 availableResources。ResourceDefinition 保存全局属性，Resource 仍可用于数据库、显示及旧的 Activity.resources 联合行。旧调用使用显式池时联合行的全局属性须与池一致，使用推导池时同 ID 的各行必须一致。修改定义时推荐只修改池，用 ID 需求避免维护副本。使用旧 Resource 位置聚合初始化的调用方应改为按字段赋值。normalize 返回解析后的副本，调用者原模型保持不变。
 - 通行资源的施工折减只改变本任务的占用量。正常通行、折减和封闭分别使用 0、traffic_reduction 和资源容量。物流按声明需求。共享班组按工种自动选择，固定需求不能直接指定班组。独立班组不使用共享池。要求班组的连续自然任务须能装入不中断的可用班次，否则待排。
 - FS 只来自 DEPENDENCIES。事件启停和有效期按实际占用区间检查。尾段自完工时刻向前量取自然分钟，遇冲突时先换算新的完工下界，再用工作日历反推起点。until_release 允许引用下游事件。空间与供货从账本判断，条件暂缺时可在新日期产生后重试。辅助排序和重试不会导出为 FS。
+
+## P1 兼容扩展
+
+PROJECT 可选 required_finish=2026-12-31，仅用于完整方案的自然日延期指标，不作为硬约束。缺省不输出该键，旧文件沿用 v1。历史基准使用 PREVIOUS_PLAN，日期与班组可独立提供。旧解析器如拒绝新键，可在交换副本移除该键，延期指标将不可用。

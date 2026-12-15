@@ -18,14 +18,16 @@ SavedSchedule SchedulingService::recalculate(std::optional<ProjectSettings> sett
     const auto p=settings.value_or(database_.projectSettings());
     auto model=loadModel(p);
     const auto &tasks=model.tasks;
+    const auto digest=database_.inputDigest(p);
     auto options=p.scheduleOptions();options.cancelRequested=cancel;
     auto result=SchedulingEngine::calculate(model,options);
     if(!result.publishable())
         return {0,std::move(result)};
+    result.inputDigest=digest;
     QMap<int,StoredScheduleResult> stored;
     for(const auto &task:tasks){
         stored[task.id].executionStatus=task.execution.status;
-        if(result.forecast.contains(task.id))stored[task.id].forecastMinutes=forecastMinutes(task);
+        if(result.remainingMinutes.contains(task.id))stored[task.id].forecastMinutes=result.remainingMinutes.value(task.id);
     }
     for(auto it=result.dates.cbegin();it!=result.dates.cend();++it)stored[it.key()].dates=it.value();
     for(auto it=result.reasons.cbegin();it!=result.reasons.cend();++it)stored[it.key()].reason=it.value();

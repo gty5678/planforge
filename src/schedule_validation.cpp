@@ -23,9 +23,18 @@ void checkCapacities(Loads &planned,const Loads &actual,const QMap<int,Resource>
             used+=delta;recorded+=facts.value(time);
             double limit=resource.dailyCapacity.contains(time.date())?resource.dailyCapacity[time.date()]:resource.capacity;
             auto message=time.toString(Qt::ISODate)+" 超出容量："+resource.name;
-            if(!past && recorded>limit+1e-9){result.historicalConflicts[0]<<message;past=true;}
+            auto record=[&](CauseMap &issues,double demand,QString source){
+                ScheduleConflict c{"CAPACITY_EXCEEDED",id,{}, {time,{}}};
+                c.required=demand;c.available=limit;c.source=source;
+                issues[0].append(c);
+            };
+            if(!past && recorded>limit+1e-9){
+                record(result.factIssues,recorded,"fact");
+                result.historicalConflicts[0]<<message;past=true;
+            }
             if(future || used<=1e-9 || used+recorded<=limit+1e-9)continue;
             future=true;
+            record(result.hardIssues,used+recorded,"forecast");
             if(options.resourceLevelingMode==ResourceLevelingMode::AllowOverload &&
                resource.type!=ResourceType::Access && resource.type!=ResourceType::Workface)relaxed<<message;
             else result.violations[0]<<message;
@@ -55,7 +64,18 @@ QVector<Span> expected(const Resource &r,Span span,const QVector<Span> &work,QDa
 }
 void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions &options,ScheduleResult &result){
     const auto model=normalize(input,options);
+    result.factIssues.clear();result.hardIssues.clear();
     result.violations.clear();result.historicalConflicts.clear();
+    auto violation=[&](int id,QString code,QString message,int resource=0,Span window={}){
+        result.hardIssues[id].append({code,resource,{},window});
+        result.violations[id].append(message);
+    };
+    auto history=[&](int id,QString code,QString message,int resource=0,Span window={}){
+        ScheduleConflict c{code,resource,{},window};
+        c.source="fact";
+        result.factIssues[id].append(c);
+        result.historicalConflicts[id].append(message);
+    };
     const auto &calendar=model.calendar;
     const auto boundary=civil(options.statusDate,calendar.sessions.first().first);
     QMap<int,Activity> tasks;QMap<int,Resource> pool;QSet<int> parents;
@@ -70,19 +90,19 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
         if(a.parentId)children[*a.parentId].append(a.id);
         if(a.execution.status!=ExecutionStatus::Unknown)actuals[a.id]=a.execution;
     }
-    if(actuals!=result.actuals)result.violations[0]<<"现场记录被改写";
+    if(actuals!=result.actuals)violation(0,"ACTUAL_MUTATED","现场记录被改写");
     auto checkKeys=[&](const auto &map){
-        for(int id:map.keys())if(!tasks.contains(id))result.violations[id]<<"结果包含未知任务";
+        for(int id:map.keys())if(!tasks.contains(id))violation(id,"TASK_UNKNOWN","结果包含未知任务");
     };
     checkKeys(result.dates);checkKeys(result.forecast);checkKeys(result.occupancy);checkKeys(result.reservations);
     checkKeys(result.pending);checkKeys(result.crewAssignments);checkKeys(result.productiveIntervals);
-    for(int id:result.pendingTaskIds)if(!tasks.contains(id) || parents.contains(id))result.violations[id]<<"待排集合包含非末级任务";
+    for(int id:result.pendingTaskIds)if(!tasks.contains(id) || parents.contains(id))violation(id,"PENDING_NOT_LEAF","待排集合包含非末级任务");
     for(const auto &a:model.tasks){
         const int id=a.id;
         const bool dated=result.dates.contains(id),summary=parents.contains(id);
         const bool pending=!dated && a.execution.status!=ExecutionStatus::Cancelled;
         if(result.pending.contains(id)!=pending || result.pendingTaskIds.contains(id)!=(pending && !summary))
-            result.violations[id]<<"待排投影不一致";
+            violation(id,"PENDING_MISMATCH","待排投影不一致");
         if(summary){
             Span aggregate;bool complete=true;
             for(int child:children[id]){
@@ -93,14 +113,14 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
                 aggregate.finish=std::max(aggregate.finish,part.finish);
             }
             if(dated!=(complete && aggregate.start.isValid()) || (dated && aggregate!=result.dates[id]))
-                result.violations[id]<<"汇总投影不一致";
+                violation(id,"SUMMARY_MISMATCH","汇总投影不一致");
         }
         const bool predicted=dated && !summary && a.execution.status!=ExecutionStatus::Completed && a.eventStatus!=EventStatus::Occurred;
         const bool work=predicted && a.type!=ActivityType::Milestone;
         if(result.forecast.contains(id)!=predicted || result.crewAssignments.contains(id)!=(work && a.needsSharedCrew()) ||
            (!work && (!result.productiveIntervals.value(id).isEmpty() || result.reservations.contains(id))) ||
            (!work && a.execution.status!=ExecutionStatus::Completed && result.occupancy.contains(id)))
-            result.violations[id]<<"预测记录与任务类型不一致";
+            violation(id,"RESULT_KIND_MISMATCH","预测记录与任务类型不一致");
     }
     for(int id:result.impossible){
         bool proof=false;
@@ -108,7 +128,7 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
             double cap=r.capacity;for(int n:r.dailyCapacity)cap=std::max(cap,double(n));
             if(r.demand>cap+1e-9)proof=true;
         }
-        if(!proof || !result.pendingTaskIds.contains(id))result.violations[id]<<"缺少不可行证据";
+        if(!proof || !result.pendingTaskIds.contains(id))violation(id,"PROOF_MISSING","缺少不可行证据");
     }
     QSet<int> hasPredecessor;
     for(const auto &link:model.dependencies){
@@ -119,9 +139,16 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
         if(required.isValid())required=link.calendar==LagCalendar::Workday?
             calendar.addMilliseconds(required,qRound64(link.lagDays*calendar.dailyMinutes()*60000)):required.addMSecs(qRound64(link.lagDays*86400000));
         if(actual.isValid() && (!required.isValid() || actual<required || result.forecast.contains(link.predecessor)))
+        {
+            ScheduleConflict c{"HISTORICAL_FS",0,{link.predecessor},{actual,required}};
+            c.source="fact";result.factIssues[task.id].append(c);
             result.historicalConflicts[task.id]<<"实际发生时前置未确认满足";
+        }
         if(result.dates.contains(task.id) && task.execution.status!=ExecutionStatus::Completed && task.eventStatus!=EventStatus::Occurred &&
-           (!required.isValid() || result.dates[task.id].start<required))result.violations[task.id]<<"违反 FS 约束";
+           (!required.isValid() || result.dates[task.id].start<required)){
+            result.hardIssues[task.id].append({"FS_VIOLATION",0,{link.predecessor},{result.dates[task.id].start,required}});
+            result.violations[task.id]<<"违反 FS 约束";
+        }
     }
     Loads loads,actualLoads;
     QSet<int> unresolvedHolds;
@@ -143,12 +170,12 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
         if(facts.actualCrewId)actual[*facts.actualCrewId]=facts.actualWorkIntervals;
         for(auto entry=actual.cbegin();entry!=actual.cend();++entry){
             const auto resource=pool.value(entry.key());
-            if(!pool.contains(entry.key()))result.historicalConflicts[id]<<"实际资源已不存在";
+            if(!pool.contains(entry.key()))history(id,"ACTUAL_RESOURCE_MISSING","实际资源已不存在",entry.key());
             for(const auto &part:entry.value()){
                 auto &timeline=actualLoads[entry.key()];double amount=facts.actualDemand.value(entry.key(),1);
                 timeline[part.start]+=amount;timeline[part.finish]-=amount;
                 if(!inWindow(resource,part,result))
-                    result.historicalConflicts[id]<<"实际占用超出当前有效期："+resource.name;
+                    history(id,"ACTUAL_RESOURCE_WINDOW","实际占用超出当前有效期："+resource.name,resource.id,part);
                 if(resource.type==ResourceType::Crew)for(auto day=part.start.date();day<=part.finish.addMSecs(-1).date();day=day.addDays(1)){
                     calendar.poll();actualDays[entry.key()].insert(day);
                 }
@@ -156,79 +183,79 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
         }
         if(facts.status==ExecutionStatus::Completed || task.eventStatus==EventStatus::Occurred){
             auto start=facts.status==ExecutionStatus::Completed?facts.actualStart:task.eventTime;
-            if(span.start!=start || span.finish!=(facts.status==ExecutionStatus::Completed?facts.actualFinish:start))result.violations[id]<<"实际日期被改写";
-            if(boundary.isValid() && span.finish>boundary)result.historicalConflicts[id]<<"事实晚于基准时刻";
+            if(span.start!=start || span.finish!=(facts.status==ExecutionStatus::Completed?facts.actualFinish:start))violation(id,"ACTUAL_DATE_CHANGED","实际日期被改写",0,span);
+            if(boundary.isValid() && span.finish>boundary)history(id,"FACT_AFTER_BOUNDARY","事实晚于基准时刻",0,span);
             QMap<int,QVector<Span>> continuation;
             for(const auto &resource:taskResources(task))if(resource.occupancy==OccupancyMode::UntilReleaseEvent && facts.actualOccupancy.contains(resource.id)){
                 const auto release=result.dates.value(resource.releaseEventId.value_or(-1)).finish;
                 const auto from=boundary.isValid()?boundary:facts.actualFinish;
-                if(!release.isValid())result.historicalConflicts[id]<<"实际资源尚未确认释放";
-                else if(release<facts.actualFinish)result.historicalConflicts[id]<<"释放早于实际完工";
+                if(!release.isValid())history(id,"ACTUAL_RELEASE_UNKNOWN","实际资源尚未确认释放",resource.id);
+                else if(release<facts.actualFinish)history(id,"ACTUAL_RELEASE_EARLY","释放早于实际完工",resource.id);
                 if(release>from){
-                    if(!inWindow(resource,{from,release},result))result.violations[id]<<"延续占用超出有效期";
+                    if(!inWindow(resource,{from,release},result))violation(id,"CONTINUATION_WINDOW","延续占用超出有效期",resource.id,Span{from,release});
                     continuation[resource.id]={{from,release}};
                     const auto amount=facts.actualDemand.value(resource.id,resource.demand);
                     loads[resource.id][from]+=amount;loads[resource.id][release]-=amount;
                 }
             }
-            if(result.occupancy.value(id)!=continuation)result.violations[id]<<"历史延续占用不一致";
+            if(result.occupancy.value(id)!=continuation)violation(id,"CONTINUATION_MISMATCH","历史延续占用不一致");
             continue;
         }
         if(!result.dates.contains(id)){
-            if(facts.status!=ExecutionStatus::Cancelled && !result.pendingTaskIds.contains(id))result.violations[id]<<"缺少预测且未标明待排";
+            if(facts.status!=ExecutionStatus::Cancelled && !result.pendingTaskIds.contains(id))violation(id,"FORECAST_MISSING","缺少预测且未标明待排");
             continue;
         }
         if((facts.status==ExecutionStatus::Suspended && !facts.resumeAt.isValid()) ||
-           (facts.actualStart.isValid() && !boundary.isValid()))result.violations[id]<<"剩余工作缺少基准或复工时刻";
-        if(!result.forecast.contains(id) || result.forecast[id]!=span || result.pendingTaskIds.contains(id))result.violations[id]<<"预测投影不一致";
+           (facts.actualStart.isValid() && !boundary.isValid()))violation(id,"REMAINING_BOUNDARY_UNKNOWN","剩余工作缺少基准或复工时刻");
+        if(!result.forecast.contains(id) || result.forecast[id]!=span || result.pendingTaskIds.contains(id))violation(id,"FORECAST_MISMATCH","预测投影不一致");
         if(!hasPredecessor.contains(id) && !task.earliestStart.isValid() && task.eventStatus==EventStatus::Derived &&
-           span.start<calendar.nextWorkTime(model.projectStart))result.violations[id]<<"早于计划起点";
-        if(task.earliestStart.isValid() && span.start<task.earliestStart)result.violations[id]<<"早于最早开始限制";
+           span.start<calendar.nextWorkTime(model.projectStart))violation(id,"BEFORE_PROJECT","早于计划起点",0,span);
+        if(task.earliestStart.isValid() && span.start<task.earliestStart)violation(id,"BEFORE_EARLIEST","早于最早开始限制",0,span);
         if(!span.start.isValid() || span.finish<span.start || span.start<boundary || span.start<facts.resumeAt || facts.status==ExecutionStatus::Cancelled)
-            result.violations[id]<<"预测越过事实边界";
+            violation(id,"FACT_BOUNDARY","预测越过事实边界",0,span);
         if(task.type==ActivityType::Milestone){
-            if(span.start!=span.finish || task.eventStatus==EventStatus::Pending || (task.eventStatus==EventStatus::Planned && span.start!=task.eventTime))result.violations[id]<<"事件预测无效";
+            if(span.start!=span.finish || task.eventStatus==EventStatus::Pending || (task.eventStatus==EventStatus::Planned && span.start!=task.eventTime))violation(id,"EVENT_DATE","事件预测无效",0,span);
             continue;
         }
         QVector<Resource> resources;
         for(const auto &resource:taskResources(task))if(resource.type!=ResourceType::Crew)resources.append(resource);
         if(task.needsSharedCrew()){
             auto crew=pool.value(result.crewAssignments.value(id,-1));
-            if(crew.type!=ResourceType::Crew || !crew.skills.contains(task.trade))result.violations[id]<<"班组能力不符";
+            if(crew.type!=ResourceType::Crew || !crew.skills.contains(task.trade))violation(id,"CREW_SKILL","班组能力不符",crew.id);
             crew.occupancy=task.crewOccupancy;resources.append(crew);
         }
         auto working=resourceCalendar(calendar,resources);
         if(task.needsSharedCrew() && options.crewMaxDailyHours)working=working.limitedDailyHours(std::min(*options.crewMaxDailyHours,working.dailyMinutes()/60.0));
         const auto intervals=result.productiveIntervals.value(id);qint64 total=0;auto cursor=span.start;
-        if(intervals.isEmpty() || intervals.first().start!=span.start)result.violations[id]<<"预测开始与工作记录不符";
+        if(intervals.isEmpty() || intervals.first().start!=span.start)violation(id,"WORK_START","预测开始与工作记录不符",0,span);
         for(const auto &part:intervals){
             if(!part.start.isValid() || part.start<cursor || part.finish<=part.start || part.finish>span.finish){
-                result.violations[id]<<"工作区间越界";continue;
+                violation(id,"WORK_WINDOW","工作区间越界",0,part);continue;
             }
-            if(!usesWorkCalendar(task,working) && part.start!=cursor)result.violations[id]<<"自然工期不可中断";
+            if(!usesWorkCalendar(task,working) && part.start!=cursor)violation(id,"ELAPSED_INTERRUPTION","自然工期不可中断",0,part);
             if(task.needsSharedCrew() || usesWorkCalendar(task,working)){
                 if(result.crewAssignments.contains(id))forecastDays[result.crewAssignments[id]].insert(part.start.date());
                 qint64 allowed=0;for(const auto &piece:working.intervals(part.start,part.finish))allowed+=piece.start.msecsTo(piece.finish);
-                if(allowed!=part.start.msecsTo(part.finish))result.violations[id]<<"违反工作日历";
+                if(allowed!=part.start.msecsTo(part.finish))violation(id,"WORK_CALENDAR","违反工作日历",result.crewAssignments.value(id),part);
             }
             total+=part.start.msecsTo(part.finish);cursor=part.finish;
         }
-        if(total!=qint64(forecastMinutes(task).value_or(-1))*60000 || cursor!=span.finish)result.violations[id]<<"有效工时不符";
-        if(result.occupancy.value(id).size()!=resources.size())result.violations[id]<<"占用资源数量不一致";
+        if(total!=qint64(forecastMinutes(task).value_or(-1))*60000 || cursor!=span.finish)violation(id,"WORK_DURATION","有效工时不符",0,span);
+        if(result.occupancy.value(id).size()!=resources.size())violation(id,"RESOURCE_COUNT","占用资源数量不一致");
         for(auto resource:resources){
             if(resource.occupancy==OccupancyMode::UntilReleaseEvent){
                 resource.releaseAt=result.dates.value(resource.releaseEventId.value_or(-1)).finish;
-                if(!resource.releaseAt.isValid() || resource.releaseAt<span.finish)result.violations[id]<<"释放事件无效";
+                if(!resource.releaseAt.isValid() || resource.releaseAt<span.finish)violation(id,"RELEASE_INVALID","释放事件无效",resource.id,span);
             }
             if(((resource.occupancy==OccupancyMode::StartPhase && !facts.actualStart.isValid()) || resource.occupancy==OccupancyMode::FinishPhase) &&
-               span.start.secsTo(span.finish)<60LL*resource.phaseMinutes)result.violations[id]<<"阶段长于任务跨度";
+               span.start.secsTo(span.finish)<60LL*resource.phaseMinutes)violation(id,"PHASE_LENGTH","阶段长于任务跨度",resource.id,span);
             auto &timeline=loads[resource.id];
             auto occupied=expected(resource,span,intervals,facts.actualStart.isValid()?boundary:QDateTime());
             if(!result.occupancy.value(id).contains(resource.id) || result.occupancy.value(id).value(resource.id)!=occupied)
-                result.violations[id]<<"资源占用记录不一致";
+                violation(id,"OCCUPANCY_MISMATCH","资源占用记录不一致",resource.id,span);
             for(const auto &part:occupied){
-                if(resource.demand>0 && unresolvedHolds.contains(resource.id))result.violations[id]<<"存在未确认释放的资源";
-                if(!inWindow(resource,part,result))result.violations[id]<<"资源有效期或事件冲突："+resource.name;
+                if(resource.demand>0 && unresolvedHolds.contains(resource.id))violation(id,"RELEASE_UNKNOWN","存在未确认释放的资源",resource.id,part);
+                if(!inWindow(resource,part,result))violation(id,"RESOURCE_WINDOW","资源有效期或事件冲突："+resource.name,resource.id,part);
                 timeline[part.start]+=resource.demand;timeline[part.finish]-=resource.demand;
             }
         }
@@ -240,7 +267,7 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
         int streak=0;QDate previous;
         for(auto day:days){
             streak=previous.addDays(1)==day?streak+1:1;previous=day;
-            if(streak>options.crewMaxConsecutiveDays && crew->contains(day)){result.violations[0]<<"班组连续工作超限："+pool[crew.key()].name;break;}
+            if(streak>options.crewMaxConsecutiveDays && crew->contains(day)){violation(0,"CREW_STREAK","班组连续工作超限："+pool[crew.key()].name,crew.key());break;}
         }
     }
     auditSite(model,result);

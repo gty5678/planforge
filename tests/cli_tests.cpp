@@ -1,8 +1,11 @@
+#include "report_test.h"
+#ifdef PLANFORGE_HAS_STORAGE
 #include "planforge/application.h"
+#include <QSqlError>
+#endif
 #include "planforge/text/pfl.h"
 #include <QtTest>
 #include <QProcess>
-#include <QSqlError>
 using namespace pf;
 using namespace pf::text;
 
@@ -28,7 +31,7 @@ class CliTests:public QObject {
         auto doc=QJsonDocument::fromJson(data);
         if(!doc.isObject() || !error.isEmpty() || child.exitCode()!=status || child.exitStatus()!=QProcess::NormalExit)
             QTest::qFail((arguments.join(' ').toUtf8()+"\n"+data.left(600)+error).constData(),__FILE__,__LINE__);
-        return doc.object();
+        return businessResult(doc.object());
     }
 private slots:
     void engineRegressions(){
@@ -39,27 +42,42 @@ private slots:
             auto path=engine(fixture);
             auto doc=call({"explain",path,"--task",expected.first});
             QCOMPARE(doc["termination_reason"].toString(),"completed");
+            auto item=doc["tasks"].toArray().first().toObject();
+            if(fixture=="window"){
+                QVERIFY(item["conflicts"].toArray().isEmpty());
+                QVERIFY(!doc["search"].toObject()["attempt_conflicts"].toArray().isEmpty());
+            }else{
+                auto driver=item["driving_constraints"].toArray().first().toObject();
+                QCOMPARE(driver["code"].toString(),"CAPACITY");
+                QCOMPARE(driver["resource_id"].toString(),"E1");
+                QCOMPARE(driver["blocking_tasks"].toArray().first().toString(),"T1");
+                if(fixture=="release")QCOMPARE(driver["event_id"].toString(),"EV3");
+                else QCOMPARE(driver["release_at"].toString(),"2026-11-02T12:00");
+            }
             QCOMPARE(doc["tasks"].toArray().first().toObject()["forecast"].toObject()["start"].toString(),expected.second);
             auto parsed=parse(bytes(path));QVERIFY(parsed.input);
             auto &i=*parsed.input;
             auto snapshot=encode(i);
-            QCOMPARE(call({"solve",path}),report(i,SchedulingEngine::calculate(i.model,i.options)));
+            QCOMPARE(call({"solve",path}),businessResult(report(i,SchedulingEngine::calculate(i.model,i.options))));
             QCOMPARE(encode(i),snapshot);
         }
         auto pending=call({"solve",sample("blocked")},10);
+        QCOMPARE(pending["tasks"].toArray().first().toObject()["pending_roots"].toArray(),QJsonArray{"EV2"});
         QCOMPARE(pending["termination_reason"].toString(),"unresolved");
         QCOMPARE(pending["tasks"].toArray().last().toObject()["conflicts"].toArray().first().toObject()["code"].toString(),"EVENT_PENDING");
+#ifdef PLANFORGE_HAS_STORAGE
         auto source=engine("quantity"),db=path("demand.db"),back=path("recovered.pf");
         call({"import-db",source,"--output",db});call({"export-db",db,"--output",back});
         QCOMPARE(call({"solve",source}),call({"solve",back}));
         QCOMPARE(Database(db).tasks().first().execution.actualDemand.value(1),1.5);
+#endif
     }
     void commands(){
         auto src=sample("construction");auto original=bytes(src);
         auto parsed=parse(original);QVERIFY(parsed.input);
         auto &input=*parsed.input;
         auto result=call({"solve",src});
-        QCOMPARE(result,report(input,SchedulingEngine::calculate(input.model,input.options)));
+        QCOMPARE(result,businessResult(report(input,SchedulingEngine::calculate(input.model,input.options))));
         QCOMPARE(call({"solve",src}),result);
         QCOMPARE(call({"validate",src})["status"].toString(),"valid");
         auto one=call({"explain",src,"--task","T103"})["tasks"].toArray();
@@ -68,7 +86,7 @@ private slots:
         call({"format",src,"--output",output});
         QCOMPARE(bytes(output),encode(input));QCOMPARE(call({"solve",output}),result);
         call({"solve",src,"--output",path("result.json")});
-        QCOMPARE(QJsonDocument::fromJson(bytes(path("result.json"))).object(),result);
+        QCOMPARE(businessResult(QJsonDocument::fromJson(bytes(path("result.json"))).object()),result);
         call({"solve",src,"--output",path("missing/output")},3);
         call({"format",src,"--output",src},3);
         call({"explain",src,"--task","EV101"},4);
@@ -97,11 +115,23 @@ private slots:
         QVERIFY(!rejected["violations"].toArray().isEmpty());
         QVERIFY(call({"compare",sample("minimal"),invalid})["finish_delta_ms"].isNull());
     }
+    void deadlineAndIncomparableMetrics(){
+        auto bytes1=bytes(sample("minimal"));
+        bytes1.replace("[PROJECT]","[PROJECT]\nrequired_finish=2026-11-29");
+        auto src=save(path("deadline.pf"),bytes1);
+        auto other=save(path("later.pf"),bytes1.replace("2026-11-29","2026-12-01"));
+        auto comparison=call({"compare",src,other});
+        QCOMPARE(comparison["baseline"].toObject()["objectives"].toObject()["late_days"].toInt(),2);
+        QVERIFY(comparison["objective_deltas"].toObject()["late_days"].isNull());
+        QCOMPARE(comparison["objective_limits"].toObject()["late_days"].toString(),"deadline_changed");
+        QVERIFY(call({"format",src})["pfl"].toString().contains("required_finish=2026-11-29"));
+    }
     void scenarios(){
         auto src=sample("construction");auto original=bytes(src);
         auto equal=call({"compare",src,src});
         for(auto key:{"fact_changes","assumption_changes","task_changes","comparison_limits"})
             QVERIFY(equal[key].toArray().isEmpty());
+        QCOMPARE(equal["objective_deltas"].toObject()["crew_idle_ms"].toInteger(-1),0);
         QCOMPARE(equal["finish_delta_ms"].toInteger(),0);
         auto alt=save(path("alt.pf"),QByteArray(original).replace("2026-12-16T08:00","2026-12-23T08:00"));
         auto diff=call({"compare",src,alt});
@@ -113,6 +143,7 @@ private slots:
         QCOMPARE(diff["fact_changes"].toArray().size(),2);
         QVERIFY(diff["assumption_changes"].toArray().isEmpty());
         QVERIFY(diff["finish_delta_ms"].isNull());
+        QVERIFY(diff["objective_deltas"].toObject()["crew_idle_ms"].isNull());
         QVERIFY(call({"compare",src,sample("blocked")})["finish_delta_ms"].isNull());
         call({"compare",src,alt,"--output",alt},3);
         auto changed=save(path("confirmed.pf"),QByteArray(original).replace("2026-12-13T17:00","2026-12-13T16:00"));
@@ -122,6 +153,7 @@ private slots:
         QVERIFY(categories.contains("EVENTS") && categories.contains("SPACE_STATE") && categories.contains("ACTUAL_CONSUMPTION"));
         QCOMPARE(bytes(src),original);
     }
+#ifdef PLANFORGE_HAS_STORAGE
     void database(){
         auto src=sample("construction"),dbpath=path("new.planforge"),out=path("back.pf");
         call({"import-db",src,"--output",dbpath,"--dry-run"});
@@ -135,7 +167,12 @@ private slots:
         Database db(dbpath);QVERIFY(!db.currentScheduleRunId());
         auto saved=SchedulingService(db).recalculate();
         auto parsed=parse(bytes(src));QVERIFY(parsed.input);
-        QCOMPARE(report(*parsed.input,saved.result),call({"solve",src}));
+        auto cli=call({"solve",src});
+        QCOMPARE(businessResult(report(*parsed.input,saved.result)),cli);
+        const auto loaded=Database(dbpath).loadSchedule();
+        QVERIFY(!loaded.stale && !loaded.legacy);
+        QCOMPARE(businessResult(report(*parsed.input,loaded)),cli);
+        QCOMPARE(loaded.search.elapsedMs,saved.result.search.elapsedMs);
         original=bytes(dbpath);
         call({"export-db",dbpath,"--output",out});
         QCOMPARE(bytes(dbpath),original);
@@ -195,6 +232,12 @@ private slots:
         }
         connection.close();connection={};QSqlDatabase::removeDatabase("writer");
     }
+#else
+    void storageDisabled(){
+        for(auto verb:{"import-db","export-db"})
+            QVERIFY(call({verb,"unknown"},2)["diagnostics"].toArray().first().toObject()["message"].toString().contains("PLANFORGE_BUILD_STORAGE=OFF"));
+    }
+#endif
 };
 QTEST_GUILESS_MAIN(CliTests)
 #include "cli_tests.moc"

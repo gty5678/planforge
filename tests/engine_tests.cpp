@@ -1,0 +1,172 @@
+#include "../src/engine_internal.h"
+#include "planforge/resource_allocation.h"
+#include "planforge/result_codec.h"
+#include <QtTest>
+
+using namespace pf;
+class EngineTests:public QObject {
+    Q_OBJECT
+    const QDateTime start=civil(QDate(2026,11,2),QTime(8,0));
+    Activity task(int id,int minutes=60){
+        Activity a;a.id=id;a.durationMinutes=minutes;return a;
+    }
+    Resource crew(int id){
+        Resource r;r.id=id;r.type=ResourceType::Crew;r.skills={"杂工"};return r;
+    }
+private slots:
+    void exhaustedBudgetAndCancellation(){
+        ScheduleModel m{{task(1)},{},start};
+        m.site.materials={{1,"砂","袋",start,2}};
+        m.site.stock={{1,StockKind::Demand,1,"袋",{},1},{1,StockKind::Demand,1,"袋",{},1}};
+        ScheduleOptions options;options.maxIterations=1;
+        auto limited=SchedulingEngine::calculate(m,options);
+        QCOMPARE(limited.termination,"iteration_limit");
+        QCOMPARE(limited.search.maxIterations,1);
+        QVERIFY(!limited.publishable());
+        std::atomic_bool stop=true;
+        options.cancelRequested=&stop;
+        auto cancelled=SchedulingEngine::calculate(m,options);
+        QCOMPARE(cancelled.status,ScheduleStatus::Cancelled);
+        QCOMPARE(cancelled.search.maxIterations,1);
+        QVERIFY(cancelled.reservations.isEmpty());
+        stop=false;options.maxIterations=10000;
+        QVERIFY(SchedulingEngine::calculate(m,options).isComplete());
+    }
+    void independentStages(){
+        auto a=task(1),b=task(2);
+        a.parentId=b.parentId=3;
+        ScheduleModel m{{a,b,task(3)},{{1,2}},start};
+        engine::Compiled g(SchedulingEngine::normalize(m));
+        QCOMPARE(g.leafOrder,QVector<int>({1,2}));
+        QCOMPARE(g.outgoing.value(1),QVector<int>{2});
+        auto r=engine::serial(g,m.dependencies,{},false,{});
+        r.dates.remove(3);
+        engine::summarizeWbs(g,r);
+        QCOMPARE(r.dates[3].finish,start.addSecs(7200));
+        SchedulingEngine::validate(m,{},r);
+        QVERIFY(r.isComplete());
+        QCOMPARE(engine::evaluate(g,{},r).finish,r.dates[3].finish);
+        auto pool=crew(5);
+        Allocations busy{{5,{{start,start.addSecs(3600),1,77}}}};
+        auto slot=earliestResourceSlot(m.calendar,a,start,{pool},busy,{});
+        QCOMPARE(slot.conflicts.first().blockers,QVector<int>{77});
+        QCOMPARE(slot.dates.start,start.addSecs(3600));
+    }
+    void selectedConstraints(){
+        auto a=task(1),b=task(2,180),c=task(3);
+        b.crewRequired=c.crewRequired=true;
+        ScheduleModel m{{a,b,c},{{1,3}},start,{},QVector<Resource>{crew(10)}};
+        m.site.materials={{2,"钢材","吨",start,0}};
+        m.site.stock={{2,StockKind::Expected,2,"吨",start.addSecs(7200),0},{2,StockKind::Demand,1,"吨",{},3}};
+        auto r=SchedulingEngine::calculate(m);
+        QVERIFY(r.isComplete());
+        QCOMPARE(r.forecast[3].start,start.addSecs(10800));
+        QMap<QString,bool> binding;
+        for(const auto &cause:r.causes.value(3))binding[cause.code]=cause.binding;
+        QVERIFY(binding.contains("FS") && !binding["FS"]);
+        QVERIFY(binding.contains("MATERIAL_READY") && !binding["MATERIAL_READY"]);
+        QVERIFY(binding["CAPACITY"]);
+        QCOMPARE(r.usage[10].bindingCount,1);
+        QCOMPARE(r.usage[10].utilization.value(),1.);
+        QCOMPARE(r.timeline.size(),4);
+        auto chain=criticalPath(m,r);
+        QVERIFY(chain.drivingLinks.contains({2,3,"resource"}));
+        QVERIFY(!chain.taskIds.contains(1));
+        QVERIFY(!m.tasks.last().assignedCrew);
+        // Equal dates alone do not establish a capacity constraint.
+        m.tasks.last().earliestStart=r.dates[3].start;
+        auto free=SchedulingEngine::calculate(m);
+        QVERIFY(criticalPath(m,free).drivingLinks.empty());
+        auto bytes=encodeSchedule(r);
+        auto loaded=decodeSchedule(bytes);
+        QCOMPARE(encodeSchedule(loaded),bytes);
+        bytes.chop(1);
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,decodeSchedule(bytes));
+    }
+    void spaceAndCalendar(){
+        auto a=task(1),b=task(2);
+        b.crewRequired=true;
+        auto team=crew(9);
+        Resource space;space.id=8;space.type=ResourceType::Workface;
+        ScheduleModel m{{a,b},{},start,{},QVector<Resource>{space,team}};
+        m.site.spaceRequirements={{8,SpaceFlag::Accessible,true,2,{}}};
+        m.site.spaceChanges={{8,SpaceFlag::Accessible,true,1,{}}};
+        auto r=SchedulingEngine::calculate(m);
+        QVERIFY(criticalPath(m,r).drivingLinks.contains({1,2,"space"}));
+        QCOMPARE(r.timeline.first().flag.value(),SpaceFlag::Accessible);
+        m.availableResources->last().availabilityExceptions[start.date()]=false;
+        auto later=SchedulingEngine::calculate(m);
+        QVERIFY(std::any_of(later.causes[2].cbegin(),later.causes[2].cend(),[](auto &c){
+            return c.binding && c.code=="CREW_CALENDAR" && c.resourceId==9;
+        }));
+    }
+    void capacityAndIdle(){
+        auto a=task(1),b=task(2),c=task(3);
+        a.crewRequired=b.crewRequired=c.crewRequired=true;
+        auto team=crew(8);team.capacity=2;
+        ScheduleModel m{{a,b,c},{},start,{},QVector<Resource>{team}};
+        auto r=SchedulingEngine::calculate(m);
+        QCOMPARE(r.usage[8].peak,2.);
+        QCOMPARE(r.usage[8].utilization.value(),0.75);
+        QCOMPARE(r.causes[3].first().blockers,QVector<int>({1,2}));
+        m.tasks.removeLast();
+        m.projectStart=start.addDays(4);
+        m.tasks[0].durationMinutes=420;
+        m.tasks[1].earliestStart=start.addDays(7);
+        ScheduleOptions o;o.requiredFinish=start.date().addDays(4);
+        auto weekend=SchedulingEngine::calculate(m,o);
+        QCOMPARE(weekend.objectives.crewIdleMs.value(),3600000);
+        QCOMPARE(weekend.objectives.lateDays.value(),3);
+        QVERIFY(!weekend.objectives.crewChanges);
+        QVERIFY(weekend.search.fallback);
+        m.calendar.weekendWorking=true;
+        o.crewMaxConsecutiveDays=1;
+        // Friday is followed by a mandatory rest day on Saturday.
+        m.tasks[1].earliestStart=start.addDays(6);
+        auto rest=SchedulingEngine::calculate(m,o);
+        QCOMPARE(rest.objectives.crewIdleMs.value(),3600000);
+    }
+    void strategies(){
+        auto a=task(1);
+        a.crewRequired=true;a.previousCrewId=8;
+        a.previousDates=Span{start.addDays(1),start.addDays(1).addSecs(3600)};
+        auto old=crew(8);
+        old.availableFrom=start.date().addDays(1);
+        ScheduleModel m{{a},{},start,{},QVector<Resource>{old,crew(9)}};
+        auto stable=SchedulingEngine::calculate(m);
+        QCOMPARE(stable.objectives.startDeviationMs.value(),0);
+        QCOMPARE(stable.objectives.crewChanges.value(),0);
+        ScheduleOptions options;options.optimizationGoal=OptimizationGoal::Earliest;
+        auto fast=SchedulingEngine::calculate(m,options);
+        QCOMPARE(fast.objectives.finishDeviationMs.value(),86400000);
+        QCOMPARE(fast.objectives.crewChanges.value(),1);
+        QVERIFY(engine::better(stable,fast,OptimizationGoal::Stable));
+        QVERIFY(engine::better(fast,stable,OptimizationGoal::Earliest));
+        auto invalid=fast;invalid.status=ScheduleStatus::Invalid;
+        QVERIFY(!engine::better(invalid,stable,OptimizationGoal::Earliest));
+        auto partial=fast;partial.status=ScheduleStatus::Partial;
+        QVERIFY(!engine::better(partial,stable,OptimizationGoal::Earliest));
+        partial.pendingTaskIds={1};partial.objectives.pending=1;
+        auto alternative=partial;alternative.pendingTaskIds={2};
+        alternative.objectives.pendingPenalty=100;
+        QVERIFY(engine::better(partial,alternative,OptimizationGoal::Stable));
+    }
+    void realLocations(){
+        Resource left;left.id=10;left.type=ResourceType::Workface;
+        auto right=left;right.id=11;
+        auto a=task(1),b=task(2),c=task(3);
+        a.crewRequired=b.crewRequired=c.crewRequired=true;
+        a.requirements=c.requirements={left.requirement()};b.requirements={right.requirement()};
+        ScheduleModel m{{a,b,c},{},start,{},QVector<Resource>{left,right,crew(8)}};
+        ScheduleOptions o;o.optimizationGoal=OptimizationGoal::Continuity;
+        auto grouped=SchedulingEngine::calculate(m,o);
+        auto serial=SchedulingEngine::calculate(m);
+        QCOMPARE(grouped.objectives.switches,1);
+        QCOMPARE(serial.objectives.switches,2);
+        QVERIFY(!grouped.objectives.locationProxy);
+        QVERIFY(engine::better(grouped,serial,o.optimizationGoal));
+        QVERIFY(m.dependencies.isEmpty());
+    }
+};
+QTEST_GUILESS_MAIN(EngineTests)
+#include "engine_tests.moc"

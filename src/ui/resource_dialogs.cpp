@@ -107,10 +107,10 @@ bool manageCalendar(pf::Database &db,QWidget *parent,std::optional<int> crewId,s
 
 void showCrewWork(pf::Database &db,int crewId,QWidget *parent) {
     auto crews=db.resources(pf::ResourceType::Crew);auto found=std::find_if(crews.begin(),crews.end(),[&](const auto &c){return c.id==crewId;});if(found==crews.end())return;const auto crew=*found;
-    auto settings=db.projectSettings();auto calendar=settings.calendar(db.calendarExceptionMap());calendar=calendar.limitedDailyHours(std::min(settings.crewMaxDailyHours,calendar.dailyMinutes()/60.0));pf::ScheduleResult result;for(const auto &t:db.tasks()){if(t.previousDates)result.dates[t.id]=*t.previousDates;if(t.previousCrewId)result.crewAssignments[t.id]=*t.previousCrewId;if(t.previousProductiveIntervals)result.productiveIntervals[t.id]=*t.previousProductiveIntervals;}
+    auto settings=db.projectSettings();auto calendar=settings.calendar(db.calendarExceptionMap());calendar=calendar.limitedDailyHours(std::min(settings.crewMaxDailyHours,calendar.dailyMinutes()/60.0));auto result=db.loadSchedule();
     auto intervals=pf::crewPlannedWorkIntervals(db.tasks(),result,crew,calendar,settings.crewMaxConsecutiveDays);
     bool inferred=false;for(const auto &task:db.tasks())if(result.crewAssignments.value(task.id,-1)==crewId && result.dates.contains(task.id) && !result.productiveIntervals.contains(task.id))inferred=true;
-    QDialog dialog(parent);dialog.setWindowTitle("预计排班 - "+crew.name);dialog.resize(1180,680);dialog.setStyleSheet(pythonApplicationStyle());auto *rootLayout=new QVBoxLayout(&dialog);
+    QDialog dialog(parent);dialog.setWindowTitle((result.stale?"历史排班（输入已变化） - ":"预计排班 - ")+crew.name);dialog.resize(1180,680);dialog.setStyleSheet(pythonApplicationStyle());auto *rootLayout=new QVBoxLayout(&dialog);
     auto *description=new QLabel("这里显示当前排程真正分配给该班组的工作时间，不是考勤记录。休息日、夜间和午休不会计入工作日历任务；自然连续任务按连续占用时间显示。");description->setWordWrap(true);rootLayout->addWidget(description);
     QMap<QDate,double> hours;double totalHours=0;for(const auto &r:intervals){hours[r.dates.start.date()]+=r.hours;totalHours+=r.hours;}
     auto *summary=new QLabel(intervals.isEmpty()?QStringLiteral("当前排程尚未给该班组安排工作。"):QStringLiteral("共 %1 个预计工作日，%2 小时；从 %3 到 %4").arg(hours.size()).arg(totalHours).arg(intervals.first().dates.start.toString("yyyy-MM-dd HH:mm"),intervals.last().dates.finish.toString("yyyy-MM-dd HH:mm")));summary->setObjectName("crewWorkSummary");summary->setStyleSheet("font-size:15px;font-weight:600;");rootLayout->addWidget(summary);

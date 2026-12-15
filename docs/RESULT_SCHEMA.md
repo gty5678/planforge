@@ -23,7 +23,7 @@
 
 ### 搜索终止与冲突
 
-v1 增量字段保留既有退出码。candidate_count 为开始构造的候选数，verified_count 为完成独立校验的次数，包含被拒绝的候选。提前回滚或中断的尝试不计入后者。超载模式仅放宽非通道、非作业面的容量上限，其他硬约束违规优先返回 invalid。历史异常只写入 historical_conflicts。实际占用对象新增 demand，旧输入默认 1。
+v1 增量字段保留既有退出码。candidate_count 为开始构造的候选数，verified_count 为完成独立校验的次数，包含被拒绝的候选。提前回滚或中断的尝试不计入后者。超载模式仅放宽非通道、非作业面的容量上限，其他硬约束违规优先返回 invalid。历史异常与预测违规独立。实际占用对象新增 demand，旧输入默认 1。
 
 | termination_reason | 含义 |
 |---|---|
@@ -42,3 +42,46 @@ v1 增量字段保留既有退出码。candidate_count 为开始构造的候选�
 成功比较退出 0，即使某侧不可发布。baseline 与 alternative 含各自状态、统计、待排及异常。added、removed 按稳定 ID。task_changes 每项含 id 和 changes，各变化字段列出 before、after。fact_changes 按实体和记录列出变更，重复账本保留 count。assumption_changes 含去除现场事实和来源元数据后的规范字段记录 record 与次数变化 count_delta，含名称等展示设置，不能据此推断因果。
 
 finish_delta_ms 为备选减基准的自然毫秒，正值代表较晚。任一侧无完整日期、任务范围、工程起点、基准日、项目日历或事实不同均返回 null，comparison_limits 给出原因代码。事实不一致另有 warning。无变化返回空数组。
+
+## P1 增量字段
+
+沿用 v1 的 ID、时间和退出码。上面的文件位置诊断用于输入错误。求解结果中的 diagnostics 是结构化校验记录，历史异常用 warning，预测违规用 error。原有 violations、historical_conflicts、reason、pending_reason 和 site_timeline 仍可供显示。
+
+### 从限制到控制链
+
+- tasks[].constraints 列出所选排程的限制。driving_constraints 只含其中 binding=true 的项。绑定表示该限制给出的可开工时刻与实际选中的预测开始相同。可以有多个同时绑定的条件。DRIVER_UNKNOWN 表示现有证据不足，不能推定零时差。
+- code 包括 FS、PROJECT_START、EARLIEST_START、DATA_DATE、RESUME、PLANNED_EVENT、MATERIAL_READY、SPACE_READY、RESOURCE_AVAILABLE、ACTIVATION、CAPACITY、WORK_CALENDAR、RESOURCE_CALENDAR、CREW_CALENDAR、CREW_REST。新增待排码含 RESOURCE_DISABLED、RESUME_UNKNOWN、DATA_DATE_REQUIRED、REMAINING_UNKNOWN、PLANNED_BEFORE_BOUND。
+- 每项含 task_id、severity、resource_id、space_id、material_id、flag、state、blocking_tasks、event_id、window、required、available、source、binding。source 取 fact、forecast、mixed 或 unknown。release_at 是释放或原始边界，ready_at 是考虑阶段偏移和工作日历后的开工边界。缺失的值为 null。各约束可能重叠，未做反事实重算，delay_minutes 固定为 null。
+- conflicts 是保留候选的未排冲突。pending_roots 按冲突阻塞关系回溯待排根任务，downstream 列出受影响的待排后继。无可识别根的环返回空数组。search.attempt_conflicts 按 candidate 和任务编号保存尝试记录，不能据此给已排任务连控制边。
+- control_chain.task_ids 从最晚结束的末级项沿绑定证据回溯，含父级。部分计划仅针对已排子集。method 为 binding_constraints，float_calculated 为 false，未证明 CPM 关键路径、总时差或自由时差。
+- timeline 按时间、实体编号、任务编号、种类稳定排列，未定时间在前。材料种类为 opening、received、consumed、expected、pending、demand、reserved。quantity 是该行原始数量，正负方向由 kind 决定。demand 只记录需求，不重复扣减预留。space 行记录 flag、state。task_id 表示来源任务或事件。预计到货仍属预测。
+- resource_usage 以每个资源首段至末段预测占用为窗口，含实绩延续至未来的占用。peak 为同时占用量峰值。load_hours 和 capacity_hours 分别是需求量与名义容量对自然小时的积分，按逐日容量切分。utilization 为前者除以后者，无窗口或分母为零返回 null。这个口径含非工作时段，不能当作工人出勤率。binding_count 是该资源绑定条件的出现次数，供筛查瓶颈。
+
+例如执行 `planforge-cli explain tests/fixtures/engine/phase.pf --task T2 --json`，下列字段来自 driving_constraints 第一项。T2 只在末尾一小时需要吊车，09:00 即可开始准备。
+
+```json
+{
+  "task_id": "T2",
+  "code": "CAPACITY",
+  "resource_id": "E1",
+  "blocking_tasks": ["T1"],
+  "window": {"start": "2026-11-02T11:00", "finish": "2026-11-02T12:00"},
+  "release_at": "2026-11-02T12:00",
+  "ready_at": "2026-11-02T09:00",
+  "required": 1,
+  "available": 0,
+  "source": "forecast",
+  "binding": true,
+  "delay_minutes": null
+}
+```
+
+### 目标与搜索
+
+objectives.scheduled、pending 只数未取消末级项。pending_penalty 是待排优先级的有符号和，先比较个数。forecast_finish 仅用于完整可行方案。scheduled_subset_finish 含已确定的事实。start_deviation_ms 和 finish_deviation_ms 是有基准日期的预测项相对上次计划的绝对偏差总和。crew_changes 只比较同时有旧班组与预测分配的任务。没有对应基准返回 null。
+
+switches 按每个班组的预测开工时间和任务编号排序，取最小物理作业面 ID，含兼作作业面的通道。无作业面时以父任务为代理，再缺失时统计同工种 FS 交接，location_proxy 标记是否用过代理。crew_idle_ms 是各班组首末工作区间之间的可用空档之和，按区间并集、班次、休息日、资源例外、每日上限及连续工作后的强制休息日计算，无班组区间为 null。late_days 只在有 required_finish 且完整时计算，取超过截止日的自然天数，提前完成为 0。
+
+search.requested 是请求策略，strategy 为入选候选的生成策略，selected_candidate 从 1 开始。fallback_reason 可为 no_baseline、incomplete、conflict_repair、alternate_strategy。finish_cost_ms 为相对本次已校验最快完整候选的自然毫秒代价。max_candidates、repair_depth、max_iterations、timeout_ms、horizon_days 是预算，elapsed_ms 是观察值。确定性比较忽略 elapsed_ms。
+
+compare 的 objective_deltas 与 finish_delta_ms 方向相同。全局比较受限时各差值为 null。objective_limits 单列指标受限原因，含基准、作业面口径或截止日不同及指标不适用。两侧保留绝对目标值和搜索状态。

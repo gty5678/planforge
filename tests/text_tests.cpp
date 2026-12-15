@@ -1,3 +1,4 @@
+#include "report_test.h"
 #include "planforge/text/pfl.h"
 #include <QtTest>
 #include <tuple>
@@ -99,7 +100,7 @@ private slots:
             auto again=parse(normalized);QVERIFY(again.input);
             sameInput(i,*again.input);
             QCOMPARE(encode(*again.input),normalized);
-            auto solve=[](auto &v){return report(v,SchedulingEngine::calculate(v.model,v.options));};
+            auto solve=[](auto &v){return businessResult(report(v,SchedulingEngine::calculate(v.model,v.options)));};
             auto first=solve(i);QCOMPARE(solve(*again.input),first);QCOMPARE(solve(i),first);
         }
     }
@@ -122,7 +123,7 @@ private slots:
         sameInput(direct,*p.input);
         QCOMPARE(encode(direct),encode(*p.input));
         auto result=SchedulingEngine::calculate(direct.model,direct.options);
-        QCOMPARE(report(direct,result),report(*p.input,SchedulingEngine::calculate(p.input->model,p.input->options)));
+        QCOMPARE(businessResult(report(direct,result)),businessResult(report(*p.input,SchedulingEngine::calculate(p.input->model,p.input->options))));
     }
     void history(){
         auto p=parse(header+"[RESOURCES]\nC1 type=crew name=\"A\" skills=杂工\nC2 type=crew name=\"B\" skills=杂工\n"

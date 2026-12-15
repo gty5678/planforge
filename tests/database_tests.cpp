@@ -199,6 +199,12 @@ private slots:
         QCOMPARE(actual.keys(),expected.keys());
         Database reopened(path);
         QCOMPARE(snapshot(reopened),actual);
+        if(reopened.currentScheduleRunId()){
+            auto prior=reopened.loadSchedule();
+            QVERIFY(prior.legacy);
+            QVERIFY(!prior.publishable());
+            QVERIFY(prior.actuals.isEmpty());
+        }
         for(const auto &activity:reopened.tasks()){
             QCOMPARE(activity.execution.status,ExecutionStatus::Unknown);QVERIFY(!activity.execution.actualCrewId);
             QCOMPARE(activity.production.mode,DurationMode::Fixed);

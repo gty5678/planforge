@@ -112,7 +112,28 @@ QJsonObject compare(const Input &a,const Input &b){
         auto time=[&](const Object &doc){return QDateTime::fromString(finish(doc)+"Z",Qt::ISODateWithMs);};
         delta=time(left).msecsTo(time(right));
     }
-    return {{"result_schema_version",1},{"status","compared"},{"baseline",side(left)},{"alternative",side(right)},
+    using Baseline=QMap<int,std::pair<std::optional<Span>,std::optional<int>>>;
+    auto baseline=[](const Input &input){
+        Baseline rows;
+        for(const auto &task:input.model.tasks)if(task.previousDates || task.previousCrewId)
+            rows[task.id]={task.previousDates,task.previousCrewId};
+        return rows;
+    };
+    const bool sameBaseline=baseline(a)==baseline(b);
+    Object differences,metricLimits;
+    const auto l=left["objectives"].toObject(),r=right["objectives"].toObject();
+    for(auto key:{"scheduled","pending","pending_penalty","start_deviation_ms","finish_deviation_ms",
+                  "crew_changes","switches","crew_idle_ms","late_days"}){
+        QString reason;
+        if(!limits.isEmpty())reason="comparison_limited";
+        else if(!l[key].isDouble() || !r[key].isDouble())reason="not_applicable";
+        else if(QString(key)=="switches" && l["location_proxy"]!=r["location_proxy"])reason="location_basis_changed";
+        else if(QString(key)=="late_days" && a.options.requiredFinish!=b.options.requiredFinish)reason="deadline_changed";
+        else if(!sameBaseline && (QString(key).endsWith("deviation_ms") || QString(key)=="crew_changes"))reason="baseline_changed";
+        if(!reason.isEmpty())metricLimits[key]=reason;
+        differences[key]=reason.isEmpty()?QJsonValue(r[key].toInteger()-l[key].toInteger()):QJsonValue();
+    }
+    return {{"objective_limits",metricLimits},{"objective_deltas",differences},{"result_schema_version",1},{"status","compared"},{"baseline",side(left)},{"alternative",side(right)},
         {"added",added},{"removed",removed},{"task_changes",changes},{"fact_changes",facts},{"assumption_changes",assumptions},
         {"finish_delta_ms",delta},{"comparison_limits",limits},{"warning",facts.isEmpty()?"":"现场事实不同，不可直接归因于调度优化"}};
 }

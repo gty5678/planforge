@@ -42,3 +42,9 @@ $text.Replace('status=planned time=2026-12-16T08:00','status=planned time=2026-1
 - 快照不含模板和路径作者数据、完整历史或 UI 配置。GUI 工程保留原库，文件情景单独维护。导出文件和其他显式 --output 文件会原子替换同名输出，禁止指向输入。不要将其他工程作为输出。
 - 导入只创建新工程，沿用整数 ID。预检同样在目标目录的临时库中运行事务和读回检查，不创建目标。正式导入以硬链接发布，要求目标目录支持硬链接且目标及辅助文件不存在。新库自动重排关闭，不写历史版本。打开后可手动重排。
 - PREVIOUS_PLAN、非 manual 关系来源、推导池、无每日工时上限、路径启停与复合作业面、非班组日历、缺同日可用性的每日容量、自定义班组需求、一般 resource 或零容量，以及无法由数据库推导的 crew_required 均拒绝导入。工程起点和 earliest 须在首班起点。SQLite 要求同类资源名唯一，汇总时长按子任务合计，旧名字清理等造成的读回差异也会拒绝。不要为导入擅自删除事实或偏好。此类快照仍可按文件求解。
+
+## 读取 P1 解释
+
+先读取 status、termination_reason 和 search.selected_candidate。对于已排任务，沿 driving_constraints[].blocking_tasks 及 event_id 回溯。例如 `planforge-cli explain tests/fixtures/engine/release.pf --task T4 --json` 返回占用者 T1 和释放事件 EV3。需要区分早已满足的限制时看 constraints。对于未排任务，先查 pending_roots 和 conflicts，再按 downstream 确认影响范围。不要把 search.attempt_conflicts 混入当前预测。
+
+比较两份方案时先检查 comparison_limits 和 objective_limits。工期相同也可能存在不同的班组变更、基准偏差、空闲时间和转场代价。location_proxy 为真时说明代理口径。finish_cost_ms 只比较一次搜索里观察到的完整方案。耗时不用于重现性断言。纯文本构建不支持工程转换，需启用 PLANFORGE_BUILD_STORAGE。

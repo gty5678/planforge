@@ -122,6 +122,7 @@ void project(Reader &r,Input &input){
     m.projectStart=r.time("start");
     o.optimizationGoal=optimizationGoal(r.get("objective","stable"));
     o.resourceLevelingMode=resourceLevelingMode(r.get("resource_leveling","delay"));
+    if(r.has("required_finish"))o.requiredFinish=r.date("required_finish");
     if(r.has("data_date"))o.statusDate=r.date("data_date");
     if(r.has("crew_max_consecutive_days"))o.crewMaxConsecutiveDays=r.integer("crew_max_consecutive_days",0);
     auto hours=r.get("crew_max_daily_hours","8");

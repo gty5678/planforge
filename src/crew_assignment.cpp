@@ -8,7 +8,7 @@ QVector<CrewWorkInterval> crewPlannedWorkIntervals(const QVector<Activity> &task
     QVector<CrewWorkInterval> rows;
     for (const auto &task:tasks) {
         if(schedule.actuals.value(task.id).status==ExecutionStatus::Completed)continue;
-        int assigned=schedule.crewAssignments.value(task.id,task.assignedCrew?task.assignedCrew->id:-1);
+        int assigned=schedule.crewAssignments.value(task.id,schedule.termination.isEmpty() && task.assignedCrew?task.assignedCrew->id:-1);
         if (assigned!=crew.id || !schedule.dates.contains(task.id)) continue;
         auto span=schedule.dates[task.id];if(span.finish<=span.start)continue;
         auto resources=taskResources(task);

@@ -1,4 +1,4 @@
-#include "planforge/text/pfl.h"
+#include "common.h"
 #include <QJsonArray>
 
 namespace pf::text {
@@ -41,6 +41,20 @@ Object report(const Input &input,const ScheduleResult &result,int only){
         for(auto &v:a.resources)resources[v.id]=resourceId(v);
     }
     if(m.availableResources)for(auto &v:*m.availableResources)resources[v.id]=resourceId(v);
+    auto taskIds=[&](const QVector<int> &values){
+        Array out;for(int id:values)out.append(ids.value(id));return out;
+    };
+    auto causeJson=[&](int id,const ScheduleConflict &c,QString severity){
+        return Object{{"task_id",id?Value(ids.value(id)):Value()},{"code",c.code},{"severity",severity},
+            {"resource_id",c.resourceId?Value(resources.value(c.resourceId)):Value()},
+            {"material_id",c.materialId?Value("M"+QString::number(c.materialId)):Value()},
+            {"space_id",c.spaceId?Value(resources.value(c.spaceId)):Value()},
+            {"flag",c.flag?Value(flags.value(int(*c.flag))):Value()},{"state",number(c.state)},
+            {"blocking_tasks",taskIds(c.blockers)},{"event_id",c.eventId?Value(ids.value(c.eventId)):Value()},
+            {"window",interval(c.window)},{"release_at",when(c.releaseAt)},{"ready_at",when(c.readyAt)},
+            {"required",number(c.required)},{"available",number(c.available)},{"delay_minutes",Value()},
+            {"source",c.source},{"binding",c.binding}};
+    };
     auto occupied=[&](const QMap<int,QVector<Span>> &map,const ActivityExecution *actual=nullptr){
         Array list;
         for(auto [id,parts]:map.asKeyValueRange()){
@@ -51,26 +65,24 @@ Object report(const Input &input,const ScheduleResult &result,int only){
         return list;
     };
     Array tasks,pending,impossible,violations,history;
-    int scheduled=0;
-    QDateTime last;
-    for(auto &a:m.tasks){
+    QMap<int,const Activity *> orderedTasks;
+    for(const auto &a:m.tasks)orderedTasks[a.id]=&a;
+    for(auto task:orderedTasks){
+        const auto &a=*task;
         int id=a.id;
         bool event=a.type==ActivityType::Milestone,summary=parents.contains(id);
         if(result.pendingTaskIds.contains(id))pending.append(ids[id]);
         if(result.impossible.contains(id))impossible.append(ids[id]);
-        if(!summary && result.dates.contains(id)){
-            ++scheduled;last=std::max(last,result.dates[id].finish);
-        }
         if(only && only!=id)continue;
-        const auto &x=a.execution;
+        const auto x=result.actuals.value(id);
         Value actual,forecast;
         if(!summary && !event){
             actual=Object{{"start",when(x.actualStart)},{"finish",when(x.actualFinish)},
                 {"completed_quantity",number(x.completedQuantity)},{"crew_id",crew(x.actualCrewId.value_or(0))},
                 {"work_intervals",intervals(x.actualWorkIntervals)},{"occupancy",occupied(x.actualOccupancy,&x)}};
-        }else if(event && a.eventStatus==EventStatus::Occurred)actual=Object{{"time",when(a.eventTime)}};
+        }else if(event && a.eventStatus==EventStatus::Occurred)actual=Object{{"time",when(result.dates.value(id).start)}};
         if(result.forecast.contains(id)){
-            auto f=interval(result.forecast[id]);f["remaining_minutes"]=number(forecastMinutes(a));forecast=f;
+            auto f=interval(result.forecast[id]);f["remaining_minutes"]=result.remainingMinutes.contains(id)?Value(result.remainingMinutes[id]):Value();forecast=f;
         }
         Array reserved;
         const auto reservations=result.reservations.value(id);
@@ -85,15 +97,18 @@ Object report(const Input &input,const ScheduleResult &result,int only){
             {"pending",result.pending.contains(id)},{"pending_reason",result.pending.value(id)},
             {"reason",result.reasons.value(id)},{"violations",Array::fromStringList(result.violations.value(id))},
             {"historical_conflicts",Array::fromStringList(result.historicalConflicts.value(id))}};
-        Array conflicts;
-        for(const auto &c:result.conflicts.value(id)){
-            Array blockers;
-            for(int other:c.blockers)blockers.append(ids.value(other));
-            conflicts.append(Object{{"code",c.code},{"resource_id",c.resourceId?Value(resources.value(c.resourceId)):Value()},
-                {"material_id",c.materialId?Value("M"+QString::number(c.materialId)):Value()},
-                {"blocking_tasks",blockers},{"window",interval(c.window)}});
+        Array conflicts,conditions,drivers;
+        for(const auto &c:result.conflicts.value(id))conflicts.append(causeJson(id,c,"warning"));
+        for(const auto &c:result.causes.value(id)){
+            auto item=causeJson(id,c,"info");
+            conditions.append(item);
+            if(c.binding)drivers.append(item);
         }
         row["conflicts"]=conflicts;
+        row["constraints"]=conditions;
+        row["driving_constraints"]=drivers;
+        row["pending_roots"]=taskIds(result.pendingRoots.value(id));
+        row["downstream"]=taskIds(result.downstream.value(id));
         if(only){
             Array links;
             for(auto &d:m.dependencies)if(d.successor==id)
@@ -109,12 +124,65 @@ Object report(const Input &input,const ScheduleResult &result,int only){
     issues(result.violations,violations);issues(result.historicalConflicts,history);
     Object project{{"name",input.name},{"start",when(m.projectStart)},{"objective",token(input.options.optimizationGoal)},
         {"data_date",input.options.statusDate.isValid()?Value(input.options.statusDate.toString(Qt::ISODate)):Value()}};
-    Object summary{{"scheduled_leaf_count",scheduled},{"pending_leaf_count",pending.size()},
-        {"forecast_finish",result.isComplete()?when(last):Value()},{"scheduled_subset_finish",when(last)}};
+    const auto &v=result.objectives;
+    Object summary{{"scheduled_leaf_count",v.scheduled},{"pending_leaf_count",pending.size()},
+        {"forecast_finish",when(v.finish)},{"scheduled_subset_finish",when(v.subsetFinish)}};
+    Array ledger,stats,attempts,diagnostics;
+    for(const auto &e:result.timeline){
+        Object row{{"kind",e.kind},{"time",when(e.time)},{"source",e.source},
+            {"task_id",e.taskId?Value(ids.value(e.taskId)):Value()}};
+        if(e.flag){
+            row["space_id"]=resources.value(e.entityId);
+            row["flag"]=flags.value(int(*e.flag));row["state"]=number(e.state);
+        }else{
+            row["material_id"]="M"+QString::number(e.entityId);
+            row["quantity"]=number(e.quantity);row["unit"]=e.unit;
+        }
+        ledger.append(row);
+    }
+    for(auto [id,u]:result.usage.asKeyValueRange())
+        stats.append(Object{{"resource_id",resources.value(id)},{"window",interval(u.window)},
+            {"basis","forecast_nominal_wall_hours"},{"peak",u.peak},{"load_hours",u.loadHours},
+            {"capacity_hours",u.capacityHours},{"utilization",number(u.utilization)},{"binding_count",u.bindingCount}});
+    Object metrics{{"scheduled",v.scheduled},{"pending",v.pending},{"pending_penalty",v.pendingPenalty},
+        {"forecast_finish",when(v.finish)},{"scheduled_subset_finish",when(v.subsetFinish)},
+        {"start_deviation_ms",number(v.startDeviationMs)},{"finish_deviation_ms",number(v.finishDeviationMs)},
+        {"crew_changes",number(v.crewChanges)},{"switches",v.switches},{"location_proxy",v.locationProxy},
+        {"crew_idle_ms",number(v.crewIdleMs)},{"late_days",number(v.lateDays)}};
+    const auto &info=result.search;
+    for(auto [index,map]:info.attempts.asKeyValueRange())for(auto [id,list]:map.asKeyValueRange()){
+        if(only && id!=only)continue;
+        for(const auto &c:list){
+            auto item=causeJson(id,c,"info");item["candidate"]=index;attempts.append(item);
+        }
+    }
+    auto diagnostic=[&](const CauseMap &typed,const QMap<int,QStringList> &messages,bool fact){
+        for(auto [id,list]:messages.asKeyValueRange()){
+            for(const auto &item:typed.value(id))diagnostics.append(causeJson(id,item,fact?"warning":"error"));
+            if(typed.value(id).size()<list.size()){
+                ScheduleConflict other{fact?"HISTORICAL_CONFLICT":"VALIDATION_FAILED",0,{},{}};
+                other.source=fact?"fact":"forecast";
+                diagnostics.append(causeJson(id,other,fact?"warning":"error"));
+            }
+        }
+    };
+    diagnostic(result.hardIssues,result.violations,false);
+    diagnostic(result.factIssues,result.historicalConflicts,true);
+    Object search{{"requested",token(info.requested)},{"strategy",info.selectedCandidate?Value(token(info.strategy)):Value()},
+        {"selected_candidate",info.selectedCandidate?Value(info.selectedCandidate):Value()},{"fallback",info.fallback},
+        {"fallback_reason",info.fallback?Value(info.fallbackReason):Value()},
+        {"max_candidates",info.maxCandidates},{"repair_depth",info.repairDepth},{"max_iterations",info.maxIterations},
+        {"timeout_ms",info.timeoutMs},{"horizon_days",info.horizonDays},{"elapsed_ms",info.elapsedMs},
+        {"finish_cost_ms",number(info.finishCostMs)},{"attempt_conflicts",attempts}};
+    auto path=criticalPath(m.tasks,m.dependencies,result,m.calendar,input.options.crewMaxDailyHours);
+    auto ordered=path.taskIds.values();std::sort(ordered.begin(),ordered.end());
+    Object chain{{"method","binding_constraints"},{"float_calculated",false},{"task_ids",taskIds(ordered)}};
+    if(input.options.requiredFinish.isValid())project["required_finish"]=input.options.requiredFinish.toString(Qt::ISODate);
     return {{"result_schema_version",1},{"input_format_version",1},{"status",statusOf(result.status).name},
         {"termination_reason",result.termination},{"candidate_count",result.candidates},{"verified_count",result.verified},
         {"publishable",result.publishable()},{"complete",result.isComplete()},{"project",project},{"summary",summary},
         {"tasks",tasks},{"pending_task_ids",pending},{"impossible",impossible},{"violations",violations},
-        {"historical_conflicts",history},{"site_timeline",Array::fromStringList(result.siteTimeline)},{"diagnostics",Array{}}};
+        {"historical_conflicts",history},{"site_timeline",Array::fromStringList(result.siteTimeline)},{"diagnostics",diagnostics},
+        {"objectives",metrics},{"search",search},{"control_chain",chain},{"timeline",ledger},{"resource_usage",stats}};
 }
 }

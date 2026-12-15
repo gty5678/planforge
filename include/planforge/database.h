@@ -153,6 +153,8 @@ public:
     QVector<CalendarException> crewCalendarExceptions(int crewId) const;
     void deleteCrewCalendarExceptions(int crewId,const QVector<QDate> &dates);
     QMap<int,StoredScheduleResult> scheduleResults(std::optional<int> runId = std::nullopt) const;
+    ScheduleResult loadSchedule(std::optional<int> runId=std::nullopt) const;
+    QByteArray inputDigest(const ProjectSettings &) const;
     Rows scheduleRuns() const;
     std::optional<int> currentScheduleRunId() const;
     void setCurrentScheduleRun(int id);

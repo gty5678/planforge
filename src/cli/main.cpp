@@ -79,6 +79,9 @@ int run(QStringList args,bool machine){
         !QStringList{"validate","solve","explain","format","export-db","import-db","compare"}.contains(command))fail(2,"命令或选项不匹配");
     checkTarget(path,output);
     if(command=="export-db" || command=="import-db"){
+#ifndef PLANFORGE_HAS_STORAGE
+        fail(2,"此构建未启用 SQLite 工程存储 (PLANFORGE_BUILD_STORAGE=OFF)");
+#else
         if(output.isEmpty())fail(2,"数据库命令需要 --output");
         try{
             if(command=="export-db"){
@@ -89,6 +92,7 @@ int run(QStringList args,bool machine){
             }else print(json(snapshot::importFile(load(path),output,dry)));
         }catch(const std::exception &e){fail(5,QString::fromUtf8(e.what()),path);}
         return 0;
+#endif
     }
     auto input=load(path);
     QJsonObject doc{{"result_schema_version",1},{"input_format_version",1},{"status","valid"},{"diagnostics",QJsonArray{}}};
