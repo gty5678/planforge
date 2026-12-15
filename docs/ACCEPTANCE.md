@@ -1,5 +1,11 @@
 # 本机迁移验收清单
 
+## 原生 PFL
+
+macOS arm64、Qt 6.12.0。GUI/STORAGE 分别为 OFF/OFF、ON/OFF、OFF/ON、ON/ON 的 CTest 分别通过 7、9、10、13 组。pfl_ui_tests 离屏执行 GUI 修改工期、保存、外部替换、重新排程、日期核对、批准基准、关闭重开。旧窗口测试单独运行。原生部署检查通过，otool -L 未发现 QtSql。Windows、Linux 尚待 CI。
+
+当前原生界面以工程记录表编辑关系、资源、日历及现场事实。兼容版的专用对话框、复杂批量预览、拖动排序、完整历史浏览和部分图表交互尚未全部移植。
+
 ## 2026-12-15 排程引擎 P1
 
 基于 a2b3bda。P0 原始桌面配置 11 组通过。P1 在 macOS arm64 上通过桌面 12 组、纯文本 7 组和无 GUI 存储版 10 组 CTest。复现命令见 [引擎分层](ENGINE.md)。保留原有 scheduler_parity_tests 的 9 个退役关系样例跳过，未修改期望快照。未在本机运行 Windows 或 Linux。

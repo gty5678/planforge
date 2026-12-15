@@ -72,3 +72,6 @@ jobs:
       - run: cmake --build build/headless --parallel 3
       - run: ctest --test-dir build/headless --output-on-failure
       - run: build/headless/planforge_engine_benchmark
+      - run: cmake --preset linux -B build/legacy -DPLANFORGE_BUILD_GUI=ON -DPLANFORGE_BUILD_STORAGE=ON
+      - run: cmake --build build/legacy --parallel 3
+      - run: ctest --test-dir build/legacy --output-on-failure

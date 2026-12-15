@@ -72,8 +72,8 @@ Object side(Object doc){
 }
 }
 QJsonObject compare(const Input &a,const Input &b){
-    auto left=report(a,SchedulingEngine::calculate(a.model,a.options));
-    auto right=report(b,SchedulingEngine::calculate(b.model,b.options));
+    auto left=report(a,solve(a));
+    auto right=report(b,solve(b));
     auto before=index(left),after=index(right);
     Snapshot x(a,before),y(b,after);
     Array facts,assumptions,changes,added,removed,limits;

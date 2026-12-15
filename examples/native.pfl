@@ -1,0 +1,30 @@
+[FORMAT]
+version=1
+[PROJECT]
+start=2026-10-01T08:00
+[TRADES]
+name="安装" color="#335577" sort_order=1
+[CALENDAR_EXCEPTIONS]
+2026-10-02 working=false name="休息"
+[RESOURCES]
+R1 type=access name="通道" capacity=2
+[PATH_NODES]
+1 name="入口" type=entrance
+2 name="现场" type=workface
+[PATH_SEGMENTS]
+1 name="进场" from=1 to=2 resource=R1
+[ROUTES]
+1 name="主线"
+[ROUTE_STEPS]
+1 route=1 segment=1 sort_order=1 duration_minutes=10
+[PROCESSES]
+1 name="施工"
+[WORK_STEPS]
+1 process=1 name="准备"
+2 process=1 name="验收"
+[STEP_LINKS]
+1 from=1 to=2
+[TASKS]
+T1 name="施工" process=1 instance=T1
+T2 name="准备" parent=T1 process=1 step=1 instance=T1 crew_required=false
+T3 name="验收" parent=T1 process=1 step=2 instance=T1 crew_required=false

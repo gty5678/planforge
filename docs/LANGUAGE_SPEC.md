@@ -1,10 +1,10 @@
-# PFL v1 工程求解快照
+# PFL v1 工程与求解快照
 
-PFL v1 与直接 API 共用 SchedulingEngine::normalize 的领域校验。GUI 默认导出 .pfl，.pf 和 .txt 使用相同的文本协议。GUI 工程以 SQLite 为准，不自动同步。参见 [住宅装修](../examples/construction.pf) 和 [现场规则](SITE_SCHEDULING.md)。
+PFL v1 与直接 API 共用 SchedulingEngine::normalize 的领域校验。GUI 直接编辑 .pfl 或 .pf。旧求解快照可以直接打开，未声明的模板和路径库为空。参见 [住宅装修](../examples/construction.pf) 和 [现场规则](SITE_SCHEDULING.md)。
 
 ## 词法与边界
 
-UTF-8，可有首 BOM，LF 或 CRLF。最多 16 MiB、每行 65536 个 UTF-16 码元、100000 条记录。拒绝 NUL。规范输出无 BOM、LF、末尾换行。format 丢弃注释和排版，不覆盖输入。空行忽略，双引号外 # 至行尾为注释。首分区 [FORMAT] 必有 version=1，不兼容版本直接拒绝。分区可重复和前向引用，单例键全局唯一。大小写敏感。每行先写位置参数，后接任意顺序 key=value，用空格或制表符分隔。字符串用双引号，支持 \\"、\\\\、\\n、\\t（分别为引号、反斜线、换行和制表符）。声明的 name 和 notes 须加引号。工种、单位等标签也可用无空白裸词。列表以逗号分隔，空列表 []，skills 可整体加引号，元素中不能含逗号。空字符串 ""、0、false、缺省分别处理。无宏或执行能力。
+UTF-8，可有首 BOM，LF 或 CRLF。最多 16 MiB、每行 65536 个 UTF-16 码元、100000 条记录。拒绝 NUL。规范输出无 BOM、LF、末尾换行。format 将注释按出现顺序移至开头，统一排版，不覆盖输入。原生编辑保留 BOM、换行和未修改记录，字段表编辑会规范化当前行。空行忽略，双引号外 # 至行尾为注释。首分区 [FORMAT] 必有 version=1，不兼容版本直接拒绝。分区可重复和前向引用，单例键全局唯一。大小写敏感。每行先写位置参数，后接任意顺序 key=value，用空格或制表符分隔。字符串用双引号，支持 \\"、\\\\、\\n、\\t（分别为引号、反斜线、换行和制表符）。声明的 name 和 notes 须加引号。工种、单位等标签也可用无空白裸词。列表以逗号分隔，空列表 []，skills 可整体加引号，元素中不能含逗号。空字符串 ""、0、false、缺省分别处理。无宏或执行能力。
 
 日期 YYYY-MM-DD，时刻 YYYY-MM-DDTHH:mm[:ss[.zzz]]，工程民用时钟，UTC 容器，不接受时区。布尔 true/false。数值为有限十进制，可带十进制指数，整数为 int32。ID 正整数，拒绝前导零。T 与 EV 共享空间，C 班组、E 设备、S 作业面、R 通道/检查员/一般资源共享空间，M 材料独立。引用前缀必须匹配。工期 min/h/wd/d 分别乘 1/60/480/1440，要求整分钟，d 限自然时间；工作日 lag 乘当日日历标准分钟，自然日乘 86400000 毫秒，均由引擎 qRound64 到毫秒。
 
@@ -55,8 +55,27 @@ GUI 导入预览确认后，可把已展开的生成关系转为独立手工 FS�
 - 显式池由 RESOURCES 唯一定义容量、技能、启停事件、有效日期和日历。活动按资源 ID 绑定数量和占用参数。同一活动重复引用、缺失 ID、非正或非有限需求、无效释放引用均为输入错误。历史实际数量由 ACTUAL_OCCUPANCY 的 demand 指定，和预测需求分别计量。旧版不支持新字段时，非单位数量不可无损降级。
 - C++ 调用可用 Activity.requirements 和 ResourceRequirement 引用 availableResources。ResourceDefinition 保存全局属性，Resource 仍可用于数据库、显示及旧的 Activity.resources 联合行。旧调用使用显式池时联合行的全局属性须与池一致，使用推导池时同 ID 的各行必须一致。修改定义时推荐只修改池，用 ID 需求避免维护副本。使用旧 Resource 位置聚合初始化的调用方应改为按字段赋值。normalize 返回解析后的副本，调用者原模型保持不变。
 - 通行资源的施工折减只改变本任务的占用量。正常通行、折减和封闭分别使用 0、traffic_reduction 和资源容量。物流按声明需求。共享班组按工种自动选择，固定需求不能直接指定班组。独立班组不使用共享池。要求班组的连续自然任务须能装入不中断的可用班次，否则待排。
-- FS 只来自 DEPENDENCIES。事件启停和有效期按实际占用区间检查。尾段自完工时刻向前量取自然分钟，遇冲突时先换算新的完工下界，再用工作日历反推起点。until_release 允许引用下游事件。空间与供货从账本判断，条件暂缺时可在新日期产生后重试。辅助排序和重试不会导出为 FS。
+- FS 来自 DEPENDENCIES 和两类模板规则。事件启停和有效期按实际占用区间检查。尾段自完工时刻向前量取自然分钟，遇冲突时先换算新的完工下界，再用工作日历反推起点。until_release 允许引用下游事件。空间与供货从账本判断，条件暂缺时可在新日期产生后重试。辅助排序和重试不会导出为 FS。
 
 ## P1 兼容扩展
 
 PROJECT 可选 required_finish=2026-12-31，仅用于完整方案的自然日延期指标，不作为硬约束。缺省不输出该键，旧文件沿用 v1。历史基准使用 PREVIOUS_PLAN，日期与班组可独立提供。旧解析器如拒绝新键，可在交换副本移除该键，延期指标将不可用。
+
+## 工程扩展
+
+示例见 [native.pfl](../examples/native.pfl)。下表数字编号均为分区内唯一的正整数，支持前向引用。name、notes、color 使用双引号。名称必填，备注默认空，trade 默认杂工，sort_order 默认 0。旧解析器遇到新增分区会明确拒绝。
+
+|分区与位置参数|字段|
+|---|---|
+|TRADES|name 和 color 必填，sort_order。按名称唯一|
+|CALENDAR_EXCEPTIONS、RESOURCE_AVAILABILITY|可加 name 记录例外说明|
+|PROCESSES 编号|name、trade、notes。可同时设置正数 productivity 和 unit，efficiency 默认为 1，范围 (0,1]|
+|WORK_STEPS 编号|process 引用工序，name、trade、notes、sort_order。type=work、calendar=working、status=derived、noisy=false 与任务枚举一致。duration_minutes=480。role 取 prerequisite、execution（默认）、postcondition 或 output|
+|PROCESS_LINKS 编号、STEP_LINKS 编号|from 与 to 分别引用工序编号或同一模板的步骤编号，lag_days=0、calendar=calendar_day、category=process。禁止成环|
+|PATH_NODES 编号|name、notes、type 为 junction（默认）、entrance、loading、elevator、stair、workface|
+|PATH_SEGMENTS 编号|name、notes、from 和 to 为不同节点，resource 引用唯一 R 通道。direction 为 two_way（默认）或 forward。travel_minutes=10，至少 5。容量、日期、作业面和启停事件取自通道资源|
+|ROUTES 编号|name、trade、notes，alternative 可引用其他路线|
+|ROUTE_STEPS 编号|route、segment 必填，duration_minutes 至少 5，demand=1 且为正，reverse=false，sort_order 在同一路线内唯一|
+|TASKS、EVENTS|可选 process、step、route 引用对应编号，instance 引用 T 根任务，根任务引用自身|
+
+应用模板时复制步骤属性，后续修改步骤名称或工期只影响新实例。编译时按实例与步骤匹配 STEP_LINKS，按父级、作业面或无绑定时的排序匹配 PROCESS_LINKS。显式同端点关系优先，生成边保留规则编号，规范输出仅写规则。路径实例按工程起点、有效期和有日期的启停事件选路线，复制物流子任务、需求与 route_template 关系。旧快照中仅有 source 的展开边继续按显式边处理。

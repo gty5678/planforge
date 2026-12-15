@@ -7,6 +7,7 @@
 #include "project_file.h"
 #include "startup_options.h"
 #include "window.h"
+#include "ui/pfl_window.h"
 #include "ui/appearance.h"
 #include "ui/pfl_dialog.h"
 int main(int argc, char **argv) {
@@ -22,7 +23,7 @@ int main(int argc, char **argv) {
         if(parser.isSet("database") || parser.isSet("data-dir") || !parser.positionalArguments().isEmpty()) {
             path=pf::projectDatabasePath(parser);
             if(!parser.positionalArguments().isEmpty()){
-                if(pf::ui::isPflFile(path))path=pf::ui::importPfl(nullptr,path);
+                if(pf::ui::isPflFile(path))return pf::ui::runPflWindow(path);
                 if(path.isEmpty())return 0;
                 pf::validateProjectFile(path);
             }
@@ -44,7 +45,10 @@ int main(int argc, char **argv) {
             } else if(welcome.clickedButton()==importText || welcome.clickedButton()==open) {
                 path=welcome.clickedButton()==importText?pf::ui::choosePfl(nullptr,QDir::homePath())
                     :QFileDialog::getOpenFileName(nullptr,"打开工程",QDir::homePath(),"Planforge 工程 (*.planforge *.pfl *.pf);;PFL 工程描述 (*.pfl *.pf *.txt);;旧版数据库 (*.db);;所有文件 (*)");
-                if(pf::ui::isPflFile(path))path=pf::ui::importPfl(nullptr,path);
+                if(pf::ui::isPflFile(path)){
+                    if(welcome.clickedButton()==open)return pf::ui::runPflWindow(path);
+                    path=pf::ui::importPfl(nullptr,path);
+                }
                 if(path.isEmpty()) return 0;
                 pf::validateProjectFile(path);
             } else return 0;

@@ -66,6 +66,65 @@ void sameInput(const Input &a,const Input &b){
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void workfaceCommands(){
+        QTemporaryDir dir;
+        QFile f(dir.filePath("split.pfl"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        auto initial=header+"[TASKS]\nT1 name=\"地面\"\nT2 name=\"墙面\"\n"
+            "[RESOURCES]\nS1 type=workface name=\"东\"\nS2 type=workface name=\"西\"\n";
+        f.write(initial);
+        f.close();
+        ProjectDocument doc;
+        QVERIFY(doc.open(f.fileName()).isEmpty());
+        QVERIFY(!doc.split(1,{{1,10},{3,20}}).isEmpty());
+        QCOMPARE(doc.bytes(),initial);
+        QVERIFY(doc.split(1,{{1,10},{2,20}}).isEmpty());
+        QVERIFY(doc.split(2,{{1,15},{2,25}}).isEmpty());
+        QVERIFY(doc.flow(1,2,1).isEmpty());
+        QCOMPARE(doc.snapshot()->model.dependencies.size(),2);
+        QVERIFY(!doc.flow(2,1,1).isEmpty());
+        QVERIFY(doc.undo());
+        QVERIFY(doc.undo());
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),initial);
+    }
+    void nativeProject(){
+        QFile f(QString(EXAMPLES_DIR)+"native.pfl");
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        auto raw=f.readAll();
+        ProjectDocument doc;
+        QVERIFY(doc.open(f.fileName()).isEmpty());
+        QVERIFY(doc.instantiate(1,false,"二层").isEmpty());
+        QCOMPARE(doc.snapshot()->model.dependencies.size(),2);
+        QVERIFY(doc.instantiate(1,true,"运输").isEmpty());
+        QCOMPARE(doc.snapshot()->model.tasks.last().requirements.first().resourceId,1);
+        QVERIFY(doc.undo());
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),raw);
+        auto p=parse(raw);
+        QVERIFY(p.input);
+        const auto &i=*p.input;
+        QCOMPARE(i.model.dependencies.size(),1);
+        QCOMPARE(i.model.dependencies.first().workTemplateStepRelationId.value(),1);
+        QCOMPARE(i.model.availableResources->first().pathSegmentId.value(),1);
+        auto canonical=encode(i);
+        auto again=parse(canonical);
+        QVERIFY(again.input);
+        QCOMPARE(encode(*again.input),canonical);
+        QCOMPARE(again.input->catalog.trades["安装"].color,"#335577");
+        QVERIFY(!parse(QByteArray(raw).replace("segment=1","segment=55")).input);
+        auto result=solve(i);
+        auto json=resultFile(result,"工程");
+        auto restored=readResult(json,i,"工程");
+        QCOMPARE(restored.dates,result.dates);
+        QCOMPARE(restored.inputDigest,result.inputDigest);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,readResult(json.left(30),i,"工程"));
+        auto edit=i;
+        edit.catalog.trades.clear();
+        QCOMPARE(fingerprint(edit),fingerprint(i));
+        ++edit.options.maxIterations;
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,readResult(json,edit,"工程"));
+    }
     void documentTransaction(){
         QTemporaryDir dir;
         const QString path=dir.filePath("工程.pfl");
@@ -77,6 +136,10 @@ private slots:
         file.close();
         ProjectDocument doc;
         QVERIFY(doc.open(path).isEmpty());
+        QCOMPARE(doc.snapshot()->comments,QStringList{"# 保留"});
+        auto formatted=encode(*doc.snapshot());
+        QVERIFY(formatted.startsWith("# 保留\n"));
+        QCOMPARE(encode(*parse(formatted).input),formatted);
         QVERIFY(doc.setDuration(1,90).isEmpty());
         QVERIFY(doc.dirty());
         QCOMPARE(doc.bytes(),QByteArray(original).replace("2h","90min"));

@@ -34,6 +34,43 @@ class CliTests:public QObject {
         return businessResult(doc.object());
     }
 private slots:
+#ifdef PLANFORGE_HAS_STORAGE
+    void migrateProject(){
+        const auto source=path("旧工程.db");
+        Database db(source);
+        auto process=db.addProcessTemplate({0,"准备"});
+        WorkTemplateStep step;
+        step.templateId=process;
+        step.name="开工";
+        step.type=ActivityType::Inspection;
+        auto first=db.addWorkTemplateStep(step);
+        step.name="检查";
+        auto second=db.addWorkTemplateStep(step);
+        db.addWorkTemplateStepDependency(process,{first,second});
+        db.createWorkTemplateInstance(process,"现场");
+        PathSegment edge;
+        edge.name="通道";
+        edge.fromNodeId=db.addPathNode({0,"入口"});
+        edge.toNodeId=db.addPathNode({0,"出口"});
+        auto segment=db.addPathSegment(edge);
+        auto route=db.addRouteTemplate({0,"运输"});
+        db.addRouteTemplateStep({0,route,segment,10});
+        SchedulingService(db).recalculate();
+        auto original=bytes(source);
+        auto target=path("迁移");
+        QStringList args{"migrate-db",source,"--output",target};
+        QCOMPARE(call(args+QStringList{"--dry-run"})["status"].toString(),"dry_run");
+        QVERIFY(!QFileInfo::exists(target));
+        QVERIFY(call(args)["schedule_equal"].toBool());
+        QCOMPARE(bytes(source),original);
+        auto parsed=parse(bytes(target+"/project.pfl"));
+        QVERIFY(parsed.input);
+        QCOMPARE(parsed.input->catalog.segments.size(),1);
+        QCOMPARE(parsed.input->model.dependencies.first().sourceType,"work_template");
+        QVERIFY(!QJsonDocument::fromJson(bytes(target+"/legacy.json")).object()["schedule_runs"].toArray().isEmpty());
+        call(args,5);
+    }
+#endif
     void engineRegressions(){
         auto engine=[](QString name){return QString(EXAMPLES_DIR)+"../tests/fixtures/engine/"+name+".pf";};
         const QMap<QString,QPair<QString,QString>> starts{
@@ -207,6 +244,11 @@ private slots:
         call({"export-db",file,"--output",out});
         QCOMPARE(bytes(file),original);
         QVERIFY(db.dependencies().isEmpty());
+        call({"migrate-db",file,"--output",path("process-native")});
+        auto project=parse(bytes(path("process-native/project.pfl")));
+        QVERIFY(project.input);
+        QCOMPARE(project.input->model.dependencies.first().templateRelationId.value(),1);
+        QCOMPARE(bytes(file),original);
         auto parsed=parse(bytes(out));QVERIFY(parsed.input);
         const auto &m=parsed.input->model;
         QCOMPARE(m.dependencies.size(),1);
@@ -226,6 +268,10 @@ private slots:
             QVERIFY(q.exec("UPDATE schedule_settings SET plan_name='WAL'"));
             auto original=bytes(file);auto log=bytes(file+"-wal");QVERIFY(!log.isEmpty());
             call({"export-db",file,"--output",out});
+            call({"migrate-db",file,"--output",path("wal-native")});
+            auto migrated=parse(bytes(path("wal-native/project.pfl")));
+            QVERIFY(migrated.input);
+            QCOMPARE(migrated.input->name,"WAL");
             QCOMPARE(bytes(file),original);QCOMPARE(bytes(file+"-wal"),log);
             auto input=parse(bytes(out));QVERIFY(input.input);
             QCOMPARE(input.input->name,"WAL");

@@ -36,6 +36,7 @@ struct Writer {
 }
 static QByteArray render(const Input &input,bool decisions){
     Writer w;
+    if(!decisions)for(const auto &comment:input.comments)w.text+=comment+'\n';
     const auto m=SchedulingEngine::normalize(input.model,input.options);const auto &o=input.options;const auto &c=m.calendar;
     w.line("FORMAT","version=1");
     auto setting=[&](QString key,QString v){w.line("PROJECT",key+"="+v);};
@@ -48,13 +49,41 @@ static QByteArray render(const Input &input,bool decisions){
     setting("pool",m.availableResources?"explicit":"inferred");
     if(!decisions && !input.sourceDb.isEmpty())setting("source_db",quote(input.sourceDb));
     if(!decisions && input.sourceRun)setting("source_run",QString::number(input.sourceRun));
+    const auto &catalog=input.catalog;
+    auto label=[](const auto &v){return QString::number(v.id)+" name="+quote(v.name)+" notes="+quote(v.notes);};
+    auto order=[](int i){return " sort_order="+QString::number(i);};
+    for(const auto &t:catalog.trades)w.line("TRADES","name="+quote(t.name)+" color="+quote(t.color)+order(t.sortOrder));
+    for(const auto &p:catalog.processes){
+        QString row=label(p)+" trade="+quote(p.defaultTrade);
+        if(catalog.standards.contains(p.id)){
+            const auto standard=catalog.standards[p.id];
+            row+=" productivity="+n(standard.unitsPerCrewHour)+" unit="+quote(standard.unit)+" efficiency="+n(standard.efficiency);
+        }
+        w.line("PROCESSES",row);
+    }
+    for(const auto &s:catalog.steps)w.line("WORK_STEPS",label(s)+" process="+QString::number(s.templateId)
+        +" trade="+quote(s.defaultTrade)+" type="+token(s.type)+" role="+token(s.role)
+        +" duration_minutes="+QString::number(s.durationMinutes)+" calendar="+token(s.calendar)
+        +" noisy="+b(s.noisy)+" status="+token(s.eventStatus)+order(s.sortOrder));
+    for(bool work:{false,true})for(const auto &d:work?catalog.stepLinks:catalog.processLinks)
+        w.line(work?"STEP_LINKS":"PROCESS_LINKS",QString::number(d.id)+" from="+QString::number(d.predecessor)
+            +" to="+QString::number(d.successor)+" lag_days="+n(d.lagDays)+" calendar="+token(d.calendar)+" category="+d.category);
+    for(const auto &v:catalog.nodes)w.line("PATH_NODES",label(v)+" type="+token(v.type));
+    for(const auto &e:catalog.segments)w.line("PATH_SEGMENTS",label(e)+" from="+QString::number(e.fromNodeId)
+        +" to="+QString::number(e.toNodeId)+" direction="+token(e.direction)+" resource=R"+QString::number(e.resourceId)
+        +" travel_minutes="+QString::number(e.travelMinutes));
+    for(const auto &v:catalog.routes)w.line("ROUTES",label(v)+" trade="+quote(v.defaultTrade)+opt("alternative",v.alternativeRouteId,""));
+    for(const auto &v:catalog.routeSteps)w.line("ROUTE_STEPS",QString::number(v.id)+" route="+QString::number(v.routeId)
+        +" segment="+QString::number(v.segmentId)+" duration_minutes="+QString::number(v.durationMinutes)
+        +" demand="+n(v.demand)+" reverse="+b(v.reverse)+order(v.sortOrder));
     QStringList sessions;
     for(auto [from,to]:c.sessions){
         if(from.second() || from.msec() || to.second() || to.msec())throw std::invalid_argument("工作时段仅支持整分钟");
         sessions<<from.toString("HH:mm")+"-"+to.toString("HH:mm");
     }
     w.line("CALENDAR","workdays="+(c.weekendWorking?allDays:weekdays)+" sessions="+sessions.join(',')+" ignore_noise="+b(c.ignoreNoiseRestrictions));
-    for(auto [d,v]:c.exceptions.asKeyValueRange())w.line("CALENDAR_EXCEPTIONS",day(d)+" working="+b(v));
+    for(auto [d,v]:c.exceptions.asKeyValueRange())w.line("CALENDAR_EXCEPTIONS",day(d)+" working="+b(v)
+        +(catalog.holidays.contains(d)?" name="+quote(catalog.holidays[d]):QString()));
     QMap<int,Resource> pool;
     QMap<int,Activity> tasks;
     QSet<int> parents;
@@ -78,7 +107,8 @@ static QByteArray render(const Input &input,bool decisions){
         w.line("RESOURCES",row);
     }
     for(const auto &v:pool)for(auto [d,x]:v.availabilityExceptions.asKeyValueRange())
-        w.line("RESOURCE_AVAILABILITY",resourceId(v)+" "+day(d)+" available="+b(x));
+        w.line("RESOURCE_AVAILABILITY",resourceId(v)+" "+day(d)+" available="+b(x)
+            +(catalog.exceptions.contains({v.id,d})?" name="+quote(catalog.exceptions[{v.id,d}]):QString()));
     for(const auto &v:pool)for(auto [d,x]:v.dailyCapacity.asKeyValueRange())
         w.line("RESOURCE_CAPACITY",resourceId(v)+" "+day(d)+" capacity="+QString::number(x));
     for(bool event:{false,true})for(const auto &a:tasks){
@@ -86,6 +116,8 @@ static QByteArray render(const Input &input,bool decisions){
         QString row=activityId(a)+" name="+quote(a.name)+opt("parent",a.parentId,"T")+at("earliest",a.earliestStart)
             +" priority="+QString::number(a.priority)+" sort_order="+QString::number(a.sortOrder)
             +" manual_order="+b(a.manualOrder)+" notes="+quote(a.notes);
+        if(!catalog.processes.empty())row+=opt("process",a.processTemplateId,"")+opt("step",a.workTemplateStepId,"")+opt("instance",a.templateInstanceId,"T");
+        if(!catalog.routes.empty())row+=opt("route",a.routeTemplateId,"");
         if(event){
             row+=" calendar="+token(a.calendar)+" trade="+quote(a.trade);
             if(!decisions || a.eventStatus!=EventStatus::Occurred)row+=" status="+token(a.eventStatus)+at("time",a.eventTime);
@@ -105,7 +137,9 @@ static QByteArray render(const Input &input,bool decisions){
     std::sort(links.begin(),links.end(),[](auto &a,auto &b){
         return std::tie(a.predecessor,a.successor)<std::tie(b.predecessor,b.successor);
     });
-    for(auto &d:links)w.line("DEPENDENCIES",aid(d.predecessor)+" -> "+aid(d.successor)+" lag_days="+n(d.lagDays)
+    for(auto &d:links)if(!(d.templateRelationId && catalog.processLinks.contains(*d.templateRelationId)) &&
+                           !(d.workTemplateStepRelationId && catalog.stepLinks.contains(*d.workTemplateStepRelationId)))
+        w.line("DEPENDENCIES",aid(d.predecessor)+" -> "+aid(d.successor)+" lag_days="+n(d.lagDays)
         +" calendar="+token(d.calendar)+" category="+d.category+" source="+d.sourceType);
     for(auto &a:tasks){
         auto resources=a.resources;

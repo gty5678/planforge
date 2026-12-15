@@ -1,4 +1,7 @@
 #include "snapshot.h"
+#include "planforge/result_codec.h"
+#include <QJsonDocument>
+#include <QJsonArray>
 #include "planforge/application.h"
 #include "../interval_storage.h"
 #include <QTemporaryDir>
@@ -144,6 +147,105 @@ void insert(DatabaseSession &s,const text::Input &input,ImportPolicy policy){
     Database::writeSite(s,m.site);
 }
 }
+QJsonObject migrateFile(const QString &path,const QString &target,bool dry){
+    QFileInfo info(target);
+    check(dry || (!info.exists() && !info.isSymLink()),"迁移需要新目录");
+    QTemporaryDir work;
+    check(work.isValid(),work.errorString());
+    auto copy=work.filePath("source.db");
+    consistentCopy(path,copy);
+    QJsonObject archive,counts;
+    int userVersion=0;
+    {
+        DatabaseSession source(copy);
+        userVersion=source.rows("PRAGMA user_version").first()["user_version"].toInt();
+        auto integrity=source.execute("PRAGMA integrity_check");
+        check(integrity.next() && integrity.value(0).toString()=="ok","源库完整性检查失败");
+        check(source.rows("PRAGMA foreign_key_check").empty(),"源库存在失效外键");
+        for(const auto &table:source.rows("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")){
+            const auto name=table["name"].toString();
+            auto escaped=name;
+            escaped.replace("\"","\"\"");
+            QJsonArray rows;
+            for(const auto &row:source.rows("SELECT * FROM \""+escaped+"\"")){
+                QJsonObject record;
+                for(auto [key,v]:row.asKeyValueRange()){
+                    if(v.isNull())record[key]=QJsonValue::Null;
+                    else if(v.typeId()==QMetaType::QByteArray)
+                        record[key]=QJsonObject{{"base64",QString::fromLatin1(v.toByteArray().toBase64())}};
+                    else record[key]=QJsonValue::fromVariant(v);
+                }
+                rows.append(record);
+            }
+            archive[name]=rows;
+            counts[name]=rows.size();
+        }
+    }
+    for(const auto &item:archive["dependencies"].toArray()){
+        auto link=item.toObject();
+        auto type=link["relation_type"].toString("FS");
+        check(type=="FS",QString("旧关系 %1 使用 %2，当前引擎仅支持末级任务之间的 FS").arg(link["id"].toInt()).arg(type));
+    }
+    Database db(copy);
+    auto input=load(db);
+    input.sourceDb=QFileInfo(path).fileName();
+    auto &c=input.catalog;
+    for(const auto &p:db.processTemplates()){
+        c.processes[p.id]=p;
+        if(auto standard=db.productionStandard(p.id))c.standards[p.id]=*standard;
+        for(const auto &step:db.workTemplateSteps(p.id))c.steps[step.id]=step;
+        for(const auto &d:db.workTemplateStepDependencies(p.id))c.stepLinks[d.id]=d;
+    }
+    for(const auto &d:db.processTemplateDependencies())c.processLinks[d.id]=d;
+    for(const auto &v:db.trades())c.trades[v.name]=v;
+    for(const auto &v:db.calendarExceptions())c.holidays[v.date]=v.name;
+    for(const auto &v:db.resources(ResourceType::Crew))
+        for(const auto &e:db.crewCalendarExceptions(v.id))c.exceptions[{v.id,e.date}]=e.name;
+    for(const auto &v:db.pathNodes())c.nodes[v.id]=v;
+    for(const auto &v:db.pathSegments()){
+        c.segments[v.id]=v;
+        for(const auto &e:db.pathSegmentCalendarExceptions(v.id))c.exceptions[{v.resourceId,e.date}]=e.name;
+    }
+    for(const auto &v:db.routeTemplates()){
+        c.routes[v.id]=v;
+        for(const auto &step:db.routeTemplateSteps(v.id))c.routeSteps[step.id]=step;
+    }
+    const auto bytes=text::encode(input);
+    auto parsed=text::parse(bytes,path);
+    if(!parsed.input)check(false,"迁移结果无法读回 "+parsed.diagnostics.first().message);
+    check(text::encode(*parsed.input)==bytes,"工程往返不一致");
+    auto digest=text::fingerprint(input);
+    check(digest==text::fingerprint(*parsed.input),"迁移前后求解输入不一致");
+    auto before=text::solve(input),after=text::solve(*parsed.input);
+    before.search.elapsedMs=after.search.elapsedMs=0;
+    check(encodeSchedule(before)==encodeSchedule(after),"迁移前后排程不一致");
+    QJsonArray tasks,resources;
+    for(const auto &a:input.model.tasks)tasks.append(text::activityId(a));
+    for(const auto &r:*input.model.availableResources)resources.append(text::resourceId(r));
+    QJsonObject report{{"migration_version",1},{"sqlite_user_version",userVersion},
+        {"task_ids",tasks},{"resource_ids",resources},{"processes",c.processes.size()},
+        {"steps",c.steps.size()},{"routes",c.routes.size()},{"segments",c.segments.size()},{"source",QFileInfo(path).absoluteFilePath()},
+        {"status",dry?"dry_run":"migrated"},{"source_counts",counts},
+        {"tasks",input.model.tasks.size()},{"dependencies",input.model.dependencies.size()},
+        {"resources",input.model.availableResources->size()},{"source_run",input.sourceRun},
+        {"input_sha256",QString::fromLatin1(digest.toHex())},{"schedule_equal",true},
+        {"warning","当前参考计划写入 PREVIOUS_PLAN。旧历史、到货备忘和原表字段保存在 legacy.json，历史缺少原始输入时不能复现。"}};
+    if(dry)return report;
+    QTemporaryDir stage(info.absoluteDir().filePath(".migration-XXXXXX"));
+    check(stage.isValid(),stage.errorString());
+    auto write=[&](QString name,const QByteArray &data){
+        QFile file(stage.filePath(name));
+        check(file.open(QIODevice::WriteOnly) && file.write(data)==data.size() && file.flush(),"迁移写入失败 "+name);
+        file.close();
+        check(file.open(QIODevice::ReadOnly) && file.readAll()==data,"迁移校验失败 "+name);
+    };
+    write("project.pfl",bytes);
+    write("legacy.json",QJsonDocument(archive).toJson());
+    write("migration.json",QJsonDocument(report).toJson());
+    check(QDir().rename(stage.path(),info.absoluteFilePath()),"无法发布迁移目录");
+    stage.setAutoRemove(false);
+    return report;
+}
 QByteArray exportFile(QString path){
     QTemporaryDir dir;check(dir.isValid(),dir.errorString());
     auto copy=dir.filePath("snapshot.db");
@@ -176,7 +278,7 @@ QJsonObject importFile(text::Input input,QString target,bool dry,ImportPolicy po
     db.session([&](DatabaseSession &session){insert(session,input,policy);});
     Database reopened(tmp);
     auto readback=load(reopened);
-    input.sourceDb.clear();input.sourceRun=0;
+    input.sourceDb.clear();input.sourceRun=0;input.comments.clear();
     auto expected=text::encode(input).split('\n'),actual=text::encode(readback).split('\n');
     if(expected!=actual){
         int i=0;while(i<expected.size() && i<actual.size() && expected[i]==actual[i])++i;

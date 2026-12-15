@@ -27,7 +27,7 @@ cmake --build build/storage
 ctest --test-dir build/storage --output-on-failure -j4
 ```
 
-桌面需要存储。启用存储会引入 QtSql，运行工程命令需要 QSQLITE 插件。关闭存储时 export-db、import-db 返回 2 并提示编译开关。CLI 始终为一个程序。GUI 专用的 Widgets、Concurrent、图形插件、PNG、zlib 和应用打包只随桌面配置启用。无 GUI 版本将 CLI 安装到 bin，运行环境需提供对应 Qt 库。
+桌面默认关闭存储。启用存储会引入 QtSql，运行工程命令需要 QSQLITE 插件。关闭存储时 migrate-db、export-db、import-db 返回 2 并提示编译开关。CLI 始终为一个程序。GUI 专用的 Widgets、Concurrent、图形插件、PNG、zlib 和应用打包只随桌面配置启用。无 GUI 版本将 CLI 安装到 bin，运行环境需提供对应 Qt 库。
 
 ## 阶段与依赖
 
@@ -35,7 +35,7 @@ ctest --test-dir build/storage --output-on-failure -j4
 2. scheduler 驱动候选预算、策略、回滚和修复。每次 serial 建立独立 SerialPass，产生顺序、回放事实、枚举班组，调用 resource_allocation、inventory、site_conditions 查找窗口，再提交占用、解析释放、汇总 WBS。撤销以丢弃整次候选并从原始事实重放实现。临时排序关系只保留在该次搜索中。
 3. schedule_validation 从输入及结果独立重建所需占用，扫描负载、日历与库存。共享模型合法性、日历运算和现场规则，独立校验不读取搜索队列、候选分数或占用缓存。
 4. objective 评价完成校验的候选。analysis 对选定结果组织限制、时间线、资源用量和待排影响。critical_path 根据绑定证据回溯，未计算 CPM 时差。仅向旧 API 传递裸日期且没有求解记录的调用保留历史近似算法。数据库旧版本不进入这条推断路径。
-5. 核心只依赖 QtCore。planforge_text 处理 PFL 和 [JSON](RESULT_SCHEMA.md)。planforge_storage 与 planforge_application 负责 SQLite 和发布。planforge_snapshot 连接文本与工程转换。窗口和图表消费 [保存的结果](MIGRATION.md#p1-排程版本)。
+5. 核心只依赖 QtCore。planforge_text 处理 PFL 和 [JSON](RESULT_SCHEMA.md)。原生 GUI 和 CLI 使用 text::solve。文档快照按值传入后台，窗口按 revision、取消令牌和输入摘要核对完成的结果。planforge_storage、planforge_application 和 planforge_snapshot 仅用于兼容构建。
 
 ## 选择政策
 

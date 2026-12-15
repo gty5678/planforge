@@ -7,8 +7,7 @@
       "request": "launch",
       "program": "${workspaceFolder}/build/macos-debug/planforge.app/Contents/MacOS/planforge",
       "args": [
-        "--data-dir",
-        "${workspaceFolder}/data"
+        "${workspaceFolder}/examples/construction.pf"
       ],
       "cwd": "${workspaceFolder}",
       "preLaunchTask": "Planforge: build macOS Debug"
@@ -19,8 +18,7 @@
       "request": "launch",
       "program": "${workspaceFolder}/build/macos/planforge.app/Contents/MacOS/planforge",
       "args": [
-        "--data-dir",
-        "${workspaceFolder}/data"
+        "${workspaceFolder}/examples/construction.pf"
       ],
       "cwd": "${workspaceFolder}",
       "preLaunchTask": "Planforge: build macOS Release"
@@ -31,8 +29,7 @@
       "request": "launch",
       "program": "${workspaceFolder}/build/msvc-debug/planforge.exe",
       "args": [
-        "--data-dir",
-        "${workspaceFolder}/data"
+        "${workspaceFolder}/examples/construction.pf"
       ],
       "cwd": "${workspaceFolder}",
       "preLaunchTask": "Planforge: build Windows Debug"
@@ -43,8 +40,7 @@
       "request": "launch",
       "program": "${workspaceFolder}/build/msvc-release/planforge.exe",
       "args": [
-        "--data-dir",
-        "${workspaceFolder}/data"
+        "${workspaceFolder}/examples/construction.pf"
       ],
       "cwd": "${workspaceFolder}",
       "preLaunchTask": "Planforge: build Windows Release"

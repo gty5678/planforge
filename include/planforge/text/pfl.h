@@ -1,5 +1,8 @@
 #pragma once
 #include "planforge/scheduler.h"
+#include "planforge/paths.h"
+#include "planforge/templates.h"
+#include "planforge/project_settings.h"
 #include <QJsonObject>
 
 namespace pf::text {
@@ -24,17 +27,33 @@ struct Record {
     QMap<QString,Field> fields;
 };
 using Document=QVector<Record>;
+struct Catalog {
+    QMap<QString,TradeDefinition> trades;
+    QMap<QDate,QString> holidays;
+    QMap<QPair<int,QDate>,QString> exceptions;
+    QMap<int,ProcessTemplate> processes;
+    QMap<int,ProductionModel> standards;
+    QMap<int,WorkTemplateStep> steps;
+    QMap<int,Dependency> processLinks,stepLinks;
+    QMap<int,PathNode> nodes;
+    QMap<int,PathSegment> segments;
+    QMap<int,RouteTemplate> routes;
+    QMap<int,RouteStep> routeSteps;
+};
 struct Input {
     ScheduleModel model;
     ScheduleOptions options;
     QString name,sourceDb;
     int sourceRun=0;
     QMap<int,Location> locations;
+    Catalog catalog;
+    QStringList comments;
 };
 struct ParseResult {
     std::optional<Input> input;
     QVector<Diagnostic> diagnostics;
 };
+const QMap<QString,QStringList> &sectionArguments();
 ParseResult parse(QByteArray bytes,QString file={}, Document *syntax=nullptr);
 void convert(const Document &records,ParseResult &result,Location root);
 QString activityId(const Activity &task);
@@ -42,6 +61,10 @@ QString resourceId(const Resource &resource);
 QString timestamp(QDateTime time);
 QString executionName(ExecutionStatus status);
 QByteArray encode(const Input &input);
+QByteArray fingerprint(Input input);
+ScheduleResult solve(const Input &input);
+QByteArray resultFile(const ScheduleResult &result,const QString &source);
+ScheduleResult readResult(const QByteArray &data,const Input &input,const QString &source);
 QJsonObject report(const Input &input,const ScheduleResult &result,int task=0);
 QJsonObject compare(const Input &a,const Input &b);
 int exitCode(ScheduleStatus status);

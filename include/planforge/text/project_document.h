@@ -10,6 +10,16 @@ public:
     QVector<Diagnostic> open(const QString &path);
     QVector<Diagnostic> setDuration(int taskId,int minutes);
     QVector<Diagnostic> save();
+    QVector<Diagnostic> saveAs(const QString &path);
+    bool changedOnDisk() const;
+    const Document &records() const {return syntax_;}
+    QVector<Diagnostic> updateRecord(int index,const Record &record);
+    QVector<Diagnostic> insertRecord(const Record &record);
+    QVector<Diagnostic> removeRecord(int index);
+    QVector<Diagnostic> split(int parent,const QMap<int,int> &minutes);
+    QVector<Diagnostic> flow(int from,int to,int lagDays);
+    QVector<Diagnostic> instantiate(int templateId,bool route,const QString &name);
+    QVector<Diagnostic> approve(const ScheduleResult &result);
     bool undo();
     bool redo();
     bool dirty() const { return bytes_!=saved_; }

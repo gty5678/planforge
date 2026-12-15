@@ -144,7 +144,85 @@ void calendar(Reader &r,WorkCalendar &c){
         c.validate();
     }
 }
+bool readCatalog(Reader &r,const QString &s,Catalog &c){
+    auto notes=[&]{return r.get("notes","",true,true);};
+    auto trade=[&]{return r.get("trade","杂工",true);};
+    auto order=[&]{return r.has("sort_order")?r.integer("sort_order",INT_MIN):0;};
+    auto declare=[&](auto &table){
+        int id=r.integer("@id");
+        if(table.contains(id))r.fail("编号重复","PFL200");
+        table[id].id=id;
+        return id;
+    };
+    if(s=="TRADES"){
+        auto name=r.name();
+        if(c.trades.contains(name))r.fail("重复工种","PFL200");
+        c.trades[name]={name,r.get("color",{},true,true),order()};
+    }else if(s=="PROCESSES"){
+        int id=declare(c.processes);
+        c.processes[id]={id,r.name(),trade(),notes()};
+        if(r.has("productivity")){
+            auto &p=c.standards[id];
+            p.mode=DurationMode::QuantityDriven;
+            p.unitsPerCrewHour=r.number("productivity");
+            p.unit=r.get("unit",{},true);
+            p.efficiency=r.number("efficiency",1);
+            require(p.unitsPerCrewHour>0 && p.efficiency>0 && p.efficiency<=1,"生产率或效率无效");
+        }
+    }else if(s=="WORK_STEPS"){
+        auto &step=c.steps[declare(c.steps)];
+        step.templateId=r.integer("process");
+        step.name=r.name();
+        step.type=activityType(r.get("type","work"));
+        step.role=stepRole(r.get("role","execution"));
+        step.defaultTrade=trade();
+        step.durationMinutes=r.has("duration_minutes")?r.integer("duration_minutes",0):480;
+        step.calendar=calendarType(r.get("calendar","working"));
+        step.noisy=r.boolean("noisy",0);
+        step.eventStatus=eventStatus(r.get("status","derived"));
+        step.sortOrder=order();
+        step.notes=notes();
+    }else if(s=="PROCESS_LINKS" || s=="STEP_LINKS"){
+        auto &links=s=="PROCESS_LINKS"?c.processLinks:c.stepLinks;
+        auto &link=links[declare(links)];
+        link.predecessor=r.integer("from");
+        link.successor=r.integer("to");
+        link.lagDays=r.number("lag_days");
+        link.calendar=lagCalendar(r.get("calendar","calendar_day"));
+        link.category=r.get("category","process");
+    }else if(s=="PATH_NODES"){
+        int id=declare(c.nodes);
+        c.nodes[id]={id,r.name(),pathNodeType(r.get("type","junction")),notes()};
+    }else if(s=="PATH_SEGMENTS"){
+        auto &edge=c.segments[declare(c.segments)];
+        edge.name=r.name();
+        edge.fromNodeId=r.integer("from");
+        edge.toNodeId=r.integer("to");
+        edge.direction=pathDirection(r.get("direction","two_way"));
+        edge.travelMinutes=r.has("travel_minutes")?r.integer("travel_minutes",5):10;
+        edge.resourceId=r.id("resource","R");
+        edge.notes=notes();
+    }else if(s=="ROUTES"){
+        int id=declare(c.routes);
+        c.routes[id]={id,r.name(),trade(),notes()};
+        if(r.has("alternative"))c.routes[id].alternativeRouteId=r.integer("alternative");
+    }else if(s=="ROUTE_STEPS"){
+        auto &step=c.routeSteps[declare(c.routeSteps)];
+        step.routeId=r.integer("route");
+        step.segmentId=r.integer("segment");
+        step.durationMinutes=r.integer("duration_minutes",5);
+        step.demand=r.number("demand",1);
+        step.reverse=r.boolean("reverse",0);
+        step.sortOrder=order();
+        require(step.demand>0,"需求须为正数");
+    }else return false;
+    return true;
+}
 void activity(Reader &r,Activity &a,bool event){
+    if(r.has("process"))a.processTemplateId=r.integer("process");
+    if(r.has("step"))a.workTemplateStepId=r.integer("step");
+    r.optionalId("instance","T",a.templateInstanceId);
+    if(r.has("route"))a.routeTemplateId=r.integer("route");
     a.name=r.name();r.optionalId("parent","T",a.parentId);
     a.earliestStart=r.time("earliest",true);
     if(r.has("priority"))a.priority=r.integer("priority",-INT_MAX);
@@ -279,6 +357,7 @@ void convert(const Document &records,ParseResult &out,Location root){
         else if(s=="CALENDAR")calendar(r,m.calendar);
         else if(s=="CALENDAR_EXCEPTIONS"){
             unique(r);auto d=r.date("@date");m.calendar.exceptions[d]=r.boolean("working");
+            if(r.has("name"))input.catalog.holidays[d]=r.get("name",{},true,true);
         }else if(s=="TASKS" || s=="EVENTS"){
             int id=r.id("@id","T|EV");auto &a=tasks[id];a.id=id;
             input.locations[id]=r.row.at;activity(r,a,s=="EVENTS");
@@ -293,14 +372,27 @@ void convert(const Document &records,ParseResult &out,Location root){
             auto &v=resources[r.id("@id",resourceKinds)];
             auto d=r.date("@date");unique(r,d.toString(Qt::ISODate));
             if(s=="RESOURCE_CAPACITY")v.dailyCapacity[d]=r.integer("capacity");
-            else v.availabilityExceptions[d]=r.boolean("available");
-        }else return;
+            else {
+                v.availabilityExceptions[d]=r.boolean("available");
+                if(r.has("name"))input.catalog.exceptions[{v.id,d}]=r.get("name",{},true,true);
+            }
+        }else if(!readCatalog(r,s,input.catalog))return;
         r.finish();
     });
     if(!m.projectStart.isValid() && errors.isEmpty())errors.append({root,"PFL100","缺少 PROJECT start"});
     if(!errors.isEmpty())return;
     auto boundary=civil(input.options.statusDate,m.calendar.sessions.first().first);
     m.site.materials=materials.values();
+    for(const auto &edge:std::as_const(input.catalog.segments)){
+        auto &resource=resources[edge.resourceId];
+        if(resource.pathSegmentId || resource.type!=ResourceType::Access ||
+           edge.fromNodeId==edge.toNodeId || !input.catalog.nodes.contains(edge.fromNodeId) ||
+           !input.catalog.nodes.contains(edge.toNodeId)){
+            errors.append({root,"PFL300","路段端点或通道绑定无效 "+QString::number(edge.id)});
+            return;
+        }
+        resource.pathSegmentId=edge.id;
+    }
     if(m.availableResources)m.availableResources=resources.values();
     pass([&](Reader &r,QString s){
         auto leaf=[&](QString key="@id",QString allowed="T"){
@@ -399,6 +491,10 @@ void convert(const Document &records,ParseResult &out,Location root){
     }
     if(!errors.isEmpty())return;
     m.tasks=tasks.values();
+    try{compileCatalog(input);}
+    catch(Diagnostic d){if(d.at.file.isEmpty())d.at.file=root.file;errors.append(d);return;}
+    try{checkGraph(tasks,m.dependencies,false);}
+    catch(int id){errors.append({input.locations[id],"PFL500","模板生成 FS 关系循环"});return;}
     std::sort(m.dependencies.begin(),m.dependencies.end(),[](auto &a,auto &b){
         return std::tie(a.predecessor,a.successor)<std::tie(b.predecessor,b.successor);
     });

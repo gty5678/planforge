@@ -1,30 +1,23 @@
 <div align="center">
   <h1>Planforge · 工程计划横道图</h1>
-  <p>基于 C++20、Qt 6.12.0 和 SQLite 的单机施工进度计划软件。</p>
+  <p>基于 C++20、Qt 6.12.0 和 PFL 的单机施工进度计划软件。</p>
   <p>
     <a href="https://isocpp.org/"><img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&amp;logoColor=white" alt="C++20"></a>
     <a href="https://www.qt.io/"><img src="https://img.shields.io/badge/Qt-6.12.0-41CD52?logo=qt&amp;logoColor=white" alt="Qt 6.12.0"></a>
-    <a href="https://www.sqlite.org/"><img src="https://img.shields.io/badge/SQLite-3-003B57?logo=sqlite&amp;logoColor=white" alt="SQLite"></a>
     <a href="https://cmake.org/"><img src="https://img.shields.io/badge/CMake-Ninja-064F8C?logo=cmake&amp;logoColor=white" alt="CMake + Ninja"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="GPL v3"></a>
   </p>
 </div>
 
-Planforge 用于编制和更新本地施工计划。桌面版可维护任务、里程碑、施工日历和现场资源，查看横道图、单代号与双代号时标网络图，并导出 PNG。命令行可直接校验、求解和比较 PFL 文本方案。项目由 Python / PySide6 版工程计划横道图（MM）迁移而来，面向 Windows、macOS 和 Linux。
+Planforge 用于编制和更新本地施工计划。桌面版可维护任务、里程碑、施工日历和现场资源，查看横道图、时标网络图，并导出 PNG。命令行可直接校验、求解和比较 PFL 文本方案。项目由 Python / PySide6 版工程计划横道图（MM）迁移而来，面向 Windows、macOS 和 Linux。
 
 ## 快速上手
 
 ### 桌面版
 
-按[对应平台的说明](#开发构建与打包)构建并启动。从启动页选择“新建工程”或“打开工程”。也可以用仓库自带的施工样例体验完整流程。
+构建并运行 planforge，打开 [住宅装修](examples/construction.pf) 或 [模板与通道](examples/native.pfl)。先另存为新的 .pfl 文件，再双击任务修改工期。在“工程记录”中双击一行可修改字段，新增记录时选择对应分区。字符串勾选“字符串”，位置参数按 [语言规范](docs/LANGUAGE_SPEC.md) 填写。
 
-1. 在启动页或“文件 → 导入 PFL…”选择 [examples/construction.pf](examples/construction.pf)。导入也接受 `.pfl` 和 `.txt`。
-2. 确认任务、事件和资源数量，填写一个尚未使用的 `.planforge` 文件名。
-3. 新工程打开后，点击“重新排期”。在任务表查看计算日期和待排原因，在横道图或两个时标网络图中查看进度。
-
-导入的历史偏好用于首次重排。确认后，模板和流水等生成关系会转换为手工 FS 关系。导入失败或取消时，当前工程保持打开。
-
-主界面“项目工具”栏和“文件”菜单都提供“导出 .PFL…”，可将当前工程的排程输入、现场记录和历史偏好写入 `.pfl`。完整备份请使用“工程另存为…”。快照不包含模板库、路径拓扑和历史版本。涉及路径启停等无法在独立新库中恢复的设置，导入时会给出错误。
+点击“重新排程”查看任务日期、班组工作区间、甘特图和网络图。“设为基准”将当前计划写入可撤销的 PREVIOUS_PLAN。点击“保存”才会写入工程。外部修改在无本地编辑时自动重载，有本地编辑时可另存副本。
 
 ### PFL 与命令行
 
@@ -42,28 +35,24 @@ Planforge 用于编制和更新本地施工计划。桌面版可维护任务、�
 
 ## 工程文件
 
-每个项目使用一个 SQLite `.planforge` 文件，保存任务、关系、资源、日历、项目模板和排程历史。可通过“工程另存为…”生成副本，再交给其他电脑上的 Planforge 打开。
-
-“文件”菜单提供新建（Ctrl/Cmd+N）、打开（Ctrl/Cmd+O）、保存（自动保存）和另存为（Ctrl/Cmd+Shift+S）。修改实时保存到当前工程；另存为后切换到副本。新建工程需使用未占用的文件名。排程期间暂时禁止切换和另存为。
-
-可通过 `planforge "/path/to/项目.planforge"` 打开工程。旧版 `schedule.db` 可在打开对话框选择，再另存为 `.planforge`；`--database` 和 `--data-dir` 继续支持开发与迁移。
+默认桌面程序直接读写 UTF-8 的 .pfl 或 .pf。命令行可用 `planforge examples/native.pfl`。旧库请使用可选工具 [migrate-db](docs/MIGRATION.md)，迁移完成后打开目标目录下的 project.pfl。字段去向见[迁移矩阵](docs/PFL_PROJECT_PARITY.md)。
 
 ## 项目范围与排程模型
 
-围绕一个本地施工计划，提供任务树、工作日历、任务关系、事件/里程碑、班组与空间资源平衡、关键路径、横道图和时标网络图。当前不包括成本、基线和多项目管理。
+围绕一个本地施工计划，提供任务树、工作日历、任务关系、事件/里程碑、班组与空间资源平衡、关键路径、横道图和时标网络图。当前不包括成本和多项目管理。
 
-默认按固定工期排程。也可以在“现场”菜单录入独立实绩、单班组工程量与生产率、阶段性资源占用、空间条件及共享材料库存。基准日将已记录的现场实绩与后续预测衔接起来，历史计划可作为稳定性偏好。详见[现场排程、迁移与局限](docs/SITE_SCHEDULING.md)。
+默认按固定工期排程。也可以在“工程记录”页录入独立实绩、单班组工程量与生产率、阶段性资源占用、空间条件及共享材料库存。基准日将已记录的现场实绩与后续预测衔接起来，历史计划可作为稳定性偏好。详见[现场排程、迁移与局限](docs/SITE_SCHEDULING.md)。
 
 - **任务实例**：持续执行，有开始和完成时间，可占用班组、设备和作业面容量。工期按分钟保存，1 工日 = 8 小时；区分工作日历与自然连续时间。
 - **事件实例**：零工期，用于图纸批准、材料到场、验收通过和作业面移交等事实。支持前序推导、预计发生、已实际发生和待发生；待发生事件阻断后续任务。
 - **汇总任务**：日期由后代任务汇总，不作为普通末级活动参与排程。
 - **工序与衔接**：一道工序可直接生成一条现场任务。工序衔接规则定义上下道工序和交接间隔，排程时按同一上级任务及共同作业面生成现场关系。多步骤作业模板仍可生成任务和事件。
 - **资源与空间**：班组按所需工种能力自动分配；设备、作业面和路径按容量参与平衡。资源竞争形成的先后顺序属于计算结果，不写成固定工艺关系。
-- **输入与结果**：任务定义与排程输出分离，计算日期、班组、时差和原因按排程历史版本保存。
+- **输入与结果**：任务定义与排程输出分离，排程结果默认保存在内存，CLI 可用 --result 保存完整快照。
 
 末级任务和事件之间只使用 **完成后开始（FS）** 关系。后续项最早可在前置项完成并经过设定间隔后开始，间隔可用工作日或自然日。
 
-打开含 SS、FF 或 SF 的旧工程时，这些关系会转为 FS，保留前后任务、间隔和业务类别。之前的排程结果保留在历史中。自动排程模式会按新关系计算日期，手动模式需点击“重新排期”。
+迁移工具会报告并拒绝 SS、FF 或 SF 旧关系，保留源工程供核对。
 
 现场事件可先设置为“待发生”以阻断后续施工，确认后改为“已实际发生”并填写时间，再重新排程。
 
@@ -79,7 +68,7 @@ MM 的日历、任务结构、资源平衡、预计排班和主要图表已有�
 
 ## 开发、构建与打包
 
-构建需要 C++20、CMake 3.24+、Ninja 和 Qt **6.12.0**。桌面版使用 Qt Core、Widgets、Sql、Concurrent 及 QSQLITE 插件，启用测试时还需 Qt Test。PNG 分条导出优先使用系统 zlib，找不到时使用同版本 Qt 的 ZlibPrivate。每个 preset 使用独立的 `build/<配置名>` 目录，配置、构建和测试使用同名 preset。
+构建需要 C++20、CMake 3.24+、Ninja 和 Qt **6.12.0**。默认桌面版使用 Qt Core、Widgets 和 Concurrent，启用测试时还需 Qt Test。PNG 分条导出优先使用系统 zlib，找不到时使用同版本 Qt 的 ZlibPrivate。每个 preset 使用独立的 `build/<配置名>` 目录，配置、构建和测试使用同名 preset。
 
 | 平台 | 工具链 | Debug | Release |
 | --- | --- | --- | --- |
@@ -103,12 +92,12 @@ Qt 默认查找 `C:/Qt/6.12.0/msvc2022_64`。若安装在其他位置，在启�
 cmake --preset msvc-debug
 cmake --build --preset msvc-debug
 ctest --preset msvc-debug
-build\msvc-debug\planforge.exe --data-dir ".\data"
+build\msvc-debug\planforge.exe examples\construction.pf
 ```
 
 Qt 套件也可在命令行首次配置时通过 `-DCMAKE_PREFIX_PATH="你的Qt套件绝对路径"` 指定。
 
-Windows 构建后会自动调用对应 Qt 套件的 windeployqt，将匹配 Debug/Release 的 DLL、Windows 平台与 SQLite 插件部署到程序旁；无需手动向 PATH 添加 Qt。测试构建另包含 offscreen 插件。需要禁用构建目录部署时可配置 `-DPLANFORGE_DEPLOY_BUILD_RUNTIME=OFF`。
+Windows 构建后会自动调用对应 Qt 套件的 windeployqt，将匹配 Debug/Release 的 DLL、Windows 平台插件部署到程序旁；无需手动向 PATH 添加 Qt。测试构建另包含 offscreen 插件。需要禁用构建目录部署时可配置 `-DPLANFORGE_DEPLOY_BUILD_RUNTIME=OFF`。
 
 ### macOS 本地开发与 VS Code 调试
 
@@ -118,7 +107,7 @@ Windows 构建后会自动调用对应 Qt 套件的 windeployqt，将匹配 Debu
 cmake --preset macos-debug
 cmake --build --preset macos-debug
 ctest --preset macos-debug
-open build/macos-debug/planforge.app --args --data-dir "$PWD/data"
+open build/macos-debug/planforge.app --args "$PWD/examples/construction.pf"
 ```
 
 用 VS Code 打开项目根目录，安装工作区推荐的 CMake Tools、C/C++ 和 CodeLLDB 扩展。在“运行和调试”选择 **Planforge: macOS Debug**，按 F5。启动前会自动配置并构建 Debug 版本，可在 `src/main.cpp` 等 C++ 源文件设置断点；Shift+F5 停止调试。此配置使用项目根目录下的 `data/schedule.db`，首次运行自动创建。通过“任务: 运行任务”选择 **Planforge: test macOS Debug** 可运行测试。命令行启动与 VS Code 调试使用同一数据目录。
@@ -135,18 +124,16 @@ Linux 使用 `linux` Release preset。从项目根目录运行以下命令。Qt 
 cmake --preset linux
 cmake --build --preset linux
 ctest --preset linux
-./build/linux/planforge --data-dir "$PWD/data"
+./build/linux/planforge "$PWD/examples/construction.pf"
 ```
 
 ### 开发数据与 Python 旧库
 
-命令行和 VS Code 可使用项目根目录的 `data/schedule.db`。手动指定时，`--data-dir "数据目录"` 直接使用该目录，首次启动可创建目录和数据库；相对路径以启动工作目录为准。`--database "数据库路径"` 直接打开指定文件，两个参数只能选一个。状态栏显示所用数据库的绝对路径。
-
-从 Python 版本迁移时，将旧版 `data` 复制到项目根目录，使库文件位于 `data/schedule.db`，再使用 `--data-dir` 启动。也可无参数启动，在工程选择中直接打开复制的库。旧 `construction.db` 可按文件路径手动打开。开发与迁移验证请使用独立测试库或旧库副本。
+VS Code 默认打开 examples/construction.pf。旧 Python 数据库的迁移与兼容性检查见 [迁移说明](docs/MIGRATION.md)。
 
 ### Windows 与 macOS 发布包
 
-在对应平台上运行 Release 构建和测试，然后安装到空的暂存目录。安装阶段会部署 Qt 运行库和插件。部署检查脚本在清理 Qt 开发环境后运行 `--version` 和 `--help`，并检查平台和 SQLite 插件。确认检查通过后再压缩产物。
+在对应平台上运行 Release 构建和测试，然后安装到空的暂存目录。安装阶段会部署 Qt 运行库和插件。部署检查脚本在清理 Qt 开发环境后运行 `--version` 和 `--help`，并检查平台和 PFL 插件。确认检查通过后再压缩产物。
 
 **Windows x64**（从 x64 Native Tools 命令提示符进入项目根目录，再启动 PowerShell，保留编译器环境）
 
@@ -188,11 +175,11 @@ GitHub Actions 为 Windows、macOS 和 Linux 配置了构建、测试、部署�
 | macOS arm64 | 2026-12-15 的 P1 验收记录为桌面版 12/12、纯文本版 7/7、无 GUI 存储版 10/10。此前已验证原生启动、LLDB 断点和本机 Release 部署 | 签名和公证、干净系统验收 |
 | Linux | 已有构建和 CI 配置 | 实机构建、部署与交互验收 |
 
-macOS 本机部署时，Qt 报告 Mimer SQL 插件缺少 `/usr/local/lib/libmimerapi.dylib`。应用使用的 Cocoa 和 SQLite 插件均通过部署检查。
+macOS 本机部署时，Qt 报告 Mimer SQL 插件缺少 `/usr/local/lib/libmimerapi.dylib`。应用使用的 Cocoa 和 PFL 插件均通过部署检查。
 
 Windows 历史候选包、原生操作及迁移测试的证据见 [验收清单](docs/ACCEPTANCE.md) 和 [验证记录](docs/VALIDATION.md)。
 
-## 界面与图表
+## 兼容版界面与图表
 
 Windows 与 macOS 统一使用 Qt Fusion 控件样式、固定浅色调色板、14 逻辑像素基础字体及同一份应用级样式表，覆盖主窗口与对话框。系统深色模式不改变应用主题；字体仍按本机可用中文字体回退，字形、系统标题栏和屏幕缩放下的像素渲染可能存在差异。macOS 已通过界面测试和渲染检查，统一样式的 Windows 实机效果仍需复核。
 
@@ -214,11 +201,7 @@ Windows 与 macOS 统一使用 Qt Fusion 控件样式、固定浅色调色板、
 
 ## 分层
 
-`include/planforge` 定义领域输入和结果；`src/calendar.cpp` 与 `src/scheduler.cpp` 不依赖 Widgets；`src/window.cpp` 和 `src/ui` 提供 Widgets 界面。排程输出不写回任务定义。完整排程按版本保存，窗口通过 `Database::loadSchedule()` 读取，详见[结果迁移](docs/MIGRATION.md#p1-排程版本)。预计工作时段按排程版本保存在可空的 `task_schedule_results.productive_intervals` 输出列，避免仅凭起止日期重新猜测休息日；旧版本无记录时保留兼容回退，并在班组预计排班窗口标识为推算。时间使用 UTC 容器表示不带时区的工程民用时间，不依赖本机 DST。
-
-`planforge_storage` 使用 QtSql/SQLite，`Database::session()` 统一管理连接、外键、提交和异常回滚。测试使用构建目录下的独立临时数据库。新建库与旧库迁移由 C++ 执行，不需要 Python。测试样本生成方式见 [数据库对照样本](tests/fixtures/database/README.md)。
-
-`planforge_application` 提供 `SchedulingService::recalculate()`，负责重建模板实例关系、根据项目设置构造日历、运行排程器并发布历史版本。计算失败时保留当前版本。`planforge_text` 负责 PFL 解析与 JSON 输出，启用存储后由 `planforge_snapshot` 负责 PFL 和 SQLite 工程之间的转换。
+原生窗口 planforge_pfl_ui 与 planforge-cli 共用 planforge_text 的文档、模板编译、结果编解码和求解入口。planforge_core 只依赖 QtCore。启用 PLANFORGE_BUILD_STORAGE 后额外构建 planforge_storage、planforge_application、planforge_snapshot，供旧库命令及兼容测试使用。同时启用 GUI 时，原数据库窗口位于单独的 planforge-legacy 可执行文件。
 
 `planforge_charts` 将图表准备、交互和绘图独立于窗口编排，预览与导出共用绘制代码。`chart_tests` 覆盖冻结栏、缩放锚点、预计工作时段、关键资源/事件驱动映射，以及 PNG 像素、完整尺寸和失败原子性。
 

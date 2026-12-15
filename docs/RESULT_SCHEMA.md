@@ -1,5 +1,11 @@
 # CLI JSON 契约 v1
 
+## 完整结果文件
+
+`solve FILE --result project.result.json` 对可发布的 feasible 或 partial 结果额外保存 JSON。result_schema_version 为 1，engine 为 planforge-0.1.0-pfl1，source 是来源工程规范路径，status 为引擎状态。schedule_v1 是 encodeSchedule 产物的标准 Base64，包含 SHA-256 校验、版本及完整 ScheduleResult。字段顺序见 src/result_codec.cpp。readResult 核对版本、来源、摘要、状态和载荷。常规 --output 仍是下文的分析报告。
+
+input_sha256 为去除注释、工程名称、来源、编辑目录的规范 PFL（含展开关系与基准）加 maxCandidates、repairDepth、maxIterations、horizonDays、timeoutMs 的斜杠分隔十进制串的 SHA-256 小写十六进制。原文件字节用于保存冲突检查。删除结果后可直接从 PFL 重算。
+
 --json 时标准输出恰为一份 UTF-8 JSON，错误也如此。未指定时错误 JSON 发往 stderr。solve、validate、explain、compare 成功或返回业务状态时默认输出 JSON，--output 指向结果文件，附带 --json 会再向 stdout 输出同一结果。format 默认输出规范文本，--json 时封装为 pfl 字符串，指定 --output 仍写纯文本。--help 和 --version 的 JSON 含 message。
 
 |退出码|status 和含义|

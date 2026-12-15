@@ -1,5 +1,7 @@
 # 用文件比较施工方案
 
+GUI 和 CLI 可打开同一份 PFL。外部工具先在副本执行 validate、solve、compare，检查实绩和基准变化，经用户确认后替换工程。窗口同时监视文件和父目录，磁盘文本无效时保留最后有效版本。出现本地冲突可另存为新文件。使用原生保存可保留原注释位置。
+
 从仓库根目录运行。Windows 开发者命令行使用以下命令。Linux 用 linux，macOS 用 macos 替换 preset，使用构建目录下的 planforge-cli。安装后 Windows 和 Linux 在 bin，macOS 在 planforge.app/Contents/MacOS。
 
 ```powershell

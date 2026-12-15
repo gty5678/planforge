@@ -1,0 +1,402 @@
+#include "pfl_window.h"
+#include "charts/gantt_widget.h"
+#include "charts/network_widget.h"
+#include "planforge/text/project_document.h"
+#include <QApplication>
+#include <QCloseEvent>
+#include <QFileDialog>
+#include <QFileSystemWatcher>
+#include <QFutureWatcher>
+#include <QInputDialog>
+#include <QMainWindow>
+#include <QMessageBox>
+#include <QStatusBar>
+#include <QTabWidget>
+#include <QToolBar>
+#include <QTreeWidget>
+#include <QtConcurrentRun>
+#include <QDialogButtonBox>
+#include <QHeaderView>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QTableWidget>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QSettings>
+#include <QMenu>
+
+namespace pf::ui {
+namespace {
+class PflWindow final:public QMainWindow {
+    text::ProjectDocument doc;
+    QString path;
+    QFileSystemWatcher watcher;
+    QTimer debounce;
+    QTreeWidget *crewCalendar=new QTreeWidget;
+    QTreeWidget *records=new QTreeWidget;
+    QAction *automatic=nullptr;
+    std::shared_ptr<std::atomic_bool> cancel;
+    std::optional<ScheduleResult> current;
+    QMap<int,QTreeWidgetItem *> taskRows;
+    QTreeWidget *rows=new QTreeWidget;
+    GanttWidget *gantt=new GanttWidget;
+    NetworkWidget *network=new NetworkWidget;
+    QTabWidget *tabs=new QTabWidget;
+    bool ok(const QVector<text::Diagnostic> &errors){
+        if(errors.isEmpty())return true;
+        const auto &d=errors.first();
+        QMessageBox::warning(this,"工程诊断",QString("%1 (%2,%3)\n%4").arg(d.at.file).arg(d.at.line).arg(d.at.column).arg(d.message));
+        return false;
+    }
+    bool leave(){
+        if(!doc.dirty())return true;
+        auto choice=QMessageBox::question(this,"未保存的修改","保存当前工程？",QMessageBox::Save|QMessageBox::Discard|QMessageBox::Cancel);
+        return choice==QMessageBox::Discard || (choice==QMessageBox::Save && ok(doc.save()));
+    }
+    void refresh(){
+        if(cancel)cancel->store(true);
+        current.reset();
+        crewCalendar->clear();
+        records->clear();
+        for(const auto &r:doc.records()){
+            QStringList values;
+            for(auto [key,f]:r.fields.asKeyValueRange())values<<key+"="+f.value;
+            new QTreeWidgetItem(records,{r.at.section,values.join("  ")});
+        }
+        taskRows.clear();
+        rows->clear();
+        tabs->setTabEnabled(1,false);
+        tabs->setTabEnabled(2,false);
+        tabs->setCurrentIndex(0);
+        setWindowTitle(QFileInfo(path).fileName()+(doc.dirty()?" *":"")+" — Planforge");
+        const auto input=doc.snapshot();
+        if(!input)return;
+        auto ordered=input->model.tasks;
+        std::sort(ordered.begin(),ordered.end(),[](const Activity &a,const Activity &b){
+            return std::tie(a.sortOrder,a.id)<std::tie(b.sortOrder,b.id);
+        });
+        for(const auto &a:ordered)
+            taskRows[a.id]=new QTreeWidgetItem({text::activityId(a),a.name,QString::number(a.durationMinutes)});
+        for(const auto &a:ordered){
+            if(a.parentId)taskRows[*a.parentId]->addChild(taskRows[a.id]);
+            else rows->addTopLevelItem(taskRows[a.id]);
+        }
+        rows->expandAll();
+        if(input->model.availableResources)for(const auto &r:*input->model.availableResources)
+            new QTreeWidgetItem(rows,{text::resourceId(r),r.name});
+        statusBar()->showMessage("双击任务编辑工期，在工程记录页编辑其他字段。排程结果待更新");
+        if(automatic->isChecked())solve();
+    }
+    void watch(){
+        if(!watcher.files().isEmpty())watcher.removePaths(watcher.files());
+        if(!watcher.directories().isEmpty())watcher.removePaths(watcher.directories());
+        if(QFileInfo::exists(path))watcher.addPath(path);
+        watcher.addPath(QFileInfo(path).absolutePath());
+        QSettings settings;
+        auto recent=settings.value("recentPfl").toStringList();
+        recent.removeAll(path);
+        recent.prepend(path);
+        settings.setValue("recentPfl",recent.mid(0,10));
+    }
+    void choose(bool create){
+        const QString filter="PFL 工程 (*.pfl *.pf)";
+        auto selected=create?QFileDialog::getSaveFileName(this,"新建工程","工程.pfl",filter):
+                             QFileDialog::getOpenFileName(this,"打开工程",{},filter);
+        if(create && !selected.isEmpty() && QFileInfo(selected).suffix().isEmpty())selected+=".pfl";
+        if(!selected.isEmpty() && leave())load(selected,create);
+    }
+    void add(bool task){
+        if(path.isEmpty())return;
+        bool accepted=false;
+        auto id=QInputDialog::getInt(this,"新增","稳定编号",1,1,INT_MAX,1,&accepted);
+        if(!accepted)return;
+        auto name=QInputDialog::getText(this,"新增","名称",QLineEdit::Normal,{},&accepted);
+        if(accepted && ok(task?doc.addTask(id,name):doc.addEquipment(id,name)))refresh();
+    }
+    void editRecord(int index){
+        if(path.isEmpty())return;
+        auto revision=doc.revision();
+        text::Record record;
+        if(index>=0)record=doc.records().at(index);
+        else {
+            auto sections=text::sectionArguments().keys();
+            sections.removeOne("FORMAT");
+            record.at.section=QInputDialog::getItem(this,"新增记录","分区",sections,0,false);
+            if(record.at.section.isEmpty())return;
+        }
+        QDialog dialog(this);
+        dialog.setWindowTitle(record.at.section);
+        QVBoxLayout layout(&dialog);
+        QTableWidget table(0,3);
+        table.setHorizontalHeaderLabels({"字段","值","字符串"});
+        table.horizontalHeader()->setSectionResizeMode(1,QHeaderView::Stretch);
+        layout.addWidget(&table);
+        auto field=[&](const QString &key,const QString &value,bool quoted){
+            int i=table.rowCount();
+            table.insertRow(i);
+            auto *label=new QTableWidgetItem(key);
+            if(!key.isEmpty())label->setFlags(label->flags() & ~Qt::ItemIsEditable);
+            table.setItem(i,0,label);
+            auto *editor=new QTableWidgetItem(value);
+            if(index>=0 && key=="@id")editor->setFlags(editor->flags() & ~Qt::ItemIsEditable);
+            table.setItem(i,1,editor);
+            auto *check=new QTableWidgetItem;
+            check->setCheckState(quoted?Qt::Checked:Qt::Unchecked);
+            table.setItem(i,2,check);
+        };
+        for(const auto &key:text::sectionArguments().value(record.at.section))
+            field(key,key=="@arrow"?"->":record.fields.value(key).value,false);
+        for(auto [key,f]:record.fields.asKeyValueRange())if(!key.startsWith('@'))field(key,f.value,f.quoted);
+        QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+        auto *add=buttons.addButton("添加字段",QDialogButtonBox::ActionRole);
+        connect(add,&QPushButton::clicked,&dialog,[&]{field({}, {},false);});
+        auto *remove=buttons.addButton("删除字段",QDialogButtonBox::ActionRole);
+        connect(remove,&QPushButton::clicked,&dialog,[&]{
+            int row=table.currentRow();
+            if(row>=0 && !table.item(row,0)->text().startsWith('@'))table.removeRow(row);
+        });
+        layout.addWidget(&buttons);
+        connect(&buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        connect(&buttons,&QDialogButtonBox::accepted,&dialog,[&]{
+            if(revision!=doc.revision()){dialog.reject();return;}
+            record.fields.clear();
+            for(int i=0;i<table.rowCount();++i){
+                auto key=table.item(i,0)->text();
+                if(record.fields.contains(key) || (!key.startsWith('@') && !QRegularExpression("^[a-z][a-z_0-9]*$").match(key).hasMatch())){
+                    QMessageBox::warning(&dialog,"工程诊断","字段名无效或重复");
+                    return;
+                }
+                record.fields[key]={record.at,table.item(i,1)->text(),table.item(i,2)->checkState()==Qt::Checked};
+            }
+            if(ok(index<0?doc.insertRecord(record):doc.updateRecord(index,record)))dialog.accept();
+        });
+        dialog.resize(620,460);
+        if(dialog.exec()==QDialog::Accepted){refresh();tabs->setCurrentWidget(records);}
+    }
+    void externalChange(){
+        if(path.isEmpty())return;
+        if(!watcher.files().contains(path) && QFileInfo::exists(path))watcher.addPath(path);
+        if(!doc.changedOnDisk())return;
+        if(QApplication::activeModalWidget()){debounce.start();return;}
+        if(!doc.dirty()){load(path,false);return;}
+        QMessageBox prompt(QMessageBox::Warning,"磁盘文件已修改","本地修改尚未保存。",QMessageBox::NoButton,this);
+        auto *keep=prompt.addButton("保留本地",QMessageBox::RejectRole);
+        auto *reload=prompt.addButton("放弃本地并重新加载",QMessageBox::DestructiveRole);
+        auto *copy=prompt.addButton("另存副本",QMessageBox::ActionRole);
+        prompt.setDefaultButton(keep);
+        prompt.exec();
+        if(prompt.clickedButton()==reload)load(path,false);
+        else if(prompt.clickedButton()==copy)saveCopy();
+        else statusBar()->showMessage("磁盘版本已变化，本地编辑尚未保存");
+    }
+    void saveCopy(){
+        if(path.isEmpty())return;
+        auto target=QFileDialog::getSaveFileName(this,"另存为新文件","副本.pfl","PFL (*.pfl *.pf)");
+        if(target.isEmpty())return;
+        if(QFileInfo(target).suffix().isEmpty())target+=".pfl";
+        if(ok(doc.saveAs(target))){
+            path=QFileInfo(target).canonicalFilePath();
+            watch();
+            refresh();
+        }
+    }
+    void solve(){
+        auto input=doc.snapshot();
+        if(!input)return;
+        auto revision=doc.revision();
+        if(cancel)cancel->store(true);
+        cancel=std::make_shared<std::atomic_bool>(false);
+        auto token=cancel;
+        auto *worker=new QFutureWatcher<ScheduleResult>(this);
+        connect(worker,&QFutureWatcherBase::finished,this,[this,worker,revision,input,token]{
+            worker->deleteLater();
+            if(doc.revision()!=revision || token->load())return;
+            try{
+                ChartProject project;
+                project.schedule=worker->result();
+                if(!project.schedule.publishable()){
+                    statusBar()->showMessage(project.schedule.termination);
+                    return;
+                }
+                const auto &result=project.schedule;
+                if(result.inputDigest!=text::fingerprint(*input))return;
+                crewCalendar->clear();
+
+                for(const auto &a:input->model.tasks){
+                    auto *item=taskRows[a.id];
+                    auto span=result.dates.value(a.id);
+                    item->setText(3,text::timestamp(span.start));
+                    item->setText(4,text::timestamp(span.finish));
+                    item->setText(5,result.pending.value(a.id,result.reasons.value(a.id)));
+                    if(result.crewAssignments.contains(a.id)){
+                        auto crew="C"+QString::number(result.crewAssignments[a.id]);
+                        for(const auto &part:result.productiveIntervals.value(a.id))
+                            new QTreeWidgetItem(crewCalendar,{crew,a.name,text::timestamp(part.start),text::timestamp(part.finish)});
+                    }
+                }
+                current=result;
+                for(const auto &trade:input->catalog.trades)project.tradeColors[trade.name]=trade.color;
+                project.tasks=SchedulingEngine::normalize(input->model,input->options).tasks;
+                project.dependencies=input->model.dependencies;
+                auto &s=project.settings;
+                const auto &c=input->model.calendar;
+                project.calendarExceptions=c.exceptions;
+                s.projectStart=input->model.projectStart.date();
+                s.weekendWorking=c.weekendWorking;
+                s.ignoreNoiseRestrictions=c.ignoreNoiseRestrictions;
+                QStringList sessions;
+                for(auto [from,to]:c.sessions)sessions<<from.toString("HH:mm")+"-"+to.toString("HH:mm");
+                s.workSessions=sessions.join(',');
+                s.crewMaxDailyHours=input->options.crewMaxDailyHours.value_or(24);
+                s.crewMaxConsecutiveDays=input->options.crewMaxConsecutiveDays;
+                gantt->setData(project);
+                network->setData(project);
+                tabs->setTabEnabled(1,true);
+                tabs->setTabEnabled(2,true);
+                tabs->setCurrentIndex(1);
+                statusBar()->showMessage(project.schedule.termination);
+            }catch(const std::exception &e){QMessageBox::warning(this,"排程失败",QString::fromUtf8(e.what()));}
+        });
+        statusBar()->showMessage("排程中…");
+        worker->setFuture(QtConcurrent::run([input,token]() mutable {
+            input->options.cancelRequested=token.get();
+            return text::solve(*input);
+        }));
+    }
+    void closeEvent(QCloseEvent *e) override {if(leave())e->accept();else e->ignore();}
+public:
+    ~PflWindow() override {if(cancel)cancel->store(true);}
+    PflWindow(){
+        setWindowTitle("Planforge");
+        setCentralWidget(tabs);
+        rows->setHeaderLabels({"编号","名称","工期（分钟）","开始","完成","原因"});
+        for(int column:{1,3,4})rows->setColumnWidth(column,175);
+        crewCalendar->setHeaderLabels({"班组","任务","开始","结束"});
+        crewCalendar->setSortingEnabled(true);
+        for(int column:{1,2,3})crewCalendar->setColumnWidth(column,190);
+        tabs->addTab(rows,"任务与资源");tabs->addTab(gantt,"甘特图");tabs->addTab(network,"网络图");
+        records->setHeaderLabels({"分区","字段"});
+        records->setColumnWidth(0,220);
+        tabs->addTab(records,"工程记录");
+        tabs->addTab(crewCalendar,"班组工作区间");
+        auto *bar=addToolBar("工程");
+        bar->addAction("新建",this,[this]{choose(true);});
+        bar->addAction("打开",this,[this]{choose(false);});
+        bar->addAction("保存",this,[this]{
+            if(!path.isEmpty() && ok(doc.save())){
+                watch();
+                setWindowTitle(QFileInfo(path).fileName()+" — Planforge");
+            }
+        })->setShortcut(QKeySequence::Save);
+        bar->addAction("另存为",this,[this]{saveCopy();});
+        auto *menu=new QMenu(this);
+        bar->addAction("最近")->setMenu(menu);
+        connect(menu,&QMenu::aboutToShow,this,[this,menu]{
+            menu->clear();
+            for(const auto &file:QSettings().value("recentPfl").toStringList())
+                menu->addAction(file,this,[this,file]{if(leave())load(file,false);});
+        });
+        bar->addAction("撤销",this,[this]{if(doc.undo())refresh();})->setShortcut(QKeySequence::Undo);
+        bar->addAction("重做",this,[this]{if(doc.redo())refresh();})->setShortcut(QKeySequence::Redo);
+        bar->addAction("新增任务",this,[this]{add(true);});
+        bar->addAction("新增设备",this,[this]{add(false);});
+        bar->addAction("重新排程",this,[this]{solve();});
+        automatic=bar->addAction("自动排程");
+        automatic->setCheckable(true);
+        bar->addAction("取消排程",this,[this]{if(cancel)cancel->store(true);statusBar()->showMessage("已请求取消");});
+        bar->addAction("设为基准",this,[this]{if(current && ok(doc.approve(*current)))refresh();});
+        addToolBarBreak();
+        bar=addToolBar("编辑");
+        bar->addAction("按作业面拆分",this,[this]{
+            auto input=doc.snapshot();
+            auto *item=rows->currentItem();
+            if(!input || !item || !item->text(0).startsWith('T') || !input->model.availableResources)return;
+            int parent=item->text(0).mid(1).toInt();
+            QMap<int,int> minutes;
+            for(const auto &r:*input->model.availableResources){
+                if(!r.enabled || (r.type!=ResourceType::Workface && !r.isWorkface))continue;
+                bool accepted=false;
+                int duration=QInputDialog::getInt(this,"按作业面拆分",r.name+" 工期（分钟，0 跳过）",0,0,INT_MAX,1,&accepted);
+                if(!accepted)return;
+                if(duration)minutes[r.id]=duration;
+            }
+            if(ok(doc.split(parent,minutes)))refresh();
+        });
+        bar->addAction("作业面流水",this,[this]{
+            auto *item=rows->currentItem();
+            if(!item || !item->text(0).startsWith('T'))return;
+            int from=item->text(0).mid(1).toInt();
+            bool accepted=false;
+            int to=QInputDialog::getInt(this,"作业面流水","后继汇总任务编号",1,1,INT_MAX,1,&accepted);
+            if(!accepted)return;
+            int lag=QInputDialog::getInt(this,"作业面流水","间隔（自然日）",0,0,3650000,1,&accepted);
+            if(accepted && ok(doc.flow(from,to,lag)))refresh();
+        });
+        bar->addAction("应用模板",this,[this]{
+            auto input=doc.snapshot();
+            if(!input)return;
+            QMap<QString,QPair<int,bool>> choices;
+            for(const auto &p:input->catalog.processes)choices[QString("作业 %1 %2").arg(p.id).arg(p.name)]={p.id,false};
+            for(const auto &r:input->catalog.routes)choices[QString("路线 %1 %2").arg(r.id).arg(r.name)]={r.id,true};
+            if(choices.empty()){QMessageBox::information(this,"应用模板","请先在工程记录中定义作业或路线");return;}
+            auto selected=QInputDialog::getItem(this,"应用模板","模板",choices.keys(),0,false);
+            if(selected.isEmpty())return;
+            auto name=QInputDialog::getText(this,"应用模板","实例名称");
+            auto [id,route]=choices[selected];
+            if(!name.isEmpty() && ok(doc.instantiate(id,route,name)))refresh();
+        });
+        bar->addAction("新增记录",this,[this]{editRecord(-1);});
+        bar->addAction("删除记录",this,[this]{
+            auto index=records->indexOfTopLevelItem(records->currentItem());
+            if(tabs->currentWidget()==records && index>=0 &&
+                QMessageBox::question(this,"删除记录","确认删除当前记录？")==QMessageBox::Yes &&
+                ok(doc.removeRecord(index)))refresh();
+        });
+        connect(records,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item){
+            editRecord(records->indexOfTopLevelItem(item));
+        });
+        bar->addAction("导出 PNG",this,[this]{
+            if(!current)return;
+            auto file=QFileDialog::getSaveFileName(this,"导出图表","排程.png","PNG (*.png)");
+            if(file.isEmpty())return;
+            try{
+                if(tabs->currentWidget()==network)network->exportFullImage(file);
+                else gantt->exportFullImage(file);
+            }catch(const std::exception &e){QMessageBox::warning(this,"导出失败",QString::fromUtf8(e.what()));}
+        });
+        connect(rows,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item){
+            auto key=item->text(0);
+            if(!key.startsWith('T'))return;
+            bool accepted=false;
+            int minutes=QInputDialog::getInt(this,"编辑工期","分钟",item->text(2).toInt(),0,INT_MAX,1,&accepted);
+            if(accepted && ok(doc.setDuration(key.mid(1).toInt(),minutes)))refresh();
+        });
+        debounce.setSingleShot(true);
+        debounce.setInterval(250);
+        connect(&watcher,&QFileSystemWatcher::fileChanged,this,[this]{debounce.start();});
+        connect(&watcher,&QFileSystemWatcher::directoryChanged,this,[this]{debounce.start();});
+        connect(&debounce,&QTimer::timeout,this,[this]{externalChange();});
+        resize(1250,750);
+    }
+    bool load(const QString &selected,bool create){
+        if(!ok(create?doc.create(selected):doc.open(selected))){
+            statusBar()->showMessage("加载失败，当前显示上次有效版本");
+            return false;
+        }
+        path=QFileInfo(selected).canonicalFilePath();
+        watch();refresh();return true;
+    }
+};
+}
+QMainWindow *createPflWindow(const QString &path){
+    auto window=std::make_unique<PflWindow>();
+    if(!path.isEmpty() && !window->load(path,false))return nullptr;
+    return window.release();
+}
+int runPflWindow(const QString &path){
+    std::unique_ptr<QMainWindow> window(createPflWindow(path));
+    if(!window)return 1;
+    window->show();
+    return QApplication::exec();
+}
+}

@@ -50,8 +50,9 @@ int run(QStringList args,bool machine){
     if(machine && args.size()==2 && (args.contains("--help") || args.contains("--version")))args.removeOne("--json");
     if(args==QStringList{"--help"} || args==QStringList{"--version"}){
         QString message=args.first()=="--version"?"planforge-cli 0.1.0 (PFL v1)":
-            "planforge-cli validate|solve FILE [--json] [--output FILE]\n"
+            "planforge-cli validate|solve FILE [--json] [solve: --result FILE] [--output FILE]\n"
             "planforge-cli compare BASELINE ALTERNATIVE [--json] [--output FILE]\n"
+            "planforge-cli migrate-db PROJECT --output NEW_DIRECTORY [--dry-run] [--json]\n"
             "planforge-cli export-db PROJECT --output FILE [--json]\n"
             "planforge-cli import-db FILE --output NEW_PROJECT [--dry-run] [--json]\n"
             "planforge-cli format FILE [--output FILE] [--json]\n"
@@ -61,7 +62,7 @@ int run(QStringList args,bool machine){
     if(args.size()<2)fail(2,"请提供命令和输入文件，参见 --help");
     auto command=args.takeFirst();auto path=args.takeFirst();
     if(path.startsWith("--"))fail(2,"缺少输入文件");
-    QString task,output,alternative;
+    QString task,output,alternative,resultPath;
     if(command=="compare"){
         if(args.isEmpty() || args.first().startsWith("--"))fail(2,"缺少第二个方案");
         alternative=args.takeFirst();
@@ -70,21 +71,28 @@ int run(QStringList args,bool machine){
     while(!args.isEmpty()){
         auto key=args.takeFirst();
         if(key=="--json" && !jsonFlag)jsonFlag=true;
-        else if(key=="--dry-run" && command=="import-db" && !dry)dry=true;
+        else if(key=="--dry-run" && (command=="import-db" || command=="migrate-db") && !dry)dry=true;
         else if(key=="--output" && output.isNull() && !args.isEmpty() && !args.first().startsWith("--"))output=args.takeFirst();
+        else if(key=="--result" && command=="solve" && resultPath.isNull() && !args.isEmpty()){
+            resultPath=args.takeFirst();
+            if(resultPath.isEmpty())fail(2,"缺少结果路径");
+            checkTarget(path,resultPath);
+        }
         else if(key=="--task" && task.isNull() && !args.isEmpty() && !args.first().startsWith("--"))task=args.takeFirst();
         else fail(2,"未知、重复或缺值选项 "+key);
     }
     if((command=="explain")!=!task.isNull() || (!output.isNull() && output.isEmpty()) ||
-        !QStringList{"validate","solve","explain","format","export-db","import-db","compare"}.contains(command))fail(2,"命令或选项不匹配");
+        !QStringList{"validate","solve","explain","format","export-db","import-db","migrate-db","compare"}.contains(command))fail(2,"命令或选项不匹配");
     checkTarget(path,output);
-    if(command=="export-db" || command=="import-db"){
+    if(!resultPath.isEmpty())checkTarget(resultPath,output);
+    if(command=="export-db" || command=="import-db" || command=="migrate-db"){
 #ifndef PLANFORGE_HAS_STORAGE
         fail(2,"此构建未启用 SQLite 工程存储 (PLANFORGE_BUILD_STORAGE=OFF)");
 #else
         if(output.isEmpty())fail(2,"数据库命令需要 --output");
         try{
-            if(command=="export-db"){
+            if(command=="migrate-db")print(json(snapshot::migrateFile(path,output,dry)));
+            else if(command=="export-db"){
                 if(!QFileInfo(path).isFile())fail(3,"源文件不存在",path);
                 for(auto suffix:{"-wal","-shm","-journal"})checkTarget(path+suffix,output);
                 writeFile(output,snapshot::exportFile(path));
@@ -124,7 +132,8 @@ int run(QStringList args,bool machine){
             if(!selected)fail(4,"任务不存在 "+task,path);
         }
         input.options.cancelRequested=&cancelled;
-        auto result=SchedulingEngine::calculate(input.model,input.options);
+        auto result=solve(input);
+        if(!resultPath.isEmpty() && result.publishable())writeFile(resultPath,resultFile(result,QFileInfo(path).canonicalFilePath()));
         doc=report(input,result,selected);code=exitCode(result.status);
     }
     writeFile(output,json(doc));

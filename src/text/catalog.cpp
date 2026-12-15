@@ -1,0 +1,125 @@
+#include "common.h"
+#include <algorithm>
+
+namespace pf::text {
+namespace {
+struct Group {
+    QVector<int> unbound;
+    QMap<int,QVector<int>> faces;
+};
+template<class Table>
+void validateLinks(const Table &entities,const QMap<int,Dependency> &links){
+    QMap<int,int> degree;
+    QMap<int,QSet<int>> next;
+    for(const auto &d:links){
+        if(!entities.contains(d.predecessor) || !entities.contains(d.successor) ||
+           next[d.predecessor].contains(d.successor))
+            throw Diagnostic{{},"PFL300","模板关系重复或端点不存在 "+QString::number(d.id)};
+        next[d.predecessor].insert(d.successor);
+        degree[d.predecessor]+=0;
+        ++degree[d.successor];
+    }
+    auto ready=degree.keys(0);
+    while(!ready.empty()){
+        int id=ready.takeLast();
+        degree.remove(id);
+        for(int child:next.value(id))if(!--degree[child])ready.append(child);
+    }
+    if(!degree.empty())throw Diagnostic{{},"PFL500","模板关系循环"};
+}
+}
+void compileCatalog(Input &input){
+    auto &m=input.model;
+    const auto &c=input.catalog;
+    validateLinks(c.processes,c.processLinks);
+    validateLinks(c.steps,c.stepLinks);
+    for(const auto &s:c.steps)if(!c.processes.contains(s.templateId))
+        throw Diagnostic{{},"PFL300","步骤所属工序不存在"};
+    for(const auto &d:c.stepLinks)if(c.steps[d.predecessor].templateId!=c.steps[d.successor].templateId)
+        throw Diagnostic{{},"PFL300","步骤关系跨模板"};
+    for(const auto &route:c.routes)if(route.alternativeRouteId &&
+        (*route.alternativeRouteId==route.id || !c.routes.contains(*route.alternativeRouteId)))
+        throw Diagnostic{{},"PFL300","备用路线无效"};
+    QSet<QPair<int,int>> orders;
+    for(const auto &s:c.routeSteps){
+        if(!c.routes.contains(s.routeId) || !c.segments.contains(s.segmentId) ||
+           (s.reverse && c.segments[s.segmentId].direction==PathDirection::Forward) ||
+           orders.contains({s.routeId,s.sortOrder}))
+            throw Diagnostic{{},"PFL300","路线步骤引用、方向或顺序无效"};
+        orders.insert({s.routeId,s.sortOrder});
+    }
+    QMap<int,QVector<int>> children,faces;
+    QMap<int,int> instances;
+    QMap<QPair<int,int>,int> members;
+    QSet<int> workfaces;
+    if(m.availableResources)for(const auto &r:*m.availableResources)
+        if(r.type==ResourceType::Workface || r.isWorkface)workfaces.insert(r.id);
+    auto tasks=m.tasks;
+    std::sort(tasks.begin(),tasks.end(),[](const Activity &a,const Activity &b){
+        return std::tie(a.sortOrder,a.id)<std::tie(b.sortOrder,b.id);
+    });
+    for(const auto &a:tasks){
+        if(a.parentId)children[*a.parentId].append(a.id);
+        if(a.templateInstanceId==a.id && a.processTemplateId)instances[a.id]=*a.processTemplateId;
+        for(const auto &q:a.requirements)if(workfaces.contains(q.resourceId))faces[a.id].append(q.resourceId);
+        for(const auto &r:a.resources)if(r.type==ResourceType::Workface || r.isWorkface)faces[a.id].append(r.id);
+    }
+    QMap<QPair<int,int>,Group> groups;
+    QSet<int> scopes;
+    for(const auto &a:tasks){
+        if((a.routeTemplateId && !c.routes.contains(*a.routeTemplateId)) ||
+           (a.processTemplateId && !c.processes.contains(*a.processTemplateId)) ||
+           (a.templateInstanceId && instances.value(*a.templateInstanceId)!=a.processTemplateId.value_or(-1)) ||
+           (a.workTemplateStepId && (!a.templateInstanceId ||
+             c.steps.value(*a.workTemplateStepId).templateId!=a.processTemplateId.value_or(-1))))
+            throw Diagnostic{input.locations[a.id],"PFL300","任务模板引用无效"};
+        if(a.workTemplateStepId){
+            auto key=qMakePair(*a.templateInstanceId,*a.workTemplateStepId);
+            if(members.contains(key))throw Diagnostic{input.locations[a.id],"PFL200","实例步骤重复"};
+            members[key]=a.id;
+        }
+        if(!a.processTemplateId)continue;
+        int scope=a.parentId.value_or(0);
+        scopes.insert(scope);
+        auto &group=groups[{scope,*a.processTemplateId}];
+        bool spatial=false;
+        if(!instances.contains(a.id))for(int id:children.value(a.id,{a.id})){
+            const auto bound=faces.value(id);
+            spatial|=!bound.isEmpty();
+            if(bound.size()==1 && !children.contains(id))group.faces[bound.first()].append(id);
+        }
+        if(!spatial)group.unbound.append(a.id);
+    }
+    QSet<QPair<int,int>> pairs;
+    for(const auto &d:std::as_const(m.dependencies))pairs.insert({d.predecessor,d.successor});
+    auto generate=[&](Dependency d,int from,int to,bool work){
+        if(!from || !to || pairs.contains({from,to}))return;
+        pairs.insert({from,to});
+        d.predecessor=from;
+        d.successor=to;
+        d.sourceType=work?"work_template":"process_template";
+        if(work)d.workTemplateStepRelationId=d.id;
+        else d.templateRelationId=d.id;
+        d.id=0;
+        m.dependencies.append(d);
+    };
+    for(const auto &d:c.processLinks)for(int scope:scopes){
+        const auto before=groups.value({scope,d.predecessor});
+        const auto after=groups.value({scope,d.successor});
+        for(auto [face,left]:before.faces.asKeyValueRange()){
+            auto right=after.faces.value(face);
+            if(left.size()==1 && right.size()==1)generate(d,left.first(),right.first(),false);
+        }
+        for(int i=0;i<std::min(before.unbound.size(),after.unbound.size());++i){
+            int left=before.unbound[i],right=after.unbound[i];
+            auto a=children.value(left),b=children.value(right);
+            if(a.empty() && b.empty())generate(d,left,right,false);
+            else if(!a.empty() && !b.empty() && instances.contains(left) && instances.contains(right))
+                generate(d,a.last(),b.first(),false);
+            else if(a.size()==b.size())for(int j=0;j<a.size();++j)generate(d,a[j],b[j],false);
+        }
+    }
+    for(const auto &d:c.stepLinks)for(int root:instances.keys())
+        generate(d,members.value({root,d.predecessor}),members.value({root,d.successor}),true);
+}
+}

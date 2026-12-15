@@ -10,6 +10,9 @@ QJsonObject Diagnostic::json() const {
 namespace {
 // Position keys live outside the ASCII field-name alphabet.
 const QMap<QString,QStringList> positions{
+    {"TRADES",{}},{"PROCESSES",{"@id"}},{"WORK_STEPS",{"@id"}},
+    {"STEP_LINKS",{"@id"}},{"PROCESS_LINKS",{"@id"}},{"PATH_NODES",{"@id"}},
+    {"PATH_SEGMENTS",{"@id"}},{"ROUTES",{"@id"}},{"ROUTE_STEPS",{"@id"}},
     {"FORMAT",{}},{"PROJECT",{}},{"CALENDAR",{}},{"CALENDAR_EXCEPTIONS",{"@date"}},
     {"RESOURCES",{"@id"}},{"RESOURCE_AVAILABILITY",{"@id","@date"}},{"RESOURCE_CAPACITY",{"@id","@date"}},
     {"TASKS",{"@id"}},{"EVENTS",{"@id"}},{"DEPENDENCIES",{"@id","@arrow","@to"}},
@@ -75,6 +78,8 @@ Record scan(QStringView line,Location at) {
 }
 }
 
+const QMap<QString,QStringList> &sectionArguments(){return positions;}
+
 ParseResult parse(QByteArray bytes,QString file,Document *syntax){
     ParseResult out;
     Location root{file,{},{}};
@@ -84,6 +89,7 @@ ParseResult parse(QByteArray bytes,QString file,Document *syntax){
     }
     const auto source=QString::fromUtf8(bytes);
     Document rows,sourceRows;
+    QStringList comments;
     QMap<QString,Record> settings;
     Location at=root;
     bool first=true;
@@ -96,9 +102,12 @@ ParseResult parse(QByteArray bytes,QString file,Document *syntax){
             errors.append({at,"PFL100","行过长、含回车或记录/错误数量超限"});return out;
         }
         while(!line.empty() && blank(line.front())){line.slice(1);++at.column;}
-        if(line.empty() || line.front()=='#')continue;
+        if(line.empty())continue;
+        if(line.front()=='#'){comments.append(line.toString());continue;}
         if(first && line.front()!='[')errors.append({at,"PFL100","文件须以 [FORMAT] 开头"});
         if(line.front()=='['){
+            const auto hash=line.indexOf(u'#');
+            if(hash>=0)comments.append(line.mid(hash).toString());
             auto header=line.first(line.indexOf(u'#')<0?line.size():line.indexOf(u'#')).trimmed();
             at.section=header.endsWith(u']')?header.mid(1,header.size()-2).toString():QString();
             if(!positions.contains(at.section))errors.append({at,"PFL100","无效分区"});
@@ -110,11 +119,15 @@ ParseResult parse(QByteArray bytes,QString file,Document *syntax){
         try{
             if(++count>100000){errors.append({at,"PFL100","记录数量超过 100000"});return out;}
             auto row=scan(line,Location{file,at.section,{},at.line,1,0});
+            int end=0;
+            for(const auto &field:std::as_const(row.fields))end=std::max(end,field.at.column-1+field.at.length);
+            const auto hash=line.indexOf(u'#',end);
+            if(hash>=0)comments.append(line.mid(hash).toString());
             auto offset=at.column-1;
             row.at.column+=offset;
             for(auto &f:row.fields)f.at.column+=offset;
             if(syntax)sourceRows.append(row);
-            if(!positions.value(at.section).isEmpty()){rows.append(row);continue;}
+            if(at.section=="TRADES" || !positions.value(at.section).isEmpty()){rows.append(row);continue;}
             auto &single=settings[at.section];single.at=row.at;
             for(auto it=row.fields.cbegin();it!=row.fields.cend();++it){
                 if(single.fields.contains(it.key()))errors.append({it->at,"PFL200","重复设置 "+it.key()});
@@ -128,6 +141,7 @@ ParseResult parse(QByteArray bytes,QString file,Document *syntax){
         errors.append({version.value.isEmpty()?root:version.at,"PFL100","必须声明 version=1"});
     for(auto &field:format.fields)errors.append({field.at,"PFL100","未知格式字段"});
     if(errors.isEmpty())convert(settings.values()+rows,out,root);
+    if(out.input)out.input->comments=std::move(comments);
     if(syntax && out.input)*syntax=std::move(sourceRows);
     return out;
 }
