@@ -75,6 +75,73 @@ private slots:
             a->trigger();
         }
     }
+    void crewBatch(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto path=dir.filePath("crew.pfl");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                   "[RESOURCES]\nC1 name=\"甲\" type=crew skills=杂工\n"
+                   "[RESOURCE_CAPACITY]\nC1 2026-11-02 capacity=2\n[TASKS]\nT1 name=\"试验\"\n");
+        file.close();
+        pf::text::ProjectDocument check;
+        QVERIFY(check.open(path).isEmpty());
+        auto original=check.bytes();
+        std::unique_ptr<QMainWindow> window(pf::ui::createPflWindow(path));
+        QVERIFY(window);
+        auto trigger=[&](QString name){
+            for(auto *a:window->findChildren<QAction *>())if(a->text()==name){a->trigger();return;}
+            QFAIL("missing action");
+        };
+        QSignalSpy started(window.get(),SIGNAL(scheduleStarted()));
+        QSignalSpy finished(window.get(),SIGNAL(scheduleFinished()));
+        trigger("自动排程");
+        QTRY_COMPARE(finished.count(),1);
+        QTimer::singleShot(0,[&]{
+            auto *manager=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            auto *list=manager->findChild<QTreeWidget *>();
+            list->setCurrentItem(list->topLevelItem(0));
+            for(auto *button:manager->findChildren<QPushButton *>())if(button->text()=="资源日历"){
+                QTimer::singleShot(0,[]{
+                    auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                    QCOMPARE(form->findChild<QLineEdit *>("dailyCapacity")->text(),"2");
+                    form->accept();
+                });
+                button->click();
+                list->setCurrentItem(list->topLevelItem(0));
+                QTimer::singleShot(0,[]{
+                    auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                    auto *month=form->findChild<QCalendarWidget *>();
+                    for(auto day:{QDate(2026,11,2),QDate(2026,12,1)}){
+                        month->setSelectedDate(day);
+                        for(auto *b:form->findChildren<QPushButton *>())if(b->text().startsWith("加入日期"))b->click();
+                    }
+                    form->findChild<QComboBox *>("calendarMode")->setCurrentIndex(1);
+                    form->findChild<QLineEdit *>("calendarNote")->setText("调休");
+                    form->accept();
+                });
+                button->click();
+                QTest::qWait(360);
+                QCOMPARE(started.count(),1);
+            }
+            manager->accept();
+        });
+        trigger("施工资源");
+        QTRY_COMPARE(finished.count(),2);
+        QCOMPARE(started.count(),2);
+        trigger("保存");
+        QVERIFY(check.open(path).isEmpty());
+        auto snapshot=check.snapshot();
+        QCOMPARE(snapshot->catalog.exceptions.size(),2);
+        QCOMPARE(snapshot->model.availableResources->first().dailyCapacity.value(QDate(2026,11,2)),2);
+        QCOMPARE(pf::text::solve(*snapshot).dates.value(1).start.date(),QDate(2026,11,3));
+        trigger("撤销");
+        trigger("保存");
+        QVERIFY(check.open(path).isEmpty());
+        QCOMPARE(check.bytes(),original);
+    }
     void nativeBusinessForms(){
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -214,7 +281,7 @@ private slots:
             QVERIFY(tree && tabs && state);
             trigger("重新排程");
             QTRY_VERIFY_WITH_TIMEOUT(state->text().contains("方案"),10000);
-            auto folder=QString(UI_RENDER_DIRECTORY)+"/native";
+            auto folder=QString(UI_RENDER_DIRECTORY)+(qEnvironmentVariableIsSet("PF_TEST_HIDPI")?"/native-hidpi":"/native");
             QVERIFY(QDir().mkpath(folder));
             auto capture=[&](QWidget *w,QString name){
                 QTest::qWait(20);

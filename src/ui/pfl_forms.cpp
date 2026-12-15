@@ -203,23 +203,32 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
     month->setSelectedDate(doc.snapshot()->model.projectStart.date());
     form.row("选择日期",month);
     auto *days=new QListWidget;
+    days->setObjectName("batchDates");
     days->setSelectionMode(QAbstractItemView::ExtendedSelection);
     form.row("批量日期",days);
     auto *add=new QPushButton("加入日期（可跨月）");
     form.row("",add);
+    auto *discard=new QPushButton("移除所选日期");
+    form.row("",discard);
+    QObject::connect(discard,&QPushButton::clicked,&form,[=]{
+        for(auto *item:days->selectedItems())delete item;
+    });
     QObject::connect(add,&QPushButton::clicked,&form,[=]{
         auto day=month->selectedDate().toString(Qt::ISODate);
         if(days->findItems(day,Qt::MatchExactly).empty())days->addItem(day);
     });
     auto *mode=new QComboBox;
-    mode->addItems({"上班","休息","恢复默认"});
+    mode->setObjectName("calendarMode");
+    mode->addItems({"上班","休息","恢复默认","保持出勤设置"});
     form.row("出勤",mode);
     auto *note=new QLineEdit;
+    note->setObjectName("calendarNote");
     form.row("备注",note);
     auto *capacity=new QLineEdit(&form);
+    capacity->setObjectName("dailyCapacity");
     if(!resource.isEmpty()){
         form.row("每日容量（整数）",capacity);
-        form.row("",new QLabel("项目休息日仍然有效。空容量沿用默认值。"));
+        form.row("",new QLabel("项目休息日优先。清空已设置的容量可恢复默认。"));
     }else capacity->hide();
     auto section=resource.isEmpty()?"CALENDAR_EXCEPTIONS":"RESOURCE_AVAILABILITY";
     auto field=resource.isEmpty()?"working":"available";
@@ -234,11 +243,17 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
     auto load=[&]{
         auto date=month->selectedDate().toString(Qt::ISODate);
         auto r=existing.value({section,date});
-        mode->setCurrentIndex(r.fields.empty()?2:value(r,field)=="true"?0:1);
+        mode->setCurrentIndex(r.fields.empty()?3:value(r,field)=="true"?0:1);
         note->setText(value(r,"name"));
         capacity->setText(value(existing.value({"RESOURCE_CAPACITY",date}),"capacity"));
     };
     load();
+    auto initialCapacity=capacity->text();
+    auto initialNote=note->text();
+    QObject::connect(month,&QCalendarWidget::selectionChanged,&form,[&]{
+        initialCapacity=value(existing.value({"RESOURCE_CAPACITY",month->selectedDate().toString(Qt::ISODate)}),"capacity");
+        initialNote=value(existing.value({section,month->selectedDate().toString(Qt::ISODate)}),"name");
+    });
     QObject::connect(month,&QCalendarWidget::selectionChanged,&form,load);
     if(!form.submit())return;
     if(!days->count())add->click();
@@ -254,13 +269,23 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
                 put(record,"@date",day);
                 put(record,"@id",resource);
                 put(record,key,v);
-                if(type==section)put(record,"name",note->text(),true);
+                if(type==section && (note->isModified() || note->text()!=initialNote))put(record,"name",note->text(),true);
                 change.after=record;
             }
             if(change.before || change.after)changes.append(change);
         };
-        set(section,field,mode->currentIndex()==2?"":mode->currentIndex()==0?"true":"false");
-        if(!resource.isEmpty())set("RESOURCE_CAPACITY","capacity",mode->currentIndex()==2?"":capacity->text());
+        if(mode->currentIndex()!=3)
+            set(section,field,mode->currentIndex()==2?"":mode->currentIndex()==0?"true":"false");
+        else if(note->text()!=initialNote){
+            auto old=existing.value({section,day});
+            if(old.fields.empty()){
+                QMessageBox::warning(parent,"日历备注","新增备注时请选择上班或休息。");
+                return;
+            }
+            set(section,field,value(old,field));
+        }
+        if(!resource.isEmpty() && (mode->currentIndex()==2 || capacity->isModified() || capacity->text()!=initialCapacity))
+            set("RESOURCE_CAPACITY","capacity",mode->currentIndex()==2?"":capacity->text());
     }
     checked(parent,doc.applyChanges(rev,changes));
 }

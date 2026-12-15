@@ -816,7 +816,10 @@ public:
 
         replan.setSingleShot(true);
         replan.setInterval(300);
-        connect(&replan,&QTimer::timeout,this,[this]{solve();});
+        connect(&replan,&QTimer::timeout,this,[this]{
+            if(QApplication::activeModalWidget()){replan.start();return;}
+            solve();
+        });
         connect(automatic,&QAction::toggled,this,[this](bool on){
             if(!path.isEmpty())QSettings().setValue(preferenceKey()+"autoPlan",on);
             if(on && !current)replan.start();else replan.stop();
