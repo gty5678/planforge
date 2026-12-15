@@ -10,6 +10,8 @@ struct ChartProject {
     pf::ProjectSettings settings;
     QMap<QDate,bool> calendarExceptions;
     QMap<QString,QString> tradeColors;
+    std::optional<pf::WorkCalendar> effectiveCalendar;
+    std::optional<double> dailyLimit;
 };
 struct ChartRow {int id;int depth;bool summary;QColor color;int descendants;};
 class ChartData {

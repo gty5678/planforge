@@ -6,7 +6,7 @@
 #include <utility>
 
 void ChartData::setProject(const ChartProject &value) {
-    project=value;calendar=value.settings.calendar(value.calendarExceptions);tasks.clear();children_.clear();trades_.clear();descendantCounts_.clear();productiveIntervals.clear();
+    project=value;calendar=value.effectiveCalendar?*value.effectiveCalendar:value.settings.calendar(value.calendarExceptions);tasks.clear();children_.clear();trades_.clear();descendantCounts_.clear();productiveIntervals.clear();
     for(const auto &task:value.tasks){tasks[task.id]=task;children_[task.parentId].append(task.id);}
     QSet<int> visiting;
     std::function<void(int)> collect=[&](int id){
@@ -17,7 +17,8 @@ void ChartData::setProject(const ChartProject &value) {
     };
     for(const auto &task:value.tasks)collect(task.id);
     orderChildren();
-    auto crewCalendar=calendar.limitedDailyHours(std::min(value.settings.crewMaxDailyHours,calendar.dailyMinutes()/60.0));QMap<int,pf::Resource> crews;
+    auto limit=value.effectiveCalendar?value.dailyLimit:std::optional<double>(value.settings.crewMaxDailyHours);
+    auto crewCalendar=limit?calendar.limitedDailyHours(std::min(*limit,calendar.dailyMinutes()/60.0)):calendar;QMap<int,pf::Resource> crews;
     if(value.schedule.termination.isEmpty())for(const auto &task:value.tasks)if(task.assignedCrew)crews[task.assignedCrew->id]=*task.assignedCrew;
     for(const auto &crew:crews)for(const auto &interval:pf::crewPlannedWorkIntervals(value.tasks,value.schedule,crew,crewCalendar,value.settings.crewMaxConsecutiveDays))productiveIntervals[interval.taskId].append(interval.dates);
     for(const auto &task:value.tasks) {
@@ -29,7 +30,7 @@ void ChartData::setProject(const ChartProject &value) {
         else if(!pf::usesWorkCalendar(task,calendar))productiveIntervals[task.id]={span};
         else if(productiveIntervals.value(task.id).isEmpty())productiveIntervals[task.id]=pf::resourceCalendar(calendar,pf::taskResources(task)).intervals(span.start,span.finish);
     }
-    critical=pf::criticalPath(value.tasks,value.dependencies,value.schedule,calendar,value.settings.crewMaxDailyHours);
+    critical=pf::criticalPath(value.tasks,value.dependencies,value.schedule,calendar,limit);
 }
 
 void ChartData::orderChildren() {

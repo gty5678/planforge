@@ -91,7 +91,7 @@ private slots:
         window->show();
         auto *tabs=window->findChild<QTabWidget *>();
         auto *rows=qobject_cast<QTreeWidget *>(tabs->widget(0));
-        QCOMPARE(rows->topLevelItemCount(),3);
+        QCOMPARE(rows->topLevelItemCount(),1);
         auto trigger=[&](QString name){
             for(auto *action:window->findChildren<QAction *>())if(action->text()==name){
                 action->trigger();
@@ -123,7 +123,9 @@ private slots:
         QCOMPARE(rows->topLevelItem(0)->text(1),"检查");
         trigger("重做");
         QCOMPARE(rows->topLevelItem(0)->text(1),"设备检查（东侧）");
-        auto equipment=rows->findItems("E5",Qt::MatchExactly);
+        auto *resourceTree=window->findChild<QTreeWidget *>("resourceTree");
+        QVERIFY(resourceTree);
+        auto equipment=resourceTree->findItems("E5",Qt::MatchExactly);
         QCOMPARE(equipment.size(),1);
         QTimer::singleShot(0,[]{
             auto *dialog=QApplication::activeModalWidget();
@@ -134,7 +136,7 @@ private slots:
                 if(table->item(i,0)->text()=="name")table->item(i,1)->setText("新吊车");
             dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
         });
-        rows->itemDoubleClicked(equipment.first(),1);
+        resourceTree->itemDoubleClicked(equipment.first(),1);
         trigger("保存");
         QVERIFY(doc.open(path).isEmpty());
         QCOMPARE(doc.snapshot()->model.availableResources->first().name,"新吊车");
@@ -154,7 +156,8 @@ private slots:
         QVERIFY(doc.save().isEmpty());
         QTRY_COMPARE(rows->topLevelItem(0)->text(2),"75");
         trigger("重新排程");
-        QTRY_COMPARE(tabs->currentIndex(),1);
+        QTRY_VERIFY(!rows->topLevelItem(0)->text(4).isEmpty());
+        QCOMPARE(tabs->currentIndex(),0);
         auto *gantt=qobject_cast<GanttWidget *>(tabs->widget(1));
         QVERIFY(gantt);
         auto expected=pf::text::solve(*doc.snapshot());
@@ -178,7 +181,8 @@ private slots:
         trigger("取消排程");
         trigger("重新排程");
         tabs->setCurrentIndex(0);
-        QTRY_COMPARE(tabs->currentIndex(),1);
+        QTRY_VERIFY(!rows->topLevelItem(0)->text(4).isEmpty());
+        QCOMPARE(tabs->currentIndex(),0);
         QCOMPARE(rows->topLevelItem(0)->text(4),pf::text::timestamp(expected.dates[9].finish));
         trigger("设为基准");
         trigger("保存");
