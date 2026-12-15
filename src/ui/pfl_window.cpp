@@ -3,7 +3,8 @@
 #include "appearance.h"
 #include "task_tree.h"
 #include <QMenuBar>
-#include "pfl_charts.h"
+#include "pfl_history.h"
+#include <QCryptographicHash>
 #include <QFile>
 #include <QSaveFile>
 #include <QScrollBar>
@@ -53,6 +54,16 @@ class PflWindow final:public QMainWindow {
     QLabel *finishCard=new QLabel("尚未排程");
     QLabel *state=new QLabel("未排程");
     QString displayedPath;
+    QSpinBox *depth=new QSpinBox;
+    QString preferenceKey() const {
+        return "projects/"+QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(),QCryptographicHash::Sha256).toHex())+"/";
+    }
+    void applyDepth(){
+        if(depth->value()==0)rows->expandAll();
+        else if(depth->value()==1)rows->collapseAll();
+        else rows->expandToDepth(depth->value()-2);
+        if(!path.isEmpty())QSettings().setValue(preferenceKey()+"depth",depth->value());
+    }
     void updateActions(){
         approveAction->setEnabled(current.has_value());
         saveResult->setEnabled(current.has_value());
@@ -87,6 +98,15 @@ class PflWindow final:public QMainWindow {
         updateActions();
         bool same=displayedPath==path;
         displayedPath=path;
+        if(!same){
+            QSignalBlocker block(automatic);
+            automatic->setChecked(QSettings().value(preferenceKey()+"autoPlan",false).toBool());
+            QSignalBlocker stop(depth);
+            depth->setValue(QSettings().value(preferenceKey()+"depth",0).toInt());
+            gantt->setPreparedData({});
+            network->setPreparedData({});
+            single->setPreparedData({});
+        }
         int selected=same && rows->currentItem()?rows->currentItem()->data(0,Qt::UserRole).toInt():0;
         int scroll=same?rows->verticalScrollBar()->value():0;
         QSet<int> folded;
@@ -127,6 +147,7 @@ class PflWindow final:public QMainWindow {
             else rows->addTopLevelItem(taskRows[a.id]);
         }
         for(auto [id,item]:taskRows.asKeyValueRange())item->setExpanded(!folded.contains(id));
+        if(!same)applyDepth();
         rows->setCurrentItem(taskRows.value(selected));
         rows->verticalScrollBar()->setValue(scroll);
         if(input->model.availableResources)for(const auto &r:*input->model.availableResources)
@@ -322,7 +343,7 @@ class PflWindow final:public QMainWindow {
             if(ok(index<0?doc.insertRecord(record):doc.updateRecord(index,record)))dialog.accept();
         });
         dialog.resize(620,460);
-        if(dialog.exec()==QDialog::Accepted)refresh();
+        if(dialog.exec()==QDialog::Accepted && revision!=doc.revision())refresh();
     }
     void externalChange(){
         if(path.isEmpty())return;
@@ -501,16 +522,32 @@ public:
         group(site,{{"施工实绩","ACTUALS"},{"实际工作区间","ACTUAL_WORK"},{"资源需求","REQUIREMENTS"},
             {"实际占用","ACTUAL_OCCUPANCY"},{"材料库存","MATERIALS"},{"材料需求","MATERIAL_DEMANDS"},
             {"到货","DELIVERIES"},{"实际消耗","ACTUAL_CONSUMPTION"}});
+        auto *history=menuBar()->addMenu("结果历史");
+        auto *archive=history->addAction("归档当前快照",this,[this]{
+            auto rev=doc.revision();
+            if(!current)return;
+            auto file=QFileDialog::getSaveFileName(this,"归档当前快照",path+".history.json","JSON (*.json)");
+            if(!current || rev!=doc.revision() || file.isEmpty() || QFileInfo(file)==QFileInfo(path))return;
+            try{archiveResult(file,doc.bytes(),*current,path);}
+            catch(const std::exception &e){QMessageBox::warning(this,"归档失败",QString::fromUtf8(e.what()));}
+        });
+        connect(history,&QMenu::aboutToShow,this,[this,archive]{archive->setEnabled(current.has_value());});
+        history->addAction("查看只读归档",this,[this]{
+            auto file=QFileDialog::getOpenFileName(this,"查看只读归档",{},"JSON (*.json)");
+            if(file.isEmpty())return;
+            try{viewArchive(this,file);}
+            catch(const std::exception &e){QMessageBox::warning(this,"读取失败",QString::fromUtf8(e.what()));}
+        });
         auto *bar=addToolBar("工程");
-        bar->addAction("新建",this,[this]{choose(true);});
-        bar->addAction("打开",this,[this]{choose(false);});
+        bar->addAction("新建",this,[this]{choose(true);})->setShortcut(QKeySequence::New);
+        bar->addAction("打开",this,[this]{choose(false);})->setShortcut(QKeySequence::Open);
         bar->addAction("保存",this,[this]{
             if(!path.isEmpty() && ok(doc.save())){
                 watch();
                 setWindowTitle(QFileInfo(path).fileName()+" — Planforge");
             }
         })->setShortcut(QKeySequence::Save);
-        bar->addAction("另存为",this,[this]{saveCopy();});
+        bar->addAction("另存为",this,[this]{saveCopy();})->setShortcut(QKeySequence::SaveAs);
         auto *menu=new QMenu(this);
         bar->addAction("最近")->setMenu(menu);
         connect(menu,&QMenu::aboutToShow,this,[this,menu]{
@@ -524,8 +561,15 @@ public:
         bar->addAction("重做",this,[this]{if(doc.redo())refresh();})->setShortcut(QKeySequence::Redo);
         addToolBarBreak();
         bar=addToolBar("任务");
-        bar->addAction("展开",rows,&QTreeWidget::expandAll);
-        bar->addAction("收起",rows,&QTreeWidget::collapseAll);
+        depth->setRange(0,100);
+        depth->setObjectName("taskDepth");
+        depth->setSpecialValueText("全部层级");
+        depth->setPrefix("层级 ");
+        bar->addWidget(depth);
+        connect(depth,&QSpinBox::valueChanged,this,[this]{applyDepth();});
+        bar->addAction("应用层级",this,[this]{applyDepth();});
+        bar->addAction("展开",this,[this]{depth->setValue(0);applyDepth();});
+        bar->addAction("收起",this,[this]{depth->setValue(1);applyDepth();});
         auto *search=new QLineEdit;
         search->setPlaceholderText("任务名称 · 回车定位");
         bar->addWidget(search);
@@ -537,7 +581,11 @@ public:
                 rows->scrollToItem(rows->currentItem());
             }
         });
-        bar->addAction("新增任务",this,[this]{editTask();});
+        bar->addAction("新增任务",this,[this]{
+            auto *item=rows->currentItem();
+            if(item && item->parent())editTask(0,item->parent()->data(0,Qt::UserRole).toInt());
+            else editTask();
+        });
         auto *child=bar->addAction("新增子项",this,[this]{
             if(auto *item=rows->currentItem())editTask(0,item->data(0,Qt::UserRole).toInt());
         });
@@ -560,7 +608,8 @@ public:
         child->setEnabled(false);
         remove->setEnabled(false);
         rows->moveRequested=[this](int id,auto parent,auto before){
-            if(ok(doc.moveTask(id,parent,before)))refresh();
+            auto rev=doc.revision();
+            if(ok(doc.moveTask(id,parent,before)) && doc.revision()!=rev)refresh();
         };
         auto *edit=bar->addAction("编辑任务",this,[this]{
             auto *item=rows->currentItem();
@@ -576,12 +625,12 @@ public:
         bar->addAction("重新排程",this,[this]{solve();});
         automatic=bar->addAction("自动排程");
         automatic->setCheckable(true);
-        automatic->setChecked(QSettings().value("autoPlan",false).toBool());
+
         replan.setSingleShot(true);
         replan.setInterval(300);
         connect(&replan,&QTimer::timeout,this,[this]{solve();});
         connect(automatic,&QAction::toggled,this,[this](bool on){
-            QSettings().setValue("autoPlan",on);
+            if(!path.isEmpty())QSettings().setValue(preferenceKey()+"autoPlan",on);
             if(on && !current)replan.start();else replan.stop();
         });
         bar->addAction("取消排程",this,[this]{if(cancel)cancel->store(true);replan.stop();state->setText(current?"已取消 · 保留有效方案":"已取消");});

@@ -1,5 +1,6 @@
 #include <QDialog>
 #include "ui/pfl_window.h"
+#include "ui/pfl_history.h"
 #include "planforge/text/project_document.h"
 #include "charts/gantt_widget.h"
 #include "charts/network_widget.h"
@@ -282,6 +283,15 @@ private slots:
         QVERIFY(cache.open(QIODevice::ReadOnly));
         auto decoded=pf::text::readResult(cache.readAll(),*doc.snapshot(),QFileInfo(path).canonicalFilePath());
         QCOMPARE(decoded.dates,expected.dates);
+        auto history=dir.filePath("history.json");
+        pf::ui::archiveResult(history,doc.bytes(),decoded,path);
+        QTimer::singleShot(0,[]{
+            auto *view=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(view);
+            QCOMPARE(view->findChildren<NetworkWidget *>().size(),2);
+            view->reject();
+        });
+        pf::ui::viewArchive(window.get(),history);
         QVERIFY(cache.remove());
         QVERIFY(!doc.changedOnDisk());
         trigger("重新排程");
