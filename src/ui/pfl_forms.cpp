@@ -266,7 +266,7 @@ const QMap<QString,QString> titles{
     {"DELIVERIES","到货"},{"ACTUAL_CONSUMPTION","实际消耗"},{"SPACE_STATE","空间状态"},
     {"SPACE_EFFECTS","完成效果"},{"SPACE_CONDITIONS","空间前提"}
 };
-void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::optional<Record> original){
+void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::optional<Record> original,QVector<Change> *batch=nullptr){
     auto rev=doc.revision();
     auto source=doc.records();
     auto r=original.value_or(Record{});
@@ -439,8 +439,53 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
             put(access,"name",value(r,"name"),true);
             changes.append(Change{{},access});
         }
+        if(batch){*batch+=changes;return;}
         if(checked(parent,doc.applyChanges(rev,changes)) || rev!=doc.revision())break;
     }
+}
+void batchSite(QWidget *parent,ProjectDocument &doc,QString first){
+    auto rev=doc.revision();
+    QVector<Change> pending;
+    QDialog dialog(parent);
+    dialog.setWindowTitle("批量新增 · 全部确认后生效");
+    auto *layout=new QVBoxLayout(&dialog);
+    auto *kind=new QComboBox;
+    for(QString key:{"ACTUALS","ACTUAL_WORK","ACTUAL_OCCUPANCY","REQUIREMENTS","SPACE_STATE",
+                      "SPACE_CONDITIONS","SPACE_EFFECTS","DELIVERIES","MATERIAL_DEMANDS","ACTUAL_CONSUMPTION"})
+        kind->addItem(titles.value(key),key);
+    kind->setCurrentIndex(kind->findData(first));
+    layout->addWidget(kind);
+    auto *add=new QPushButton("加入草稿");
+    add->setObjectName("stageEntry");
+    layout->addWidget(add);
+    auto *preview=new QListWidget;
+    layout->addWidget(preview);
+    auto *remove=new QPushButton("移除所选");
+    layout->addWidget(remove);
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+    layout->addWidget(buttons);
+    QObject::connect(add,&QPushButton::clicked,&dialog,[&]{
+        auto type=kind->currentData().toString();
+        auto size=pending.size();
+        editBusiness(&dialog,doc,type,{},&pending);
+        if(size==pending.size())return;
+        const auto &r=*pending.last().after;
+        QStringList details;
+        for(auto [key,field]:r.fields.asKeyValueRange())details<<key+"="+field.value;
+        preview->addItem(titles.value(type)+"   "+details.join("   "));
+    });
+    QObject::connect(remove,&QPushButton::clicked,&dialog,[&]{
+        auto row=preview->currentRow();
+        if(row<0)return;
+        pending.removeAt(row);
+        delete preview->takeItem(row);
+    });
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
+        if(checked(&dialog,doc.applyChanges(rev,pending)))dialog.accept();
+    });
+    dialog.resize(760,480);
+    dialog.exec();
 }
 }
 void batchLinks(QWidget *parent,ProjectDocument &doc,bool reverse){
@@ -638,6 +683,9 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
         return b;
     };
     button("新增",[&](int){editBusiness(&dialog,doc,section,{});});
+    if(section.startsWith("ACTUAL") || section.startsWith("SPACE_") ||
+       section=="MATERIAL_DEMANDS" || section=="DELIVERIES" || section=="REQUIREMENTS")
+        button("批量新增",[&](int){batchSite(&dialog,doc,section);});
     if(section=="DEPENDENCIES"){
         button("一对多",[&](int){batchLinks(&dialog,doc,false);});
         button("多对一",[&](int){batchLinks(&dialog,doc,true);});
@@ -663,7 +711,8 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
         if(QMessageBox::question(&dialog,"删除确认","删除"+titles.value(section)+" "+r.at.entity+" "+value(r,"name")+"？")!=QMessageBox::Yes)return;
         checked(&dialog,section=="TRADES"?doc.changeTrade(rev,value(r,"name"),{},{},0):doc.applyChanges(rev,{{r,{}}}));
     });
-    auto *close=new QPushButton("关闭（已确认的修改保留在内存中）");
+    auto *close=new QPushButton("关闭");
+    layout->addWidget(new QLabel("确认的编辑已保留在内存中。请在主窗口保存工程。"));
     actions->addWidget(close);
     QObject::connect(close,&QPushButton::clicked,&dialog,&QDialog::accept);
     QObject::connect(filter,&QLineEdit::textChanged,&dialog,reload);

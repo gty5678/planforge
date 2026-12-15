@@ -191,6 +191,14 @@ T1   name="甲" trade="安装"  # 原文
         auto raw=f.readAll();
         ProjectDocument doc;
         QVERIFY(doc.open(f.fileName()).isEmpty());
+        auto earliest=doc.snapshot()->model.projectStart.addDays(1);
+        QVERIFY(doc.instantiate(1,false,"单项",1,earliest,true).isEmpty());
+        auto created=doc.snapshot()->model.tasks.last();
+        QCOMPARE(created.parentId.value(),1);
+        QCOMPARE(created.earliestStart,earliest);
+        QVERIFY(!created.templateInstanceId);
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),raw);
         QVERIFY(doc.instantiate(1,false,"二层").isEmpty());
         QCOMPARE(doc.snapshot()->model.dependencies.size(),2);
         QVERIFY(doc.instantiate(1,true,"运输").isEmpty());

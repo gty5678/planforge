@@ -67,7 +67,7 @@ private slots:
                         auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
                         QVERIFY(form);
                         fill(form);
-                        form->accept();
+                        if(form->isVisible())form->accept();
                     });
                     button->click();
                     dialog->accept();
@@ -96,6 +96,20 @@ private slots:
         manage("施工实绩","新增",[](QWidget *form){
             form->findChild<QComboBox *>("@id")->setCurrentIndex(1);
         });
+        manage("施工实绩","批量新增",[](QWidget *batch){
+            auto *add=batch->findChild<QPushButton *>("stageEntry");
+            QVERIFY(add);
+            for(int index:{2,3}){
+                QTimer::singleShot(0,[index]{
+                    auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                    form->findChild<QComboBox *>("@id")->setCurrentIndex(index);
+                    form->accept();
+                });
+                add->click();
+            }
+            QCOMPARE(batch->findChild<QListWidget *>()->count(),2);
+            batch->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        });
         manage("资源需求","新增",[](QWidget *form){
             form->findChild<QComboBox *>("@id")->setCurrentIndex(1);
             form->findChild<QComboBox *>("@resource")->setCurrentIndex(2);
@@ -111,7 +125,7 @@ private slots:
         QCOMPARE(input->model.dependencies.size(),1);
         QCOMPARE(input->model.dependencies.first().successor,3);
         QCOMPARE(input->model.tasks.first().trade,"精装 木工");
-        QCOMPARE(input->model.tasks.first().execution.status,pf::ExecutionStatus::NotStarted);
+        for(const auto &task:input->model.tasks)QCOMPARE(task.execution.status,pf::ExecutionStatus::NotStarted);
         QCOMPARE(input->model.tasks.first().requirements.first().demand,0.25);
         QCOMPARE(input->model.tasks.first().requirements.first().phaseMinutes,10);
         QCOMPARE(input->model.availableResources->first().skills.first(),"精装 木工");
@@ -122,6 +136,13 @@ private slots:
         trigger("保存");
         QVERIFY(check.open(path).isEmpty());
         QVERIFY(check.snapshot()->model.tasks.first().requirements.empty());
+        trigger("撤销");
+        trigger("保存");
+        QVERIFY(check.open(path).isEmpty());
+        auto after=check.snapshot();
+        QCOMPARE(after->model.tasks.first().execution.status,pf::ExecutionStatus::NotStarted);
+        QCOMPARE(after->model.tasks[1].execution.status,pf::ExecutionStatus::Unknown);
+        QCOMPARE(after->model.tasks[2].execution.status,pf::ExecutionStatus::Unknown);
     }
     void nativeGallery(){
         QTemporaryDir dir;

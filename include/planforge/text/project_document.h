@@ -30,7 +30,8 @@ public:
     QVector<Diagnostic> removeRecord(int index);
     QVector<Diagnostic> split(int parent,const QMap<int,int> &minutes);
     QVector<Diagnostic> flow(int from,int to,int lagDays);
-    QVector<Diagnostic> instantiate(int templateId,bool route,const QString &name);
+    QVector<Diagnostic> instantiate(int templateId,bool route,const QString &name,
+                                    std::optional<int> parent={},QDateTime earliest={},bool singleTask=false);
     QVector<Diagnostic> approve(const ScheduleResult &result);
     bool undo();
     bool redo();

@@ -15,6 +15,10 @@
 #include <QScrollBar>
 #include <QLineEdit>
 #include <QLabel>
+#include <QFormLayout>
+#include <QComboBox>
+#include <QDateTimeEdit>
+#include <QTimeZone>
 #include "task_dialog.h"
 #include "charts/gantt_widget.h"
 #include "charts/network_widget.h"
@@ -789,10 +793,38 @@ public:
             if(selected.isEmpty())return;
             auto [id,route]=choices[selected];
             auto initial=route?input->catalog.routes[id].name:input->catalog.processes[id].name;
-            auto name=QInputDialog::getText(this,"应用模板","实例名称",QLineEdit::Normal,initial);
+            QDialog options(this);
+            options.setWindowTitle("实例参数");
+            QFormLayout layout(&options);
+            QLineEdit label(initial);
+            layout.addRow("实例名称",&label);
+            QComboBox parent;
+            parent.addItem("顶层",0);
+            for(const auto &task:input->model.tasks)if(task.type!=ActivityType::Milestone)
+                parent.addItem(text::activityId(task)+" "+task.name,task.id);
+            layout.addRow("上级任务",&parent);
+            QCheckBox limit("指定最早开始");
+            QDateTimeEdit earliest;
+            earliest.setTimeZone(input->model.projectStart.timeZone());
+            earliest.setDisplayFormat("yyyy-MM-dd HH:mm:ss.zzz");
+            earliest.setDateTime(input->model.projectStart);
+            earliest.setCalendarPopup(true);
+            earliest.setEnabled(false);
+            connect(&limit,&QCheckBox::toggled,&earliest,&QWidget::setEnabled);
+            layout.addRow(&limit,&earliest);
+            QCheckBox one("只创建一个工序任务");
+            if(!route)layout.addRow(&one);
+            QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+            connect(&buttons,&QDialogButtonBox::accepted,&options,&QDialog::accept);
+            connect(&buttons,&QDialogButtonBox::rejected,&options,&QDialog::reject);
+            layout.addRow(&buttons);
+            if(options.exec()!=QDialog::Accepted)return;
+            auto name=label.text();
             if(name.trimmed().isEmpty())return;
             auto draft=doc;
-            if(!ok(draft.instantiate(id,route,name)))return;
+            auto parentId=parent.currentData().toInt();
+            if(!ok(draft.instantiate(id,route,name,parentId?std::optional<int>(parentId):std::nullopt,
+                                     limit.isChecked()?earliest.dateTime():QDateTime(),one.isChecked())))return;
             QStringList summary;
             auto preview=*draft.snapshot();
             for(const auto &a:preview.model.tasks)if(!input->locations.contains(a.id)){

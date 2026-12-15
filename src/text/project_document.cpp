@@ -615,7 +615,8 @@ QVector<Diagnostic> ProjectDocument::flow(int from,int to,int lagDays){
     if(links.isEmpty())return {};
     return append("DEPENDENCIES",links.join(bytes_.contains("\r\n")?"\r\n":"\n"));
 }
-QVector<Diagnostic> ProjectDocument::instantiate(int templateId,bool route,const QString &name){
+QVector<Diagnostic> ProjectDocument::instantiate(int templateId,bool route,const QString &name,
+                                                    std::optional<int> parent,QDateTime earliest,bool singleTask){
     if(!input_ || name.trimmed().isEmpty())return fileError(path_,"需要实例名称");
     const auto &c=input_->catalog;
     const auto &model=input_->model;
@@ -624,6 +625,9 @@ QVector<Diagnostic> ProjectDocument::instantiate(int templateId,bool route,const
     QStringList records;
     auto appendTask=[&](QString section,QString task){records<<"["+section+"]"<<task;};
     qint64 total=0;
+    QString placement;
+    if(parent)placement+=" parent=T"+QString::number(*parent);
+    if(earliest.isValid())placement+=" earliest="+timestamp(earliest);
     qint64 next=root;
     if(!route){
         if(!c.processes.contains(templateId))return fileError(path_,"工序不存在");
@@ -633,7 +637,7 @@ QVector<Diagnostic> ProjectDocument::instantiate(int templateId,bool route,const
         });
         auto origin=" process="+id(templateId)+" instance=T"+id(root);
         for(const auto &step:steps){
-            if(step.templateId!=templateId)continue;
+            if(singleTask || step.templateId!=templateId)continue;
             const bool event=step.type==ActivityType::Milestone;
             auto row=(event?"EV":"T")+id(++next)+" parent=T"+id(root)+origin+" step="+id(step.id)
                 +" name="+quote(step.name)+" trade="+quote(step.defaultTrade)+" notes="+quote(step.notes)
@@ -649,14 +653,14 @@ QVector<Diagnostic> ProjectDocument::instantiate(int templateId,bool route,const
             total=480;
             origin=" process="+id(templateId);
         }
-        appendTask("TASKS","T"+id(root)+" name="+quote(name)+origin+" trade="+quote(c.processes[templateId].defaultTrade)
+        appendTask("TASKS","T"+id(root)+" name="+quote(name)+placement+origin+" trade="+quote(c.processes[templateId].defaultTrade)
             +" duration="+id(total)+"min");
     }else{
         QMap<int,Resource> resources;
         if(model.availableResources)for(const auto &v:*model.availableResources)resources[v.id]=v;
         QMap<int,QDate> events;
         for(const auto &a:model.tasks)if(a.eventTime.isValid())events[a.id]=a.eventTime.date();
-        const auto date=model.projectStart.date();
+        const auto date=std::max(model.projectStart.date(),earliest.date());
         QSet<int> visited;
         QMap<int,RouteStep> steps;
         while(true){
@@ -693,7 +697,7 @@ QVector<Diagnostic> ProjectDocument::instantiate(int templateId,bool route,const
             appendTask("REQUIREMENTS","T"+id(next)+" R"+id(edge.resourceId)+" demand="+QString::number(step.demand,'g',17));
             if(next>root+1)appendTask("DEPENDENCIES","T"+id(next-1)+" -> T"+id(next)+" category=logistics source=route_template");
         }
-        appendTask("TASKS","T"+id(root)+" name="+quote(name)+origin+" duration="+id(total)+"min");
+        appendTask("TASKS","T"+id(root)+" name="+quote(name)+placement+origin+" duration="+id(total)+"min");
     }
     const QString newline=bytes_.contains("\r\n")?"\r\n":"\n";
     return apply({bytes_.size(),{},(newline+records.join(newline)+newline).toUtf8()});
