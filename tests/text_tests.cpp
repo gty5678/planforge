@@ -71,7 +71,7 @@ private slots:
         QFile f(dir.filePath("split.pfl"));
         QVERIFY(f.open(QIODevice::WriteOnly));
         auto initial=header+"[TASKS]\nT1 name=\"地面\"\nT2 name=\"墙面\"\n"
-            "[RESOURCES]\nS1 type=workface name=\"东\"\nS2 type=workface name=\"西\"\n";
+            "[RESOURCES]\nS1 type=workface name=\"东\"\nS2 type=workface name=\"西\"\nE3 type=equipment name=\"吊车\"\n";
         f.write(initial);
         f.close();
         ProjectDocument doc;
@@ -83,6 +83,25 @@ private slots:
         QVERIFY(doc.flow(1,2,1).isEmpty());
         QCOMPARE(doc.snapshot()->model.dependencies.size(),2);
         QVERIFY(!doc.flow(2,1,1).isEmpty());
+        const auto beforeEdit=doc.bytes();
+        auto summary=doc.snapshot()->model.tasks.first();
+        summary.name="楼层地面";
+        summary.durationMinutes=9;
+        QVERIFY(!doc.editTask(summary,{3},false,true).isEmpty());
+        QCOMPARE(doc.bytes(),beforeEdit);
+        summary.durationMinutes=31;
+        QVERIFY(doc.editTask(summary,{3},false,true).isEmpty());
+        const auto edited=doc.snapshot()->model.tasks;
+        QCOMPARE(edited[2].name,summary.name);
+        QCOMPARE(edited[3].name,summary.name);
+        QCOMPARE(edited[2].durationMinutes,16);
+        QCOMPARE(edited[3].durationMinutes,15);
+        QCOMPARE(edited[2].requirements.first().resourceId,1);
+        QCOMPARE(edited[3].requirements.first().resourceId,2);
+        QCOMPARE(edited[2].requirements.last().resourceId,3);
+        QCOMPARE(edited[3].requirements.last().resourceId,3);
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),beforeEdit);
         QVERIFY(doc.undo());
         QVERIFY(doc.undo());
         QVERIFY(doc.undo());

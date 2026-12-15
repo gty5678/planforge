@@ -112,6 +112,236 @@ QMap<int,QString> workfaceIds(const Input &input){
     return result;
 }
 }
+QVector<int> ProjectDocument::taskDescendants(int taskId) const {
+    QVector<int> result;
+    if(!input_ || !taskId)return result;
+    QMultiMap<int,int> children;
+    for(const auto &task:input_->model.tasks)
+        if(task.parentId)children.insert(*task.parentId,task.id);
+    result=children.values(taskId);
+    for(qsizetype i=0;i<result.size();++i)result.append(children.values(result[i]));
+    return result;
+}
+
+namespace {
+QMap<QString,Field> taskFields(const Activity &a){
+    QMap<QString,Field> fields;
+    auto set=[&](const QString &key,const QString &value,bool quoted=false){
+        fields[key]={{},value,quoted};
+    };
+    set("name",a.name,true);
+    set("trade",a.trade,true);
+    set("notes",a.notes,true);
+    set("calendar",token(a.calendar));
+    set("priority",QString::number(a.priority));
+    if(a.parentId)set("parent","T"+QString::number(*a.parentId));
+    if(a.processTemplateId)set("process",QString::number(*a.processTemplateId));
+    if(a.earliestStart.isValid())set("earliest",timestamp(a.earliestStart));
+    if(a.type==ActivityType::Milestone){
+        set("status",token(a.eventStatus));
+        if(a.eventTime.isValid())set("time",timestamp(a.eventTime));
+    }else{
+        set("type",token(a.type));
+        set("duration",QString::number(a.durationMinutes)+"min");
+        set("noisy",a.noisy?"true":"false");
+        set("independent_crew",a.independentCrew?"true":"false");
+        set("spatial",token(a.spatialOccupancy));
+        set("traffic_reduction",QString::number(a.trafficReduction,'g',17));
+    }
+    return fields;
+}
+}
+
+QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector<int> &resources,
+                                              bool syncTrade,bool splitTotal){
+    if(!input_ || task.id<=0)return fileError(path_,"缺少有效任务编号");
+    QMap<int,Activity> tasks;
+    QMap<int,QString> resourceKeys;
+    QSet<QString> workfaces;
+    auto registerResource=[&](const Resource &resource){
+        auto key=resourceId(resource);
+        resourceKeys[resource.id]=key;
+        if(resource.servesAsWorkface())workfaces.insert(key);
+    };
+    const auto &model=input_->model;
+    if(model.availableResources)
+        for(const auto &r:*model.availableResources)registerResource(r);
+    QSet<int> parents;
+    for(const auto &a:model.tasks){
+        tasks[a.id]=a;
+        if(a.parentId)parents.insert(*a.parentId);
+        for(const auto &r:a.resources)registerResource(r);
+    }
+    const bool exists=tasks.contains(task.id);
+    const auto before=tasks.value(task.id);
+    const auto oldKey=exists?activityId(before):QString();
+    const auto newKey=activityId(task);
+    const bool event=task.type==ActivityType::Milestone;
+    const bool convert=exists && oldKey!=newKey;
+    const auto descendants=taskDescendants(task.id);
+    if(convert && !descendants.isEmpty())return fileError(path_,"汇总任务不能改为事件");
+    if(event && !resources.isEmpty())return fileError(path_,"请先取消勾选占用资源，再将任务改为事件");
+    auto fields=taskFields(task);
+    const auto originalFields=exists?taskFields(before):QMap<QString,Field>{};
+    if(exists && !convert && task.type!=before.type && before.production.mode==DurationMode::QuantityDriven &&
+       task.type!=ActivityType::Construction && task.type!=ActivityType::Logistics)
+        return fileError(path_,"请先在工程记录中调整生产模式，再更改活动类型");
+    auto changed=[&](const QString &key){
+        return fields.contains(key)!=originalFields.contains(key) || fields.value(key).value!=originalFields.value(key).value;
+    };
+    const QSet<int> descendantIds(descendants.begin(),descendants.end());
+    const bool split=!descendants.isEmpty() && std::all_of(descendants.begin(),descendants.end(),[&](int id){
+        return tasks[id].name==before.name;
+    });
+    QMap<int,int> durations;
+    if(splitTotal){
+        if(!split)return fileError(path_,"下级任务已变化，请重新打开编辑窗口");
+        QVector<int> leaves;
+        qint64 previous=0;
+        for(int id:descendants)if(!parents.contains(id) && tasks[id].type!=ActivityType::Milestone){
+            leaves.append(id);
+            previous+=tasks[id].durationMinutes;
+        }
+        if(task.durationMinutes!=previous){
+            if(leaves.isEmpty() || task.durationMinutes<5*leaves.size())
+                return fileError(path_,"每项下级执行任务的工期至少为五分钟");
+            std::sort(leaves.begin(),leaves.end(),[&](int a,int b){
+                return std::tie(tasks[a].sortOrder,a)<std::tie(tasks[b].sortOrder,b);
+            });
+            for(qsizetype i=0;i<leaves.size();++i)
+                durations[leaves[i]]=task.durationMinutes/leaves.size()+(i<task.durationMinutes%leaves.size()?1:0);
+        }
+    }
+    QSet<QString> wanted;
+    for(int id:resources){
+        if(!resourceKeys.contains(id))return fileError(path_,"所选资源不存在");
+        wanted.insert(resourceKeys[id]);
+    }
+    QSet<QString> existing;
+    for(const auto &r:before.requirements)existing.insert(resourceKeys[r.resourceId]);
+    for(const auto &r:before.resources)existing.insert(resourceKeys[r.id]);
+    const auto addShared=split?(wanted-existing)-workfaces:QSet<QString>{};
+    const auto removeShared=split?(existing-wanted)-workfaces:QSet<QString>{};
+    if(task.parentId && !event && !parents.contains(task.id)){
+        const auto oldFaces=existing & workfaces;
+        const auto newFaces=wanted & workfaces;
+        if(oldFaces.size()==1 && newFaces.size()!=1)
+            return fileError(path_,"该执行任务必须保留一个作业面");
+        if(oldFaces!=newFaces)
+            for(const auto &d:model.dependencies)
+                if(d.sourceType=="workface_flow" && (d.predecessor==task.id || d.successor==task.id))
+                    return fileError(path_,"请先解除相关流水关系，再更换作业面");
+    }
+    QMap<QString,QSet<QString>> addBindings;
+    if(!addShared.isEmpty())
+        for(int id:descendants)if(tasks[id].type!=ActivityType::Milestone)
+            addBindings[activityId(tasks[id])]=addShared;
+    const QByteArray newline=bytes_.contains("\r\n")?"\r\n":"\n";
+    auto candidate=bytes_;
+    QByteArray additional;
+    auto appendRow=[&](const Record &row){
+        additional+="["+row.at.section.toUtf8()+"]"+newline+renderRecord(row)+newline;
+    };
+    try{
+        for(auto it=syntax_.crbegin();it!=syntax_.crend();++it){
+            const auto &section=it->at.section;
+            auto row=*it;
+            QByteArray replacement;
+            if((section=="TASKS" || section=="EVENTS") && it->at.entity==oldKey){
+                if(convert){
+                    for(const auto &key:originalFields.keys())row.fields.remove(key);
+                    if(event)for(const QString &key:{"crew_required","crew_occupancy","mode","quantity","unit","productivity","efficiency"})
+                        row.fields.remove(key);
+                    for(auto [key,field]:fields.asKeyValueRange())row.fields[key]=field;
+                    row.at.section=event?"EVENTS":"TASKS";
+                    row.fields["@id"].value=newKey;
+                    appendRow(row);
+                }else{
+                    auto keys=originalFields.keys();
+                    for(const auto &key:fields.keys())if(!originalFields.contains(key))keys.append(key);
+                    bool touched=false;
+                    for(const auto &key:keys){
+                        const bool replaceNaturalDuration=key=="duration" && before.calendar!=task.calendar &&
+                            row.fields.value(key).value.endsWith('d') && !row.fields.value(key).value.endsWith("wd");
+                        if((!changed(key) && !replaceNaturalDuration) || (key=="duration" && !descendants.isEmpty()))continue;
+                        if(fields.contains(key))row.fields[key]=fields[key];
+                        else row.fields.remove(key);
+                        touched=true;
+                    }
+                    if(task.type!=before.type){
+                        row.fields.remove("crew_required");
+                        touched=true;
+                    }
+                    if(!touched)continue;
+                    replacement=renderRecord(row);
+                }
+            }else if(section=="REQUIREMENTS"){
+                const QString resource=row.fields.value("@resource").value;
+                if(it->at.entity==oldKey){
+                    if(wanted.remove(resource))continue;
+                }else{
+                    if(auto binding=addBindings.find(it->at.entity);binding!=addBindings.end())
+                        binding->remove(resource);
+                    if(!removeShared.contains(resource) || !descendantIds.contains(it->at.entity.mid(1).toInt()))
+                        continue;
+                }
+            }else if(section=="TASKS" || section=="EVENTS"){
+                const int id=it->at.entity.mid(section=="TASKS"?1:2).toInt();
+                if(!descendantIds.contains(id))continue;
+                bool touched=false;
+                for(const QString &key:{"earliest","process","trade","name","notes","calendar","priority",
+                                        "type","noisy","independent_crew","spatial","traffic_reduction"}){
+                    if(!((key=="trade" && syncTrade) ||
+                        (changed(key) && (key=="earliest" || key=="process" || split))))continue;
+                    if(section=="EVENTS" && QStringList{"type","noisy","independent_crew","spatial","traffic_reduction"}.contains(key))continue;
+                    if(fields.contains(key))row.fields[key]=fields[key];
+                    else row.fields.remove(key);
+                    if(key=="type")row.fields.remove("crew_required");
+                    touched=true;
+                }
+                if(durations.contains(id)){
+                    row.fields["duration"].value=QString::number(durations[id])+"min";
+                    touched=true;
+                }
+                if(!touched)continue;
+                replacement=renderRecord(row);
+            }else if(convert && (section=="DEPENDENCIES" || section=="PREVIOUS_PLAN" ||
+                                section=="SPACE_EFFECTS" || section=="SPACE_CONDITIONS")){
+                bool touched=false;
+                for(const QString &key:{"@id","@to"})if(row.fields.value(key).value==oldKey){
+                    row.fields[key].value=newKey;
+                    touched=true;
+                }
+                if(!touched)continue;
+                replacement=renderRecord(row);
+            }else continue;
+            auto [start,size]=bounds(bytes_,*it);
+            candidate.replace(start,size,replacement);
+        }
+        if(!exists){
+            Record row;
+            row.at.section=event?"EVENTS":"TASKS";
+            row.fields=fields;
+            row.fields["@id"].value=newKey;
+            appendRow(row);
+        }
+        addBindings[newKey]=wanted;
+        QByteArray bindings;
+        for(auto [id,selected]:addBindings.asKeyValueRange()){
+            auto keys=selected.values();
+            keys.sort();
+            for(const auto &key:keys)bindings+=id.toUtf8()+" "+key.toUtf8()+newline;
+        }
+        if(!bindings.isEmpty())additional+="[REQUIREMENTS]"+newline+bindings;
+        if(!additional.isEmpty()){
+            if(!candidate.endsWith('\n'))candidate+=newline;
+            candidate+=additional;
+        }
+        return apply({0,bytes_,candidate});
+    }catch(const std::invalid_argument &e){
+        return fileError(path_,QString::fromUtf8(e.what()));
+    }
+}
 QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minutes){
     if(!input_ || minutes.empty())return fileError(path_,"请选择作业面");
     const QString task="T"+QString::number(parent);

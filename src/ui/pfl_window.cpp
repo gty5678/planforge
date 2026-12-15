@@ -1,4 +1,5 @@
 #include "pfl_window.h"
+#include "task_dialog.h"
 #include "charts/gantt_widget.h"
 #include "charts/network_widget.h"
 #include "planforge/text/project_document.h"
@@ -79,8 +80,11 @@ class PflWindow final:public QMainWindow {
         std::sort(ordered.begin(),ordered.end(),[](const Activity &a,const Activity &b){
             return std::tie(a.sortOrder,a.id)<std::tie(b.sortOrder,b.id);
         });
-        for(const auto &a:ordered)
-            taskRows[a.id]=new QTreeWidgetItem({text::activityId(a),a.name,QString::number(a.durationMinutes)});
+        for(const auto &a:ordered){
+            auto *item=new QTreeWidgetItem({text::activityId(a),a.name,QString::number(a.durationMinutes)});
+            item->setData(0,Qt::UserRole,a.id);
+            taskRows[a.id]=item;
+        }
         for(const auto &a:ordered){
             if(a.parentId)taskRows[*a.parentId]->addChild(taskRows[a.id]);
             else rows->addTopLevelItem(taskRows[a.id]);
@@ -88,7 +92,7 @@ class PflWindow final:public QMainWindow {
         rows->expandAll();
         if(input->model.availableResources)for(const auto &r:*input->model.availableResources)
             new QTreeWidgetItem(rows,{text::resourceId(r),r.name});
-        statusBar()->showMessage("双击任务编辑工期，在工程记录页编辑其他字段。排程结果待更新");
+        statusBar()->showMessage("双击任务或事件编辑设置。排程结果待更新");
         if(automatic->isChecked())solve();
     }
     void watch(){
@@ -150,13 +154,68 @@ class PflWindow final:public QMainWindow {
         if(create && !selected.isEmpty() && QFileInfo(selected).suffix().isEmpty())selected+=".pfl";
         if(!selected.isEmpty() && leave())load(selected,create);
     }
-    void add(bool task){
+    void addEquipment(){
         if(path.isEmpty())return;
         bool accepted=false;
         auto id=QInputDialog::getInt(this,"新增","稳定编号",1,1,INT_MAX,1,&accepted);
         if(!accepted)return;
         auto name=QInputDialog::getText(this,"新增","名称",QLineEdit::Normal,{},&accepted);
-        if(accepted && ok(task?doc.addTask(id,name):doc.addEquipment(id,name)))refresh();
+        if(accepted && ok(doc.addEquipment(id,name)))refresh();
+    }
+    void editTask(int id=0){
+        const auto input=doc.snapshot();
+        if(!input)return;
+        TaskDialog::Options options;
+        options.native=true;
+        options.dayStart=input->model.calendar.sessions.first().first;
+        options.trades=input->catalog.trades.values();
+        options.processes=input->catalog.processes.values();
+        QMap<int,Resource> resources;
+        if(input->model.availableResources)
+            for(const auto &r:*input->model.availableResources)resources[r.id]=r;
+        const auto descendants=doc.taskDescendants(id);
+        const QSet<int> descendantIds(descendants.begin(),descendants.end());
+        QSet<int> parents;
+        Activity task;
+        for(const auto &a:input->model.tasks){
+            if(a.id==id)task=a;
+            if(a.parentId)parents.insert(*a.parentId);
+            if(a.type!=ActivityType::Milestone)options.tasks.append(a);
+            for(const auto &r:a.resources)resources[r.id]=r;
+        }
+        if(id && !task.id)return;
+        options.resources=resources.values();
+        options.descendants=descendants;
+        if(!descendants.isEmpty()){
+            qint64 total=0;
+            options.splitSummary=true;
+            for(const auto &a:input->model.tasks)if(descendantIds.contains(a.id)){
+                options.splitSummary &= a.name==task.name;
+                if(!parents.contains(a.id))total+=a.durationMinutes;
+            }
+            task.durationMinutes=int(std::min<qint64>(total,INT_MAX));
+            if(total>INT_MAX)options.splitSummary=false;
+        }
+        TaskDialog dialog(options,task,this);
+        const auto revision=doc.revision();
+        dialog.commit=[&]{
+            if(revision!=doc.revision())return false;
+            auto edited=dialog.task();
+            if(!id){
+                edited.id=1;
+                for(auto existing:input->locations.keys()){
+                    if(existing!=edited.id)break;
+                    ++edited.id;
+                }
+            }
+            const auto errors=doc.editTask(edited,dialog.resourceIds(),dialog.applyTradeToChildren(),dialog.editsSplitTotal());
+            if(errors.isEmpty())id=edited.id;
+            return ok(errors);
+        };
+        if(dialog.exec()==QDialog::Accepted && doc.revision()!=revision){
+            refresh();
+            rows->setCurrentItem(taskRows.value(id));
+        }
     }
     void editRecord(int index){
         if(path.isEmpty())return;
@@ -348,8 +407,16 @@ public:
         });
         bar->addAction("撤销",this,[this]{if(doc.undo())refresh();})->setShortcut(QKeySequence::Undo);
         bar->addAction("重做",this,[this]{if(doc.redo())refresh();})->setShortcut(QKeySequence::Redo);
-        bar->addAction("新增任务",this,[this]{add(true);});
-        bar->addAction("新增设备",this,[this]{add(false);});
+        bar->addAction("新增任务",this,[this]{editTask();});
+        auto *edit=bar->addAction("编辑任务",this,[this]{
+            auto *item=rows->currentItem();
+            if(item && item->data(0,Qt::UserRole).isValid())editTask(item->data(0,Qt::UserRole).toInt());
+        });
+        edit->setEnabled(false);
+        connect(rows,&QTreeWidget::currentItemChanged,this,[edit](QTreeWidgetItem *item){
+            edit->setEnabled(item && item->data(0,Qt::UserRole).isValid());
+        });
+        bar->addAction("新增设备",this,[this]{addEquipment();});
         bar->addAction("重新排程",this,[this]{solve();});
         automatic=bar->addAction("自动排程");
         automatic->setCheckable(true);
@@ -415,21 +482,18 @@ public:
             }catch(const std::exception &e){QMessageBox::warning(this,"导出失败",QString::fromUtf8(e.what()));}
         });
         connect(rows,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item){
-            auto key=item->text(0);
-            if(!key.startsWith('T')){
-                auto section=key.startsWith("EV")?"EVENTS":"RESOURCES";
-                for(int i=0;i<doc.records().size();++i){
-                    const auto &record=doc.records()[i];
-                    if(record.at.section==section && record.at.entity==key){
-                        editRecord(i);
-                        break;
-                    }
-                }
+            if(item->data(0,Qt::UserRole).isValid()){
+                editTask(item->data(0,Qt::UserRole).toInt());
                 return;
             }
-            bool accepted=false;
-            int minutes=QInputDialog::getInt(this,"编辑工期","分钟",item->text(2).toInt(),0,INT_MAX,1,&accepted);
-            if(accepted && ok(doc.setDuration(key.mid(1).toInt(),minutes)))refresh();
+            const auto key=item->text(0);
+            for(int i=0;i<doc.records().size();++i){
+                const auto &record=doc.records()[i];
+                if(record.at.section=="RESOURCES" && record.at.entity==key){
+                    editRecord(i);
+                    break;
+                }
+            }
         });
         debounce.setSingleShot(true);
         debounce.setInterval(250);
