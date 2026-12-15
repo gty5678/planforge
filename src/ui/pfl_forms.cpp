@@ -509,3 +509,82 @@ void taskSite(QWidget *parent,ProjectDocument &doc,int id){
     }
 }
 }
+namespace pf::ui {
+void splitFaces(QWidget *parent,text::ProjectDocument &doc,int id){
+    auto input=doc.snapshot();
+    if(!input || !input->model.availableResources)return;
+    auto rev=doc.revision();
+    Form form(parent,"按作业面拆分");
+    QSet<int> existing;
+    for(const auto &a:input->model.tasks)if(a.parentId==id)
+        for(auto q:a.requirements)existing.insert(q.resourceId);
+    auto *table=new QTableWidget(0,2);
+    table->setHorizontalHeaderLabels({"作业面","每面分钟（0 跳过）"});
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table->setMinimumHeight(300);
+    QMap<int,QSpinBox *> durations;
+    for(const auto &r:*input->model.availableResources)if(r.enabled && r.servesAsWorkface()){
+        int i=table->rowCount();
+        table->insertRow(i);
+        auto *item=new QTableWidgetItem(text::resourceId(r)+" "+r.name);
+        item->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);
+        table->setItem(i,0,item);
+        auto *spin=new QSpinBox;
+        spin->setRange(0,INT_MAX);
+        if(existing.contains(r.id)){
+            spin->setSpecialValueText("已有子任务");
+            spin->setEnabled(false);
+        }
+        table->setCellWidget(i,1,spin);
+        durations[r.id]=spin;
+    }
+    form.row("",table);
+    auto *all=new QSpinBox;
+    all->setRange(0,INT_MAX);
+    form.row("统一分钟",all);
+    QObject::connect(all,&QSpinBox::valueChanged,&form,[&](int minutes){
+        for(auto *spin:durations)if(spin->isEnabled())spin->setValue(minutes);
+    });
+    for(const auto &d:input->model.dependencies){
+        if(d.predecessor==id)form.row("末项接续",new QLabel("→ "+QString::number(d.successor)));
+        if(d.successor==id)form.row("首项承接",new QLabel(QString::number(d.predecessor)+" →"));
+    }
+    if(!form.submit() || rev!=doc.revision())return;
+    QMap<int,int> minutes;
+    for(auto [face,spin]:durations.asKeyValueRange())if(spin->value())minutes[face]=spin->value();
+    if(!minutes.empty())checked(parent,doc.split(id,minutes));
+}
+void flowFaces(QWidget *parent,text::ProjectDocument &doc,int id){
+    auto input=doc.snapshot();
+    if(!input || !input->model.availableResources)return;
+    auto rev=doc.revision();
+    QMap<int,QString> names;
+    for(const auto &r:*input->model.availableResources)if(r.enabled && r.servesAsWorkface())
+        names[r.id]=text::resourceId(r)+" "+r.name;
+    QMap<int,QMap<int,int>> byParent;
+    for(const auto &a:input->model.tasks)if(a.parentId)
+        for(auto q:a.requirements)if(names.contains(q.resourceId))byParent[*a.parentId][q.resourceId]=a.id;
+    Form form(parent,"作业面流水");
+    auto *target=new QComboBox;
+    target->setEditable(true);
+    target->setInsertPolicy(QComboBox::NoInsert);
+    for(const auto &a:input->model.tasks)if(a.id!=id && byParent.contains(a.id))
+        target->addItem(text::activityId(a)+" "+a.name,a.id);
+    form.row("后继汇总",target);
+    auto *lag=new QSpinBox;
+    lag->setMaximum(3650000);
+    form.row("间隔自然日",lag);
+    auto *preview=new QListWidget;
+    form.row("共同作业面",preview);
+    auto show=[&]{
+        preview->clear();
+        auto right=byParent.value(target->currentData().toInt());
+        for(auto [face,left]:byParent[id].asKeyValueRange())if(right.contains(face))
+            preview->addItem(names[face]+QString("   T%1 → T%2").arg(left).arg(right[face]));
+    };
+    QObject::connect(target,&QComboBox::currentIndexChanged,&form,show);
+    show();
+    if(form.submit() && rev==doc.revision() && target->currentText()==target->itemText(target->currentIndex()))
+        checked(parent,doc.flow(id,target->currentData().toInt(),lag->value()));
+}
+}

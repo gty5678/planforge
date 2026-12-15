@@ -92,7 +92,8 @@ QStringList identity(const Record &row){
     for(const auto &k:sectionArguments().value(row.at.section))key<<row.fields.value(k).value;
     if(row.at.section=="TRADES")key<<row.fields.value("name").value;
     if(row.at.section=="PROJECT" || row.at.section=="CALENDAR")key<<row.fields.keys();
-    if(row.at.section=="ACTUAL_WORK" || row.at.section=="ACTUAL_OCCUPANCY" ||
+    if(row.at.section.startsWith("SPACE_") || row.at.section=="DELIVERIES" ||
+       row.at.section=="MATERIAL_DEMANDS" || row.at.section=="ACTUAL_WORK" || row.at.section=="ACTUAL_OCCUPANCY" ||
        row.at.section=="ACTUAL_CONSUMPTION")
         for(auto [k,f]:row.fields.asKeyValueRange())key<<k<<f.value;
     return key;
@@ -465,13 +466,66 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
         return fileError(path_,QString::fromUtf8(e.what()));
     }
 }
+Document ProjectDocument::subtreeRecords(int root) const {
+    Document result;
+    if(!input_)return result;
+    auto children=taskDescendants(root);
+    QSet<int> ids(children.begin(),children.end());
+    ids.insert(root);
+    QSet<QString> keys;
+    for(const auto &a:input_->model.tasks)if(ids.contains(a.id))keys.insert(activityId(a));
+    for(const auto &r:syntax_)if(keys.contains(r.at.entity) ||
+        (r.at.section=="DEPENDENCIES" && keys.contains(r.fields.value("@to").value)))result.append(r);
+    return result;
+}
+QVector<Diagnostic> ProjectDocument::moveTask(int id,std::optional<int> parent,std::optional<int> before){
+    if(!input_ || parent==id || (parent && taskDescendants(id).contains(*parent)))
+        return fileError(path_,"任务不能移到自身或后代下");
+    QMap<int,Record> rows;
+    for(const auto &r:syntax_)if(r.at.section=="TASKS" || r.at.section=="EVENTS")
+        rows[r.at.entity.mid(r.at.section=="TASKS"?1:2).toInt()]=r;
+    if(!rows.contains(id) || (parent && rows.value(*parent).at.section!="TASKS"))
+        return fileError(path_,"父任务无效");
+    QVector<QPair<int,int>> sorted;
+    for(const auto &a:input_->model.tasks)if(a.parentId==parent && a.id!=id)
+        sorted.append({a.sortOrder,a.id});
+    std::sort(sorted.begin(),sorted.end());
+    QVector<int> siblings;
+    for(auto pair:sorted)siblings<<pair.second;
+    if(before && !siblings.contains(*before))return fileError(path_,"插入位置无效");
+    if(before)siblings.insert(siblings.indexOf(*before),id);else siblings<<id;
+    QVector<Change> changes;
+    int order=0;
+    for(int sibling:siblings){
+        auto r=rows[sibling];
+        if(sibling==id){
+            if(parent)r.fields["parent"].value="T"+QString::number(*parent);
+            else r.fields.remove("parent");
+        }
+        r.fields["sort_order"].value=QString::number(++order);
+        r.fields["manual_order"].value="true";
+        changes.append(Change{rows[sibling],r});
+    }
+    return applyChanges(revision_,changes);
+}
 QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minutes){
     if(!input_ || minutes.empty())return fileError(path_,"请选择作业面");
     const QString task="T"+QString::number(parent);
     const auto faces=workfaceIds(*input_);
     const auto &model=input_->model;
+    QSet<int> existing;
+    int lastOrder=0;
     for(const auto &a:model.tasks){
-        if(a.parentId==parent)return fileError(path_,"请选择末级任务");
+        if(a.parentId==parent){
+            int face=0;
+            for(const auto &q:a.requirements)if(faces.contains(q.resourceId)){
+                if(face)return fileError(path_,"已有子任务对应多个作业面");
+                face=q.resourceId;
+            }
+            if(!face || existing.contains(face))return fileError(path_,"已有子任务无法唯一匹配作业面");
+            existing.insert(face);
+            lastOrder=std::max(lastOrder,a.sortOrder);
+        }
         if(a.id==parent && (a.templateInstanceId || a.routeTemplateId || a.execution.status!=ExecutionStatus::Unknown ||
            a.production.mode!=DurationMode::Fixed || a.previousDates || a.previousCrewId || a.previousProductiveIntervals))
             return fileError(path_,"已有实绩、基准、模板或非固定工期的任务不能拆分");
@@ -499,19 +553,22 @@ QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minut
     QStringList extra;
     for(auto [face,duration]:minutes.asKeyValueRange()){
         if(!faces.contains(face) || duration<5)return fileError(path_,"需要启用的作业面和至少五分钟工期");
+        if(existing.contains(face))continue;
+        if(next>=INT_MAX || lastOrder==INT_MAX)return fileError(path_,"编号或顺序超出范围");
         last="T"+QString::number(++next);
         if(first.isEmpty())first=last;
         auto child=original;
         child.fields["@id"].value=last;
         child.fields["parent"].value=task;
         child.fields["duration"].value=QString::number(duration)+"min";
-        child.fields["sort_order"].value=QString::number(next-input_->locations.lastKey());
+        child.fields["sort_order"].value=QString::number(++lastOrder);
         extra<<"[TASKS]"<<QString::fromUtf8(renderRecord(child))<<"[REQUIREMENTS]"<<last+" "+faces[face];
         for(auto binding:shared){
             binding.fields["@id"].value=last;
             extra<<QString::fromUtf8(renderRecord(binding));
         }
     }
+    if(extra.empty())return {};
     for(auto it=links.crbegin();it!=links.crend();++it){
         auto [start,size]=bounds(bytes_,*it);
         auto link=*it;

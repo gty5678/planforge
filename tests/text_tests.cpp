@@ -114,6 +114,36 @@ T1   name="甲" trade="安装"  # 原文
         QVERIFY(doc.open(file.fileName()).isEmpty());
         QVERIFY(doc.snapshot()->catalog.segments.contains(1));
     }
+    void taskLifecycle(){
+        QTemporaryDir dir;
+        QFile file(dir.filePath("life.pfl"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(header+"[TASKS]\nT1 name=\"施工\"\nT2 name=\"施工\"\n[RESOURCES]\n");
+        for(int i=1;i<=16;++i)file.write("S"+QByteArray::number(i)+" name=\"面\" type=workface\n");
+        file.close();
+        ProjectDocument doc;
+        QVERIFY(doc.open(file.fileName()).isEmpty());
+        auto original=doc.bytes();
+        QVERIFY(doc.moveTask(2,1,{}).isEmpty());
+        QVERIFY(!doc.moveTask(1,2,{}).isEmpty());
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),original);
+        QVERIFY(doc.split(1,{{1,10}}).isEmpty());
+        auto rev=doc.revision();
+        QVERIFY(doc.split(1,{{1,30}}).isEmpty());
+        QCOMPARE(doc.revision(),rev);
+        QMap<int,int> faces;
+        for(int i=1;i<=16;++i)faces[i]=30;
+        QVERIFY(doc.split(1,faces).isEmpty());
+        QCOMPARE(doc.taskDescendants(1).size(),16);
+        auto before=doc.bytes();
+        QVector<ProjectDocument::Change> changes;
+        for(auto r:doc.subtreeRecords(1))changes.append(ProjectDocument::Change{r,{}});
+        QVERIFY(doc.applyChanges(doc.revision(),changes).isEmpty());
+        QCOMPARE(doc.snapshot()->model.tasks.size(),1);
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),before);
+    }
     void workfaceCommands(){
         QTemporaryDir dir;
         QFile f(dir.filePath("split.pfl"));

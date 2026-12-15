@@ -10,6 +10,8 @@ public:
     QVector<Diagnostic> applyChanges(quint64 expected,const QVector<Change> &changes);
     QVector<Diagnostic> changeTrade(quint64 expected,const QString &oldName,
                                     const QString &name,const QString &color,int order);
+    Document subtreeRecords(int root) const;
+    QVector<Diagnostic> moveTask(int id,std::optional<int> parent,std::optional<int> before);
     int nextId(const QString &section) const;
     QVector<Diagnostic> create(const QString &path);
     QVector<Diagnostic> addTask(int id,const QString &name);

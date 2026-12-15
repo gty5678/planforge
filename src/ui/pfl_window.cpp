@@ -203,7 +203,7 @@ class PflWindow final:public QMainWindow {
         auto name=QInputDialog::getText(this,"新增","名称",QLineEdit::Normal,{},&accepted);
         if(accepted && ok(doc.addEquipment(id,name)))refresh();
     }
-    void editTask(int id=0){
+    void editTask(int id=0,std::optional<int> parentId={}){
         const auto input=doc.snapshot();
         if(!input)return;
         TaskDialog::Options options;
@@ -218,6 +218,7 @@ class PflWindow final:public QMainWindow {
         const QSet<int> descendantIds(descendants.begin(),descendants.end());
         QSet<int> parents;
         Activity task;
+        task.parentId=parentId;
         for(const auto &a:input->model.tasks){
             if(a.id==id)task=a;
             if(a.parentId)parents.insert(*a.parentId);
@@ -519,12 +520,38 @@ public:
             }
         });
         bar->addAction("新增任务",this,[this]{editTask();});
+        auto *child=bar->addAction("新增子项",this,[this]{
+            if(auto *item=rows->currentItem())editTask(0,item->data(0,Qt::UserRole).toInt());
+        });
+        auto *remove=bar->addAction("删除子树",this,[this]{
+            if(!rows->currentItem())return;
+            auto rev=doc.revision();
+            auto recordsToRemove=doc.subtreeRecords(rows->currentItem()->data(0,Qt::UserRole).toInt());
+            QVector<text::ProjectDocument::Change> changes;
+            QMap<QString,int> counts;
+            for(auto r:recordsToRemove){
+                ++counts[r.at.section];
+                changes.append(text::ProjectDocument::Change{r,{}});
+            }
+            QStringList preview;
+            for(auto [section,count]:counts.asKeyValueRange())preview<<section+" × "+QString::number(count);
+            if(QMessageBox::warning(this,"删除任务及关联记录",rows->currentItem()->text(1)+"\n"+preview.join("\n"),
+                    QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Yes &&
+                    ok(doc.applyChanges(rev,changes)))refresh();
+        });
+        child->setEnabled(false);
+        remove->setEnabled(false);
+        rows->moveRequested=[this](int id,auto parent,auto before){
+            if(ok(doc.moveTask(id,parent,before)))refresh();
+        };
         auto *edit=bar->addAction("编辑任务",this,[this]{
             auto *item=rows->currentItem();
             if(item && item->data(0,Qt::UserRole).isValid())editTask(item->data(0,Qt::UserRole).toInt());
         });
         edit->setEnabled(false);
-        connect(rows,&QTreeWidget::currentItemChanged,this,[edit](QTreeWidgetItem *item){
+        connect(rows,&QTreeWidget::currentItemChanged,this,[edit,child,remove](QTreeWidgetItem *item){
+            child->setEnabled(item && item->text(0).startsWith('T'));
+            remove->setEnabled(item!=nullptr);
             edit->setEnabled(item && item->data(0,Qt::UserRole).isValid());
         });
         bar->addAction("新增设备",this,[this]{addEquipment();});
@@ -543,30 +570,17 @@ public:
         approveAction=bar->addAction("设为基准",this,[this]{if(current && ok(doc.approve(*current)))refresh();});
         addToolBarBreak();
         bar=addToolBar("编辑");
-        bar->addAction("按作业面拆分",this,[this]{
-            auto input=doc.snapshot();
-            auto *item=rows->currentItem();
-            if(!input || !item || !item->text(0).startsWith('T') || !input->model.availableResources)return;
-            int parent=item->text(0).mid(1).toInt();
-            QMap<int,int> minutes;
-            for(const auto &r:*input->model.availableResources){
-                if(!r.enabled || (r.type!=ResourceType::Workface && !r.isWorkface))continue;
-                bool accepted=false;
-                int duration=QInputDialog::getInt(this,"按作业面拆分",r.name+" 工期（分钟，0 跳过）",0,0,INT_MAX,1,&accepted);
-                if(!accepted)return;
-                if(duration)minutes[r.id]=duration;
-            }
-            if(ok(doc.split(parent,minutes)))refresh();
+        auto *split=bar->addAction("按作业面拆分",this,[=,this]{
+            if(auto *item=rows->currentItem())run([=,this]{splitFaces(this,doc,item->data(0,Qt::UserRole).toInt());});
         });
-        bar->addAction("作业面流水",this,[this]{
-            auto *item=rows->currentItem();
-            if(!item || !item->text(0).startsWith('T'))return;
-            int from=item->text(0).mid(1).toInt();
-            bool accepted=false;
-            int to=QInputDialog::getInt(this,"作业面流水","后继汇总任务编号",1,1,INT_MAX,1,&accepted);
-            if(!accepted)return;
-            int lag=QInputDialog::getInt(this,"作业面流水","间隔（自然日）",0,0,3650000,1,&accepted);
-            if(accepted && ok(doc.flow(from,to,lag)))refresh();
+        auto *flow=bar->addAction("作业面流水",this,[=,this]{
+            if(auto *item=rows->currentItem())run([=,this]{flowFaces(this,doc,item->data(0,Qt::UserRole).toInt());});
+        });
+        split->setEnabled(false);
+        flow->setEnabled(false);
+        connect(rows,&QTreeWidget::currentItemChanged,this,[split,flow](QTreeWidgetItem *item){
+            split->setEnabled(item && item->text(0).startsWith('T'));
+            flow->setEnabled(item && item->childCount());
         });
         bar->addAction("应用模板",this,[this]{
             auto input=doc.snapshot();
