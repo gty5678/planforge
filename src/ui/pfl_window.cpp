@@ -221,14 +221,6 @@ class PflWindow final:public QMainWindow {
         if(create && !selected.isEmpty() && QFileInfo(selected).suffix().isEmpty())selected+=".pfl";
         if(!selected.isEmpty() && leave())load(selected,create);
     }
-    void addEquipment(){
-        if(path.isEmpty())return;
-        bool accepted=false;
-        auto id=QInputDialog::getInt(this,"新增","稳定编号",1,1,INT_MAX,1,&accepted);
-        if(!accepted)return;
-        auto name=QInputDialog::getText(this,"新增","名称",QLineEdit::Normal,{},&accepted);
-        if(accepted && ok(doc.addEquipment(id,name)))refresh();
-    }
     void editTask(int id=0,std::optional<int> parentId={}){
         const auto input=doc.snapshot();
         if(!input)return;
@@ -621,7 +613,7 @@ public:
             remove->setEnabled(item!=nullptr);
             edit->setEnabled(item && item->data(0,Qt::UserRole).isValid());
         });
-        bar->addAction("新增设备",this,[this]{addEquipment();});
+        bar->addAction("新增资源",this,[=,this]{run([this]{manage(this,doc,"RESOURCES","+");});});
         bar->addAction("重新排程",this,[this]{solve();});
         automatic=bar->addAction("自动排程");
         automatic->setCheckable(true);

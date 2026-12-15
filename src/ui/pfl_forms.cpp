@@ -72,16 +72,31 @@ public:
     void choice(Record &r,QString key,QString label,QStringList options,QString fallback={}){
         auto *box=new QComboBox;
         box->setObjectName(key);
-        box->setEditable(true);
-        box->setInsertPolicy(QComboBox::NoInsert);
-        box->completer()->setFilterMode(Qt::MatchContains);
-        box->addItems(options);
+        static const QMap<QString,QString> labels{
+            {"stable","保持原计划"},{"earliest","尽早完工"},{"continuity","减少班组切换"},
+            {"delay","顺延"},{"allow_overload","允许超载"},{"crew","班组"},{"equipment","设备"},
+            {"access","通道"},{"workface","作业面"},{"inspector","检查人员"},{"resource","其他资源"},
+            {"Mon,Tue,Wed,Thu,Fri","周一至周五"},{"Mon,Tue,Wed,Thu,Fri,Sat,Sun","每天"},
+            {"calendar_day","自然日"},{"workday","工作日"},{"process","工序"},{"inspection","检查"},
+            {"logistics","物流"},{"material","材料"},{"drawing","图纸"},{"handover","移交"},{"legal","手续"},
+            {"unknown","未知"},{"not_started","未开始"},{"in_progress","施工中"},{"suspended","暂停"},
+            {"completed","已完成"},{"cancelled","已取消"},{"pending","待发生"},{"expected","预计"},
+            {"received","已到货"},{"fixed","固定工期"},{"quantity","工程量驱动"},{"physical","物理时间"},
+            {"productive","工作区间"},{"start","开始阶段"},{"finish","结束阶段"},{"full","全程"},
+            {"until_release","直到释放"},{"true","是"},{"false","否"},{"","未设置"},
+            {"working","工作日历"},{"elapsed","自然连续"},{"work","施工"},{"wait","等待"},
+            {"milestone","里程碑"},{"execution","执行"},{"prerequisite","先决条件"},{"postcondition","后置条件"},
+            {"output","产出"},{"derived","推导"},{"planned","预计"},{"occurred","已发生"},
+            {"two_way","双向"},{"forward","单向"},{"junction","交叉点"},{"entrance","入口"},
+            {"loading","装卸点"},{"elevator","电梯"},{"stair","楼梯"}
+        };
         auto initial=r.fields.contains(key)?value(r,key):fallback;
-        if(!options.contains(initial))box->insertItem(0,initial);
-        box->setCurrentText(initial);
+        if(!options.contains(initial))options.prepend(initial);
+        for(const auto &option:options)box->addItem(labels.value(option,option),option);
+        box->setCurrentIndex(options.indexOf(initial));
         row(label,box);
         collect.append([=,&r]{
-            if(box->currentText()!=initial)put(r,key,box->currentText());
+            if(box->currentData().toString()!=initial)put(r,key,box->currentData().toString());
         });
     }
     void flag(Record &r,QString key,QString label,bool fallback=false){
@@ -97,12 +112,19 @@ public:
     void reference(Record &r,QString key,QString label,const Document &source,QStringList sections){
         auto *box=new QComboBox;
         box->setObjectName(key);
+        box->setEditable(true);
+        box->setInsertPolicy(QComboBox::NoInsert);
+        box->completer()->setFilterMode(Qt::MatchContains);
         box->addItem("—",QString());
         for(const auto &item:source)if(sections.contains(item.at.section))
             box->addItem(item.at.entity+"  "+value(item,"name"),item.at.entity);
         box->setCurrentIndex(std::max(0,box->findData(value(r,key))));
         row(label,box);
-        collect.append([=,&r]{put(r,key,box->itemData(box->findText(box->currentText())).toString());});
+        collect.append([=,&r]{
+            auto i=box->findText(box->currentText());
+            if(i>=0)put(r,key,box->itemData(i).toString());
+            else put(r,key,box->currentText());
+        });
     }
     bool submit(){
         if(exec()!=Accepted)return false;
@@ -525,7 +547,7 @@ void overview(QWidget *parent,ProjectDocument &doc){
         const auto &s=r.at.section;
         if(s=="DEPENDENCIES" || s=="FORMAT" || s=="TRADES" || s=="PREVIOUS_PLAN")continue;
         QStringList parts;
-        for(auto [key,field]:r.fields.asKeyValueRange())if(!key.startsWith('@') || key!="@id")
+        for(auto [key,field]:r.fields.asKeyValueRange())if(key!="@id")
             parts<<key+"="+field.value;
         add(titles.value(s,s),labels.value(r.at.entity,r.at.entity),parts.join("   "),s,r.at.entity);
     }
@@ -557,6 +579,7 @@ void overview(QWidget *parent,ProjectDocument &doc){
 
 void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selected){
     if(!doc.snapshot())return;
+    if(selected=="+"){editBusiness(parent,doc,section,{});return;}
     if(!selected.isEmpty()){
         for(const auto &r:doc.records())if(r.at.section==section && r.at.entity==selected){
             editBusiness(parent,doc,section,r);

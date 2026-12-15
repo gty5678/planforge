@@ -189,17 +189,24 @@ QVector<Diagnostic> ProjectDocument::changeTrade(quint64 expected,const QString 
             if(key==oldName){
                 found=true;
                 if(name.isEmpty())changes.append(Change{r,{}});
-                else changes.append(Change{r,trade});
+                else{
+                    auto updated=trade;
+                    if(!order && !r.fields.contains("sort_order"))updated.fields.remove("sort_order");
+                    changes.append(Change{r,updated});
+                }
             }else if(key==name)return fileError(path_,"工种重名");
         }
         if(oldName.isEmpty() || oldName==name)continue;
         auto next=r;
-        if(r.fields.value("trade").value==oldName)next.fields["trade"].value=name;
+        static const QSet<QString> owners{"TASKS","EVENTS","PROCESSES","WORK_STEPS","ROUTES"};
+        if(owners.contains(r.at.section) &&
+           (r.fields.contains("trade")?r.fields.value("trade").value:QString("杂工"))==oldName)
+            next.fields["trade"]={{},name,true};
         else if(r.at.section=="RESOURCES" && r.fields.contains("skills")){
             auto skills=r.fields.value("skills").value.split(',');
             if(!skills.contains(oldName))continue;
             skills[skills.indexOf(oldName)]=name;
-            next.fields["skills"].value=skills.join(',');
+            next.fields["skills"]={{},skills.join(','),true};
         }else continue;
         if(name.isEmpty())return fileError(path_,"工种仍在使用："+r.at.section+" "+r.at.entity);
         changes.append(Change{r,next});
@@ -217,9 +224,7 @@ QVector<Diagnostic> ProjectDocument::insertRecord(const Record &record){
 QVector<Diagnostic> ProjectDocument::updateRecord(int index,const Record &record){
     if(index<0 || index>=syntax_.size() || syntax_[index].at.section!=record.at.section)
         return {{record.at,"PFL300","记录不存在"}};
-    auto [start,size]=bounds(bytes_,syntax_[index]);
-    try{return apply({start,bytes_.mid(start,size),renderRecord(record)});}
-    catch(const std::invalid_argument &e){return {{record.at,"PFL100",QString::fromUtf8(e.what())}};}
+    return applyChanges(revision_,{{syntax_[index],record}});
 }
 QVector<Diagnostic> ProjectDocument::removeRecord(int index){
     if(index<0 || index>=syntax_.size())return fileError(path_,"记录不存在");
@@ -640,7 +645,10 @@ QVector<Diagnostic> ProjectDocument::instantiate(int templateId,bool route,const
             }
             appendTask(event?"EVENTS":"TASKS",row);
         }
-        if(next==root)total=480;
+        if(next==root){
+            total=480;
+            origin=" process="+id(templateId);
+        }
         appendTask("TASKS","T"+id(root)+" name="+quote(name)+origin+" trade="+quote(c.processes[templateId].defaultTrade)
             +" duration="+id(total)+"min");
     }else{

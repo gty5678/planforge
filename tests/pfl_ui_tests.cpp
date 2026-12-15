@@ -27,6 +27,102 @@
 class PflUiTests:public QObject {
     Q_OBJECT
 private slots:
+    void nativeBusinessForms(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto path=dir.filePath("business.pfl");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[FORMAT]\n"
+                   "version=1\n"
+                   "[PROJECT]\n"
+                   "start=2026-10-01T08:00\n"
+                   "[TASKS]\n"
+                   "T1 name=\"施工\" trade=\"木工\"\n"
+                   "T2 name=\"检验\" crew_required=false\n"
+                   "T3 name=\"验收\" crew_required=false\n"
+                   "[TRADES]\n"
+                   "name=\"木工\" color=\"#336699\"\n"
+                   "[RESOURCES]\n"
+                   "C1 type=crew name=\"班组\" skills=木工\n"
+                   "[PATH_NODES]\n"
+                   "1 name=\"东门\"\n"
+                   "2 name=\"平台\"\n");
+        file.close();
+        std::unique_ptr<QMainWindow> window(pf::ui::createPflWindow(path));
+        QVERIFY(window);
+        auto trigger=[&](QString name){
+            for(auto *a:window->findChildren<QAction *>())if(a->text()==name){a->trigger();return;}
+            QFAIL("missing action");
+        };
+        auto manage=[&](QString title,QString operation,std::function<void(QWidget *)> fill){
+            QTimer::singleShot(0,[=]{
+                auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                auto *tree=dialog->findChild<QTreeWidget *>();
+                if(tree->topLevelItemCount())tree->setCurrentItem(tree->topLevelItem(0));
+                for(auto *button:dialog->findChildren<QPushButton *>())if(button->text()==operation){
+                    QTimer::singleShot(0,[=]{
+                        auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                        QVERIFY(form);
+                        fill(form);
+                        form->accept();
+                    });
+                    button->click();
+                    dialog->accept();
+                    return;
+                }
+                dialog->reject();
+                QFAIL("missing button");
+            });
+            trigger(title);
+        };
+        manage("工种与颜色","编辑",[](QWidget *form){
+            form->findChild<QLineEdit *>("name")->setText("精装 木工");
+            form->findChild<QLineEdit *>("color")->setText("#123456");
+        });
+        manage("通行路段","新增",[](QWidget *form){
+            form->findChild<QLineEdit *>("name")->setText("东通道");
+            form->findChild<QComboBox *>("from")->setCurrentIndex(1);
+            form->findChild<QComboBox *>("to")->setCurrentIndex(2);
+            form->findChild<QLineEdit *>("capacity")->setText("1.5");
+        });
+        manage("约束关系","一对多",[](QWidget *form){
+            auto *choices=form->findChild<QListWidget *>();
+            QCOMPARE(choices->count(),2);
+            choices->item(1)->setCheckState(Qt::Checked);
+        });
+        manage("施工实绩","新增",[](QWidget *form){
+            form->findChild<QComboBox *>("@id")->setCurrentIndex(1);
+        });
+        manage("资源需求","新增",[](QWidget *form){
+            form->findChild<QComboBox *>("@id")->setCurrentIndex(1);
+            form->findChild<QComboBox *>("@resource")->setCurrentIndex(2);
+            form->findChild<QLineEdit *>("demand")->setText("0.25");
+            auto *phase=form->findChild<QComboBox *>("occupancy");
+            phase->setCurrentIndex(phase->findData("start"));
+            form->findChild<QLineEdit *>("phase_minutes")->setText("10");
+        });
+        trigger("保存");
+        pf::text::ProjectDocument check;
+        QVERIFY(check.open(path).isEmpty());
+        auto input=check.snapshot();
+        QCOMPARE(input->model.dependencies.size(),1);
+        QCOMPARE(input->model.dependencies.first().successor,3);
+        QCOMPARE(input->model.tasks.first().trade,"精装 木工");
+        QCOMPARE(input->model.tasks.first().execution.status,pf::ExecutionStatus::NotStarted);
+        QCOMPARE(input->model.tasks.first().requirements.first().demand,0.25);
+        QCOMPARE(input->model.tasks.first().requirements.first().phaseMinutes,10);
+        QCOMPARE(input->model.availableResources->first().skills.first(),"精装 木工");
+        QCOMPARE(input->model.availableResources->last().capacity,1.5);
+        QCOMPARE(input->catalog.segments.first().resourceId,2);
+        QCOMPARE(input->catalog.trades.first().color,"#123456");
+        trigger("撤销");
+        trigger("保存");
+        QVERIFY(check.open(path).isEmpty());
+        QVERIFY(check.snapshot()->model.tasks.first().requirements.empty());
+    }
     void nativeGallery(){
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);

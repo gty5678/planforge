@@ -35,6 +35,7 @@
 #include <QTemporaryDir>
 #include <QFileDialog>
 #include <QTimer>
+#include "ui/site_dialog.h"
 #include <memory>
 #include "window.h"
 #include "ui/task_tree.h"
@@ -817,7 +818,7 @@ private slots:
         QString folder=QStringLiteral(UI_RENDER_DIRECTORY)+"/parity";QDir().mkpath(folder);auto save=[&](QWidget &widget,const QString &name){widget.show();QTest::qWait(20);QVERIFY(widget.grab().save(folder+"/"+name+".png"));};
         Window window(db.path());window.resize(1320,820);auto *tabs=window.findChild<QTabWidget*>("contentTabs");QStringList names{"tasks","gantt","network","network-single"};for(int i=0;i<4;++i){tabs->setCurrentIndex(i);save(window,names[i]);}
         TaskDialog taskDialog(db,*db.task(before),&window);save(taskDialog,"task-editor");taskDialog.close();ProjectDialog project(settings,&window);save(project,"project");project.close();TemplateLibraryDialog templates(db,&window);save(templates,"templates");templates.close();RelationsDialog relations(db,&window);save(relations,"relations");relations.close();PathNetworkDialog paths(db,&window);save(paths,"paths");paths.close();
-        auto captureModal=[&](const QString &name){QTimer::singleShot(0,[&,name]{auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());QVERIFY(dialog);save(*dialog,name);dialog->reject();});};captureModal("resources");QVERIFY(!manageResources(db,&window));captureModal("calendar");QVERIFY(!manageCalendar(db,&window));captureModal("trades");QVERIFY(!manageTrades(db,&window));captureModal("constraints");window.findChild<QAction*>("constraints")->trigger();
+        auto captureModal=[&](const QString &name){QTimer::singleShot(0,[&,name]{auto *dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());QVERIFY(dialog);save(*dialog,name);dialog->reject();});};captureModal("actuals");QVERIFY(!editExecution(&window,db,before));captureModal("resources");QVERIFY(!manageResources(db,&window));captureModal("calendar");QVERIFY(!manageCalendar(db,&window));captureModal("trades");QVERIFY(!manageTrades(db,&window));captureModal("constraints");window.findChild<QAction*>("constraints")->trigger();
         int crewId=db.resources(pf::ResourceType::Crew).first().id;captureModal("crew-work");showCrewWork(db,crewId,&window);CrewCalendarDialog crewCalendar(db,crewId,&window);save(crewCalendar,"crew-calendar");crewCalendar.close();
     }
     void independentPflProjectKeepsPreferencesUntilPublication(){
