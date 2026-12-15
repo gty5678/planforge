@@ -64,6 +64,9 @@ class PflWindow final:public QMainWindow {
     QLabel *state=new QLabel("未排程");
     QString displayedPath;
     QSpinBox *depth=new QSpinBox;
+    QVector<std::function<void(QString)>> chartPreferences;
+    QLabel *tradeLegend=new QLabel;
+    QLineEdit *timelineFilter=new QLineEdit;
     QString preferenceKey() const {
         return "projects/"+QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(),QCryptographicHash::Sha256).toHex())+"/";
     }
@@ -128,6 +131,7 @@ class PflWindow final:public QMainWindow {
             gantt->setPreparedData({});
             network->setPreparedData({});
             single->setPreparedData({});
+            for(const auto &restore:chartPreferences)restore(preferenceKey());
         }
         int selected=same && rows->currentItem()?rows->currentItem()->data(0,Qt::UserRole).toInt():0;
         int scroll=same?rows->verticalScrollBar()->value():0;
@@ -135,6 +139,8 @@ class PflWindow final:public QMainWindow {
         if(same)for(auto [id,item]:taskRows.asKeyValueRange())
             if(item->childCount() && !item->isExpanded())folded.insert(id);
         timeline->clear();
+        auto selectedResource=same && resourcesView->currentItem()?resourcesView->currentItem()->text(0):QString();
+        int resourceScroll=same?resourcesView->verticalScrollBar()->value():0;
         resourcesView->clear();
         crewCalendar->clear();
         records->clear();
@@ -195,9 +201,24 @@ class PflWindow final:public QMainWindow {
         rows->verticalScrollBar()->setValue(scroll);
         if(input->model.availableResources)for(const auto &r:*input->model.availableResources)
             new QTreeWidgetItem(resourcesView,{text::resourceId(r),r.name,token(r.type),QString::number(r.capacity,'g',16),r.skills.join("、"),r.enabled?"是":"否",r.notes});
+        if(!selectedResource.isEmpty()){
+            auto matches=resourcesView->findItems(selectedResource,Qt::MatchExactly);
+            if(!matches.empty())resourcesView->setCurrentItem(matches.first());
+        }
+        resourcesView->verticalScrollBar()->setValue(resourceScroll);
+        QStringList legend;
+        for(const auto &trade:input->catalog.trades)
+            legend<<"<span style='color:"+QColor(trade.color).name()+"'>■</span> "+trade.name.toHtmlEscaped();
+        tradeLegend->setText(legend.join("　"));
+        tradeLegend->setToolTip(legend.join("<br>"));
         if(previous && same && previous->inputDigest==text::fingerprint(*input)){
             publish(*input,*previous);
             return;
+        }
+        if(previous && same){
+            gantt->setPreparedData({});
+            network->setPreparedData({});
+            single->setPreparedData({});
         }
         finishCard->setText("暂无有效完工日期");
         state->setText(previous && same?"结果已过期":"未排程");
@@ -454,6 +475,7 @@ class PflWindow final:public QMainWindow {
             new QTreeWidgetItem(timeline,{text::timestamp(issue.window.start),issue.code,issue.source,
                 QString::number(issue.resourceId?issue.resourceId:issue.materialId),QString::number(id),details});
         }
+        timelineFilter->textChanged(timelineFilter->text());
         if(crewCalendar->topLevelItemCount()){
             crewCalendar->sortItems(2,Qt::AscendingOrder);
             crewMonth->setSelectedDate(QDate::fromString(crewCalendar->topLevelItem(0)->text(2).left(10),Qt::ISODate));
@@ -587,7 +609,7 @@ public:
         for(int c:{0,1,2})timeline->setColumnWidth(c,190);
         auto *timePage=new QWidget;
         auto *timeLayout=new QVBoxLayout(timePage);
-        auto *query=new QLineEdit;
+        auto *query=timelineFilter;
         query->setPlaceholderText("查询事件、任务、材料或阻塞原因");
         timeLayout->addWidget(query);
         timeLayout->addWidget(timeline);
@@ -873,7 +895,15 @@ public:
         connect(tabs,&QTabWidget::currentChanged,this,[this,taskBar]{taskBar->setVisible(tabs->currentWidget()==rows);});
         for(auto *chart:QList<ChartView *>{gantt,network,single}){
             auto *controls=addToolBar(chart->objectName());
-            chartControls(controls,chart);
+            controls->setMovable(false);
+            chartPreferences.append(chartControls(controls,chart));
+            if(chart==gantt){
+                tradeLegend->setObjectName("tradeLegend");
+                tradeLegend->setMinimumWidth(50);
+                tradeLegend->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+                controls->addWidget(tradeLegend);
+            }else controls->addWidget(new QLabel(chart==single?"□ 活动　虚线为完成后开始　红框为控制活动":
+                "○ 事件　箭线为工作　红色为控制链"));
             controls->hide();
             connect(tabs,&QTabWidget::currentChanged,this,[=,this]{
                 controls->setVisible(tabs->currentWidget()==chart);

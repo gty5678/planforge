@@ -246,6 +246,10 @@ private slots:
             trigger("保存");
             QVERIFY(doc.open(path).isEmpty());
             QCOMPARE(doc.bytes(),before);
+            auto selectedWidth=single->dayWidth();
+            window.reset(pf::ui::createPflWindow(path));
+            QCOMPARE(window->findChild<NetworkWidget *>("singleNode")->dayWidth(),selectedWidth);
+            QCOMPARE(window->findChild<NetworkWidget *>("doubleArrow")->dayWidth(),width);
         }
     }
     void nativeEventForm(){

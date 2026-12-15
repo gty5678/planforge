@@ -23,7 +23,9 @@ void ChartData::setProject(const ChartProject &value) {
     for(const auto &crew:crews)for(const auto &interval:pf::crewPlannedWorkIntervals(value.tasks,value.schedule,crew,crewCalendar,value.settings.crewMaxConsecutiveDays))productiveIntervals[interval.taskId].append(interval.dates);
     for(const auto &task:value.tasks) {
         if(!value.schedule.dates.contains(task.id))continue;auto span=value.schedule.dates[task.id];
-        if(value.schedule.actuals.value(task.id).status==pf::ExecutionStatus::Completed)productiveIntervals[task.id]={span};
+        if(value.effectiveCalendar && task.execution.status==pf::ExecutionStatus::Completed &&
+           !task.execution.actualWorkIntervals.isEmpty())productiveIntervals[task.id]=task.execution.actualWorkIntervals;
+        else if(value.schedule.actuals.value(task.id).status==pf::ExecutionStatus::Completed)productiveIntervals[task.id]={span};
         else if(children_.contains(task.id) || span.start==span.finish)productiveIntervals[task.id]={span};
         else if(value.schedule.productiveIntervals.contains(task.id))productiveIntervals[task.id]=value.schedule.productiveIntervals[task.id];
         else if(!value.schedule.termination.isEmpty())productiveIntervals[task.id]={span};

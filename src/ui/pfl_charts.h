@@ -22,45 +22,61 @@ inline ChartData prepareCharts(const text::Input &input,const ScheduleResult &re
     data.setProject(project);
     return data;
 }
-inline void chartControls(QToolBar *bar,ChartView *view){
+// Preferences are scoped to the canonical project path and chart instance.
+inline std::function<void(QString)> chartControls(QToolBar *bar,ChartView *view){
     auto *g=qobject_cast<GanttWidget *>(view);
     auto *n=qobject_cast<NetworkWidget *>(view);
-    auto prefix="charts/"+view->objectName()+"/";
+    auto prefix=[view]{return view->property("chartPrefix").toString();};
     auto *depth=new QSpinBox;
+    depth->setObjectName(view->objectName()+"Levels");
     depth->setRange(0,100);
     depth->setSpecialValueText("全部层级");
     depth->setPrefix("层级 ");
     bar->addWidget(depth);
-    QObject::connect(depth,&QSpinBox::valueChanged,view,[=](int v){
+    auto levels=[=](int v){
         if(g)g->setMaxDepth(v?std::optional<int>(v-1):std::nullopt);
         else n->setVisibleLevels(v);
-        QSettings().setValue(prefix+"levels",v);
-    });
-    depth->setValue(QSettings().value(prefix+"levels",0).toInt());
+        if(!prefix().isEmpty())QSettings().setValue(prefix()+"levels",v);
+    };
+    QObject::connect(depth,&QSpinBox::valueChanged,view,levels);
+    bar->addAction("展开",view,[=]{depth->setValue(0);if(g)g->expandAll();});
+    bar->addAction("收起",view,[=]{depth->setValue(1);if(g)g->collapseAll();});
     auto toggle=[&](QString title,QString key,auto apply){
         auto *action=bar->addAction(title);
         action->setCheckable(true);
-        action->setChecked(QSettings().value(prefix+key,true).toBool());
-        apply(action->isChecked());
+        action->setChecked(true);
+        apply(true);
         QObject::connect(action,&QAction::toggled,view,[=](bool on){
             apply(on);
-            QSettings().setValue(prefix+key,on);
+            if(!prefix().isEmpty())QSettings().setValue(prefix()+key,on);
         });
+        return action;
     };
-    toggle("控制链","critical",[=](bool on){
+    auto *critical=toggle("控制链","critical",[=](bool on){
         if(g)g->setShowCriticalPath(on);else n->setShowCriticalPath(on);
     });
-    if(g)toggle("里程碑","events",[=](bool on){g->setShowMilestones(on);});
+    auto *events=g?toggle("里程碑","events",[=](bool on){g->setShowMilestones(on);}):nullptr;
     auto *zoom=new QSlider(Qt::Horizontal);
     zoom->setRange(5,240);
-    zoom->setMinimumWidth(150);
+    zoom->setMinimumWidth(130);
+    zoom->setMaximumWidth(270);
+    auto initial=view->dayWidth();
+    zoom->setValue(qRound(initial));
     bar->addWidget(zoom);
     QObject::connect(zoom,&QSlider::valueChanged,view,[=](int v){view->setDayWidth(v);});
     QObject::connect(view,&ChartView::dayWidthChanged,zoom,[=](double v){
         QSignalBlocker block(zoom);
         zoom->setValue(qRound(v));
-        QSettings().setValue(prefix+"width",v);
+        if(!prefix().isEmpty())QSettings().setValue(prefix()+"width",v);
     });
-    zoom->setValue(QSettings().value(prefix+"width",view->dayWidth()).toInt());
+    return [=](QString path){
+        view->setProperty("chartPrefix",path+"charts/"+view->objectName()+"/");
+        QSettings settings;
+        critical->setChecked(settings.value(prefix()+"critical",true).toBool());
+        if(events)events->setChecked(settings.value(prefix()+"events",true).toBool());
+        depth->setValue(settings.value(prefix()+"levels",0).toInt());
+        levels(depth->value());
+        view->setDayWidth(settings.value(prefix()+"width",initial).toDouble());
+    };
 }
 }
