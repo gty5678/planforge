@@ -10,6 +10,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QFileDialog>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -622,6 +623,100 @@ void overview(QWidget *parent,ProjectDocument &doc){
     dialog.exec();
 }
 
+void sequenceDialog(QWidget *parent,ProjectDocument &doc){
+    auto input=doc.snapshot();
+    if(!input || !input->model.availableResources)return;
+    auto rev=doc.revision();
+    QMap<int,QString> faces;
+    for(const auto &r:*input->model.availableResources)if(r.enabled && r.servesAsWorkface())
+        faces[r.id]=resourceId(r)+" "+r.name;
+    QMap<int,QVector<Activity>> groups;
+    QSet<int> parents;
+    for(const auto &a:input->model.tasks)if(a.parentId)parents.insert(*a.parentId);
+    for(const auto &a:input->model.tasks)if(a.parentId && !parents.contains(a.id))
+        for(auto q:a.requirements)if(faces.contains(q.resourceId)){
+            groups[*a.parentId].append(a);
+            break;
+        }
+    Form f(parent,"同一工序按作业面串联");
+    auto *summary=new QComboBox;
+    summary->setObjectName("workfaceSequenceSummary");
+    for(const auto &a:input->model.tasks)if(groups.value(a.id).size()>=2)
+        summary->addItem(activityId(a)+" "+a.name,a.id);
+    if(!summary->count()){
+        QMessageBox::information(parent,"作业面串联","请先拆分至少两个作业面。");
+        return;
+    }
+    f.row("工序",summary);
+    auto *list=new QListWidget;
+    list->setObjectName("workfaceSequenceOrder");
+    list->setDragDropMode(QAbstractItemView::InternalMove);
+    list->setMinimumHeight(275);
+    f.row("拖动排列顺序",list);
+    auto refresh=[&]{
+        list->clear();
+        auto tasks=groups.value(summary->currentData().toInt());
+        std::sort(tasks.begin(),tasks.end(),[](const auto &a,const auto &b){
+            return std::tie(a.sortOrder,a.id)<std::tie(b.sortOrder,b.id);
+        });
+        for(const auto &a:tasks)for(auto q:a.requirements)if(faces.contains(q.resourceId)){
+            auto *row=new QListWidgetItem(faces[q.resourceId]+" · "+activityId(a)+" "+a.name,list);
+            row->setData(Qt::UserRole,a.id);
+            row->setCheckState(Qt::Checked);
+            break;
+        }
+    };
+    QObject::connect(summary,&QComboBox::currentIndexChanged,&f,refresh);
+    refresh();
+    auto *lag=new QSpinBox;
+    lag->setRange(0,3650000);
+    f.row("间隔天数",lag);
+    auto *days=new QComboBox;
+    days->addItems({"自然日","工作日"});
+    f.row("日历",days);
+    while(f.submit()){
+        QVector<int> ordered;
+        for(int i=0;i<list->count();++i)if(list->item(i)->checkState()==Qt::Checked)
+            ordered<<list->item(i)->data(Qt::UserRole).toInt();
+        auto errors=doc.sequenceFaces(rev,summary->currentData().toInt(),ordered,lag->value(),
+            days->currentIndex()?LagCalendar::Workday:LagCalendar::CalendarDay);
+        if(checked(parent,errors) || rev!=doc.revision())return;
+    }
+}
+
+void importProcesses(QWidget *parent,ProjectDocument &doc){
+    auto rev=doc.revision();
+    auto file=QFileDialog::getOpenFileName(parent,"复制其他工程的工序库",{},"PFL (*.pfl *.pf)");
+    if(file.isEmpty())return;
+    ProjectDocument source;
+    if(!checked(parent,source.open(file)))return;
+    auto changes=doc.copyProcesses(source);
+    if(changes.empty()){QMessageBox::information(parent,"工序库","所选工程没有可复制的工序。");return;}
+    QStringList preview;
+    for(const auto &change:changes)if(change.after->at.section=="PROCESSES")
+        preview<<change.after->at.entity+" "+value(*change.after,"name");
+    QMessageBox prompt(QMessageBox::Question,"复制工序库",
+        QString("复制 %1 个工序及其步骤与衔接规则？编号将重新分配，同名工种保留本工程颜色。不会导入任务或现场记录。")
+        .arg(preview.size()),QMessageBox::Ok|QMessageBox::Cancel,parent);
+    prompt.setDetailedText(preview.join("\n"));
+    if(prompt.exec()==QMessageBox::Ok)checked(parent,doc.applyChanges(rev,changes));
+}
+
+void showInstances(QWidget *parent,ProjectDocument &doc,QString key,QString id){
+    QDialog dialog(parent);
+    dialog.setWindowTitle("已应用的任务 · "+id);
+    auto *layout=new QVBoxLayout(&dialog);
+    auto *tree=new QTreeWidget;
+    tree->setHeaderLabels({"编号","任务","父级","实例","继承步骤"});
+    layout->addWidget(tree);
+    for(const auto &r:doc.records())if((r.at.section=="TASKS" || r.at.section=="EVENTS") && value(r,key)==id)
+        new QTreeWidgetItem(tree,{r.at.entity,value(r,"name"),value(r,"parent"),value(r,"instance"),value(r,"step")});
+    tree->setColumnWidth(1,260);
+    layout->addWidget(new QLabel("实例字段在创建时复制，修改模板关系会重新编译现有实例的继承关系。"));
+    dialog.resize(760,480);
+    dialog.exec();
+}
+
 void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selected){
     if(!doc.snapshot())return;
     if(selected=="+"){editBusiness(parent,doc,section,{});return;}
@@ -687,9 +782,15 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
        section=="MATERIAL_DEMANDS" || section=="DELIVERIES" || section=="REQUIREMENTS")
         button("批量新增",[&](int){batchSite(&dialog,doc,section);});
     if(section=="DEPENDENCIES"){
+        button("面内串联",[&](int){sequenceDialog(&dialog,doc);})->setObjectName("addWorkfaceSequence");
         button("一对多",[&](int){batchLinks(&dialog,doc,false);});
         button("多对一",[&](int){batchLinks(&dialog,doc,true);});
     }
+    if(section=="PROCESSES")button("从 PFL 复制",[&](int){importProcesses(&dialog,doc);});
+    if(section=="PROCESSES" || section=="ROUTES" || section=="WORK_STEPS")
+        button("实例查询",[&](int i){
+            if(i>=0)showInstances(&dialog,doc,section=="PROCESSES"?"process":section=="ROUTES"?"route":"step",entries[i].at.entity);
+        });
     auto *edit=button("编辑",[&](int i){if(i>=0 && list->selectedItems().size()==1)editBusiness(&dialog,doc,section,entries[i]);});
     QObject::connect(list,&QTreeWidget::itemDoubleClicked,edit,&QPushButton::click);
     if(section=="RESOURCES")button("资源日历",[&](int i){if(i>=0)calendarEditor(&dialog,doc,entries[i].at.entity);});
@@ -703,6 +804,22 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
             return;
         }
         auto r=entries[i];
+        if(section=="PROCESSES"){
+            auto changes=doc.detachProcess(r.at.entity.toInt());
+            QStringList impact;
+            int detached=0;
+            for(const auto &change:changes){
+                if(change.after)++detached;
+                impact<<(change.after?"解除引用 ":"删除 ")+change.before->at.section+" "+change.before->at.entity+" "+value(*change.before,"name");
+            }
+            QMessageBox prompt(QMessageBox::Warning,"删除工序",
+                QString("删除 %1 及所属步骤和关系规则，解除 %2 个任务或事件的模板引用。继承关系将消失，任务、显式关系和实绩保留。")
+                .arg(value(r,"name")).arg(detached),QMessageBox::Yes|QMessageBox::Cancel,&dialog);
+            prompt.setDefaultButton(QMessageBox::Cancel);
+            prompt.setDetailedText(impact.join("\n"));
+            if(prompt.exec()==QMessageBox::Yes)checked(&dialog,doc.applyChanges(rev,changes));
+            return;
+        }
         QStringList refs;
         if(section=="RESOURCES")for(const auto &row:doc.records())if(row.at.section!=section)
             for(const auto &field:row.fields)if(!field.quoted && field.value==r.at.entity)

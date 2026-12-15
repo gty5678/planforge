@@ -10,6 +10,10 @@ public:
     QVector<Diagnostic> applyChanges(quint64 expected,const QVector<Change> &changes);
     QVector<Diagnostic> changeTrade(quint64 expected,const QString &oldName,
                                     const QString &name,const QString &color,int order);
+    QVector<Change> detachProcess(int id) const;
+    QVector<Change> copyProcesses(const ProjectDocument &source) const;
+    QVector<Diagnostic> sequenceFaces(quint64 expected,int parent,const QVector<int> &ordered,
+                                      int lag,LagCalendar calendar);
     Document subtreeRecords(int root) const;
     QVector<Diagnostic> moveTask(int id,std::optional<int> parent,std::optional<int> before);
     int nextId(const QString &section) const;
