@@ -4,7 +4,7 @@
 /dist/
 /cmake-build-*/
 /build-local.cmd
-
+/.workbuddy/
 # In-source CMake / Ninja output
 /CMakeCache.txt
 /CMakeFiles/
