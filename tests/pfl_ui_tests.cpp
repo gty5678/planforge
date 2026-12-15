@@ -1,4 +1,5 @@
 #include <QDialog>
+#include <QFileDialog>
 #include "ui/pfl_window.h"
 #include "ui/pfl_history.h"
 #include "planforge/text/project_document.h"
@@ -27,6 +28,53 @@
 class PflUiTests:public QObject {
     Q_OBJECT
 private slots:
+    void initTestCase(){
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    }
+    void largeProjectDebounce(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto path=dir.filePath("临时副本.pfl");
+        QVERIFY(QFile::copy(QString(EXAMPLES_DIR)+"海润装修.pfl",path));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        auto original=file.readAll();
+        file.close();
+        std::unique_ptr<QMainWindow> window(pf::ui::createPflWindow(path));
+        QVERIFY(window);
+        window->resize(850,600);
+        window->show();
+        auto trigger=[&](QString name){
+            for(auto *a:window->findChildren<QAction *>())if(a->text()==name){a->trigger();return;}
+            QFAIL("missing action");
+        };
+        QSignalSpy started(window.get(),SIGNAL(scheduleStarted()));
+        QVERIFY(started.isValid());
+        QTimer::singleShot(0,[]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            dialog->findChild<QLineEdit *>("name")->setText("只在内存编辑");
+            dialog->accept();
+        });
+        trigger("项目设置");
+        QVERIFY(window->windowTitle().contains('*'));
+        trigger("自动排程");
+        trigger("撤销");
+        trigger("重做");
+        QCOMPARE(started.count(),0);
+        QTRY_COMPARE_WITH_TIMEOUT(started.count(),1,4000);
+        trigger("取消排程");
+        QTest::qWait(400);
+        QCOMPARE(started.count(),1);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(),original);
+        window.reset(pf::ui::createPflWindow(path));
+        QVERIFY(window);
+        for(auto *a:window->findChildren<QAction *>())if(a->text()=="自动排程"){
+            QVERIFY(a->isChecked());
+            a->trigger();
+        }
+    }
     void nativeBusinessForms(){
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -414,6 +462,25 @@ private slots:
         QVERIFY(cache.open(QIODevice::ReadOnly));
         auto decoded=pf::text::readResult(cache.readAll(),*doc.snapshot(),QFileInfo(path).canonicalFilePath());
         QCOMPARE(decoded.dates,expected.dates);
+        auto choose=[](QString path){
+            QTimer::singleShot(0,[path]{
+                auto *picker=qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+                QVERIFY(picker);
+                picker->selectFile(path);
+                QMetaObject::invokeMethod(picker,"accept",Qt::QueuedConnection);
+            });
+        };
+        auto exported=dir.filePath("窗口结果.json");
+        choose(exported);
+        trigger("保存结果");
+        QFile guiResult(exported);
+        QVERIFY(guiResult.open(QIODevice::ReadOnly));
+        auto shown=pf::text::readResult(guiResult.readAll(),*doc.snapshot(),QFileInfo(path).canonicalFilePath());
+        QCOMPARE(businessResult(cliReport),businessResult(pf::text::report(*doc.snapshot(),shown)));
+        QSignalSpy published(window.get(),SIGNAL(scheduleFinished()));
+        choose(resultPath);
+        trigger("打开结果");
+        QCOMPARE(published.count(),1);
         auto history=dir.filePath("history.json");
         pf::ui::archiveResult(history,doc.bytes(),decoded,path);
         QTimer::singleShot(0,[]{
@@ -429,6 +496,7 @@ private slots:
         trigger("取消排程");
         trigger("重新排程");
         tabs->setCurrentIndex(0);
+        QTRY_COMPARE(published.count(),2);
         QTRY_VERIFY(!rows->topLevelItem(0)->text(4).isEmpty());
         QCOMPARE(tabs->currentIndex(),0);
         QCOMPARE(rows->topLevelItem(0)->text(4),pf::text::timestamp(expected.dates[9].finish));

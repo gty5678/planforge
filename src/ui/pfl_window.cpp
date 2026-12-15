@@ -63,6 +63,11 @@ public:
 };
 
 class PflWindow final:public QMainWindow {
+    Q_OBJECT
+signals:
+    void scheduleStarted();
+    void scheduleFinished();
+private:
     text::ProjectDocument doc;
     QString path;
     QFileSystemWatcher watcher;
@@ -511,6 +516,7 @@ class PflWindow final:public QMainWindow {
         finishCard->setText(label);
         state->setText(result.isComplete()?"完整方案":QString("部分方案 · %1 项待排").arg(result.pendingTaskIds.size()));
         statusBar()->showMessage(result.termination);
+        emit scheduleFinished();
     }
     void resultDialog(bool save){
         if(path.isEmpty() || (save && !current))return;
@@ -555,6 +561,7 @@ class PflWindow final:public QMainWindow {
         });
         cancelAction->setEnabled(true);
         state->setText("排程中…");
+        emit scheduleStarted();
         worker->setFuture(QtConcurrent::run([input,token]() mutable {
             input->options.cancelRequested=token.get();
             return text::solve(*input);
@@ -981,3 +988,5 @@ int runPflWindow(const QString &path){
     return QApplication::exec();
 }
 }
+
+#include "pfl_window.moc"
