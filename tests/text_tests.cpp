@@ -66,6 +66,54 @@ void sameInput(const Input &a,const Input &b){
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void compoundChanges(){
+        QTemporaryDir dir;
+        QFile file(dir.filePath("edit.pfl"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        auto original=QByteArray("\xef\xbb\xbf")+header+R"([TRADES]
+name="安装" color="#335577" sort_order=1
+[RESOURCES]
+C1 type=crew name="甲" skills="安装"
+[PROCESSES]
+1 name="施工" trade="安装"
+[TASKS]
+T1   name="甲" trade="安装"  # 原文
+[PATH_NODES]
+1 name="入口" type=entrance
+2 name="现场" type=workface
+)";
+        original.replace("\n","\r\n");
+        file.write(original);
+        file.close();
+        ProjectDocument doc;
+        QVERIFY(doc.open(file.fileName()).isEmpty());
+        auto rev=doc.revision();
+        QVERIFY(doc.changeTrade(rev,"安装","电工","#123456",2).isEmpty());
+        auto changed=doc.bytes();
+        QCOMPARE(changed.count("电工"),4);
+        QVERIFY(changed.contains("T1   name=\"甲\" trade=\"电工\"  # 原文\r\n"));
+        QVERIFY(!doc.applyChanges(rev,{}).isEmpty());
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),original);
+        Record segment,access;
+        segment.at.section="PATH_SEGMENTS";
+        segment.fields={{"@id",{{},"1"}},{"name",{{},"现场",true}},{"from",{{},"1"}},{"to",{{},"2"}},{"resource",{{},"R2"}}};
+        access.at.section="RESOURCES";
+        access.fields={{"@id",{{},"R2"}},{"name",{{},"东\"门",true}},{"type",{{},"access"}}};
+        rev=doc.revision();
+        QVERIFY(!doc.applyChanges(rev,{{{},segment}}).isEmpty());
+        QCOMPARE(doc.revision(),rev);
+        QVERIFY(doc.redo());
+        QCOMPARE(doc.bytes(),changed);
+        QVERIFY(doc.applyChanges(doc.revision(),{{{},segment},{{},access}}).isEmpty());
+        QVERIFY(doc.snapshot()->catalog.segments.contains(1));
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),changed);
+        QVERIFY(doc.redo());
+        QVERIFY(doc.save().isEmpty());
+        QVERIFY(doc.open(file.fileName()).isEmpty());
+        QVERIFY(doc.snapshot()->catalog.segments.contains(1));
+    }
     void workfaceCommands(){
         QTemporaryDir dir;
         QFile f(dir.filePath("split.pfl"));

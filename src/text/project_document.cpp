@@ -85,6 +85,129 @@ QPair<qsizetype,qsizetype> bounds(const QByteArray &data,const Record &row){
     return {offset+line.left(row.at.column-1).toUtf8().size(),line.mid(row.at.column-1,last-row.at.column).toUtf8().size()};
 }
 }
+
+namespace {
+QStringList identity(const Record &row){
+    QStringList key{row.at.section};
+    for(const auto &k:sectionArguments().value(row.at.section))key<<row.fields.value(k).value;
+    if(row.at.section=="TRADES")key<<row.fields.value("name").value;
+    if(row.at.section=="PROJECT" || row.at.section=="CALENDAR")key<<row.fields.keys();
+    if(row.at.section=="ACTUAL_WORK" || row.at.section=="ACTUAL_OCCUPANCY" ||
+       row.at.section=="ACTUAL_CONSUMPTION")
+        for(auto [k,f]:row.fields.asKeyValueRange())key<<k<<f.value;
+    return key;
+}
+}
+int ProjectDocument::nextId(const QString &section) const {
+    QSet<int> used;
+    for(const auto &r:syntax_){
+        if(r.at.section!=section && !((section=="TASKS" || section=="EVENTS") &&
+           (r.at.section=="TASKS" || r.at.section=="EVENTS")))continue;
+        auto id=r.fields.value("@id").value;
+        while(!id.isEmpty() && id.front().isLetter())id.remove(0,1);
+        used.insert(id.toInt());
+    }
+    int id=1;
+    while(used.contains(id))++id;
+    return id;
+}
+QVector<Diagnostic> ProjectDocument::applyChanges(quint64 expected,const QVector<Change> &changes){
+    if(expected!=revision_ || !input_)return fileError(path_,"工程已改变，请重新打开编辑窗口");
+    QMap<QStringList,const Record *> index;
+    for(const auto &r:syntax_){
+        auto k=identity(r);
+        index[k]=index.contains(k)?nullptr:&r;
+    }
+    auto lines=bytes_.split('\n');
+    const QByteArray nl=bytes_.contains("\r\n")?"\r\n":"\n";
+    QByteArray tail;
+    try{
+        for(const auto &change:changes){
+            const auto &after=change.after;
+            if(after){
+                if(!sectionArguments().contains(after->at.section))return fileError(path_,"未知分区");
+                for(auto [k,f]:after->fields.asKeyValueRange())
+                    if(f.value.contains('\r') || k.contains('\n') || k.contains('\r'))
+                        return fileError(path_,"非法换行");
+                renderRecord(*after);
+            }
+            if(!change.before){
+                if(!after)return fileError(path_,"空操作");
+                tail+='['+after->at.section.toLatin1()+']'+nl+renderRecord(*after)+nl;
+                continue;
+            }
+            auto row=index.take(identity(*change.before));
+            if(!row || (after && row->at.section!=after->at.section))
+                return fileError(path_,"记录缺失、重复或不唯一");
+            auto &bytes=lines[row->at.line-1];
+            auto line=QString::fromUtf8(bytes);
+            int end=row->at.column-1;
+            for(const auto &f:row->fields)end=std::max(end,f.at.column-1+f.at.length);
+            if(!after)line.remove(row->at.column-1,end-row->at.column+1);
+            else{
+                QMap<int,QPair<int,QString>> edits;
+                QString extra;
+                for(auto [k,f]:after->fields.asKeyValueRange()){
+                    auto value=f.quoted?quote(f.value):f.value;
+                    if(!row->fields.contains(k))extra+=" "+k+"="+value;
+                    else{
+                        const auto old=row->fields.value(k);
+                        if(old.value!=f.value || old.quoted!=f.quoted)
+                            edits[old.at.column-1]={old.at.length,value};
+                    }
+                }
+                for(auto [k,f]:row->fields.asKeyValueRange())if(!after->fields.contains(k)){
+                    int prefix=int(k.size())+1;
+                    edits[f.at.column-1-prefix]={prefix+f.at.length,{}};
+                }
+                line.insert(end,extra);
+                for(auto it=edits.end();it!=edits.begin();){
+                    --it;
+                    line.replace(it.key(),it->first,it->second);
+                }
+            }
+            bytes=line.toUtf8();
+        }
+    }catch(const std::exception &e){return fileError(path_,QString::fromUtf8(e.what()));}
+    auto candidate=lines.join('\n');
+    if(!tail.isEmpty() && !candidate.endsWith('\n'))candidate+=nl;
+    candidate+=tail;
+    return apply({0,bytes_,candidate});
+}
+QVector<Diagnostic> ProjectDocument::changeTrade(quint64 expected,const QString &oldName,
+                                                const QString &name,const QString &color,int order){
+    QVector<Change> changes;
+    Record trade;
+    trade.at.section="TRADES";
+    trade.fields={{"name",{{},name,true}},{"color",{{},color,true}},{"sort_order",{{},QString::number(order)}}};
+    bool found=false;
+    if(name.contains(',') || name=="[]")return fileError(path_,"工种名无法用于技能列表");
+    for(const auto &r:syntax_){
+        if(r.at.section=="TRADES"){
+            auto key=r.fields.value("name").value;
+            if(key==oldName){
+                found=true;
+                if(name.isEmpty())changes.append(Change{r,{}});
+                else changes.append(Change{r,trade});
+            }else if(key==name)return fileError(path_,"工种重名");
+        }
+        if(oldName.isEmpty() || oldName==name)continue;
+        auto next=r;
+        if(r.fields.value("trade").value==oldName)next.fields["trade"].value=name;
+        else if(r.at.section=="RESOURCES" && r.fields.contains("skills")){
+            auto skills=r.fields.value("skills").value.split(',');
+            if(!skills.contains(oldName))continue;
+            skills[skills.indexOf(oldName)]=name;
+            next.fields["skills"].value=skills.join(',');
+        }else continue;
+        if(name.isEmpty())return fileError(path_,"工种仍在使用："+r.at.section+" "+r.at.entity);
+        changes.append(Change{r,next});
+    }
+    if(oldName.isEmpty() && !name.isEmpty())changes.append(Change{{},trade});
+    else if(!found)return fileError(path_,"工种不存在");
+    return applyChanges(expected,changes);
+}
+
 QVector<Diagnostic> ProjectDocument::insertRecord(const Record &record){
     if(!sectionArguments().contains(record.at.section))return {{record.at,"PFL100","未知分区"}};
     try{return append(record.at.section,QString::fromUtf8(renderRecord(record)));}

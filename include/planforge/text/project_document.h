@@ -4,6 +4,13 @@
 namespace pf::text {
 class ProjectDocument {
 public:
+    struct Change {
+        std::optional<Record> before, after;
+    };
+    QVector<Diagnostic> applyChanges(quint64 expected,const QVector<Change> &changes);
+    QVector<Diagnostic> changeTrade(quint64 expected,const QString &oldName,
+                                    const QString &name,const QString &color,int order);
+    int nextId(const QString &section) const;
     QVector<Diagnostic> create(const QString &path);
     QVector<Diagnostic> addTask(int id,const QString &name);
     QVector<int> taskDescendants(int taskId) const;
