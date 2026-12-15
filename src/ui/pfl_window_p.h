@@ -1,0 +1,85 @@
+#pragma once
+#include "pfl_window.h"
+#include "task_tree.h"
+#include "charts/gantt_widget.h"
+#include "charts/network_widget.h"
+#include "planforge/text/project_document.h"
+#include <QCalendarWidget>
+#include <QCheckBox>
+#include <QCloseEvent>
+#include <QFileSystemWatcher>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMainWindow>
+#include <QSpinBox>
+#include <QTabWidget>
+#include <QTimer>
+
+namespace pf::ui {
+class TaskItem final:public QTreeWidgetItem {
+public:
+    using QTreeWidgetItem::QTreeWidgetItem;
+    int chartOrder=0;
+    bool operator<(const QTreeWidgetItem &other) const override {
+        auto *task=dynamic_cast<const TaskItem *>(&other);
+        return task?chartOrder<task->chartOrder:QTreeWidgetItem::operator<(other);
+    }
+};
+
+class PflWindow final:public QMainWindow {
+    Q_OBJECT
+signals:
+    void scheduleStarted();
+    void scheduleFinished();
+private:
+    text::ProjectDocument doc;
+    QString path;
+    QFileSystemWatcher watcher;
+    QTimer debounce,replan;
+    QTreeWidget *resourcesView=new QTreeWidget;
+    NetworkWidget *single=new NetworkWidget(nullptr,NetworkWidget::Style::SingleNode);
+    QAction *approveAction=nullptr,*exportAction=nullptr,*saveResult=nullptr;
+    QLabel *finishCard=new QLabel("尚未排程");
+    QLabel *state=new QLabel("未排程");
+    QString displayedPath;
+    QSpinBox *depth=new QSpinBox;
+    QVector<std::function<void(QString)>> chartPreferences;
+    QLabel *tradeLegend=new QLabel;
+    QLineEdit *timelineFilter=new QLineEdit;
+    QTreeWidget *crewCalendar=new QTreeWidget;
+    QTreeWidget *timeline=new QTreeWidget;
+    QCalendarWidget *crewMonth=new QCalendarWidget;
+    QCheckBox *filterCrew=new QCheckBox("只显示所选日期");
+    QTreeWidget *records=new QTreeWidget;
+    QAction *automatic=nullptr,*cancelAction=nullptr;
+    std::shared_ptr<std::atomic_bool> cancel;
+    std::optional<ScheduleResult> current;
+    QMap<int,TaskItem *> taskRows;
+    TaskTree *rows=new TaskTree;
+    GanttWidget *gantt=new GanttWidget;
+    NetworkWidget *network=new NetworkWidget;
+    QTabWidget *tabs=new QTabWidget;
+    QString preferenceKey() const;
+    void applyDepth();
+    void updateActions();
+    void filterIntervals();
+    bool ok(const QVector<text::Diagnostic> &errors);
+    bool leave();
+    void refresh();
+    void watch();
+    bool migrate(const QString &source);
+    void choose(bool create);
+    void editTask(int id=0,std::optional<int> parentId={});
+    void editRecord(int index);
+    void externalChange();
+    void saveCopy();
+    void publish(const text::Input &input,const ScheduleResult &result);
+    void resultDialog(bool save);
+    void solve();
+    void closeEvent(QCloseEvent *e) override {if(leave())e->accept();else e->ignore();}
+public:
+    ~PflWindow() override {if(cancel)cancel->store(true);}
+    PflWindow();
+    bool load(const QString &selected,bool create);
+};
+}

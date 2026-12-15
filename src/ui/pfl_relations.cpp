@@ -1,0 +1,276 @@
+#include "pfl_form_p.h"
+
+namespace pf::ui {
+using namespace forms;
+void forms::batchLinks(QWidget *parent,ProjectDocument &doc,bool reverse){
+    auto input=doc.snapshot();
+    if(!input)return;
+    auto rev=doc.revision();
+    Form f(parent,reverse?"批量选择前置":"批量选择后继");
+    auto *anchor=new QComboBox;
+    auto *search=new QLineEdit;
+    auto *choices=new QListWidget;
+    choices->setMinimumHeight(260);
+    QMap<int,QString> ids;
+    QSet<int> summaries;
+    QMap<int,QSet<int>> graph,back;
+    for(const auto &a:input->model.tasks)if(a.parentId)summaries.insert(*a.parentId);
+    for(const auto &a:input->model.tasks)if(!summaries.contains(a.id)){
+        ids[a.id]=activityId(a);
+        anchor->addItem(ids[a.id]+" "+a.name,a.id);
+    }
+    for(const auto &d:input->model.dependencies){
+        graph[d.predecessor].insert(d.successor);
+        back[d.successor].insert(d.predecessor);
+    }
+    f.row(reverse?"后继":"前置",anchor);
+    f.row("筛选",search);
+    f.row("选择新关系",choices);
+    auto show=[&]{
+        choices->clear();
+        int fixed=anchor->currentData().toInt();
+        const auto &adjacent=reverse?graph:back;
+        QSet<int> cycle;
+        QVector<int> pending{fixed};
+        while(!pending.empty()){
+            auto id=pending.takeLast();
+            if(cycle.contains(id))continue;
+            cycle.insert(id);
+            for(int other:adjacent.value(id))pending<<other;
+        }
+        auto existing=(reverse?back:graph).value(fixed);
+        for(int i=0;i<anchor->count();++i){
+            int id=anchor->itemData(i).toInt();
+            if(id==fixed)continue;
+            auto *item=new QListWidgetItem(anchor->itemText(i),choices);
+            item->setData(Qt::UserRole,id);
+            if(existing.contains(id) || cycle.contains(id)){
+                item->setText(item->text()+(cycle.contains(id)?"（成环）":"（已有）"));
+                item->setFlags(Qt::NoItemFlags);
+            }else item->setCheckState(Qt::Unchecked);
+        }
+        search->clear();
+    };
+    QObject::connect(anchor,&QComboBox::currentIndexChanged,&f,show);
+    QObject::connect(search,&QLineEdit::textChanged,&f,[&](QString query){
+        for(int i=0;i<choices->count();++i)choices->item(i)->setHidden(!choices->item(i)->text().contains(query,Qt::CaseInsensitive));
+    });
+    show();
+    Record base;
+    base.at.section="DEPENDENCIES";
+    put(base,"@arrow","->");
+    f.line(base,"lag_days","间隔天数",false,"0");
+    f.choice(base,"calendar","日历",{"calendar_day","workday"},"calendar_day");
+    f.choice(base,"category","类别",{"process","material","drawing","inspection","handover","legal","logistics"},"process");
+    if(!f.submit())return;
+    QVector<Change> changes;
+    for(int i=0;i<choices->count();++i)if(choices->item(i)->checkState()==Qt::Checked){
+        auto r=base;
+        put(r,reverse?"@to":"@id",ids.value(anchor->currentData().toInt()));
+        put(r,reverse?"@id":"@to",ids.value(choices->item(i)->data(Qt::UserRole).toInt()));
+        changes.append(Change{{},r});
+    }
+    if(!changes.empty())checked(parent,doc.applyChanges(rev,changes));
+}
+void overview(QWidget *parent,ProjectDocument &doc){
+    auto input=doc.snapshot();
+    if(!input)return;
+    QDialog dialog(parent);
+    dialog.setWindowTitle("约束总览 · 双击定位来源");
+    auto *layout=new QVBoxLayout(&dialog);
+    auto *type=new QComboBox;
+    type->addItem("全部");
+    auto *search=new QLineEdit;
+    search->setPlaceholderText("筛选任务、资源或条件");
+    auto *tree=new QTreeWidget;
+    tree->setHeaderLabels({"类型","对象","约束","来源"});
+    layout->addWidget(type);
+    layout->addWidget(search);
+    layout->addWidget(tree);
+    QMap<int,QString> names;
+    QMap<QString,QString> labels;
+    for(const auto &a:input->model.tasks)names[a.id]=labels[activityId(a)]=activityId(a)+" "+a.name;
+    auto add=[&](QString category,QString name,QString details,QString source,QString id){
+        if(type->findText(category)<0)type->addItem(category);
+        auto *item=new QTreeWidgetItem(tree,{category,name,details,source});
+        item->setData(0,Qt::UserRole,id);
+    };
+    for(const auto &d:input->model.dependencies){
+        auto source=d.templateRelationId?"PROCESS_LINKS":d.workTemplateStepRelationId?"STEP_LINKS":"DEPENDENCIES";
+        auto rule=d.templateRelationId?d.templateRelationId:d.workTemplateStepRelationId;
+        add("完成后开始",names[d.predecessor]+" → "+names[d.successor],
+            d.category+" · "+QString::number(d.lagDays)+" "+token(d.calendar)+" · "+d.sourceType,
+            source,rule?QString::number(*rule):QString());
+    }
+    for(const auto &r:doc.records()){
+        const auto &s=r.at.section;
+        if(s=="DEPENDENCIES" || s=="FORMAT" || s=="TRADES" || s=="PREVIOUS_PLAN")continue;
+        QStringList parts;
+        for(auto [key,field]:r.fields.asKeyValueRange())if(key!="@id")
+            parts<<key+"="+field.value;
+        add(titles.value(s,s),labels.value(r.at.entity,r.at.entity),parts.join("   "),s,r.at.entity);
+    }
+    tree->setColumnWidth(0,150);
+    tree->setColumnWidth(1,270);
+    tree->setColumnWidth(2,510);
+    auto filter=[&]{
+        for(int i=0;i<tree->topLevelItemCount();++i){
+            auto *item=tree->topLevelItem(i);
+            item->setHidden((type->currentIndex() && item->text(0)!=type->currentText()) ||
+                !(item->text(1)+item->text(2)+item->text(3)).contains(search->text(),Qt::CaseInsensitive));
+        }
+    };
+    QObject::connect(type,&QComboBox::currentIndexChanged,&dialog,filter);
+    QObject::connect(search,&QLineEdit::textChanged,&dialog,filter);
+    QObject::connect(tree,&QTreeWidget::itemDoubleClicked,&dialog,[&](QTreeWidgetItem *item){
+        auto s=item->text(3);
+        if(titles.contains(s)){
+            auto id=item->data(0,Qt::UserRole).toString();
+            if(!QStringList{"STEP_LINKS","PROCESS_LINKS","RESOURCES","PROCESSES","PATH_SEGMENTS","ROUTES","MATERIALS"}.contains(s))id.clear();
+            manage(&dialog,doc,s,id);
+            dialog.accept();
+        }else if(s=="PROJECT" || s=="CALENDAR"){projectSettings(&dialog,doc);dialog.accept();}
+        else if(s=="CALENDAR_EXCEPTIONS"){calendarEditor(&dialog,doc);dialog.accept();}
+    });
+    dialog.resize(1130,620);
+    dialog.exec();
+}
+
+void forms::sequenceDialog(QWidget *parent,ProjectDocument &doc){
+    auto input=doc.snapshot();
+    if(!input || !input->model.availableResources)return;
+    auto rev=doc.revision();
+    QMap<int,QString> faces;
+    for(const auto &r:*input->model.availableResources)if(r.enabled && r.servesAsWorkface())
+        faces[r.id]=resourceId(r)+" "+r.name;
+    QMap<int,QVector<Activity>> groups;
+    QSet<int> parents;
+    for(const auto &a:input->model.tasks)if(a.parentId)parents.insert(*a.parentId);
+    for(const auto &a:input->model.tasks)if(a.parentId && !parents.contains(a.id))
+        for(auto q:a.requirements)if(faces.contains(q.resourceId)){
+            groups[*a.parentId].append(a);
+            break;
+        }
+    Form f(parent,"同一工序按作业面串联");
+    auto *summary=new QComboBox;
+    summary->setObjectName("workfaceSequenceSummary");
+    for(const auto &a:input->model.tasks)if(groups.value(a.id).size()>=2)
+        summary->addItem(activityId(a)+" "+a.name,a.id);
+    if(!summary->count()){
+        QMessageBox::information(parent,"作业面串联","请先拆分至少两个作业面。");
+        return;
+    }
+    f.row("工序",summary);
+    auto *list=new QListWidget;
+    list->setObjectName("workfaceSequenceOrder");
+    list->setDragDropMode(QAbstractItemView::InternalMove);
+    list->setMinimumHeight(275);
+    f.row("拖动排列顺序",list);
+    auto refresh=[&]{
+        list->clear();
+        auto tasks=groups.value(summary->currentData().toInt());
+        std::sort(tasks.begin(),tasks.end(),[](const auto &a,const auto &b){
+            return std::tie(a.sortOrder,a.id)<std::tie(b.sortOrder,b.id);
+        });
+        for(const auto &a:tasks)for(auto q:a.requirements)if(faces.contains(q.resourceId)){
+            auto *row=new QListWidgetItem(faces[q.resourceId]+" · "+activityId(a)+" "+a.name,list);
+            row->setData(Qt::UserRole,a.id);
+            row->setCheckState(Qt::Checked);
+            break;
+        }
+    };
+    QObject::connect(summary,&QComboBox::currentIndexChanged,&f,refresh);
+    refresh();
+    auto *lag=new QSpinBox;
+    lag->setRange(0,3650000);
+    f.row("间隔天数",lag);
+    auto *days=new QComboBox;
+    days->addItems({"自然日","工作日"});
+    f.row("日历",days);
+    while(f.submit()){
+        QVector<int> ordered;
+        for(int i=0;i<list->count();++i)if(list->item(i)->checkState()==Qt::Checked)
+            ordered<<list->item(i)->data(Qt::UserRole).toInt();
+        auto errors=doc.sequenceFaces(rev,summary->currentData().toInt(),ordered,lag->value(),
+            days->currentIndex()?LagCalendar::Workday:LagCalendar::CalendarDay);
+        if(checked(parent,errors) || rev!=doc.revision())return;
+    }
+}
+void splitFaces(QWidget *parent,text::ProjectDocument &doc,int id){
+    auto input=doc.snapshot();
+    if(!input || !input->model.availableResources)return;
+    auto rev=doc.revision();
+    Form form(parent,"按作业面拆分");
+    QSet<int> existing;
+    for(const auto &a:input->model.tasks)if(a.parentId==id)
+        for(auto q:a.requirements)existing.insert(q.resourceId);
+    auto *table=new QTableWidget(0,2);
+    table->setHorizontalHeaderLabels({"作业面","每面分钟（0 跳过）"});
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table->setMinimumHeight(300);
+    QMap<int,QSpinBox *> durations;
+    for(const auto &r:*input->model.availableResources)if(r.enabled && r.servesAsWorkface()){
+        int i=table->rowCount();
+        table->insertRow(i);
+        auto *item=new QTableWidgetItem(text::resourceId(r)+" "+r.name);
+        item->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);
+        table->setItem(i,0,item);
+        auto *spin=new QSpinBox;
+        spin->setRange(0,INT_MAX);
+        if(existing.contains(r.id)){
+            spin->setSpecialValueText("已有子任务");
+            spin->setEnabled(false);
+        }
+        table->setCellWidget(i,1,spin);
+        durations[r.id]=spin;
+    }
+    form.row("",table);
+    auto *all=new QSpinBox;
+    all->setRange(0,INT_MAX);
+    form.row("统一分钟",all);
+    QObject::connect(all,&QSpinBox::valueChanged,&form,[&](int minutes){
+        for(auto *spin:durations)if(spin->isEnabled())spin->setValue(minutes);
+    });
+    for(const auto &d:input->model.dependencies){
+        if(d.predecessor==id)form.row("末项接续",new QLabel("→ "+QString::number(d.successor)));
+        if(d.successor==id)form.row("首项承接",new QLabel(QString::number(d.predecessor)+" →"));
+    }
+    if(!form.submit() || rev!=doc.revision())return;
+    QMap<int,int> minutes;
+    for(auto [face,spin]:durations.asKeyValueRange())if(spin->value())minutes[face]=spin->value();
+    if(!minutes.empty())checked(parent,doc.split(id,minutes));
+}
+void flowFaces(QWidget *parent,text::ProjectDocument &doc,int id){
+    auto input=doc.snapshot();
+    if(!input || !input->model.availableResources)return;
+    auto rev=doc.revision();
+    QMap<int,QString> names;
+    for(const auto &r:*input->model.availableResources)if(r.enabled && r.servesAsWorkface())
+        names[r.id]=text::resourceId(r)+" "+r.name;
+    QMap<int,QMap<int,int>> byParent;
+    for(const auto &a:input->model.tasks)if(a.parentId)
+        for(auto q:a.requirements)if(names.contains(q.resourceId))byParent[*a.parentId][q.resourceId]=a.id;
+    Form form(parent,"作业面流水");
+    auto *target=new QComboBox;
+    target->setEditable(true);
+    target->setInsertPolicy(QComboBox::NoInsert);
+    for(const auto &a:input->model.tasks)if(a.id!=id && byParent.contains(a.id))
+        target->addItem(text::activityId(a)+" "+a.name,a.id);
+    form.row("后继汇总",target);
+    auto *lag=new QSpinBox;
+    lag->setMaximum(3650000);
+    form.row("间隔自然日",lag);
+    auto *preview=new QListWidget;
+    form.row("共同作业面",preview);
+    auto show=[&]{
+        preview->clear();
+        auto right=byParent.value(target->currentData().toInt());
+        for(auto [face,left]:byParent[id].asKeyValueRange())if(right.contains(face))
+            preview->addItem(names[face]+QString("   T%1 → T%2").arg(left).arg(right[face]));
+    };
+    QObject::connect(target,&QComboBox::currentIndexChanged,&form,show);
+    show();
+    if(form.submit() && rev==doc.revision() && target->currentText()==target->itemText(target->currentIndex()))
+        checked(parent,doc.flow(id,target->currentData().toInt(),lag->value()));
+}
+}

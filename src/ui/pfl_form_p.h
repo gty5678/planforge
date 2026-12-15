@@ -1,0 +1,158 @@
+#pragma once
+#include "pfl_forms.h"
+#include <QCalendarWidget>
+#include <QCheckBox>
+#include <QTextCharFormat>
+#include <QColorDialog>
+#include <QComboBox>
+#include <QCompleter>
+#include <QDateTimeEdit>
+#include <QTimeZone>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QFileDialog>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+namespace pf::ui {
+using namespace text;
+namespace forms {
+using Change=ProjectDocument::Change;
+inline bool checked(QWidget *parent,const QVector<Diagnostic> &errors){
+    if(errors.empty())return true;
+    QMessageBox::warning(parent,"无法提交",errors.first().message);
+    return false;
+}
+inline QString value(const Record &r,QString key){return r.fields.value(key).value;}
+inline void put(Record &r,QString key,QString v,bool quoted=false){
+    if(value(r,key)==v)return;
+    if(v.isEmpty())r.fields.remove(key);
+    else r.fields[key]={{},v,quoted};
+}
+inline QString displayValue(QString token){
+    static const QMap<QString,QString> labels{
+            {"stable","保持原计划"},{"earliest","尽早完工"},{"continuity","减少班组切换"},
+            {"delay","顺延"},{"allow_overload","允许超载"},{"crew","班组"},{"equipment","设备"},
+            {"access","通道"},{"workface","作业面"},{"inspector","检查人员"},{"resource","其他资源"},
+            {"Mon,Tue,Wed,Thu,Fri","周一至周五"},{"Mon,Tue,Wed,Thu,Fri,Sat,Sun","每天"},
+            {"calendar_day","自然日"},{"workday","工作日"},{"process","工序"},{"inspection","检查"},
+            {"logistics","物流"},{"material","材料"},{"drawing","图纸"},{"handover","移交"},{"legal","手续"},
+            {"unknown","未知"},{"not_started","未开始"},{"in_progress","施工中"},{"suspended","暂停"},
+            {"completed","已完成"},{"cancelled","已取消"},{"pending","待发生"},{"expected","预计"},
+            {"received","已到货"},{"fixed","固定工期"},{"quantity","工程量驱动"},{"physical","物理时间"},
+            {"productive","工作区间"},{"start","开始阶段"},{"finish","结束阶段"},{"full","全程"},
+            {"until_release","直到释放"},{"true","是"},{"false","否"},{"","未设置"},
+            {"working","工作日历"},{"elapsed","自然连续"},{"work","施工"},{"wait","等待"},
+            {"milestone","里程碑"},{"execution","执行"},{"prerequisite","先决条件"},{"postcondition","后置条件"},
+            {"output","产出"},{"derived","推导"},{"planned","预计"},{"occurred","已发生"},
+            {"two_way","双向"},{"forward","单向"},{"junction","交叉点"},{"entrance","入口"},
+            {"loading","装卸点"},{"elevator","电梯"},{"stair","楼梯"},{"manual","手工"},{"route_template","路线生成"},{"workface_flow","作业面流水"},
+            {"handed_over","已移交"},{"accessible","可通行"},{"restricted","受限"},{"protected","受保护"},
+            {"closed","关闭"},{"accepted","已验收"},{"process_template","工序生成"},{"work_template","步骤生成"}
+        };
+    return labels.value(token,token);
+}
+class Form:public QDialog {
+    QFormLayout *fields=new QFormLayout;
+    QVector<std::function<void()>> collect;
+public:
+    Form(QWidget *parent,QString title):QDialog(parent){
+        setWindowTitle(title);
+        auto *layout=new QVBoxLayout(this);
+        auto *scroll=new QScrollArea;
+        auto *page=new QWidget;
+        page->setLayout(fields);
+        scroll->setWidgetResizable(true);
+        scroll->setWidget(page);
+        layout->addWidget(scroll);
+        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+        buttons->button(QDialogButtonBox::Ok)->setText("确定");
+        buttons->button(QDialogButtonBox::Cancel)->setText("取消");
+        layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,this,&QDialog::accept);
+        connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);
+        resize(560,590);
+    }
+    void row(QString label,QWidget *widget){fields->addRow(label,widget);}
+    QLineEdit *line(Record &r,QString key,QString label,bool quoted=false,QString hint={}){
+        auto *w=new QLineEdit;
+        w->setMaxLength(text::maxBytes);
+        w->setText(value(r,key));
+        w->setObjectName(key);
+        w->setPlaceholderText(hint);
+        row(label,w);
+        collect.append([=,&r]{
+            if(w->isModified() || w->text()!=value(r,key))put(r,key,w->text(),quoted);
+        });
+        return w;
+    }
+    void choice(Record &r,QString key,QString label,QStringList options,QString fallback={}){
+        auto *box=new QComboBox;
+        box->setObjectName(key);
+        auto initial=r.fields.contains(key)?value(r,key):fallback;
+        if(!options.contains(initial))options.prepend(initial);
+        for(const auto &option:options)box->addItem(displayValue(option),option);
+        box->setCurrentIndex(options.indexOf(initial));
+        row(label,box);
+        collect.append([=,&r]{
+            if(box->currentData().toString()!=initial)put(r,key,box->currentData().toString());
+        });
+    }
+    void flag(Record &r,QString key,QString label,bool fallback=false){
+        auto *box=new QCheckBox;
+        box->setObjectName(key);
+        bool initial=r.fields.contains(key)?value(r,key)=="true":fallback;
+        box->setChecked(initial);
+        row(label,box);
+        collect.append([=,&r]{
+            if(box->isChecked()!=initial)put(r,key,box->isChecked()?"true":"false");
+        });
+    }
+    void reference(Record &r,QString key,QString label,const Document &source,QStringList sections){
+        auto *box=new QComboBox;
+        box->setObjectName(key);
+        box->setEditable(true);
+        box->setInsertPolicy(QComboBox::NoInsert);
+        box->completer()->setFilterMode(Qt::MatchContains);
+        box->addItem("—",QString());
+        for(const auto &item:source)if(sections.contains(item.at.section))
+            box->addItem(item.at.entity+"  "+value(item,"name"),item.at.entity);
+        box->setCurrentIndex(std::max(0,box->findData(value(r,key))));
+        row(label,box);
+        collect.append([=,&r]{
+            auto i=box->findText(box->currentText());
+            if(i>=0)put(r,key,box->itemData(i).toString());
+            else put(r,key,box->currentText());
+        });
+    }
+    bool submit(){
+        if(exec()!=Accepted)return false;
+        for(auto &f:collect)f();
+        return true;
+    }
+};
+inline const QMap<QString,QString> titles{
+    {"TRADES","工种与颜色"},{"RESOURCES","施工资源"},{"PROCESSES","工序库"},{"WORK_STEPS","模板步骤"},
+    {"PROCESS_LINKS","工序衔接"},{"STEP_LINKS","步骤关系"},{"DEPENDENCIES","完成后开始（FS）"},
+    {"PATH_NODES","路径节点"},{"PATH_SEGMENTS","通行路段"},{"ROUTES","运输路线"},{"ROUTE_STEPS","路线步骤"},
+    {"ACTUALS","施工实绩"},{"ACTUAL_WORK","实际工作区间"},{"ACTUAL_OCCUPANCY","实际占用"},
+    {"REQUIREMENTS","资源需求"},{"MATERIALS","材料库存"},{"MATERIAL_DEMANDS","材料需求"},
+    {"DELIVERIES","到货"},{"ACTUAL_CONSUMPTION","实际消耗"},{"SPACE_STATE","空间状态"},
+    {"SPACE_EFFECTS","完成效果"},{"SPACE_CONDITIONS","空间前提"}
+};
+void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr);
+void batchSite(QWidget *,ProjectDocument &,QString);
+void batchLinks(QWidget *,ProjectDocument &,bool);
+void sequenceDialog(QWidget *,ProjectDocument &);
+}
+}

@@ -1,0 +1,140 @@
+#include "pfl_window_p.h"
+#include "pfl_charts.h"
+#include <QFileDialog>
+#include <QSaveFile>
+#include <QFutureWatcher>
+#include <QStatusBar>
+#include <QScrollBar>
+#include <QMessageBox>
+#include <QtConcurrentRun>
+
+namespace pf::ui {
+void PflWindow::filterIntervals(){
+    auto day=crewMonth->selectedDate();
+    for(int i=0;i<crewCalendar->topLevelItemCount();++i){
+        auto *row=crewCalendar->topLevelItem(i);
+        auto from=QDateTime::fromString(row->text(2),Qt::ISODate);
+        auto to=QDateTime::fromString(row->text(3),Qt::ISODate);
+        row->setHidden(filterCrew->isChecked() && (from.date()>day || to.addMSecs(-1).date()<day));
+    }
+}
+void PflWindow::publish(const text::Input &input,const ScheduleResult &result){
+    if(!result.publishable()){
+        state->setText("排程失败 "+result.termination);
+        return;
+    }
+    auto prepared=prepareCharts(input,result);
+
+    if(result.inputDigest!=text::fingerprint(input))return;
+    crewCalendar->clear();
+
+    for(const auto &a:input.model.tasks){
+        auto *item=taskRows[a.id];
+        auto span=result.dates.value(a.id);
+        item->setText(3,text::timestamp(span.start));
+        item->setText(4,text::timestamp(span.finish));
+        item->setText(5,result.pending.value(a.id,result.reasons.value(a.id)));
+        if(a.execution.actualCrewId)for(const auto &part:a.execution.actualWorkIntervals)
+            new QTreeWidgetItem(crewCalendar,{"C"+QString::number(*a.execution.actualCrewId),a.name,text::timestamp(part.start),text::timestamp(part.finish),"实际"});
+        if(result.crewAssignments.contains(a.id)){
+            auto crew="C"+QString::number(result.crewAssignments[a.id]);
+            item->setText(10,crew);
+            for(const auto &part:result.productiveIntervals.value(a.id))
+                new QTreeWidgetItem(crewCalendar,{crew,a.name,text::timestamp(part.start),text::timestamp(part.finish),"排程"});
+        }
+    }
+
+    timeline->clear();
+    for(const auto &e:result.timeline){
+        QString quantity=e.quantity?QString::number(*e.quantity,'g',16)+" "+e.unit:QString();
+        if(e.state)quantity+=*e.state?" 是":" 否";
+        new QTreeWidgetItem(timeline,{text::timestamp(e.time),e.kind,e.source,QString::number(e.entityId),
+            QString::number(e.taskId),quantity});
+    }
+    for(auto [id,issues]:result.conflicts.asKeyValueRange())for(const auto &issue:issues){
+        QStringList blockers;
+        for(auto other:issue.blockers)blockers<<QString::number(other);
+        auto details=blockers.empty()?QString():"阻塞任务 "+blockers.join("、");
+        if(issue.required)details+=" 需要 "+QString::number(*issue.required);
+        if(issue.available)details+=" 可用 "+QString::number(*issue.available);
+        new QTreeWidgetItem(timeline,{text::timestamp(issue.window.start),issue.code,issue.source,
+            QString::number(issue.resourceId?issue.resourceId:issue.materialId),QString::number(id),details});
+    }
+    timelineFilter->textChanged(timelineFilter->text());
+    if(crewCalendar->topLevelItemCount()){
+        crewCalendar->sortItems(2,Qt::AscendingOrder);
+        crewMonth->setSelectedDate(QDate::fromString(crewCalendar->topLevelItem(0)->text(2).left(10),Qt::ISODate));
+    }
+    filterIntervals();
+    int order=0;
+    for(const auto &row:prepared.rows())if(auto *task=taskRows.value(row.id))
+        task->chartOrder=++order;
+    auto scroll=rows->verticalScrollBar()->value();
+    rows->sortItems(0,Qt::AscendingOrder);
+    rows->verticalScrollBar()->setValue(scroll);
+    gantt->setPreparedData(prepared);
+    network->setPreparedData(prepared);
+    single->setPreparedData(prepared);
+    for(auto *chart:QList<ChartView *>{gantt,network,single})chart->setEnabled(true);
+    current=result;
+    updateActions();
+    auto finish=result.isComplete()?result.objectives.finish:result.objectives.subsetFinish;
+    QString label=result.isComplete()?"计划完工  ":"已排部分完成  ";
+    label+=finish.isValid()?text::timestamp(finish):"—";
+    if(result.isComplete() && result.objectives.lateDays)
+        label+=QString("   延期 %1 天").arg(*result.objectives.lateDays);
+    finishCard->setText(label);
+    state->setText(result.isComplete()?"完整方案":QString("部分方案 · %1 项待排").arg(result.pendingTaskIds.size()));
+    statusBar()->showMessage(result.termination);
+    emit scheduleFinished();
+}
+void PflWindow::resultDialog(bool save){
+    if(path.isEmpty() || (save && !current))return;
+    auto rev=doc.revision();
+    auto target=save?QFileDialog::getSaveFileName(this,"保存结果",path+".result.json","JSON (*.json)"):
+                     QFileDialog::getOpenFileName(this,"打开结果",path+".result.json","JSON (*.json)");
+    if(target.isEmpty() || rev!=doc.revision() || QFileInfo(target)==QFileInfo(path))return;
+    try{
+        if(save){
+            QSaveFile file(target);
+            auto bytes=text::resultFile(*current,path);
+            if(!file.open(QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.commit())
+                QMessageBox::warning(this,"保存失败",file.errorString());
+        }else{
+            QFile file(target);
+            if(!file.open(QIODevice::ReadOnly)){QMessageBox::warning(this,"读取失败",file.errorString());return;}
+            auto input=*doc.snapshot();
+            auto result=text::readResult(file.readAll(),input,path);
+            if(cancel)cancel->store(true);
+            replan.stop();
+            cancelAction->setEnabled(false);
+            publish(input,result);
+        }
+    }catch(const std::exception &e){QMessageBox::warning(this,"结果文件",QString::fromUtf8(e.what()));}
+}
+void PflWindow::solve(){
+    replan.stop();
+    auto input=doc.snapshot();
+    if(!input)return;
+    auto revision=doc.revision();
+    if(cancel)cancel->store(true);
+    cancel=std::make_shared<std::atomic_bool>(false);
+    auto token=cancel;
+    auto *worker=new QFutureWatcher<ScheduleResult>(this);
+    connect(worker,&QFutureWatcherBase::finished,this,[this,worker,revision,input,token]{
+        worker->deleteLater();
+        if(doc.revision()!=revision || token->load())return;
+        cancelAction->setEnabled(false);
+        try{
+            publish(*input,worker->result());
+        }catch(const std::exception &e){state->setText("排程失败");QMessageBox::warning(this,"排程失败",QString::fromUtf8(e.what()));}
+    });
+    cancelAction->setEnabled(true);
+    state->setText("排程中…");
+    emit scheduleStarted();
+    worker->setFuture(QtConcurrent::run([input,token]() mutable {
+        input->options.cancelRequested=token.get();
+        return text::solve(*input);
+    }));
+}
+}
