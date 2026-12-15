@@ -4,6 +4,26 @@ namespace pf::text {
 namespace {
 QString field(const Record &r,const QString &key){return r.fields.value(key).value;}
 }
+QVector<ProjectDocument::Change> ProjectDocument::detachRoute(int id) const {
+    QVector<Change> changes;
+    if(!input_ || !input_->catalog.routes.contains(id))return changes;
+    for(const auto &r:syntax_){
+        const auto &s=r.at.section;
+        if((s=="ROUTES" && r.at.entity.toInt()==id) ||
+           (s=="ROUTE_STEPS" && field(r,"route").toInt()==id))
+            changes.append(Change{r,{}});
+        else if((s=="TASKS" || s=="EVENTS") && field(r,"route").toInt()==id){
+            auto detached=r;
+            detached.fields.remove("route");
+            changes.append(Change{r,detached});
+        }else if(s=="ROUTES" && field(r,"alternative").toInt()==id){
+            auto updated=r;
+            updated.fields.remove("alternative");
+            changes.append(Change{r,updated});
+        }
+    }
+    return changes;
+}
 QVector<ProjectDocument::Change> ProjectDocument::detachProcess(int id) const {
     QVector<Change> changes;
     if(!input_ || !input_->catalog.processes.contains(id))return changes;

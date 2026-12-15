@@ -374,8 +374,22 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
     }else if(section=="ROUTE_STEPS"){
         ref("route","路线","ROUTES");
         ref("segment","路段","PATH_SEGMENTS");
-        order();
-        f.line(r,"duration_minutes","工期（分钟）");
+        auto *position=f.line(r,"sort_order","排列顺序");
+        auto *minutes=f.line(r,"duration_minutes","工期（分钟）");
+        if(!original){
+            auto catalog=doc.snapshot()->catalog;
+            auto *route=f.findChild<QComboBox *>("route");
+            auto *segment=f.findChild<QComboBox *>("segment");
+            QObject::connect(route,&QComboBox::currentIndexChanged,&f,[=]{
+                int last=0;
+                for(const auto &step:catalog.routeSteps)if(step.routeId==route->currentData().toInt())
+                    last=std::max(last,step.sortOrder);
+                if(!position->isModified())position->setText(QString::number(qint64(last)+10));
+            });
+            QObject::connect(segment,&QComboBox::currentIndexChanged,&f,[=]{
+                if(!minutes->isModified())minutes->setText(QString::number(catalog.segments.value(segment->currentData().toInt()).travelMinutes));
+            });
+        }
         f.line(r,"demand","需求量",false,"1");
         f.flag(r,"reverse","反向");
     }else if(section=="MATERIALS"){
@@ -804,6 +818,19 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
             return;
         }
         auto r=entries[i];
+        if(section=="ROUTES"){
+            auto changes=doc.detachRoute(r.at.entity.toInt());
+            QStringList details;
+            for(const auto &change:changes)
+                details<<(change.after?"解除引用 ":"删除 ")+change.before->at.section+" "+change.before->at.entity;
+            QMessageBox prompt(QMessageBox::Warning,"删除路线",
+                "删除路线和步骤，并清除相关备用路线及物流任务上的路线引用？保留现有任务、实绩、通道和显式运输关系。",
+                QMessageBox::Yes|QMessageBox::Cancel,&dialog);
+            prompt.setDefaultButton(QMessageBox::Cancel);
+            prompt.setDetailedText(details.join("\n"));
+            if(prompt.exec()==QMessageBox::Yes)checked(&dialog,doc.applyChanges(rev,changes));
+            return;
+        }
         if(section=="PROCESSES"){
             auto changes=doc.detachProcess(r.at.entity.toInt());
             QStringList impact;

@@ -9,14 +9,44 @@
 
 namespace pf::text {
 namespace {
+// Imported route drafts may contain gaps. Block new gaps and refuse to generate
+// transport across an old gap without preventing unrelated repairs or undo.
+QMap<int,QSet<QPair<int,int>>> routeGaps(const Catalog &catalog){
+    QMap<int,QMap<int,RouteStep>> ordered;
+    for(const auto &step:catalog.routeSteps)ordered[step.routeId][step.sortOrder]=step;
+    QMap<int,QSet<QPair<int,int>>> gaps;
+    for(auto [route,steps]:ordered.asKeyValueRange()){
+        int last=0;
+        for(const auto &step:steps){
+            const auto segment=catalog.segments.value(step.segmentId);
+            auto from=step.reverse?segment.toNodeId:segment.fromNodeId;
+            if(last && last!=from)gaps[route].insert({last,from});
+            last=step.reverse?segment.fromNodeId:segment.toNodeId;
+        }
+    }
+    return gaps;
+}
 QVector<Diagnostic> fileError(const QString &path,const QString &message){
     return {{{path,{},{}}, "PFL700",message}};
 }
 }
-QVector<Diagnostic> ProjectDocument::accept(QByteArray candidate,const QString &path){
+QVector<Diagnostic> ProjectDocument::accept(QByteArray candidate,const QString &path,bool validateEdits){
     Document syntax;
     auto parsed=parse(candidate,path,&syntax);
     if(!parsed.input)return parsed.diagnostics;
+    if(validateEdits && input_ && !parsed.input->catalog.routeSteps.empty()){
+        auto gaps=routeGaps(parsed.input->catalog);
+        if(!gaps.empty()){
+            auto old=routeGaps(input_->catalog);
+            for(auto [route,pairs]:gaps.asKeyValueRange()){
+                pairs.subtract(old.value(route));
+                if(!pairs.empty()){
+                    auto gap=*pairs.begin();
+                    return fileError(path,QString("路线 %1 不连通：节点 %2 无法接续节点 %3").arg(route).arg(gap.first).arg(gap.second));
+                }
+            }
+        }
+    }
     input_=std::move(parsed.input);
     syntax_=std::move(syntax);
     bytes_=std::move(candidate);
@@ -687,6 +717,7 @@ QVector<Diagnostic> ProjectDocument::instantiate(int templateId,bool route,const
             if(!alternative)return fileError(path_,"工程开始日无可用路线");
             templateId=*alternative;
         }
+        if(routeGaps(c).contains(templateId))return fileError(path_,"所选路线不连通，请先修正路段顺序或方向");
         auto origin=" type=logistics route="+id(templateId)+" trade="+quote(c.routes[templateId].defaultTrade);
         for(const auto &step:steps){
             auto edge=c.segments[step.segmentId];
@@ -731,9 +762,19 @@ QVector<Diagnostic> ProjectDocument::approve(const ScheduleResult &result){
 }
 QVector<Diagnostic> ProjectDocument::apply(Edit edit){
     if(edit.before==edit.after)return {};
+    // Keep history proportional to the changed region for large documents.
+    qsizetype prefix=0,end=0;
+    auto common=std::min(edit.before.size(),edit.after.size());
+    while(prefix<common && edit.before[prefix]==edit.after[prefix])++prefix;
+    while(end<common-prefix && edit.before[edit.before.size()-end-1]==edit.after[edit.after.size()-end-1])++end;
+    if(prefix || end){
+        edit.offset+=prefix;
+        edit.before=edit.before.mid(prefix,edit.before.size()-prefix-end);
+        edit.after=edit.after.mid(prefix,edit.after.size()-prefix-end);
+    }
     auto candidate=bytes_;
     candidate.replace(edit.offset,edit.before.size(),edit.after);
-    auto errors=accept(std::move(candidate),path_);
+    auto errors=accept(std::move(candidate),path_,true);
     if(errors.isEmpty()){
         edits_.resize(cursor_);
         edits_.append(std::move(edit));

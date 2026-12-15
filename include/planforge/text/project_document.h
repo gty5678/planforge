@@ -10,6 +10,7 @@ public:
     QVector<Diagnostic> applyChanges(quint64 expected,const QVector<Change> &changes);
     QVector<Diagnostic> changeTrade(quint64 expected,const QString &oldName,
                                     const QString &name,const QString &color,int order);
+    QVector<Change> detachRoute(int id) const;
     QVector<Change> detachProcess(int id) const;
     QVector<Change> copyProcesses(const ProjectDocument &source) const;
     QVector<Diagnostic> sequenceFaces(quint64 expected,int parent,const QVector<int> &ordered,
@@ -51,7 +52,7 @@ private:
     };
     QVector<Diagnostic> apply(Edit edit);
     QVector<Diagnostic> append(const QString &section,const QString &record);
-    QVector<Diagnostic> accept(QByteArray candidate,const QString &path);
+    QVector<Diagnostic> accept(QByteArray candidate,const QString &path,bool validateEdits=false);
     bool replay(const Edit &edit,bool forward);
     QString path_;
     QByteArray bytes_,saved_;
