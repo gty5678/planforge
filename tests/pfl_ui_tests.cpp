@@ -2,6 +2,7 @@
 #include <QFileDialog>
 #include "ui/pfl_window.h"
 #include "ui/pfl_history.h"
+#include "ui/pfl_forms.h"
 #include "planforge/text/project_document.h"
 #include "charts/gantt_widget.h"
 #include "charts/network_widget.h"
@@ -17,7 +18,11 @@
 #include <QSpinBox>
 #include <QProcess>
 #include "report_test.h"
+using ProjectDocument=pf::text::ProjectDocument;
+using pf::Dependency;
+using pf::LagCalendar;
 #include <QMainWindow>
+#include <QMessageBox>
 #include <QTabWidget>
 #include <QTreeWidget>
 #include <QTableWidget>
@@ -118,7 +123,8 @@ private slots:
                         month->setSelectedDate(day);
                         for(auto *b:form->findChildren<QPushButton *>())if(b->text().startsWith("加入日期"))b->click();
                     }
-                    form->findChild<QComboBox *>("calendarMode")->setCurrentIndex(1);
+                    auto *attendance=form->findChild<QComboBox *>("calendarMode");
+                    attendance->setCurrentIndex(attendance->findData("resting"));
                     form->findChild<QLineEdit *>("calendarNote")->setText("调休");
                     form->accept();
                 });
@@ -360,7 +366,8 @@ private slots:
                     for(auto *button:form->findChildren<QPushButton *>())
                         if(button->text().startsWith("加入日期"))button->click();
                 }
-                form->findChild<QComboBox *>()->setCurrentIndex(1);
+                auto *attendance=form->findChild<QComboBox *>("calendarMode");
+                attendance->setCurrentIndex(attendance->findData("resting"));
                 form->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
             });
             trigger("项目日历");
@@ -575,6 +582,476 @@ private slots:
         window.reset(pf::ui::createPflWindow(path));
         QVERIFY(window);
         QCOMPARE(QDir(dir.path()).entryList({"*.db","*-wal","*.planforge"},QDir::Files).size(),0);
+    }
+    void calendarIndependentFields(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        const auto path=dir.filePath("calendar-fields.pf");
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                    "[RESOURCES]\nC1 name=\"甲\" type=crew skills=杂工\n"
+                    "[RESOURCE_AVAILABILITY]\nC1 2026-11-02 available=false name=\"停工\"\n"
+                    "C1 2026-12-01 available=true name=\"调休\"\n"
+                    "[RESOURCE_CAPACITY]\nC1 2026-11-02 capacity=2\nC1 2026-12-01 capacity=3\n"
+                    "[TASKS]\nT1 name=\"试验\" crew_required=false\n");
+        }
+        auto addDay=[](QDialog *dialog,QDate day){
+            auto *month=dialog->findChild<QCalendarWidget *>();
+            QVERIFY(month);
+            month->setSelectedDate(day);
+            for(auto *button:dialog->findChildren<QPushButton *>())
+                if(button->text().startsWith("加入日期")){button->click();return;}
+            QFAIL("missing add date button");
+        };
+        auto openCalendar=[&](ProjectDocument &doc,std::function<void(QDialog *)> interact){
+            QTimer::singleShot(0,[interact]{
+                auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY2(dialog,"calendar dialog missing");
+                interact(dialog);
+            });
+            pf::ui::calendarEditor(nullptr,doc,"C1");
+        };
+        auto dismissWarning=[]{
+            QTimer::singleShot(0,[]{
+                auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                QVERIFY(box);
+                box->accept();
+            });
+        };
+        // Capacity only: attendance, notes and mappings stay untouched.
+        {
+            ProjectDocument doc;
+            QVERIFY(doc.open(path).isEmpty());
+            const auto original=doc.bytes();
+            const auto rev=doc.revision();
+            openCalendar(doc,[&](QDialog *dialog){
+                addDay(dialog,QDate(2026,11,2));
+                addDay(dialog,QDate(2026,12,1));
+                addDay(dialog,QDate(2026,12,15));
+                dialog->findChild<QLineEdit *>("dailyCapacity")->setText("5");
+                QCOMPARE(dialog->findChild<QComboBox *>("capacityMode")->currentData().toString(),QString("set"));
+                dialog->accept();
+            });
+            QCOMPARE(doc.revision(),rev+1);
+            auto input=doc.snapshot();
+            QVERIFY(input);
+            const auto &resource=input->model.availableResources->first();
+            QCOMPARE(resource.availabilityExceptions.size(),2);
+            QVERIFY(resource.availabilityExceptions.contains(QDate(2026,11,2)));
+            QCOMPARE(resource.availabilityExceptions.value(QDate(2026,11,2)),false);
+            QCOMPARE(resource.availabilityExceptions.value(QDate(2026,12,1)),true);
+            QVERIFY(!resource.availabilityExceptions.contains(QDate(2026,12,15)));
+            QCOMPARE(resource.dailyCapacity.size(),3);
+            QCOMPARE(resource.dailyCapacity.value(QDate(2026,11,2)),5);
+            QCOMPARE(resource.dailyCapacity.value(QDate(2026,12,1)),5);
+            QCOMPARE(resource.dailyCapacity.value(QDate(2026,12,15)),5);
+            QCOMPARE(input->catalog.exceptions.size(),2);
+            QCOMPARE(input->catalog.exceptions.value({1,QDate(2026,11,2)}),QString("停工"));
+            QCOMPARE(input->catalog.exceptions.value({1,QDate(2026,12,1)}),QString("调休"));
+            QVERIFY(doc.undo());
+            QCOMPARE(doc.bytes(),original);
+        }
+        // Attendance only: existing capacities stay identical.
+        {
+            ProjectDocument doc;
+            QVERIFY(doc.open(path).isEmpty());
+            openCalendar(doc,[&](QDialog *dialog){
+                addDay(dialog,QDate(2026,11,2));
+                addDay(dialog,QDate(2026,12,15));
+                auto *attendance=dialog->findChild<QComboBox *>("calendarMode");
+                attendance->setCurrentIndex(attendance->findData("resting"));
+                dialog->accept();
+            });
+            auto input=doc.snapshot();
+            QVERIFY(input);
+            const auto &resource=input->model.availableResources->first();
+            QCOMPARE(resource.dailyCapacity.size(),2);
+            QCOMPARE(resource.dailyCapacity.value(QDate(2026,11,2)),2);
+            QCOMPARE(resource.dailyCapacity.value(QDate(2026,12,1)),3);
+            QVERIFY(!resource.dailyCapacity.contains(QDate(2026,12,15)));
+            QCOMPARE(resource.availabilityExceptions.size(),3);
+            QCOMPARE(resource.availabilityExceptions.value(QDate(2026,11,2)),false);
+            QCOMPARE(resource.availabilityExceptions.value(QDate(2026,12,1)),true);
+            QCOMPARE(resource.availabilityExceptions.value(QDate(2026,12,15)),false);
+            QCOMPARE(input->catalog.exceptions.value({1,QDate(2026,11,2)}),QString("停工"));
+            QCOMPARE(input->catalog.exceptions.value({1,QDate(2026,12,1)}),QString("调休"));
+        }
+        // Clear capacity keeps attendance and its note.
+        {
+            ProjectDocument doc;
+            QVERIFY(doc.open(path).isEmpty());
+            openCalendar(doc,[&](QDialog *dialog){
+                addDay(dialog,QDate(2026,11,2));
+                auto *capacityMode=dialog->findChild<QComboBox *>("capacityMode");
+                capacityMode->setCurrentIndex(capacityMode->findData("clear"));
+                dialog->accept();
+            });
+            auto input=doc.snapshot();
+            QVERIFY(input);
+            const auto &resource=input->model.availableResources->first();
+            QCOMPARE(resource.dailyCapacity.size(),1);
+            QVERIFY(!resource.dailyCapacity.contains(QDate(2026,11,2)));
+            QCOMPARE(resource.dailyCapacity.value(QDate(2026,12,1)),3);
+            QVERIFY(resource.availabilityExceptions.contains(QDate(2026,11,2)));
+            QCOMPARE(resource.availabilityExceptions.value(QDate(2026,11,2)),false);
+            QCOMPARE(input->catalog.exceptions.value({1,QDate(2026,11,2)}),QString("停工"));
+        }
+        // Clear attendance keeps capacity.
+        {
+            ProjectDocument doc;
+            QVERIFY(doc.open(path).isEmpty());
+            openCalendar(doc,[&](QDialog *dialog){
+                addDay(dialog,QDate(2026,11,2));
+                auto *attendance=dialog->findChild<QComboBox *>("calendarMode");
+                attendance->setCurrentIndex(attendance->findData("clear"));
+                dialog->accept();
+            });
+            auto input=doc.snapshot();
+            QVERIFY(input);
+            const auto &resource=input->model.availableResources->first();
+            QVERIFY(!resource.availabilityExceptions.contains(QDate(2026,11,2)));
+            QVERIFY(resource.availabilityExceptions.contains(QDate(2026,12,1)));
+            QCOMPARE(resource.dailyCapacity.value(QDate(2026,11,2)),2);
+            QCOMPARE(resource.dailyCapacity.value(QDate(2026,12,1)),3);
+            QVERIFY(!input->catalog.exceptions.contains({1,QDate(2026,11,2)}));
+        }
+        // Clearing only the note removes name without touching attendance or capacity.
+        {
+            ProjectDocument doc;
+            QVERIFY(doc.open(path).isEmpty());
+            openCalendar(doc,[&](QDialog *dialog){
+                addDay(dialog,QDate(2026,11,2));
+                auto *noteMode=dialog->findChild<QComboBox *>("noteMode");
+                noteMode->setCurrentIndex(noteMode->findData("clear"));
+                dialog->accept();
+            });
+            auto input=doc.snapshot();
+            QVERIFY(input);
+            const auto &resource=input->model.availableResources->first();
+            QVERIFY(resource.availabilityExceptions.contains(QDate(2026,11,2)));
+            QCOMPARE(resource.availabilityExceptions.value(QDate(2026,11,2)),false);
+            QCOMPARE(resource.dailyCapacity.value(QDate(2026,11,2)),2);
+            QVERIFY(!input->catalog.exceptions.contains({1,QDate(2026,11,2)}));
+            bool namePresent=false;
+            for(const auto &row:doc.records())
+                if(row.at.section=="RESOURCE_AVAILABILITY" && row.fields.value("@date").value=="2026-11-02")
+                    namePresent=row.fields.contains("name");
+            QVERIFY(!namePresent);
+        }
+        // Setting a note on an existing exception preserves attendance and capacity.
+        {
+            ProjectDocument doc;
+            QVERIFY(doc.open(path).isEmpty());
+            openCalendar(doc,[&](QDialog *dialog){
+                addDay(dialog,QDate(2026,11,2));
+                dialog->findChild<QLineEdit *>("calendarNote")->setText("新备注");
+                QCOMPARE(dialog->findChild<QComboBox *>("noteMode")->currentData().toString(),QString("set"));
+                dialog->accept();
+            });
+            auto input=doc.snapshot();
+            QVERIFY(input);
+            const auto &resource=input->model.availableResources->first();
+            QCOMPARE(resource.availabilityExceptions.value(QDate(2026,11,2)),false);
+            QCOMPARE(resource.dailyCapacity.value(QDate(2026,11,2)),2);
+            QCOMPARE(input->catalog.exceptions.value({1,QDate(2026,11,2)}),QString("新备注"));
+        }
+        // Note on a date without an exception is rejected; the dialog stays open for correction.
+        {
+            ProjectDocument doc;
+            QVERIFY(doc.open(path).isEmpty());
+            const auto rev=doc.revision();
+            openCalendar(doc,[&](QDialog *dialog){
+                addDay(dialog,QDate(2026,11,2));
+                addDay(dialog,QDate(2026,12,15));
+                dialog->findChild<QLineEdit *>("calendarNote")->setText("新备注");
+                dismissWarning();
+                dialog->accept();
+                QVERIFY(dialog->isVisible());
+                QCOMPARE(doc.revision(),rev);
+                auto *list=dialog->findChild<QListWidget *>("batchDates");
+                for(auto *item:list->findItems("2026-12-15",Qt::MatchExactly))delete item;
+                dialog->accept();
+            });
+            QCOMPARE(doc.revision(),rev+1);
+            auto input=doc.snapshot();
+            QVERIFY(input);
+            const auto &resource=input->model.availableResources->first();
+            QCOMPARE(resource.availabilityExceptions.size(),2);
+            QCOMPARE(resource.availabilityExceptions.value(QDate(2026,11,2)),false);
+            QVERIFY(!resource.availabilityExceptions.contains(QDate(2026,12,15)));
+            QCOMPARE(input->catalog.exceptions.value({1,QDate(2026,11,2)}),QString("新备注"));
+            QCOMPARE(resource.dailyCapacity.value(QDate(2026,11,2)),2);
+        }
+        // Invalid capacity is rejected, then corrected and submitted.
+        {
+            ProjectDocument doc;
+            QVERIFY(doc.open(path).isEmpty());
+            const auto rev=doc.revision();
+            openCalendar(doc,[&](QDialog *dialog){
+                addDay(dialog,QDate(2026,11,2));
+                auto *capacity=dialog->findChild<QLineEdit *>("dailyCapacity");
+                capacity->setText("0");
+                dismissWarning();
+                dialog->accept();
+                QVERIFY(dialog->isVisible());
+                QCOMPARE(doc.revision(),rev);
+                capacity->setText("4");
+                dialog->accept();
+            });
+            QCOMPARE(doc.revision(),rev+1);
+            auto input=doc.snapshot();
+            QVERIFY(input);
+            QCOMPARE(input->model.availableResources->first().dailyCapacity.value(QDate(2026,11,2)),4);
+        }
+        // Empty selection and all-Keep do not change the document.
+        {
+            ProjectDocument doc;
+            QVERIFY(doc.open(path).isEmpty());
+            const auto original=doc.bytes();
+            const auto rev=doc.revision();
+            openCalendar(doc,[&](QDialog *dialog){
+                dialog->accept();
+            });
+            QCOMPARE(doc.revision(),rev);
+            openCalendar(doc,[&](QDialog *dialog){
+                addDay(dialog,QDate(2026,11,2));
+                dialog->accept();
+            });
+            QCOMPARE(doc.revision(),rev);
+            QCOMPARE(doc.bytes(),original);
+        }
+        // Switching months keeps pending intents and cancellation changes nothing.
+        {
+            ProjectDocument doc;
+            QVERIFY(doc.open(path).isEmpty());
+            const auto original=doc.bytes();
+            const auto rev=doc.revision();
+            openCalendar(doc,[&](QDialog *dialog){
+                auto *attendance=dialog->findChild<QComboBox *>("calendarMode");
+                attendance->setCurrentIndex(attendance->findData("resting"));
+                auto *month=dialog->findChild<QCalendarWidget *>();
+                month->setSelectedDate(QDate(2027,1,15));
+                addDay(dialog,QDate(2026,11,2));
+                addDay(dialog,QDate(2027,1,15));
+                QCOMPARE(attendance->currentData().toString(),QString("resting"));
+                dialog->reject();
+            });
+            QCOMPARE(doc.bytes(),original);
+            QCOMPARE(doc.revision(),rev);
+            openCalendar(doc,[&](QDialog *dialog){
+                auto *attendance=dialog->findChild<QComboBox *>("calendarMode");
+                attendance->setCurrentIndex(attendance->findData("resting"));
+                addDay(dialog,QDate(2026,11,2));
+                auto *month=dialog->findChild<QCalendarWidget *>();
+                month->setSelectedDate(QDate(2027,1,15));
+                addDay(dialog,QDate(2027,1,15));
+                dialog->accept();
+            });
+            auto input=doc.snapshot();
+            QVERIFY(input);
+            const auto &resource=input->model.availableResources->first();
+            QCOMPARE(resource.availabilityExceptions.value(QDate(2026,11,2)),false);
+            QCOMPARE(resource.availabilityExceptions.value(QDate(2027,1,15)),false);
+            QCOMPARE(resource.dailyCapacity.value(QDate(2026,11,2)),2);
+            QCOMPARE(resource.dailyCapacity.value(QDate(2026,12,1)),3);
+        }
+    }
+    void projectCalendarHidesCapacityAndKeepsNotes(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        const auto path=dir.filePath("project-calendar.pf");
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                    "[CALENDAR_EXCEPTIONS]\n2026-11-02 working=false name=\"停工\"\n"
+                    "[TASKS]\nT1 name=\"试验\" crew_required=false\n");
+        }
+        ProjectDocument doc;
+        QVERIFY(doc.open(path).isEmpty());
+        const auto rev=doc.revision();
+        QTimer::singleShot(0,[]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            QVERIFY(!dialog->findChild<QLineEdit *>("dailyCapacity")->isVisible());
+            QVERIFY(!dialog->findChild<QComboBox *>("capacityMode")->isVisible());
+            auto *month=dialog->findChild<QCalendarWidget *>();
+            month->setSelectedDate(QDate(2026,11,2));
+            for(auto *button:dialog->findChildren<QPushButton *>())
+                if(button->text().startsWith("加入日期")){button->click();break;}
+            month->setSelectedDate(QDate(2026,12,1));
+            for(auto *button:dialog->findChildren<QPushButton *>())
+                if(button->text().startsWith("加入日期")){button->click();break;}
+            auto *noteMode=dialog->findChild<QComboBox *>("noteMode");
+            noteMode->setCurrentIndex(noteMode->findData("clear"));
+            auto *attendance=dialog->findChild<QComboBox *>("calendarMode");
+            attendance->setCurrentIndex(attendance->findData("working"));
+            dialog->accept();
+        });
+        pf::ui::calendarEditor(nullptr,doc,{});
+        QCOMPARE(doc.revision(),rev+1);
+        auto input=doc.snapshot();
+        QVERIFY(input);
+        QCOMPARE(input->model.calendar.exceptions.size(),2);
+        QCOMPARE(input->model.calendar.exceptions.value(QDate(2026,11,2)),true);
+        QCOMPARE(input->model.calendar.exceptions.value(QDate(2026,12,1)),true);
+        QVERIFY(!input->catalog.holidays.contains(QDate(2026,11,2)));
+    }
+    void splitPreviewAndUndo(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        const auto path=dir.filePath("split-ui.pf");
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-10-01T08:00\n"
+                    "[RESOURCES]\nS1 type=workface name=\"东\"\nS2 type=workface name=\"南\"\n"
+                    "[TASKS]\nT1 name=\"前\" duration=1h crew_required=false\n"
+                    "T2 name=\"施工\" duration=2h crew_required=false\n"
+                    "[DEPENDENCIES]\nT1 -> T2 lag_days=1 calendar=workday category=inspection\n");
+        }
+        ProjectDocument doc;
+        QVERIFY(doc.open(path).isEmpty());
+        const auto original=doc.bytes();
+        const auto rev=doc.revision();
+        // Cancel preview leaves the document untouched.
+        QTimer::singleShot(0,[]{
+            auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(form);
+            auto *table=form->findChild<QTableWidget *>();
+            table->cellWidget(0,1)->setProperty("value",60);
+            for(auto *spin:form->findChildren<QSpinBox *>())spin->setValue(60);
+            form->accept();
+        });
+        QTimer::singleShot(10,[]{
+            auto *preview=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            QVERIFY(preview);
+            QVERIFY(preview->detailedText().contains("新增的关系"));
+            QVERIFY(preview->detailedText().contains("移除或替换的原关系"));
+            preview->reject();
+        });
+        pf::ui::splitFaces(nullptr,doc,2);
+        QCOMPARE(doc.bytes(),original);
+        QCOMPARE(doc.revision(),rev);
+        // Confirm preview applies all propagated relations in one transaction and one undo step.
+        QTimer::singleShot(0,[]{
+            auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(form);
+            for(auto *spin:form->findChildren<QSpinBox *>())spin->setValue(60);
+            form->accept();
+        });
+        QTimer::singleShot(10,[]{
+            auto *preview=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            QVERIFY(preview);
+            preview->button(QMessageBox::Ok)->click();
+        });
+        pf::ui::splitFaces(nullptr,doc,2);
+        QCOMPARE(doc.revision(),rev+1);
+        auto input=doc.snapshot();
+        QVERIFY(input);
+        QCOMPARE(doc.taskDescendants(2).size(),2);
+        QCOMPARE(input->model.dependencies.size(),2);
+        for(const auto &d:input->model.dependencies){
+            QCOMPARE(d.predecessor,1);
+            QVERIFY(d.successor!=2);
+            QCOMPARE(d.lagDays,1.0);
+            QCOMPARE(d.calendar,LagCalendar::Workday);
+            QCOMPARE(d.category,QString("inspection"));
+        }
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),original);
+        QVERIFY(doc.redo());
+        QCOMPARE(doc.snapshot()->model.dependencies.size(),2);
+    }
+    void processDeleteDialogKeepsOrDropsDerived(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        const auto path=dir.filePath("delete-process.pf");
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-10-01T08:00\n"
+                    "[PROCESSES]\n1 name=\"主体\"\n2 name=\"收尾\"\n"
+                    "[WORK_STEPS]\n1 process=1 name=\"钢筋\"\n2 process=1 name=\"模板\"\n3 process=2 name=\"验收\"\n"
+                    "[STEP_LINKS]\n1 from=1 to=2 lag_days=2 calendar=workday category=inspection\n"
+                    "[PROCESS_LINKS]\n1 from=1 to=2 lag_days=1 calendar=calendar_day category=handover\n"
+                    "[TASKS]\nT1 name=\"主体\" process=1 instance=T1\n"
+                    "T2 name=\"钢筋\" parent=T1 process=1 step=1 instance=T1 duration=1h crew_required=false\n"
+                    "T3 name=\"模板\" parent=T1 process=1 step=2 instance=T1 duration=1h crew_required=false\n"
+                    "T4 name=\"收尾\" process=2 instance=T4\n"
+                    "T5 name=\"验收\" parent=T4 process=2 step=3 instance=T4 duration=1h crew_required=false\n");
+        }
+        ProjectDocument doc;
+        QVERIFY(doc.open(path).isEmpty());
+        const auto original=doc.bytes();
+        bool deleteReady=false,choiceSeen=false;
+        auto runDelete=[&](ProjectDocument &document,const QString &choiceText){
+            deleteReady=false;choiceSeen=false;
+            QTimer::singleShot(0,[&deleteReady,&choiceSeen,choiceText]{
+                auto *manager=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if(!manager){return;}
+                auto *tree=manager->findChild<QTreeWidget *>();
+                if(!tree || !tree->topLevelItemCount()){manager->reject();return;}
+                QTreeWidgetItem *targetItem=nullptr;
+                for(int i=0;i<tree->topLevelItemCount();++i)
+                    if(tree->topLevelItem(i)->text(0)=="2"){targetItem=tree->topLevelItem(i);break;}
+                if(!targetItem){manager->reject();return;}
+                tree->clearSelection();
+                tree->setCurrentItem(targetItem);
+                QCoreApplication::processEvents();
+                QPushButton *deleteButton=nullptr;
+                for(auto *button:manager->findChildren<QPushButton *>())
+                    if(button->text()=="删除"){deleteButton=button;break;}
+                if(!deleteButton || !deleteButton->isEnabled()){manager->reject();return;}
+                deleteReady=true;
+                QTimer::singleShot(0,[&choiceSeen,choiceText]{
+                    auto *choice=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                    if(!choice)return;
+                    choiceSeen=true;
+                    if(choiceText=="同时删除派生约束"){
+                        QTimer::singleShot(0,[]{
+                            auto *confirm=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                            if(!confirm)return;
+                            for(auto *button:confirm->buttons())
+                                if(button->text().contains("确认删除派生约束")){button->click();return;}
+                        });
+                    }
+                    for(auto *button:choice->buttons())if(button->text()==choiceText){button->click();return;}
+                });
+                deleteButton->click();
+                manager->accept();
+            });
+            pf::ui::manage(nullptr,document,"PROCESSES");
+            QVERIFY(deleteReady);
+            QVERIFY(choiceSeen);
+        };
+        // Default choice keeps effective relations as explicit edges.
+        runDelete(doc,"解除继承，保留施工逻辑");
+        QVERIFY(!doc.snapshot()->catalog.processes.contains(2));
+        QMap<QPair<int,int>,Dependency> kept;
+        for(const auto &d:doc.snapshot()->model.dependencies)kept[{d.predecessor,d.successor}]=d;
+        QCOMPARE(kept.size(),2);
+        QVERIFY(kept.contains({2,3}));
+        QVERIFY(kept.contains({3,5}));
+        const auto keptRule=kept.value(qMakePair(2,3));
+        const auto keptSolid=kept.value(qMakePair(3,5));
+        QVERIFY(keptRule.workTemplateStepRelationId.has_value());
+        QCOMPARE(keptSolid.sourceType,QString("manual"));
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),original);
+        // Destructive mode requires a second confirmation and drops derived edges.
+        runDelete(doc,"同时删除派生约束");
+        QVERIFY(!doc.snapshot()->catalog.processes.contains(2));
+        QCOMPARE(doc.snapshot()->model.dependencies.size(),1);
+        QCOMPARE(doc.snapshot()->model.dependencies.first().predecessor,2);
+        QCOMPARE(doc.snapshot()->model.dependencies.first().successor,3);
+        QVERIFY(doc.snapshot()->model.dependencies.first().workTemplateStepRelationId.has_value());
     }
 };
 QTEST_MAIN(PflUiTests)

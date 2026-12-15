@@ -209,10 +209,12 @@ void splitFaces(QWidget *parent,text::ProjectDocument &doc,int id){
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     table->setMinimumHeight(300);
     QMap<int,QSpinBox *> durations;
+    QMap<int,QString> faceNames;
     for(const auto &r:*input->model.availableResources)if(r.enabled && r.servesAsWorkface()){
         int i=table->rowCount();
         table->insertRow(i);
         auto *item=new QTableWidgetItem(text::resourceId(r)+" "+r.name);
+        faceNames[r.id]=text::resourceId(r)+" "+r.name;
         item->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);
         table->setItem(i,0,item);
         auto *spin=new QSpinBox;
@@ -225,20 +227,96 @@ void splitFaces(QWidget *parent,text::ProjectDocument &doc,int id){
         durations[r.id]=spin;
     }
     form.row("",table);
+    form.row("",new QLabel("拆分后原任务每条入边传播到所有作业面子任务，每条出边从所有子任务连接到原后继；不会自动串联各作业面。"));
     auto *all=new QSpinBox;
     all->setRange(0,INT_MAX);
     form.row("统一分钟",all);
     QObject::connect(all,&QSpinBox::valueChanged,&form,[&](int minutes){
         for(auto *spin:durations)if(spin->isEnabled())spin->setValue(minutes);
     });
-    for(const auto &d:input->model.dependencies){
-        if(d.predecessor==id)form.row("末项接续",new QLabel("→ "+QString::number(d.successor)));
-        if(d.successor==id)form.row("首项承接",new QLabel(QString::number(d.predecessor)+" →"));
+    QComboBox *policyBox=nullptr;
+    if(!existing.isEmpty()){
+        policyBox=new QComboBox;
+        policyBox->setObjectName("splitInheritance");
+        policyBox->addItem("整体继承原任务外部约束（默认）",int(ProjectDocument::SplitPolicy::Whole));
+        policyBox->addItem("仅新增作业面，不继承外部约束",int(ProjectDocument::SplitPolicy::AddOnly));
+        form.row("补建作业面继承",policyBox);
+        form.row("",new QLabel("只传播所有已有子任务共同且参数一致的整体约束；局部手工边不会传播。"));
     }
     if(!form.submit() || rev!=doc.revision())return;
     QMap<int,int> minutes;
     for(auto [face,spin]:durations.asKeyValueRange())if(spin->value())minutes[face]=spin->value();
-    if(!minutes.empty())checked(parent,doc.split(id,minutes));
+    if(minutes.isEmpty())return;
+    auto policy=policyBox?ProjectDocument::SplitPolicy(policyBox->currentData().toInt())
+                        :ProjectDocument::SplitPolicy::Whole;
+    ProjectDocument draft=doc;
+    const auto errors=draft.split(id,minutes,policy);
+    if(!errors.isEmpty()){
+        QMessageBox::warning(parent,"无法拆分",errors.first().message);
+        return;
+    }
+    if(draft.revision()==doc.revision())return;
+    const auto after=draft.snapshot();
+    if(!after)return;
+    QMap<int,QString> oldNames,newNames;
+    for(const auto &a:input->model.tasks)oldNames[a.id]=text::activityId(a)+" "+a.name;
+    for(const auto &a:after->model.tasks)newNames[a.id]=text::activityId(a)+" "+a.name;
+    QSet<int> oldIds;
+    for(const auto &a:input->model.tasks)oldIds.insert(a.id);
+    QStringList newTasks;
+    for(const auto &a:after->model.tasks)if(!oldIds.contains(a.id)){
+        QStringList facesForTask;
+        for(const auto &q:a.requirements)if(faceNames.contains(q.resourceId))facesForTask<<faceNames.value(q.resourceId);
+        newTasks<<QString("%1  %2  作业面=%3  工期=%4 分钟").arg(text::activityId(a),a.name,
+            facesForTask.join(QStringLiteral("、")),QString::number(a.durationMinutes));
+    }
+    auto describe=[&](const Dependency &d,const QMap<int,QString> &names){
+        return QString("%1 → %2  间隔=%3 %4  类别=%5  来源=%6")
+            .arg(names.value(d.predecessor,QString::number(d.predecessor)),
+                 names.value(d.successor,QString::number(d.successor)),
+                 QString::number(d.lagDays,'g',17),
+                 d.calendar==LagCalendar::Workday?QStringLiteral("工作日"):QStringLiteral("自然日"),
+                 d.category,d.sourceType);
+    };
+    auto dependencyMap=[&](const Input &in){
+        QMap<QString,Dependency> map;
+        for(const auto &d:in.model.dependencies)map[QString("%1>%2").arg(d.predecessor).arg(d.successor)]=d;
+        return map;
+    };
+    auto sameDependency=[](const Dependency &a,const Dependency &b){
+        return a.lagDays==b.lagDays && a.calendar==b.calendar && a.category==b.category;
+    };
+    const auto oldDeps=dependencyMap(*input),newDeps=dependencyMap(*after);
+    QStringList addedEdges,removedEdges;
+    for(auto it=oldDeps.cbegin();it!=oldDeps.cend();++it){
+        auto found=newDeps.constFind(it.key());
+        if(found==newDeps.cend() || !sameDependency(it.value(),found.value()))
+            removedEdges<<describe(it.value(),oldNames);
+    }
+    for(auto it=newDeps.cbegin();it!=newDeps.cend();++it){
+        auto found=oldDeps.constFind(it.key());
+        if(found==oldDeps.cend() || !sameDependency(it.value(),found.value()))
+            addedEdges<<describe(it.value(),newNames);
+    }
+    QStringList details;
+    details<<"受影响的汇总任务：";
+    details<<newNames.value(id,QString("T%1").arg(id));
+    details<<"新增作业面子任务：";
+    details<<(newTasks.isEmpty()?QStringList{"（无）"}:newTasks);
+    details<<"将新增的关系：";
+    details<<(addedEdges.isEmpty()?QStringList{"（无）"}:addedEdges);
+    details<<"将移除或替换的原关系：";
+    details<<(removedEdges.isEmpty()?QStringList{"（无）"}:removedEdges);
+    const bool whole=policy==ProjectDocument::SplitPolicy::Whole;
+    details<<"继承策略："<<(whole?"整体继承原任务外部约束（默认）":"仅新增作业面，不继承外部约束");
+    QMessageBox confirm(QMessageBox::Question,"拆分预览",
+        QString("将新增 %1 个子任务、新增 %2 条关系，并移除或替换 %3 条原关系。\n确认应用本次拆分？")
+            .arg(newTasks.size()).arg(addedEdges.size()).arg(removedEdges.size()),
+        QMessageBox::Ok|QMessageBox::Cancel,parent);
+    confirm.setDefaultButton(QMessageBox::Cancel);
+    confirm.setDetailedText(details.join("\n"));
+    if(confirm.exec()!=QMessageBox::Ok)return;
+    doc=std::move(draft);
 }
 void flowFaces(QWidget *parent,text::ProjectDocument &doc,int id){
     auto input=doc.snapshot();

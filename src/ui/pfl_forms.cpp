@@ -1,4 +1,6 @@
 #include "pfl_form_p.h"
+#include <QIntValidator>
+#include <QRegularExpression>
 
 namespace pf::ui {
 using namespace forms;
@@ -55,100 +57,361 @@ void projectSettings(QWidget *parent,ProjectDocument &doc){
         if(checked(parent,doc.applyChanges(rev,changes)) || rev!=doc.revision())break;
     }
 }
+namespace {
+class CalendarDialog:public QDialog {
+public:
+    explicit CalendarDialog(QWidget *parent=nullptr):QDialog(parent){}
+    std::function<void()> onSubmit;
+    void accept() override {
+        if(onSubmit)onSubmit();
+        else QDialog::accept();
+    }
+};
+QString calendarKey(QString section,QString id,QString date){
+    return section+"\x1f"+id+"\x1f"+date;
+}
+}
 void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
-    if(!doc.snapshot())return;
-    auto rev=doc.revision();
+    auto input=doc.snapshot();
+    if(!input)return;
     auto source=doc.records();
-    Form form(parent,resource.isEmpty()?"项目日历":resource+" 资源日历");
+    const auto rev=doc.revision();
+    const bool project=resource.isEmpty();
+    const QString exceptionId=project?QString():resource;
+    const QString exceptionSection=project?"CALENDAR_EXCEPTIONS":"RESOURCE_AVAILABILITY";
+    const QString attendanceField=project?"working":"available";
+    QMap<QString,Record> existing;
+    for(const auto &r:source){
+        const auto &s=r.at.section;
+        if(s==exceptionSection || (!project && s=="RESOURCE_CAPACITY"))
+            existing[calendarKey(s,value(r,"@id"),value(r,"@date"))]=r;
+    }
+    CalendarDialog dialog(parent);
+    dialog.setWindowTitle(project?"项目日历":"资源日历 · "+resource);
+    auto *layout=new QVBoxLayout(&dialog);
+    auto *form=new QFormLayout;
+    layout->addLayout(form);
     auto *month=new QCalendarWidget;
-    month->setSelectedDate(doc.snapshot()->model.projectStart.date());
-    form.row("选择日期",month);
+    month->setSelectedDate(input->model.projectStart.date());
+    form->addRow("选择日期",month);
+    for(const auto &r:source){
+        if(r.at.section!=exceptionSection || value(r,"@id")!=exceptionId)continue;
+        const auto date=QDate::fromString(value(r,"@date"),Qt::ISODate);
+        if(!date.isValid())continue;
+        QTextCharFormat style;
+        style.setBackground(QColor(value(r,attendanceField)=="false"?"#ffd6d6":"#ccefe4"));
+        month->setDateTextFormat(date,style);
+    }
+    auto *currentAttendance=new QLabel;
+    currentAttendance->setObjectName("currentAttendance");
+    form->addRow("当前日期出勤",currentAttendance);
+    auto *currentCapacity=new QLabel;
+    currentCapacity->setObjectName("currentCapacity");
+    auto *currentNote=new QLabel;
+    currentNote->setObjectName("currentNote");
+    if(!project)form->addRow("当前日期容量",currentCapacity);
+    form->addRow("当前日期备注",currentNote);
+
     auto *days=new QListWidget;
     days->setObjectName("batchDates");
     days->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    form.row("批量日期",days);
+    days->setMinimumHeight(96);
+    form->addRow("批量日期",days);
     auto *add=new QPushButton("加入日期（可跨月）");
-    form.row("",add);
     auto *discard=new QPushButton("移除所选日期");
-    form.row("",discard);
-    QObject::connect(discard,&QPushButton::clicked,&form,[=]{
-        for(auto *item:days->selectedItems())delete item;
-    });
-    QObject::connect(add,&QPushButton::clicked,&form,[=]{
-        auto day=month->selectedDate().toString(Qt::ISODate);
-        if(days->findItems(day,Qt::MatchExactly).empty())days->addItem(day);
-    });
-    auto *mode=new QComboBox;
-    mode->setObjectName("calendarMode");
-    mode->addItems({"上班","休息","恢复默认","保持出勤设置"});
-    form.row("出勤",mode);
+    auto *dateRow=new QWidget;
+    auto *dateButtons=new QHBoxLayout(dateRow);
+    dateButtons->setContentsMargins(0,0,0,0);
+    dateButtons->addWidget(add);
+    dateButtons->addWidget(discard);
+    form->addRow("",dateRow);
+
+    auto makeMode=[](QString name,QList<QPair<QString,QString>> entries){
+        auto *box=new QComboBox;
+        box->setObjectName(name);
+        for(const auto &entry:entries)box->addItem(entry.first,entry.second);
+        return box;
+    };
+    auto *attendanceMode=makeMode("calendarMode",{
+        {"保持不变","keep"},{"设为上班","working"},{"设为休息","resting"},{"恢复默认","clear"}});
+    form->addRow("出勤批量操作",attendanceMode);
+    auto *capacityMode=makeMode("capacityMode",{{"保持不变","keep"},{"设为容量","set"},{"恢复默认","clear"}});
+    auto *capacity=new QLineEdit;
+    capacity->setObjectName("dailyCapacity");
+    capacity->setValidator(new QIntValidator(1,INT_MAX,capacity));
+    capacity->setPlaceholderText("正整数");
+    if(!project){
+        form->addRow("容量批量操作",capacityMode);
+        form->addRow("每日容量",capacity);
+    }else{
+        capacityMode->setParent(&dialog);
+        capacity->setParent(&dialog);
+        capacityMode->hide();
+        capacity->hide();
+    }
+    auto *noteMode=makeMode("noteMode",{{"保持不变","keep"},{"设置备注","set"},{"清空备注","clear"}});
     auto *note=new QLineEdit;
     note->setObjectName("calendarNote");
-    form.row("备注",note);
-    auto *capacity=new QLineEdit(&form);
-    capacity->setObjectName("dailyCapacity");
-    if(!resource.isEmpty()){
-        form.row("每日容量（整数）",capacity);
-        form.row("",new QLabel("项目休息日优先。清空已设置的容量可恢复默认。"));
-    }else capacity->hide();
-    auto section=resource.isEmpty()?"CALENDAR_EXCEPTIONS":"RESOURCE_AVAILABILITY";
-    auto field=resource.isEmpty()?"working":"available";
-    QMap<QPair<QString,QString>,Record> existing;
-    for(const auto &r:source)if((r.at.section==section || (!resource.isEmpty() && r.at.section=="RESOURCE_CAPACITY")) &&
-            value(r,"@id")==resource){
-        existing[{r.at.section,value(r,"@date")}]=r;
-        QTextCharFormat style;
-        style.setBackground(QColor(value(r,field)=="false"?"#ffd6d6":"#ccefe4"));
-        month->setDateTextFormat(QDate::fromString(value(r,"@date"),Qt::ISODate),style);
-    }
-    auto load=[&]{
-        auto date=month->selectedDate().toString(Qt::ISODate);
-        auto r=existing.value({section,date});
-        mode->setCurrentIndex(r.fields.empty()?3:value(r,field)=="true"?0:1);
-        note->setText(value(r,"name"));
-        capacity->setText(value(existing.value({"RESOURCE_CAPACITY",date}),"capacity"));
+    note->setPlaceholderText("写入例外记录的名称；清空备注只移除名称");
+    form->addRow("备注批量操作",noteMode);
+    form->addRow("备注内容",note);
+    auto *resetAll=new QPushButton("恢复出勤和容量默认");
+    resetAll->setObjectName("resetAllDefaults");
+    form->addRow("",resetAll);
+
+    auto *summary=new QLabel;
+    summary->setObjectName("batchSummary");
+    summary->setWordWrap(true);
+    summary->setMinimumHeight(76);
+    summary->setAlignment(Qt::AlignTop|Qt::AlignLeft);
+    layout->addWidget(summary);
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText("确定");
+    buttons->button(QDialogButtonBox::Cancel)->setText("取消");
+    layout->addWidget(buttons);
+
+    auto selectedDays=[&]{
+        QStringList result;
+        for(int i=0;i<days->count();++i)result<<days->item(i)->text();
+        return result;
     };
-    load();
-    auto initialCapacity=capacity->text();
-    auto initialNote=note->text();
-    QObject::connect(month,&QCalendarWidget::selectionChanged,&form,[&]{
-        initialCapacity=value(existing.value({"RESOURCE_CAPACITY",month->selectedDate().toString(Qt::ISODate)}),"capacity");
-        initialNote=value(existing.value({section,month->selectedDate().toString(Qt::ISODate)}),"name");
+    auto updateCurrent=[&]{
+        const auto day=month->selectedDate().toString(Qt::ISODate);
+        const auto exception=existing.value(calendarKey(exceptionSection,exceptionId,day));
+        if(exception.fields.isEmpty())
+            currentAttendance->setText(project?"未设置（按项目规则）":"未设置（跟随项目日历）");
+        else currentAttendance->setText(value(exception,attendanceField)=="true"?"上班":"休息");
+        currentNote->setText(value(exception,"name").isEmpty()?"（无）":value(exception,"name"));
+        if(!project){
+            const auto capacityRecord=existing.value(calendarKey("RESOURCE_CAPACITY",resource,day));
+            currentCapacity->setText(value(capacityRecord,"capacity").isEmpty()?"默认":value(capacityRecord,"capacity"));
+        }
+    };
+    auto dataLabel=[](const QComboBox *box){
+        return box->currentData().toString();
+    };
+    auto attendanceText=[&](QString data){
+        if(data=="working")return QString("设为上班");
+        if(data=="resting")return QString("设为休息");
+        if(data=="clear")return QString("恢复默认");
+        return QString("保持不变");
+    };
+    auto capacityText=[&](QString data){
+        if(data=="set")return QString("设为 %1").arg(capacity->text().trimmed().isEmpty()?"（未填）":capacity->text().trimmed());
+        if(data=="clear")return QString("恢复默认");
+        return QString("保持不变");
+    };
+    auto noteText=[&](QString data){
+        if(data=="set")return QString("设为“%1”").arg(note->text());
+        if(data=="clear")return QString("清空备注");
+        return QString("保持不变");
+    };
+    auto updateSummary=[&]{
+        const auto list=selectedDays();
+        QString text=QString("已选日期 %1 个").arg(list.size());
+        if(list.isEmpty()){
+            summary->setText(text+"。请先加入至少一个日期。");
+            return;
+        }
+        text+="："+list.join("、");
+        const auto attendance=dataLabel(attendanceMode);
+        text+="\n出勤："+attendanceText(attendance);
+        if(!project)text+="；容量："+capacityText(dataLabel(capacityMode));
+        text+="；备注："+noteText(dataLabel(noteMode));
+        const auto noteAction=dataLabel(noteMode);
+        if(noteAction=="set" && !note->text().isEmpty() && attendance!="working" && attendance!="resting"){
+            QStringList missing;
+            for(const auto &day:list)
+                if(!existing.contains(calendarKey(exceptionSection,exceptionId,day)))missing<<day;
+            if(!missing.isEmpty())
+                text+="\n提示：以下日期没有例外记录，仅设置备注会被拒绝："+missing.join("、");
+        }
+        summary->setText(text);
+    };
+
+    bool loading=true;
+    const auto initialDay=month->selectedDate().toString(Qt::ISODate);
+    const auto initialException=existing.value(calendarKey(exceptionSection,exceptionId,initialDay));
+    attendanceMode->setCurrentIndex(attendanceMode->findData("keep"));
+    capacityMode->setCurrentIndex(capacityMode->findData("keep"));
+    noteMode->setCurrentIndex(noteMode->findData("keep"));
+    note->setText(value(initialException,"name"));
+    if(!project)capacity->setText(value(existing.value(calendarKey("RESOURCE_CAPACITY",resource,initialDay)),"capacity"));
+    loading=false;
+
+    QObject::connect(month,&QCalendarWidget::selectionChanged,&dialog,updateCurrent);
+    QObject::connect(add,&QPushButton::clicked,&dialog,[&]{
+        const auto day=month->selectedDate().toString(Qt::ISODate);
+        if(days->findItems(day,Qt::MatchExactly).isEmpty())days->addItem(day);
+        updateSummary();
     });
-    QObject::connect(month,&QCalendarWidget::selectionChanged,&form,load);
-    if(!form.submit())return;
-    if(!days->count())add->click();
-    QVector<Change> changes;
-    for(int i=0;i<days->count();++i){
-        auto day=days->item(i)->text();
-        auto set=[&](QString type,QString key,QString v){
-            auto record=existing.value({type,day});
-            Change change;
-            if(!record.fields.empty())change.before=record;
-            if(!v.isEmpty()){
-                record.at.section=type;
-                put(record,"@date",day);
-                put(record,"@id",resource);
-                put(record,key,v);
-                if(type==section && (note->isModified() || note->text()!=initialNote))put(record,"name",note->text(),true);
-                change.after=record;
+    QObject::connect(discard,&QPushButton::clicked,&dialog,[&]{
+        for(auto *item:days->selectedItems())delete item;
+        updateSummary();
+    });
+    QObject::connect(attendanceMode,&QComboBox::currentIndexChanged,&dialog,updateSummary);
+    QObject::connect(capacityMode,&QComboBox::currentIndexChanged,&dialog,updateSummary);
+    QObject::connect(noteMode,&QComboBox::currentIndexChanged,&dialog,updateSummary);
+    QObject::connect(resetAll,&QPushButton::clicked,&dialog,[&]{
+        QSignalBlocker block(attendanceMode),capacityBlock(capacityMode);
+        attendanceMode->setCurrentIndex(attendanceMode->findData("clear"));
+        if(!project)capacityMode->setCurrentIndex(capacityMode->findData("clear"));
+        updateSummary();
+    });
+    auto connectEditor=[&](QLineEdit *edit,QComboBox *mode){
+        QObject::connect(edit,&QLineEdit::textEdited,&dialog,[&,edit,mode]{
+            if(loading)return;
+            if(mode->currentData().toString()!="set"){
+                QSignalBlocker block(mode);
+                mode->setCurrentIndex(mode->findData("set"));
             }
-            if(change.before || change.after)changes.append(change);
-        };
-        if(mode->currentIndex()!=3)
-            set(section,field,mode->currentIndex()==2?"":mode->currentIndex()==0?"true":"false");
-        else if(note->text()!=initialNote){
-            auto old=existing.value({section,day});
-            if(old.fields.empty()){
-                QMessageBox::warning(parent,"日历备注","新增备注时请选择上班或休息。");
+            updateSummary();
+        });
+        QObject::connect(edit,&QLineEdit::textChanged,&dialog,[&,edit,mode]{
+            if(loading)return;
+            if(mode->currentData().toString()=="keep"){
+                QSignalBlocker block(mode);
+                mode->setCurrentIndex(mode->findData("set"));
+            }
+            updateSummary();
+        });
+    };
+    connectEditor(note,noteMode);
+    if(!project)connectEditor(capacity,capacityMode);
+
+    auto finish=[&]{dialog.QDialog::accept();};
+    auto commit=[&]{
+        const auto list=selectedDays();
+        if(list.isEmpty()){
+            finish();
+            return;
+        }
+        const auto attendance=attendanceMode->currentData().toString();
+        const auto cap=project?QString("keep"):capacityMode->currentData().toString();
+        const auto noteAction=noteMode->currentData().toString();
+        const auto noteValue=note->text();
+        if(attendance=="keep" && cap=="keep" && noteAction=="keep"){
+            finish();
+            return;
+        }
+        int capValue=0;
+        if(!project && cap=="set"){
+            const auto text=capacity->text().trimmed();
+            static const QRegularExpression digits("^[1-9][0-9]*$");
+            bool ok=false;
+            const int parsed=text.toInt(&ok);
+            if(!ok || !digits.match(text).hasMatch() || parsed<=0){
+                QMessageBox::warning(&dialog,"每日容量","容量必须为正整数，本次未提交。");
                 return;
             }
-            set(section,field,value(old,field));
+            capValue=parsed;
         }
-        if(!resource.isEmpty() && (mode->currentIndex()==2 || capacity->isModified() || capacity->text()!=initialCapacity))
-            set("RESOURCE_CAPACITY","capacity",mode->currentIndex()==2?"":capacity->text());
-    }
-    checked(parent,doc.applyChanges(rev,changes));
+        QString resolvedNote=noteAction;
+        if(noteAction=="set" && noteValue.isEmpty())resolvedNote="clear";
+        if(resolvedNote=="set" && attendance=="clear"){
+            QMessageBox::warning(&dialog,"备注与出勤冲突","恢复出勤默认会删除例外记录，无法同时设置备注；请调整批量意图后再提交。");
+            return;
+        }
+        QMap<QString,Record> working=existing;
+        QSet<QString> touched;
+        QStringList missingNotes;
+        for(const auto &day:list){
+            const auto exceptionKey=calendarKey(exceptionSection,exceptionId,day);
+            if(attendance=="working" || attendance=="resting"){
+                Record record=working.value(exceptionKey);
+                if(record.fields.isEmpty())record.at.section=exceptionSection;
+                if(project)record.fields.remove("@id");
+                else record.fields["@id"].value=resource;
+                record.fields["@date"].value=day;
+                record.fields[attendanceField].value=attendance=="working"?"true":"false";
+                record.fields[attendanceField].quoted=false;
+                working[exceptionKey]=record;
+                touched.insert(exceptionKey);
+            }else if(attendance=="clear"){
+                if(working.contains(exceptionKey)){
+                    working.remove(exceptionKey);
+                    touched.insert(exceptionKey);
+                }
+            }
+            if(resolvedNote=="set"){
+                auto it=working.find(exceptionKey);
+                if(it==working.end() || it->fields.isEmpty()){
+                    missingNotes<<day;
+                }else{
+                    it->fields["name"].value=noteValue;
+                    it->fields["name"].quoted=true;
+                    touched.insert(exceptionKey);
+                }
+            }else if(resolvedNote=="clear"){
+                auto it=working.find(exceptionKey);
+                if(it!=working.end() && it->fields.contains("name")){
+                    it->fields.remove("name");
+                    touched.insert(exceptionKey);
+                }
+            }
+            if(!project){
+                const auto capacityKey=calendarKey("RESOURCE_CAPACITY",resource,day);
+                if(cap=="set"){
+                    Record record=working.value(capacityKey);
+                    record.at.section="RESOURCE_CAPACITY";
+                    record.fields["@id"].value=resource;
+                    record.fields["@date"].value=day;
+                    record.fields["capacity"].value=QString::number(capValue);
+                    record.fields["capacity"].quoted=false;
+                    working[capacityKey]=record;
+                    touched.insert(capacityKey);
+                }else if(cap=="clear"){
+                    if(working.contains(capacityKey)){
+                        working.remove(capacityKey);
+                        touched.insert(capacityKey);
+                    }
+                }
+            }
+        }
+        if(!missingNotes.isEmpty()){
+            QMessageBox::warning(&dialog,"备注需要例外记录",
+                QString("以下日期没有例外记录，不能只设置备注：\n%1\n请为这些日期选择上班或休息，或将其从批量日期移除。")
+                    .arg(missingNotes.join("、")));
+            return;
+        }
+        auto sameRecord=[](const Record &a,const Record &b){
+            if(a.fields.size()!=b.fields.size())return false;
+            for(auto it=a.fields.cbegin(),jt=b.fields.cbegin();it!=a.fields.cend();++it,++jt)
+                if(it.key()!=jt.key() || it->value!=jt->value || it->quoted!=jt->quoted)return false;
+            return true;
+        };
+        QStringList changedKeys=touched.values();
+        changedKeys.sort();
+        QVector<Change> changes;
+        for(const auto &key:changedKeys){
+            const auto before=existing.value(key);
+            const auto after=working.value(key);
+            const bool hasBefore=!before.fields.isEmpty();
+            const bool hasAfter=!after.fields.isEmpty();
+            if(hasBefore && hasAfter && sameRecord(before,after))continue;
+            Change change;
+            if(hasBefore)change.before=before;
+            if(hasAfter)change.after=after;
+            changes.append(change);
+        }
+        if(changes.isEmpty()){
+            finish();
+            return;
+        }
+        const auto errors=doc.applyChanges(rev,changes);
+        if(!errors.isEmpty()){
+            QMessageBox::warning(&dialog,"无法提交批量日历",errors.first().message);
+            return;
+        }
+        finish();
+    };
+    dialog.onSubmit=commit;
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{dialog.accept();});
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    updateCurrent();
+    updateSummary();
+    dialog.resize(620,680);
+    dialog.exec();
 }
 namespace forms {
 void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::optional<Record> original,QVector<Change> *batch){

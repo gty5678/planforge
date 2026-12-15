@@ -6,7 +6,7 @@
 
 - 用“文件”打开或新建 PFL。任务和资源可双击，项目设置、工序模板、路径与空间、现场操作由菜单进入。管理器内每次“确定”提交到内存，取消当前表单不提交。关闭管理器保留先前确认的修改，并合并刷新。每次确认可独立撤销，只有保存才覆盖工程。
 - 多记录修改用当前版本和实体键匹配。重复且无法区分的现场记录拒绝更新。改字段只替换字段值，删除整行内容时保留行尾注释。撤销保存修改前后的字节，超大工程仍需评估内存占用。外部冲突以磁盘字节检查为准。
-- “项目设置”中班次格式如 `08:00-12:00,13:00-17:00`。工时填 `none` 代表无上限。日期用 `2026-10-01`，现场时刻用 `2026-10-01T08:15:30`。日历先逐日加入批量日期，再设置出勤、备注和容量。未加入日期时只处理当前日。
+- “项目设置”中班次格式如 `08:00-12:00,13:00-17:00`。工时填 `none` 代表无上限。日期用 `2026-10-01`，现场时刻用 `2026-10-01T08:15:30`。日历先逐日加入批量日期，再分别设置出勤、容量与备注的“保持不变 / 设置 / 恢复默认（或清空）”意图；未加入日期时提交为空操作。容量控件只对资源日历显示；只改备注需要目标日期已有例外记录，否则拒绝并列出日期。
 - 自动排程、任务展开深度按规范路径分开记忆。另存后采用目标路径偏好。图表层级、缩放、控制链和里程碑偏好按工程路径和图种分别记忆。历史归档内嵌 PFL 快照和结果，可在移动归档后只读查看。普通结果文件严格匹配当前规范路径、引擎、输入指纹。另存后需重新导出普通结果。只有“设为基准”写入 PREVIOUS_PLAN。
 - 旧加班开关已展开成班次和例外。原始开关、旧偏好、旧备忘和缺少输入快照的排程历史仅可查迁移归档。原生程序不读取旧库，不用 SQLite，也不复制旧版自动保存行为。
 
@@ -20,11 +20,11 @@ P0-03 | TaskDialog、TaskTree、pfl_forms | 共享 Widgets 和原生表单 | nat
 P0-04 | 重新排程、自动排程、取消排程 | solve、fingerprint、ChartData | nativeEditing、nativeGallery | 同指纹可复用当前结果，largeProjectDebounce、crewBatch 验证自动请求合并
 P1-01 | 项目 → 项目设置、项目日历 | PROJECT、CALENDAR、CALENDAR_EXCEPTIONS | nativeGallery | 测开工精确时间、none、跨月例外和撤销。无旧加班开关
 P1-02 | 项目 → 工种与颜色 | TRADES、trade、skills | compoundChanges、nativeBusinessForms | 颜色、排序、改名和引用保护。没有拖动排序
-P1-03 | 施工资源 → 资源日历 | RESOURCES、RESOURCE_AVAILABILITY、RESOURCE_CAPACITY | nativeEditing、nativeBusinessForms | crewBatch 验证跨月出勤、每日容量保留和重排。资源容量与需求保留小数。每日容量遵守现有整数契约。资源分类使用类型选择与搜索
+P1-03 | 施工资源 → 资源日历 | RESOURCES、RESOURCE_AVAILABILITY、RESOURCE_CAPACITY | crewBatch、calendarIndependentFields、projectCalendarHidesCapacityAndKeepsNotes | 出勤、容量、备注独立 Keep/Set/Clear；跨月日期混合修改互不覆盖，清空/恢复不串改其他字段；项目日历隐藏容量；非法容量、缺例外备注拒绝且可纠正再提交；一次原子提交与一次重排。每日容量遵守正整数契约
 P1-04 | 新增任务、子项、拖放、删除子树 | TASKS、EVENTS、REQUIREMENTS、parent、sort_order、manual_order | nativeEditing、nativeEventForm、taskLifecycle | 删除列出分区计数，禁止无效引用。排程后使用图表层级与顺序，手工拖放写入顺序字段
 P1-05 | 项目 → 约束关系、约束总览 | DEPENDENCIES、PROCESS_LINKS、STEP_LINKS | nativeBusinessForms、nativeProject | 显式关系支持批量。生成关系在总览按规则定位。作业面串联支持拖动排序，部分总览项只供查看
-P1-06 | 按作业面拆分、作业面流水 | TASKS、REQUIREMENTS、DEPENDENCIES | taskLifecycle、workfaceCommands | 重复跳过、按面补齐。约束关系 → 作业面串联按勾选顺序建立 FS。拒绝作业面不唯一的汇总
-P1-07 | 工序模板、应用模板 | PROCESSES、WORK_STEPS、PROCESS_LINKS、STEP_LINKS、process、instance、step | nativeProject、nativeGallery | 可复制其他 PFL 工序库、查询实例、指定父级及最早开始、创建单项或分步实例。删除工序预览解除引用。没有独立公共库服务
+P1-06 | 按作业面拆分、作业面流水 | TASKS、REQUIREMENTS、DEPENDENCIES | taskLifecycle、workfaceCommands、splitWholeConstraints、splitEventAndRejections、splitSupplementConflict、splitPreviewAndUndo | 默认整体继承：原任务每条显式 FS 入边传播到所有子任务、出边从所有子任务接回原后继，保留间隔/日历/类别，来源为显式 manual。补建作业面只传播所有已有子任务共同且参数一致的整体约束，局部手工/流水边不传播；参数冲突时拒绝默认模式，可用显式“仅新增作业面”不继承。拆分前 GUI 预览新增/移除边与受影响任务。拒绝实绩、基准、模板/路线、非固定工期和父级作业面绑定；同一文档事务、一次撤销。不提供首尾继承模式
+P1-07 | 工序模板、应用模板 | PROCESSES、WORK_STEPS、PROCESS_LINKS、STEP_LINKS、process、instance、step | nativeProject、nativeGallery、detachProcessKeepsEffectiveEdges、processDeleteDialogKeepsOrDropsDerived | 可复制其他 PFL 工序库、查询实例、指定父级及最早开始、创建单项或分步实例。删除工序默认“解除继承，保留施工逻辑”：预演解除引用与规则删除后，将即将消失的有效 FS 固化为显式 manual 边，保留仍有规则支撑的边与显式覆盖且不重复；语义冲突时拒绝默认模式。可选“同时删除派生约束”破坏性模式并二次确认，列出将消失的边与受影响任务。没有独立公共库服务
 P1-08 | 路径与空间、应用模板 | PATH_NODES、PATH_SEGMENTS、RESOURCES、ROUTES、ROUTE_STEPS | compoundChanges、nativeBusinessForms、nativeProject | 通道与路段同时创建，路线预览用文档副本编译。阻止新增断点或从不连通路线生成物流。已有断点可打开修复。删除路线保留已有任务和显式关系
 P1-09 | 现场 → 施工实绩、实际工作区间、选中任务的生产率 | ACTUALS、ACTUAL_WORK、TASKS、PROCESSES | nativeBusinessForms | 可批量新增多任务实绩和工作区间，生产率可显式同步。既有实绩逐条编辑
 P1-10 | 现场、路径与空间、现场时间线与冲突 | REQUIREMENTS、ACTUAL_OCCUPANCY、SPACE_STATE、SPACE_CONDITIONS、SPACE_EFFECTS、MATERIALS、DELIVERIES、MATERIAL_DEMANDS、ACTUAL_CONSUMPTION | nativeBusinessForms、roundtrip | 分数需求和首段已测试。支持跨类别批量新增，材料定义单独维护。未覆盖全部库存边界
@@ -32,6 +32,14 @@ P1-11 | 横道图、双代号、单代号、班组工作区间 | ScheduleResult�
 P2-01 | 文件 → 保存结果、打开结果，结果历史 → 归档、查看 | resultFile/readResult、独立 history.json | nativeEditing、history | 归档只读，旧库历史不重放
 P2-02 | 任务层级、自动排程、图表控制、最近 | QSettings | nativeGallery 部分 | 旧偏好不自动导入。验证不同网络图缩放独立、重开恢复
 P2-03 | 下表及 ACCEPTANCE.md | 测试临时副本 | Windows Release | 150% 离屏复测通过。macOS/Linux、人工高 DPI、小窗口和全量性能未验收
+
+## P0 正确性修复：拆分、工序解除继承与批量日历
+
+- **作业面拆分（P0-01）**：`ProjectDocument::split()` 默认 `SplitPolicy::Whole` 将原任务每条显式 FS 入边复制到全部执行子任务，每条显式出边从全部执行子任务接回原后继；保留 `lag_days`、自然日/工作日、业务类别和适用的显式来源，生成边不写模板规则编号，旧展开的模板来源归一为 `manual`。汇总任务不再作为 FS 端点；原边转换与子任务/需求新增在同一 `applyChanges()` 事务内完成，一次撤销、一次刷新/重排。
+- **补建作业面**：只把全部已有执行子任务共同且间隔、日历、类别一致的整组外部约束传播给新子任务；只在部分子任务上的局部边（含 `workface_flow` 流水关系）不猜测、不传播，继续由作业面流水/串联功能单独维护。同端点参数不一致时默认模式给出冲突诊断并保持原字节，GUI 可显式选择“仅新增作业面，不继承外部约束”。已有子任务、边和实绩不重建。
+- **拆分拒绝边界**：父任务已有实绩、基准/历史区间、模板实例、步骤/路线引用、非固定工期或已有作业面资源绑定时拒绝并无损；关联实绩/现场/基准记录、无唯一作业面的已有子任务、无效作业面或不足 5 分钟、编号/顺序溢出均在完整候选文档校验前拒绝。拆分只拒绝模板/路线生成关系，不擅自解除。本轮不提供“仅首项承接/末项接续”模式。
+- **工序解除继承（P0-02）**：删除工序默认先编译前态 `Input.model.dependencies`，在独立候选文档预演解除任务引用与删除工序/步骤/规则，收集将消失的有效边；将没有规则继续支撑的边固化为显式 `DEPENDENCIES`（`source=manual`，保留端点、间隔、日历、类别），其余仍由规则生成的边不固化。显式同端点覆盖优先且不重复；若删除后同端点约束变化或出现新有效边，默认模式给出冲突诊断并拒绝提交。破坏性模式显式跳过固化，并在二次确认中列出消失的边与受影响任务。任务工期、资源绑定、实绩、生产率和独立手工关系保留；整个操作是一笔文档事务。
+- **批量日历（P0-03）**：选择日期、查看当前日期属性、批量应用意图三者分离；单日属性加载只更新只读摘要，不改变批量意图，切换日期/月份不重置已选意图。出勤、容量、备注分别维护 Keep / Set / Clear：出勤区分未设置、上班/可用、休息/不可用；恢复出勤默认删除出勤例外，恢复容量默认仅删除 `RESOURCE_CAPACITY`；清空备注只移除 `name`，保留出勤与容量；项目日历隐藏容量控件。仅设置备注要求目标日期已有例外或同一批次同时设置出勤，否则列出缺失日期拒绝整批。提交前摘要显示日期数与各字段操作及受影响日期；所有日期一次 `applyChanges()`，失败可纠正后重试，全部 Keep/空选为空操作不增加 revision 或触发重排。
 
 ## 代码与回归定位
 
@@ -99,7 +107,7 @@ rendersScheduledTreeAndScrollableChart | chart_tests、nativeGallery | 共享图
 resourceManagerPersistsCrewCapabilities | nativeBusinessForms | 工种改名联动已有班组技能，未测全部分类
 newProjectCanAddFirstCrewAndFinishRecalculation | nativeBusinessForms | 使用已存在班组，首次创建班组流程未单测
 calendarAndRelationshipSearchUseStoredData | nativeGallery、crewBatch | 验证项目、班组跨月例外及排程移动，未测每日容量导致的并行度变化
-crewCalendarBatchesAcrossMonthsAndRestoresProjectRules | nativeGallery、crewBatch | 验证项目、班组跨月例外及排程移动，未测每日容量导致的并行度变化
+crewCalendarBatchesAcrossMonthsAndRestoresProjectRules | nativeGallery、crewBatch、calendarIndependentFields | 验证项目、班组跨月例外、独立字段意图及排程移动；每日容量对并行度的影响由引擎测试覆盖
 crewCalendarCapacityRecalculatesPreviouslySerialWorkfaces | nativeGallery、crewBatch | 验证项目、班组跨月例外及排程移动，未测每日容量导致的并行度变化
 taskTreeShowsOriginalTaskDetails | nativeGallery、nativeEditing | 截图及显示日期断言，未逐列断言
 taskAndGanttRowsSortWithinHierarchyWithUndatedLast | chart_tests、nativeGallery | 发布后树与横道图共用排序，未复刻所有同日汇总组合

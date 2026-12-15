@@ -7,11 +7,22 @@ public:
     struct Change {
         std::optional<Record> before, after;
     };
+    enum class SplitPolicy {
+        Whole,   // propagate whole-task external constraints to every execution workface
+        AddOnly  // explicit supplement mode: add workfaces without inheriting external constraints
+    };
+    struct ProcessDetachPlan {
+        QVector<Change> changes;
+        QVector<Diagnostic> diagnostics;
+        QStringList disappearedEdges, solidifiedEdges, affectedTasks, removedRecords;
+    };
     QVector<Diagnostic> applyChanges(quint64 expected,const QVector<Change> &changes);
     QVector<Diagnostic> changeTrade(quint64 expected,const QString &oldName,
                                     const QString &name,const QString &color,int order);
     QVector<Change> detachRoute(int id) const;
     QVector<Change> detachProcess(int id) const;
+    QVector<Change> detachProcess(int id,bool preserveDerived) const;
+    ProcessDetachPlan planDetachProcess(int id,bool preserveDerived=true) const;
     QVector<Change> copyProcesses(const ProjectDocument &source) const;
     QVector<Diagnostic> sequenceFaces(quint64 expected,int parent,const QVector<int> &ordered,
                                       int lag,LagCalendar calendar);
@@ -33,7 +44,8 @@ public:
     QVector<Diagnostic> updateRecord(int index,const Record &record);
     QVector<Diagnostic> insertRecord(const Record &record);
     QVector<Diagnostic> removeRecord(int index);
-    QVector<Diagnostic> split(int parent,const QMap<int,int> &minutes);
+    QVector<Diagnostic> split(int parent,const QMap<int,int> &minutes,
+                              SplitPolicy policy=SplitPolicy::Whole);
     QVector<Diagnostic> flow(int from,int to,int lagDays);
     QVector<Diagnostic> instantiate(int templateId,bool route,const QString &name,
                                     std::optional<int> parent={},QDateTime earliest={},bool singleTask=false);

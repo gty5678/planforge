@@ -543,76 +543,229 @@ QVector<Diagnostic> ProjectDocument::moveTask(int id,std::optional<int> parent,s
     }
     return applyChanges(revision_,changes);
 }
-QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minutes){
+namespace {
+struct SplitEdgeSpec {
+    QString predecessor,successor;
+    double lagDays=0;
+    LagCalendar calendar=LagCalendar::CalendarDay;
+    QString category="process",source="manual";
+};
+QString textToken(LagCalendar calendar){return token(calendar);}
+QString normalizedExplicitSource(QString source){
+    if(source.isEmpty())return "manual";
+    if(source=="process_template" || source=="work_template")return "manual";
+    return source;
+}
+Record dependencyRecord(const SplitEdgeSpec &e){
+    Record r;
+    r.at.section="DEPENDENCIES";
+    r.at.entity=e.predecessor;
+    r.fields["@id"].value=e.predecessor;
+    r.fields["@arrow"].value="->";
+    r.fields["@to"].value=e.successor;
+    r.fields["lag_days"].value=QString::number(e.lagDays,'g',17);
+    r.fields["calendar"].value=textToken(e.calendar);
+    r.fields["category"].value=e.category;
+    r.fields["source"].value=normalizedExplicitSource(e.source);
+    return r;
+}
+void normalizeDependencySource(Record &row){
+    auto it=row.fields.find("source");
+    if(it!=row.fields.end() && (it->value=="process_template" || it->value=="work_template")){
+        it->value="manual";
+        it->quoted=false;
+    }
+}
+}
+QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minutes,SplitPolicy policy){
     if(!input_ || minutes.empty())return fileError(path_,"请选择作业面");
     const QString task="T"+QString::number(parent);
-    const auto faces=workfaceIds(*input_);
     const auto &model=input_->model;
-    QSet<int> existing;
+    QMap<int,Resource> resources;
+    if(model.availableResources)for(const auto &r:*model.availableResources)resources[r.id]=r;
+    for(const auto &a:model.tasks)for(const auto &r:a.resources)resources[r.id]=r;
+    QSet<QString> workfaceKeys;
+    for(const auto &r:resources)
+        if(r.type==ResourceType::Workface || (r.type==ResourceType::Access && r.isWorkface))
+            workfaceKeys.insert(resourceId(r));
+    const auto faces=workfaceIds(*input_);
+    const Activity *parentTask=nullptr;
+    for(const auto &a:model.tasks)if(a.id==parent){parentTask=&a;break;}
+    if(!parentTask || parentTask->type==ActivityType::Milestone)return fileError(path_,"只能拆分施工任务");
+    if(parentTask->processTemplateId || parentTask->workTemplateStepId || parentTask->templateInstanceId ||
+       parentTask->routeTemplateId || parentTask->execution.status!=ExecutionStatus::Unknown ||
+       parentTask->production.mode!=DurationMode::Fixed || parentTask->previousDates ||
+       parentTask->previousCrewId || parentTask->previousProductiveIntervals)
+        return fileError(path_,"已有实绩、基准、模板、路线或非固定工期的任务不能拆分");
+    for(const auto &d:model.dependencies){
+        if(d.predecessor!=parent && d.successor!=parent)continue;
+        if(d.templateRelationId || d.workTemplateStepRelationId)
+            return fileError(path_,"请先调整模板生成关系，再按作业面拆分");
+    }
+    QMap<int,int> existingFaces;
+    QVector<int> existingChildren;
     int lastOrder=0;
     for(const auto &a:model.tasks){
-        if(a.parentId==parent){
-            int face=0;
-            for(const auto &q:a.requirements)if(faces.contains(q.resourceId)){
-                if(face)return fileError(path_,"已有子任务对应多个作业面");
-                face=q.resourceId;
-            }
-            if(!face || existing.contains(face))return fileError(path_,"已有子任务无法唯一匹配作业面");
-            existing.insert(face);
-            lastOrder=std::max(lastOrder,a.sortOrder);
+        if(a.parentId!=parent)continue;
+        if(a.type==ActivityType::Milestone)return fileError(path_,"已有子任务事件无法唯一匹配作业面");
+        int face=0;
+        for(const auto &q:a.requirements)if(faces.contains(q.resourceId)){
+            if(face)return fileError(path_,"已有子任务对应多个作业面");
+            face=q.resourceId;
         }
-        if(a.id==parent && (a.templateInstanceId || a.routeTemplateId || a.execution.status!=ExecutionStatus::Unknown ||
-           a.production.mode!=DurationMode::Fixed || a.previousDates || a.previousCrewId || a.previousProductiveIntervals))
-            return fileError(path_,"已有实绩、基准、模板或非固定工期的任务不能拆分");
+        if(!face || existingFaces.contains(face))return fileError(path_,"已有子任务无法唯一匹配作业面，请先补齐绑定");
+        existingFaces[face]=a.id;
+        existingChildren.append(a.id);
+        lastOrder=std::max(lastOrder,a.sortOrder);
+        if(a.processTemplateId || a.workTemplateStepId || a.templateInstanceId || a.routeTemplateId)
+            return fileError(path_,"补建作业面前请先处理已有子任务的模板或路线引用");
     }
-    for(const auto &d:model.dependencies)
-        if((d.predecessor==parent || d.successor==parent) && d.sourceType!="manual")
-            return fileError(path_,"请先调整生成关系");
+    if(!existingChildren.isEmpty())for(const auto &d:model.dependencies){
+        if((d.templateRelationId || d.workTemplateStepRelationId) &&
+           (existingChildren.contains(d.predecessor) || existingChildren.contains(d.successor)))
+            return fileError(path_,"补建作业面前请先处理已有子任务的模板生成关系");
+    }
+    QMap<int,int> newFaces;
+    for(auto [face,duration]:minutes.asKeyValueRange()){
+        if(!faces.contains(face) || duration<5)return fileError(path_,"需要启用的作业面和至少五分钟工期");
+        if(existingFaces.contains(face))continue;
+        newFaces[face]=duration;
+    }
+    if(newFaces.isEmpty())return {};
     Record original;
-    Document shared,links;
-    for(const auto &row:std::as_const(syntax_)){
-        if(row.at.section=="DEPENDENCIES" && (row.at.entity==task || row.fields["@to"].value==task))
-            links.append(row);
+    QVector<Record> sharedRequirements,dependencyRows;
+    for(const auto &row:syntax_){
+        if(row.at.section=="DEPENDENCIES"){
+            if(row.at.entity==task || row.fields.value("@to").value==task)dependencyRows.append(row);
+            continue;
+        }
         if(row.at.entity!=task)continue;
         if(row.at.section=="TASKS")original=row;
         else if(row.at.section=="REQUIREMENTS"){
-            auto rid=row.fields["@resource"].value;
-            if(!faces.values().contains(rid))shared.append(row);
-        }else if(row.at.section!="DEPENDENCIES")return {{row.at,"PFL500","请先处理关联的现场或基准记录"}};
+            const auto rid=row.fields.value("@resource").value;
+            if(workfaceKeys.contains(rid))
+                return fileError(path_,"任务已绑定作业面，无法确定拆分后的继承关系，请先解除该资源需求");
+            sharedRequirements.append(row);
+        }else return fileError(path_,"请先处理关联的现场或基准记录");
     }
-    if(original.fields.empty())return fileError(path_,"缺少可拆分任务");
-    const QString newline=bytes_.contains("\r\n")?"\r\n":"\n";
-    auto candidate=bytes_;
-    qint64 next=input_->locations.lastKey();
-    QString first,last;
-    QStringList extra;
-    for(auto [face,duration]:minutes.asKeyValueRange()){
-        if(!faces.contains(face) || duration<5)return fileError(path_,"需要启用的作业面和至少五分钟工期");
-        if(existing.contains(face))continue;
-        if(next>=INT_MAX || lastOrder==INT_MAX)return fileError(path_,"编号或顺序超出范围");
-        last="T"+QString::number(++next);
-        if(first.isEmpty())first=last;
-        auto child=original;
-        child.fields["@id"].value=last;
-        child.fields["parent"].value=task;
-        child.fields["duration"].value=QString::number(duration)+"min";
-        child.fields["sort_order"].value=QString::number(++lastOrder);
-        extra<<"[TASKS]"<<QString::fromUtf8(renderRecord(child))<<"[REQUIREMENTS]"<<last+" "+faces[face];
-        for(auto binding:shared){
-            binding.fields["@id"].value=last;
-            extra<<QString::fromUtf8(renderRecord(binding));
+    if(original.fields.isEmpty())return fileError(path_,"缺少可拆分任务");
+    if(!existingChildren.isEmpty() && !dependencyRows.isEmpty())
+        return fileError(path_,"汇总任务不应作为关系端点，请重新打开工程");
+    QVector<Change> changes;
+    qint64 next=input_->locations.isEmpty()?0:input_->locations.lastKey();
+    QVector<QString> newChildKeys;
+    QMap<int,QString> childKeyById;
+    for(auto [face,duration]:newFaces.asKeyValueRange()){
+        if(next>=INT_MAX || lastOrder>=INT_MAX)return fileError(path_,"编号或顺序超出范围");
+        ++next;
+        ++lastOrder;
+        const int childId=int(next);
+        const QString child="T"+QString::number(childId);
+        newChildKeys.append(child);
+        childKeyById[childId]=child;
+        Record row=original;
+        row.at.section="TASKS";
+        row.fields["@id"].value=child;
+        row.fields["@id"].quoted=false;
+        row.fields["parent"].value=task;
+        row.fields["parent"].quoted=false;
+        row.fields["duration"].value=QString::number(duration)+"min";
+        row.fields["duration"].quoted=false;
+        row.fields["sort_order"].value=QString::number(lastOrder);
+        row.fields["sort_order"].quoted=false;
+        changes.append(Change{{},row});
+        Record requirement;
+        requirement.at.section="REQUIREMENTS";
+        requirement.at.entity=child;
+        requirement.fields["@id"].value=child;
+        requirement.fields["@resource"].value=faces.value(face);
+        changes.append(Change{{},requirement});
+        for(auto inherited:sharedRequirements){
+            inherited.at.entity=child;
+            inherited.fields["@id"].value=child;
+            changes.append(Change{{},inherited});
         }
     }
-    if(extra.empty())return {};
-    for(auto it=links.crbegin();it!=links.crend();++it){
-        auto [start,size]=bounds(bytes_,*it);
-        auto link=*it;
-        if(link.at.entity==task)link.fields["@id"].value=last;
-        else link.fields["@to"].value=first;
-        candidate.replace(start,size,renderRecord(link));
+    if(existingChildren.isEmpty()){
+        for(auto row:dependencyRows){
+            const bool outgoing=row.at.entity==task;
+            const bool incoming=row.fields.value("@to").value==task;
+            if(outgoing==incoming)continue;
+            bool firstTarget=true;
+            for(const auto &child:newChildKeys){
+                Record updated=row;
+                normalizeDependencySource(updated);
+                if(outgoing){
+                    updated.at.entity=child;
+                    updated.fields["@id"].value=child;
+                }else updated.fields["@to"].value=child;
+                if(firstTarget){
+                    changes.append(Change{row,updated});
+                    firstTarget=false;
+                }else changes.append(Change{{},updated});
+            }
+        }
+    }else if(policy!=SplitPolicy::AddOnly){
+        QMap<int,QString> activityKeys;
+        for(const auto &a:model.tasks)activityKeys[a.id]=activityId(a);
+        struct EdgeAttributes {
+            double lagDays=0;
+            LagCalendar calendar=LagCalendar::CalendarDay;
+            QString category,source;
+            bool operator==(const EdgeAttributes &other)const{
+                return lagDays==other.lagDays && calendar==other.calendar &&
+                       category==other.category && source==other.source;
+            }
+        };
+        struct ExternalGroup {
+            int external=0;
+            bool outgoing=false;
+            QMap<int,EdgeAttributes> byChild;
+        };
+        QMap<QPair<int,int>,ExternalGroup> groups;
+        for(int child:existingChildren){
+            for(const auto &d:model.dependencies){
+                if(d.predecessor!=child && d.successor!=child)continue;
+                // Workface-flow links are matched per workface; they are not whole-task inheritance.
+                if(d.sourceType=="workface_flow")continue;
+                const bool outgoing=d.predecessor==child;
+                const int external=outgoing?d.successor:d.predecessor;
+                if(existingChildren.contains(external))continue;
+                auto &group=groups[qMakePair(external,outgoing?1:0)];
+                group.external=external;
+                group.outgoing=outgoing;
+                group.byChild[child]=EdgeAttributes{d.lagDays,d.calendar,d.category,
+                    normalizedExplicitSource(d.sourceType)};
+            }
+        }
+        QVector<SplitEdgeSpec> inherited;
+        for(const auto &group:groups){
+            if(group.byChild.isEmpty())continue;
+            if(group.byChild.size()!=existingChildren.size())continue; // local subset edge: never guess or propagate
+            const auto first=group.byChild.first();
+            bool uniform=true;
+            for(const auto &attrs:group.byChild)if(!(attrs==first)){uniform=false;break;}
+            if(!uniform){
+                return fileError(path_,QString("已有子任务对关系 %1 %2 %3 设置了不同的间隔、日历或类别，无法判断整体继承；请统一该关系或明确选择仅新增作业面")
+                    .arg(activityKeys.value(group.outgoing?existingChildren.first():group.external))
+                    .arg(group.outgoing?"→":"←")
+                    .arg(activityKeys.value(group.outgoing?group.external:existingChildren.first())));
+            }
+            for(const auto &newChild:newChildKeys){
+                SplitEdgeSpec edge;
+                edge.lagDays=first.lagDays;
+                edge.calendar=first.calendar;
+                edge.category=first.category;
+                edge.source=first.source;
+                const auto externalKey=activityKeys.value(group.external);
+                if(group.outgoing){edge.predecessor=newChild;edge.successor=externalKey;}
+                else{edge.predecessor=externalKey;edge.successor=newChild;}
+                inherited.append(edge);
+            }
+        }
+        for(const auto &edge:inherited)changes.append(Change{{},dependencyRecord(edge)});
     }
-    candidate+=(newline+extra.join(newline)+newline).toUtf8();
-    return apply({0,bytes_,candidate});
+    return applyChanges(revision_,changes);
 }
 QVector<Diagnostic> ProjectDocument::flow(int from,int to,int lagDays){
     if(!input_ || from==to || lagDays<0)return fileError(path_,"请选择两个不同汇总任务和非负间隔");

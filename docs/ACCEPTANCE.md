@@ -6,6 +6,18 @@ Windows 11，Visual Studio 2022 x64、Qt 6.12.0、Ninja Release、BUILD_TESTING=
 
 新旧界面截图由 pfl_ui_tests 的 nativeGallery 和 ui_tests 的 pythonUiRenderGallery 生成，分别位于构建目录的 ui-renders/native 与 ui-renders/parity。离屏运行需指定具有中文字体的 QT_QPA_FONTDIR。运行 [tools/compare-native-gui.ps1](../tools/compare-native-gui.ps1) 可将 14 组截图打包为 build/native-parity-comparison.html。截图采用不同工程数据，只用于查看入口与布局。nativeBusinessForms 验证工种引用、通道容量、后继选择、实绩、分数需求和首段分钟保存重开。nativeEditing 在文件对话框中保存窗口求解结果，解码后与 CLI 报告对比，并通过窗口加载 CLI 的结果文件。largeProjectDebounce 在 850×600 窗口和海润装修临时副本上验证连续修改合并请求和不自动保存。crewBatch 验证跨月出勤、每日容量保留和关闭管理器后只求解一次。QT_SCALE_FACTOR=1.5 的原生离屏测试通过，仍待人工及其他平台验收。详见[逐项对照](NATIVE_GUI_PARITY.md)。
 
+## 2026-12-15 原生 PFL 正确性修复（P0-01 / P0-02 / P0-03）
+
+Windows 11、Visual Studio 2022 x64、Qt 6.12.0、Ninja Release、BUILD_TESTING=ON。`build/msvc-release`（`PLANFORGE_BUILD_GUI=ON`、`PLANFORGE_BUILD_STORAGE=OFF`）构建后 CTest 9/9 通过；独立目录 `build/p0-cli`（`PLANFORGE_BUILD_GUI=OFF`、`PLANFORGE_BUILD_STORAGE=OFF`）配置、构建后 CTest 7/7 通过（运行时将 Qt 6.12.0 `bin` 加入 PATH）。本轮未重跑 `PLANFORGE_BUILD_STORAGE=ON` 旧适配器配置，也未在 macOS/Linux 实机验证。
+
+| 项目 | 回归证据与边界 |
+|---|---|
+| P0-01 作业面拆分 | `text_tests.splitWholeConstraints`、`splitEventAndRejections`、`splitSupplementConflict` 覆盖 A/B 多前驱后继、三并行作业面、不等长工期、自然日/工作日混合 lag、事件前驱、共享资源需求与阶段参数保留、补建作业面整体继承、局部手工边不传播、参数冲突拒绝与显式 AddOnly、实绩/作业面绑定/模板/非固定工期拒绝、重复拆分为空操作及求解日期核验。`pfl_ui_tests.splitPreviewAndUndo` 验证预览取消不修改、确认后一次事务一次撤销及关系结果。 |
+| P0-02 工序解除继承 | `text_tests.detachProcessKeepsEffectiveEdges` 覆盖多实例步骤规则、跨工序衔接、删除参与跨工序的工序、其余规则保持生成来源、消失边固化为显式 manual、端点/间隔/日历/类别保留、实绩与任务字段保留、显式覆盖去重、冲突/破坏性模式及保存重开、撤销/重做。`pfl_ui_tests.processDeleteDialogKeepsOrDropsDerived` 验证管理器默认保留模式与破坏性二次确认。 |
+| P0-03 批量日历 | `pfl_ui_tests.calendarIndependentFields` 覆盖跨月混合日期只改容量/只改出勤/只清除容量/只清除出勤/只改备注/清除备注/缺例外备注拒绝并纠正再提交/非法容量拒绝并纠正/空选与无变化无 revision/切换月份保留意图与取消；`projectCalendarHidesCapacityAndKeepsNotes` 覆盖项目日历隐藏容量。`crewBatch` 保留跨月出勤、容量保留、关闭管理器后一次自动重排与保存/撤销/重开验证。 |
+
+所有回归使用 `QTemporaryDir` 或测试临时副本，不改仓库示例文件；`nativeEditing` 仍验证窗口导出结果与 CLI 报告一致。
+
 ## 原生 PFL · 既有记录
 
 macOS arm64、Qt 6.12.0。GUI/STORAGE 分别为 OFF/OFF、ON/OFF、OFF/ON、ON/ON 的 CTest 分别通过 7、9、10、13 组。pfl_ui_tests 离屏执行 GUI 修改工期、保存、外部替换、重新排程、跨进程 CLI 报告比对、删除结果后取消并重算、批准基准、关闭重开。旧窗口测试单独运行。原生部署检查通过，otool -L 未发现 QtSql。Windows、Linux 尚待 CI。

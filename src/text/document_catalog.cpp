@@ -24,26 +24,148 @@ QVector<ProjectDocument::Change> ProjectDocument::detachRoute(int id) const {
     }
     return changes;
 }
+namespace {
+QString activityLabel(const QMap<int,QString> &names,int id){
+    return names.value(id,"T"+QString::number(id));
+}
+QString edgeLabel(const Dependency &d,const QMap<int,QString> &names){
+    return QString("%1 → %2  间隔=%3 %4  类别=%5")
+        .arg(activityLabel(names,d.predecessor),activityLabel(names,d.successor),
+             QString::number(d.lagDays,'g',17),d.calendar==LagCalendar::Workday?"工作日":"自然日",d.category);
+}
+bool sameEffective(const Dependency &a,const Dependency &b){
+    return a.lagDays==b.lagDays && a.calendar==b.calendar && a.category==b.category;
+}
+Record explicitDependency(const Dependency &d,const QMap<int,QString> &names){
+    Record r;
+    r.at.section="DEPENDENCIES";
+    r.at.entity=activityLabel(names,d.predecessor);
+    r.fields["@id"].value=r.at.entity;
+    r.fields["@arrow"].value="->";
+    r.fields["@to"].value=activityLabel(names,d.successor);
+    r.fields["lag_days"].value=QString::number(d.lagDays,'g',17);
+    r.fields["calendar"].value=token(d.calendar);
+    r.fields["category"].value=d.category;
+    r.fields["source"].value="manual";
+    return r;
+}
+}
 QVector<ProjectDocument::Change> ProjectDocument::detachProcess(int id) const {
-    QVector<Change> changes;
-    if(!input_ || !input_->catalog.processes.contains(id))return changes;
+    return detachProcess(id,true);
+}
+QVector<ProjectDocument::Change> ProjectDocument::detachProcess(int id,bool preserveDerived) const {
+    return planDetachProcess(id,preserveDerived).changes;
+}
+ProjectDocument::ProcessDetachPlan ProjectDocument::planDetachProcess(int id,bool preserveDerived) const {
+    ProcessDetachPlan plan;
+    if(!input_ || !input_->catalog.processes.contains(id))return plan;
     QSet<int> steps;
     for(const auto &step:input_->catalog.steps)if(step.templateId==id)steps.insert(step.id);
+    QVector<Change> baseline;
+    QSet<int> affectedIds;
     for(const auto &r:syntax_){
         const auto &s=r.at.section;
         if((s=="TASKS" || s=="EVENTS") && field(r,"process").toInt()==id){
             auto detached=r;
             for(auto key:{"process","step","instance"})detached.fields.remove(key);
-            changes.append(Change{r,detached});
+            baseline.append(Change{r,detached});
+            const int taskId=r.at.entity.mid(s=="TASKS"?1:2).toInt();
+            affectedIds.insert(taskId);
+            plan.removedRecords<<QString("%1 %2 解除工序引用").arg(s,r.at.entity);
         }else if((s=="PROCESSES" && r.at.entity.toInt()==id) ||
                  (s=="WORK_STEPS" && steps.contains(r.at.entity.toInt())) ||
                  (s=="PROCESS_LINKS" && (field(r,"from").toInt()==id || field(r,"to").toInt()==id)) ||
-                 (s=="STEP_LINKS" && (steps.contains(field(r,"from").toInt()) || steps.contains(field(r,"to").toInt()))))
-            changes.append(Change{r,{}});
+                 (s=="STEP_LINKS" && (steps.contains(field(r,"from").toInt()) || steps.contains(field(r,"to").toInt())))){
+            baseline.append(Change{r,{}});
+            plan.removedRecords<<QString("删除 %1 %2").arg(s,r.at.entity);
+        }
     }
-    return changes;
+    QMap<int,QString> names;
+    for(const auto &a:input_->model.tasks)names[a.id]=activityId(a);
+    QMap<QPair<int,int>,Dependency> before,after;
+    for(const auto &d:input_->model.dependencies)before[{d.predecessor,d.successor}]=d;
+    ProjectDocument baselineDraft=*this;
+    auto errors=baselineDraft.applyChanges(revision_,baseline);
+    if(!errors.isEmpty()){
+        plan.diagnostics=errors;
+        plan.changes=baseline;
+        return plan;
+    }
+    const auto afterSnapshot=baselineDraft.snapshot();
+    for(const auto &d:afterSnapshot->model.dependencies)after[{d.predecessor,d.successor}]=d;
+    QVector<Dependency> disappeared,conflicts;
+    for(auto it=before.cbegin();it!=before.cend();++it){
+        const auto &old=it.value();
+        const auto found=after.constFind(it.key());
+        if(found==after.cend() || !sameEffective(old,found.value())){
+            disappeared.append(old);
+            plan.disappearedEdges<<edgeLabel(old,names);
+            affectedIds.insert(old.predecessor);
+            affectedIds.insert(old.successor);
+        }
+        if(found!=after.cend() && !sameEffective(old,found.value())){
+            plan.diagnostics.append({{path_,{},{}},"PFL500",
+                QString("删除工序会使关系 %1 的间隔、日历或类别发生变化，无法保持原有施工逻辑")
+                    .arg(edgeLabel(old,names))});
+            conflicts.append(old);
+        }
+    }
+    for(auto it=after.cbegin();it!=after.cend();++it){
+        if(before.contains(it.key()))continue;
+        plan.diagnostics.append({{path_,{},{}},"PFL500",
+            QString("删除工序会产生新的有效关系 %1，拒绝静默改变施工逻辑").arg(edgeLabel(it.value(),names))});
+        conflicts.append(it.value());
+    }
+    for(int taskId:std::as_const(affectedIds))plan.affectedTasks<<activityLabel(names,taskId);
+    if(!preserveDerived){
+        plan.changes=baseline;
+        return plan;
+    }
+    if(!plan.diagnostics.isEmpty()){
+        plan.changes=baseline;
+        if(!conflicts.isEmpty()){
+            auto duplicate=explicitDependency(conflicts.first(),names);
+            plan.changes.append(Change{{},duplicate});
+            plan.changes.append(Change{{},duplicate});
+        }
+        return plan;
+    }
+    QVector<Change> candidate=baseline;
+    for(const auto &d:disappeared){
+        candidate.append(Change{{},explicitDependency(d,names)});
+        plan.solidifiedEdges<<edgeLabel(d,names);
+    }
+    if(disappeared.isEmpty()){
+        plan.changes=baseline;
+        return plan;
+    }
+    ProjectDocument finalDraft=*this;
+    auto finalErrors=finalDraft.applyChanges(revision_,candidate);
+    if(!finalErrors.isEmpty()){
+        plan.diagnostics=finalErrors;
+        plan.changes=candidate;
+        return plan;
+    }
+    const auto finalSnapshot=finalDraft.snapshot();
+    QMap<QPair<int,int>,Dependency> finalEdges;
+    for(const auto &d:finalSnapshot->model.dependencies)finalEdges[{d.predecessor,d.successor}]=d;
+    if(finalEdges.size()!=before.size()){
+        plan.diagnostics.append({{path_,{},{}},"PFL500","固化声明关系后有效约束数量与原施工逻辑不一致"});
+        plan.changes=candidate;
+        return plan;
+    }
+    for(auto it=before.cbegin();it!=before.cend();++it){
+        auto found=finalEdges.constFind(it.key());
+        if(found==finalEdges.cend() || !sameEffective(it.value(),found.value())){
+            plan.diagnostics.append({{path_,{},{}},"PFL500",
+                QString("固化声明关系后 %1 的约束与原施工逻辑不一致").arg(edgeLabel(it.value(),names))});
+            plan.changes=candidate;
+            return plan;
+        }
+    }
+    plan.changes=candidate;
+    return plan;
 }
-
 QVector<ProjectDocument::Change> ProjectDocument::copyProcesses(const ProjectDocument &source) const {
     if(!input_ || !source.input_)return {};
     const QStringList sections{"PROCESSES","WORK_STEPS","PROCESS_LINKS","STEP_LINKS"};
