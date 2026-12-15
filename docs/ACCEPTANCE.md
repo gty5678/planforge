@@ -4,7 +4,7 @@
 
 Windows 11，Visual Studio 2022 x64、Qt 6.12.0、Ninja Release、BUILD_TESTING=ON。GUI/STORAGE 为 ON/OFF、ON/ON、OFF/OFF 的 CTest 分别通过 9/9、13/13、7/7。构建目录为 build/native-parity、build/legacy-parity、build/cli-parity。dumpbin /dependents 和打开 native.pfl 的离屏进程均未发现 QtSql，默认部署目录无 QSQLITE。
 
-新旧界面截图由 pfl_ui_tests 的 nativeGallery 和 ui_tests 的 pythonUiRenderGallery 生成，分别位于构建目录的 ui-renders/native 与 ui-renders/parity。离屏运行需指定具有中文字体的 QT_QPA_FONTDIR。截图采用不同工程数据，只用于查看入口与布局。nativeBusinessForms 验证工种引用、通道容量、后继选择、实绩、分数需求和首段分钟保存重开。nativeEditing 对比 CLI 与共享求解报告并检查窗口日期。未进行全部人工、高 DPI 和跨平台验收。详见[逐项对照](NATIVE_GUI_PARITY.md)。
+新旧界面截图由 pfl_ui_tests 的 nativeGallery 和 ui_tests 的 pythonUiRenderGallery 生成，分别位于构建目录的 ui-renders/native 与 ui-renders/parity。离屏运行需指定具有中文字体的 QT_QPA_FONTDIR。运行 [tools/compare-native-gui.ps1](../tools/compare-native-gui.ps1) 可将 14 组截图打包为 build/native-parity-comparison.html。截图采用不同工程数据，只用于查看入口与布局。nativeBusinessForms 验证工种引用、通道容量、后继选择、实绩、分数需求和首段分钟保存重开。nativeEditing 在文件对话框中保存窗口求解结果，解码后与 CLI 报告对比，并通过窗口加载 CLI 的结果文件。largeProjectDebounce 在 850×600 窗口和海润装修临时副本上验证连续修改合并请求和不自动保存。crewBatch 验证跨月出勤、每日容量保留和关闭管理器后只求解一次。QT_SCALE_FACTOR=1.5 的原生离屏测试通过，仍待人工及其他平台验收。详见[逐项对照](NATIVE_GUI_PARITY.md)。
 
 ## 原生 PFL · 既有记录
 
