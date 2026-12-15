@@ -35,7 +35,7 @@ struct ParseResult {
     std::optional<Input> input;
     QVector<Diagnostic> diagnostics;
 };
-ParseResult parse(QByteArray bytes,QString file={});
+ParseResult parse(QByteArray bytes,QString file={}, Document *syntax=nullptr);
 void convert(const Document &records,ParseResult &result,Location root);
 QString activityId(const Activity &task);
 QString resourceId(const Resource &resource);

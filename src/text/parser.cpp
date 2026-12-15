@@ -75,7 +75,7 @@ Record scan(QStringView line,Location at) {
 }
 }
 
-ParseResult parse(QByteArray bytes,QString file){
+ParseResult parse(QByteArray bytes,QString file,Document *syntax){
     ParseResult out;
     Location root{file,{},{}};
     auto &errors=out.diagnostics;
@@ -83,7 +83,7 @@ ParseResult parse(QByteArray bytes,QString file){
         errors.append({root,"PFL700","文件超限、非法 UTF-8 或含 NUL"});return out;
     }
     const auto source=QString::fromUtf8(bytes);
-    Document rows;
+    Document rows,sourceRows;
     QMap<QString,Record> settings;
     Location at=root;
     bool first=true;
@@ -113,6 +113,7 @@ ParseResult parse(QByteArray bytes,QString file){
             auto offset=at.column-1;
             row.at.column+=offset;
             for(auto &f:row.fields)f.at.column+=offset;
+            if(syntax)sourceRows.append(row);
             if(!positions.value(at.section).isEmpty()){rows.append(row);continue;}
             auto &single=settings[at.section];single.at=row.at;
             for(auto it=row.fields.cbegin();it!=row.fields.cend();++it){
@@ -127,6 +128,7 @@ ParseResult parse(QByteArray bytes,QString file){
         errors.append({version.value.isEmpty()?root:version.at,"PFL100","必须声明 version=1"});
     for(auto &field:format.fields)errors.append({field.at,"PFL100","未知格式字段"});
     if(errors.isEmpty())convert(settings.values()+rows,out,root);
+    if(syntax && out.input)*syntax=std::move(sourceRows);
     return out;
 }
 }

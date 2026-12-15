@@ -4,11 +4,11 @@
 #include <tuple>
 
 namespace pf::text {
-namespace {
 QString quote(QString s){
     if(s.contains('\r') || s.contains(QChar::Null))throw std::invalid_argument("文本含不可表示的回车或 NUL");
     return '"'+s.replace("\\","\\\\").replace("\"","\\\"").replace("\n","\\n").replace("\t","\\t")+'"';
 }
+namespace {
 QString n(double x){return QString::number(x,'g',17);}
 QString b(bool x){return x?"true":"false";}
 QString day(QDate d){return d.toString(Qt::ISODate);}

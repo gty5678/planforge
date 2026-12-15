@@ -3,6 +3,7 @@
 namespace pf::text {
 // Canonical planning fields without ledger values, used only for scenario diffs.
 QByteArray planningRecords(const Input &input);
+QString quote(QString value);
 inline const QStringList modes{"fixed","quantity","physical"};
 inline const QStringList occupations{"full","productive","start","finish","until_release"};
 inline const QStringList executions{"unknown","not_started","in_progress","suspended","completed","cancelled"};

@@ -1,5 +1,6 @@
 #include "report_test.h"
 #include "planforge/text/pfl.h"
+#include "planforge/text/project_document.h"
 #include <QtTest>
 #include <tuple>
 using namespace pf;
@@ -65,6 +66,38 @@ void sameInput(const Input &a,const Input &b){
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void documentTransaction(){
+        QTemporaryDir dir;
+        const QString path=dir.filePath("工程.pfl");
+        QByteArray original="\xef\xbb\xbf"+header+"[TASKS]\n  T1 name=\"工 # 一\" duration=2h # 保留\n";
+        original.replace("\n","\r\n");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(original),original.size());
+        file.close();
+        ProjectDocument doc;
+        QVERIFY(doc.open(path).isEmpty());
+        QVERIFY(doc.setDuration(1,90).isEmpty());
+        QVERIFY(doc.dirty());
+        QCOMPARE(doc.bytes(),QByteArray(original).replace("2h","90min"));
+        auto revision=doc.revision();
+        QVERIFY(!doc.setDuration(1,0).isEmpty());
+        QCOMPARE(doc.revision(),revision);
+        QVERIFY(doc.undo());
+        QVERIFY(!doc.dirty());
+        QCOMPARE(doc.bytes(),original);
+        QVERIFY(doc.redo());
+        QVERIFY(doc.save().isEmpty());
+        QVERIFY(!doc.dirty());
+        QVERIFY(doc.undo());
+        QVERIFY(doc.dirty());
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("# external");
+        file.close();
+        QVERIFY(!doc.save().isEmpty());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(),"# external");
+    }
     void invalid(){
         for(QByteArray tail:QList<QByteArray>{
             "unknown=false","objective=fast","start=2026-01-01T00:00","name=\"\\r\"","name=\"x",
