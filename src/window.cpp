@@ -388,7 +388,7 @@ void Window::projectFileDialog(int mode) {
         :QFileDialog::getSaveFileName(this,mode==0?"新建工程":"工程另存为",QFileInfo(database_.path()).absolutePath()+"/新工程.planforge",filter);
     if(path.isEmpty()) return;
     if(mode==1 && pf::ui::isPflFile(path)){importPflDialog(path);return;}
-    if(mode!=1 && pf::ui::isPflFile(path)){QMessageBox::warning(this,"工程文件","请使用“导出 PFL 求解快照”保存文本文件。");return;}
+    if(mode!=1 && pf::ui::isPflFile(path)){QMessageBox::warning(this,"工程文件","请使用“导出 .PFL…”保存文本文件。");return;}
     if(mode!=1 && QFileInfo(path).suffix().isEmpty()) path+=".planforge";
     try{if(mode==0)newProject(path);else if(mode==1)openProject(path);else saveProjectAs(path);}
     catch(const std::exception &error){warn(error);}

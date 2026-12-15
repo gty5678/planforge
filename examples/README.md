@@ -1,0 +1,29 @@
+# PFL 示例
+
+按下表顺序阅读。各示例均可用命令行求解，也可在桌面版通过“文件 → 导入 PFL…”创建工程。
+
+| 顺序 | 文件 | 学习内容 | 求解时观察 |
+| --- | --- | --- | --- |
+| 1 | [最小示例](minimal.pf) | 工程起点、单项固定工期、自然时间 | 养护从 12 月 1 日 08:00 持续到 10:00。 |
+| 2 | [地坪施工与验收](02-dependencies.pfl) | 工作日历、完成到开始（FS）关系、连续养护、移交里程碑 | 面层施工从周五延续到周一，随后连续养护 24 小时，验收结束时触发移交。 |
+| 3 | [两层桥架安装](03-crew-leveling.pfl) | 工程量与生产率、技能匹配、共享班组平衡 | 两层分别需要 4 小时和 6 小时，共用一个安装班并错开施工。联合验收等两层都完成后开始。 |
+| 4 | [设备基础吊装](04-site-constraints.pfl) | 作业面移交、材料到货、设备占用 | 作业面于 12 月 8 日移交，但吊装要等到 12 月 9 日 08:00 构件到场。 |
+| 5 | [住宅楼装修](construction.pf) | 基准日、已完成工程量、材料实耗、日历例外和多作业面 | 一层砌筑共 60 m³，已有 30 m³ 实绩。剩余 30 m³ 按 1.5 m³/h 预测需 20 小时。 |
+
+从仓库根目录运行以下命令。这里使用 macOS Release 构建的 CLI。
+
+```sh
+./build/macos/planforge-cli validate examples/04-site-constraints.pfl --json
+./build/macos/planforge-cli solve examples/04-site-constraints.pfl --json
+./build/macos/planforge-cli explain examples/04-site-constraints.pfl --task T1 --json
+```
+
+## 待排和诊断样本
+
+| 文件 | 预期表现 |
+| --- | --- |
+| [待移交](blocked.pf) | 输入有效。移交事件尚未发生，验收待排，`solve` 退出码为 `10`。 |
+| [未定义的任务引用](invalid.pf) | 依赖引用了未声明的任务 `T2`，`validate` 报 `PFL300`，退出码为 `4`。 |
+| [综合语法覆盖](coverage.pf) | 覆盖实绩区间、阶段占用、释放事件和历史偏好等字段。输入有效，`solve` 返回部分排程，退出码为 `10`。 |
+
+字段含义和默认值见 [PFL v1 规范](../docs/LANGUAGE_SPEC.md)。

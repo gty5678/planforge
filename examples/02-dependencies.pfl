@@ -1,0 +1,26 @@
+# 周五开工，工作时段跨过周末，养护按自然时间连续计算。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="地坪施工与验收"
+start=2026-12-04T08:00
+
+[CALENDAR]
+workdays=Mon,Tue,Wed,Thu,Fri
+sessions=08:00-12:00,13:00-17:00
+
+[TASKS]
+T1 name="基层处理" duration=6h independent_crew=true
+T2 name="面层施工" duration=4h independent_crew=true
+T3 name="面层养护" type=wait mode=physical duration=24h calendar=elapsed
+T4 name="地坪验收" type=inspection duration=1h
+
+[EVENTS]
+EV5 name="地坪移交" status=derived
+
+[DEPENDENCIES]
+T1 -> T2
+T2 -> T3
+T3 -> T4
+T4 -> EV5 category=handover

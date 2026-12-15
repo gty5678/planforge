@@ -84,8 +84,12 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
     };
     auto button=[&](QAction *a,const QString &icon,const QString &tooltip,bool primary=false,bool iconOnly=true){
         auto *b=new QPushButton(iconOnly?QString():a->text());b->setObjectName(a->objectName()+"Button");
-        b->setProperty("primary",primary);b->setIcon(actionIcon(icon,primary?"#ffffff":"#315B76"));
-        b->setIconSize(QSize(20,20));b->setToolTip(tooltip);b->setAccessibleName(tooltip);
+        b->setProperty("primary",primary);
+        if(!icon.isEmpty()){
+            b->setIcon(actionIcon(icon,primary?"#ffffff":"#315B76"));
+            b->setIconSize(QSize(20,20));
+        }
+        b->setToolTip(tooltip);b->setAccessibleName(tooltip);
         if(iconOnly)b->setFixedSize(38,38);
         connect(b,&QPushButton::clicked,a,&QAction::trigger);
         connect(a,&QAction::changed,b,[a,b]{b->setEnabled(a->isEnabled());});return b;
@@ -97,7 +101,8 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
     auto *saved=action("保存工程（自动保存）","saveProject",[this]{statusBar()->showMessage("所有修改已自动保存到当前工程文件",5000);});saved->setShortcut(QKeySequence::Save);fileMenu->addAction(saved);
     fileMenu->addSeparator();
     fileMenu->addAction(action("导入 PFL…","importPfl",[this]{importPflDialog();}));
-    fileMenu->addAction(action("导出 PFL 求解快照…","exportPfl",[this]{exportPflDialog();}));
+    auto *exportPfl=action("导出 .PFL…","exportPfl",[this]{exportPflDialog();});
+    fileMenu->addAction(exportPfl);
     auto *projectRow=new QHBoxLayout;
     projectRow->addWidget(new QLabel("项目工具"));
     auto *project=action("项目设置","projectSettings",[this]{ProjectDialog dialog(database_.projectSettings(),this);if(dialog.exec()==QDialog::Accepted){try{database_.updateSettings(dialog.settings());afterChange();}catch(const std::exception &e){warn(e);}}});
@@ -113,6 +118,7 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
     action("作业面 / 通行区域","manageSpaces",[this]{if(manageResources(database_,this,true))afterChange();});
     auto *calendar=action("工作日历","manageCalendar",[this]{if(manageCalendar(database_,this))afterChange();});
     projectRow->addWidget(button(calendar,"calendar","维护项目施工日、休息日、节假日和调休日期"));
+    projectRow->addWidget(button(exportPfl,{},"将当前工程的排程输入、现场记录和历史偏好导出为 .pfl 文本",false,false));
     projectRow->addStretch();
     auto *recalculateAction=action("重新排期","recalculate",[this]{recalculate();});
     auto *recalculateButton=button(recalculateAction,"refresh","按照当前工序关系、班组、作业面和路径约束重新排期",true,false);

@@ -857,7 +857,7 @@ T1 start=2026-10-01T08:00 finish=2026-10-01T17:00 crew=C2 intervals=[]
         QCOMPARE(db.task(1)->previousDates->start.date(),QDate(2026,12,1));
         QCOMPARE(db.scheduleRuns().size(),1);
     }
-    void pflMenuRoundTrip(){
+    void pflGuiRoundTrip(){
         QTemporaryDir dir;QVERIFY(dir.isValid());
         const auto original=dir.filePath("原工程.planforge");
         const auto snapshot=dir.filePath("施工快照.pfl");
@@ -876,9 +876,9 @@ T1 start=2026-10-01T08:00 finish=2026-10-01T17:00 crew=C2 intervals=[]
         auto saved=pf::SchedulingService(db).recalculate();
         QVERIFY(saved.result.isComplete());
         Window window(original);window.show();
-        auto *exportAction=window.findChild<QAction*>("exportPfl");
+        auto *exportButton=window.findChild<QPushButton*>("exportPflButton");
         auto *importAction=window.findChild<QAction*>("importPfl");
-        QVERIFY(exportAction && importAction);
+        QVERIFY(exportButton && exportButton->isVisible() && importAction);
         const auto nativeDisabled=QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
         auto restore=qScopeGuard([&]{QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,nativeDisabled);});
@@ -892,7 +892,7 @@ T1 start=2026-10-01T08:00 finish=2026-10-01T17:00 crew=C2 intervals=[]
             if(timeout.elapsed()>10000){error="等待对话框超时 "+modal->windowTitle();modal->reject();return;}
             if(auto *file=qobject_cast<QFileDialog*>(modal)){
                 const auto path=file->acceptMode()==QFileDialog::AcceptOpen?openPath:
-                    file->defaultSuffix()=="pfl"?snapshot:target;
+                    file->defaultSuffix()=="pfl"?dir.filePath("施工快照"):target;
                 auto *edit=file->findChild<QLineEdit*>("fileNameEdit");
                 if(!edit){error="无法设置文件名";file->reject();return;}
                 edit->setText(QDir::toNativeSeparators(path));
@@ -908,7 +908,7 @@ T1 start=2026-10-01T08:00 finish=2026-10-01T17:00 crew=C2 intervals=[]
             }
         });
         respond.start(30);
-        exportAction->trigger();
+        QTest::mouseClick(exportButton,Qt::LeftButton);
         QVERIFY2(error.isEmpty(),qPrintable(error));QVERIFY(QFileInfo::exists(snapshot));
         QCOMPARE(window.database().path(),original);
         cancel=true;importAction->trigger();

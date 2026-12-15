@@ -10,19 +10,39 @@
   </p>
 </div>
 
-本项目是 Python / PySide6 版工程计划横道图（MM）的 C++ 迁移工程。目标为 Windows、macOS、Linux，统一使用 CMake + Ninja。
+Planforge 用于编制和更新本地施工计划。桌面版可维护任务、里程碑、施工日历和现场资源，查看横道图、单代号与双代号时标网络图，并导出 PNG。命令行可直接校验、求解和比较 PFL 文本方案。项目由 Python / PySide6 版工程计划横道图（MM）迁移而来，面向 Windows、macOS 和 Linux。
 
-## PFL 文本工程与命令行
+## 快速上手
 
-在启动页或“文件 → 导入 PFL…”选择 `.pfl`、`.pf` 或 `.txt`。核对任务、事件和资源数量后，选择一个尚未使用的 `.planforge` 文件名。程序会打开新工程，点击“重新排期”计算日期。历史偏好只用于首次重排，生成的模板及流水关系经确认转为手工 FS 关系。导入失败或取消时不替换当前工程。
+### 桌面版
 
-“文件 → 导出 PFL 求解快照…”会把当前工程的排程输入、现场记录和历史偏好写入 `.pfl`。完整备份请使用“工程另存为…”。快照不包含模板库、路径拓扑和历史版本。涉及路径启停等无法在独立新库中恢复的设置，导入时会给出错误。
+按[对应平台的说明](#开发构建与打包)构建并启动。从启动页选择“新建工程”或“打开工程”。也可以用仓库自带的施工样例体验完整流程。
 
-构建同一 preset 后可运行 `planforge-cli validate examples/construction.pf --json` 或 `planforge-cli solve examples/construction.pf --output result.json`。Windows 在 `build/msvc-release/planforge-cli.exe`，Linux 在 `build/linux/planforge-cli`，macOS 构建目录为 `build/macos`。文本求解无需窗口或项目数据库。导出仅含求解快照，导入只能创建独立新库。参阅 [PFL v1 规范](docs/LANGUAGE_SPEC.md)、[JSON 契约](docs/RESULT_SCHEMA.md) 和 [AI 操作步骤](docs/AI_WORKFLOW.md)。
+1. 在启动页或“文件 → 导入 PFL…”选择 [examples/construction.pf](examples/construction.pf)。导入也接受 `.pfl` 和 `.txt`。
+2. 确认任务、事件和资源数量，填写一个尚未使用的 `.planforge` 文件名。
+3. 新工程打开后，点击“重新排期”。在任务表查看计算日期和待排原因，在横道图或两个时标网络图中查看进度。
+
+导入的历史偏好用于首次重排。确认后，模板和流水等生成关系会转换为手工 FS 关系。导入失败或取消时，当前工程保持打开。
+
+主界面“项目工具”栏和“文件”菜单都提供“导出 .PFL…”，可将当前工程的排程输入、现场记录和历史偏好写入 `.pfl`。完整备份请使用“工程另存为…”。快照不包含模板库、路径拓扑和历史版本。涉及路径启停等无法在独立新库中恢复的设置，导入时会给出错误。
+
+### PFL 与命令行
+
+仓库提供[从单任务到住宅装修的 PFL 示例](examples/README.md)，每个示例都有对应的求解观察点。
+
+从项目根目录运行。以下使用 macOS Release 构建。Linux 将程序路径换为 `./build/linux/planforge-cli`，Windows 换为 `.\build\msvc-release\planforge-cli.exe`。
+
+```sh
+./build/macos/planforge-cli validate examples/construction.pf --json
+./build/macos/planforge-cli solve examples/construction.pf --output build/result.json
+./build/macos/planforge-cli explain examples/construction.pf --task T103 --json
+```
+
+用 `compare` 比较两份 PFL 方案，用 `format` 生成规范文本。启用 SQLite 存储时还可用 `export-db` 导出求解快照、用 `import-db --dry-run` 预检或用 `import-db` 创建新工程。退出码 `10` 表示部分任务待排，JSON 仍包含已排任务和阻塞原因。命令参数和完整工作流见 [CLI 使用步骤](docs/AI_WORKFLOW.md)、[PFL v1 规范](docs/LANGUAGE_SPEC.md) 和 [JSON 契约](docs/RESULT_SCHEMA.md)。
 
 ## 工程文件
 
-无参数启动时选择“新建工程”或“打开工程”。每个项目保存为一个 `.planforge` 文件，包含任务、关系、资源、日历、模板和排程历史，可直接复制、备份或传给其他电脑上的 Planforge。
+每个项目使用一个 SQLite `.planforge` 文件，保存任务、关系、资源、日历、项目模板和排程历史。可通过“工程另存为…”生成副本，再交给其他电脑上的 Planforge 打开。
 
 “文件”菜单提供新建（Ctrl/Cmd+N）、打开（Ctrl/Cmd+O）、保存（自动保存）和另存为（Ctrl/Cmd+Shift+S）。修改实时保存到当前工程；另存为后切换到副本。新建工程需使用未占用的文件名。排程期间暂时禁止切换和另存为。
 
@@ -32,7 +52,7 @@
 
 围绕一个本地施工计划，提供任务树、工作日历、任务关系、事件/里程碑、班组与空间资源平衡、关键路径、横道图和时标网络图。当前不包括成本、基线和多项目管理。
 
-默认继续按固定工期排程。也可以在“现场”菜单录入独立实绩、单班组工程量与生产率、资源占用方式、空间条件及共享材料库存。启用基准日后，旧排程只作为稳定性偏好，不作为已开工或完工的证据。详见[现场排程、迁移与局限](docs/SITE_SCHEDULING.md)。
+默认按固定工期排程。也可以在“现场”菜单录入独立实绩、单班组工程量与生产率、阶段性资源占用、空间条件及共享材料库存。基准日将已记录的现场实绩与后续预测衔接起来，历史计划可作为稳定性偏好。详见[现场排程、迁移与局限](docs/SITE_SCHEDULING.md)。
 
 - **任务实例**：持续执行，有开始和完成时间，可占用班组、设备和作业面容量。工期按分钟保存，1 工日 = 8 小时；区分工作日历与自然连续时间。
 - **事件实例**：零工期，用于图纸批准、材料到场、验收通过和作业面移交等事实。支持前序推导、预计发生、已实际发生和待发生；待发生事件阻断后续任务。
@@ -47,31 +67,27 @@
 
 现场事件可先设置为“待发生”以阻断后续施工，确认后改为“已实际发生”并填写时间，再重新排程。
 
+### 排程策略与结果解释
+
+引擎提供 `earliest`、`stable` 和 `continuity` 三种策略，分别优先考虑完工时间、与历史计划的偏差和班组转场次数。引擎在预算内生成候选，独立检查日历、容量、库存及其他硬约束，再从通过校验的候选中选取结果。搜索采用有限启发式。详见[引擎与目标](docs/ENGINE.md)。
+
+CLI 的 `solve` 和 `explain` 可查看限制、待排根因与控制链。预测开工的控制链根据实际绑定的约束回溯，可能经过材料、资源或释放事件。JSON 中的 `control_chain.float_calculated` 为 `false`，因此控制链不提供 CPM 总时差或自由时差。详见 [JSON 契约](docs/RESULT_SCHEMA.md)。
+
 ## 迁移状态
 
-**目前尚不能完全替代 MM。** 核心已迁移日历、分钟工期、FS 关系、事件阻断、汇总日期、资源平衡、三种优化目标、关键路径及预计排班。主窗口现已接入实际 SQLite 与后台重排服务，提供任务/事件编辑、同级/子任务、分段/流水、层级拖放、历史版本、关系管理与搜索、项目设置、工作日历、工种颜色、资源能力、班组日历和预计排班。作业模板库和现场空间系统可管理步骤/衔接规则、节点、路段、日历及替代路线，并生成作业或分段物流实例。四页视图已提供横道图冻结栏、层级/缩放/关键路径、按预测工作时段留白、时标网络图及完整 PNG 导出；仍需交互细节核对和三平台验收。完整状态见 [迁移计划](docs/MIGRATION.md)。原项目及其数据库保持原状。
-
-后续逐行检查修复了小数关系间隔、半分钟舍入、关键路径秒差、实际工时和最早开始日期等差异，新增 16 个参考调用。详见 [逐行对照记录](docs/LINE_REVIEW.md)。
-
-主窗口现额外提供“单代号时标网络图”页签，与“双代号时标网络图”并存。单代号用活动方框，双代号用事件圆圈和工作箭线；两者各有缩放、关键路径开关及 PNG 导出，使用同一份排程结果。
-
-网络图现按用户选择改为双代号时标图：圆圈事件编号、工作实箭线、关键线路粗红线，保留各施工段及 FS 关系端点。图式含义、自由时差限制和导出说明见 [网络图样式](docs/NETWORK_STYLE.md)。
-
-按业务职责拆分的 14 个模块及各自证据、剩余差异和后续检查顺序，见 [分模块对比](docs/MODULE_PARITY.md)。
-
-2026-11-04 再次逐项核查发现并修正模板创建层级、关系循环校验与继承删除保护、任务名称补全、重复展开层级、空间双击、步骤工期单位、预计排班筛选和删除默认选择等差异。仍保留部分界面及存储扩展，不能宣称完全等价；逐项结论、证据和未验证项见 [功能复核](docs/PARITY_AUDIT.md)。
+MM 的日历、任务结构、资源平衡、预计排班和主要图表已有对应实现。旧库迁移、原版对照及各平台验收仍有未完成项。详细状态见 [迁移计划](docs/MIGRATION.md)、[功能复核](docs/PARITY_AUDIT.md)、[分模块对比](docs/MODULE_PARITY.md) 和 [逐行对照记录](docs/LINE_REVIEW.md)。
 
 ## 开发、构建与打包
 
-只需要核心与文本 CLI 时，见 [Headless 构建、求解阶段与三种目标](docs/ENGINE.md)。纯文本构建只依赖 QtCore，启用测试时另需 QtTest。
-
-桌面版 Windows 与 macOS 共用 C++20、CMake 3.24+、Ninja 和 Qt **6.12.0**。Qt 套件需包含 Core、Widgets、Sql、Concurrent、Test 及 QSQLITE 插件。PNG 分条导出优先使用系统 zlib，找不到时使用同版本 Qt 的 ZlibPrivate。每个 preset 使用独立的 `build/<配置名>` 目录，配置、构建和测试使用同名 preset。
+构建需要 C++20、CMake 3.24+、Ninja 和 Qt **6.12.0**。桌面版使用 Qt Core、Widgets、Sql、Concurrent 及 QSQLITE 插件，启用测试时还需 Qt Test。PNG 分条导出优先使用系统 zlib，找不到时使用同版本 Qt 的 ZlibPrivate。每个 preset 使用独立的 `build/<配置名>` 目录，配置、构建和测试使用同名 preset。
 
 | 平台 | 工具链 | Debug | Release |
 | --- | --- | --- | --- |
 | Windows x64 | MSVC 2022 | `msvc-debug` | `msvc-release` |
 | macOS | AppleClang | `macos-debug` | `macos` |
 | Linux | GCC | — | `linux` |
+
+关闭 `PLANFORGE_BUILD_GUI` 可构建无界面的 CLI。再将 `PLANFORGE_BUILD_STORAGE` 设为 `OFF`，即可只依赖 Qt Core 运行文本命令。需要 `export-db` 和 `import-db` 时将存储设为 `ON`，并提供 Qt Sql 和 QSQLITE 插件。构建、测试与基准命令见[无界面构建说明](docs/ENGINE.md#构建与复现)。
 
 ### Windows 本地开发与 VS Code 调试
 
@@ -160,7 +176,7 @@ shasum -a 256 dist/planforge-macos.zip
 
 解压后打开 `planforge.app`。ZIP 对应构建时使用的 Qt 架构。上面两套命令生成 ZIP 候选包。正式分发前需完成签名、macOS 公证和干净系统启动验收，并验证工程的新建、保存和重新打开。
 
-如果需要独立的应用专用构建，可在平台 Release 测试完成后，用相应 preset 加上 `-B build/production -DBUILD_TESTING=OFF` 配置，执行 `cmake --build build/production`，再将上面安装命令中的构建目录换成 `build/production`。该目录只构建应用及其依赖，无需 QtTest。
+如果需要独立的发布构建，可在平台 Release 测试完成后，用相应 preset 加上 `-B build/production -DBUILD_TESTING=OFF` 配置，执行 `cmake --build build/production`，再将上面安装命令中的构建目录换成 `build/production`。关闭测试后无需 Qt Test。
 
 ### CI 与验收记录
 
@@ -169,7 +185,7 @@ GitHub Actions 为 Windows、macOS 和 Linux 配置了构建、测试、部署�
 | 平台 | 已有记录 | 待验收 |
 | --- | --- | --- |
 | Windows x64 | 此前 Debug 和 Release 各 9/9，应用专用部署通过检查 | 干净系统启动、运行库安装与正式分发 |
-| macOS arm64 | 原生启动、LLDB 断点已验证。现有日志记录 Release 9/9，最新一次 Debug 8/9（`ui_tests` 失败）。已有 Release 构建通过本机部署检查和 ZIP 完整性校验 | 签名和公证、干净系统验收 |
+| macOS arm64 | 2026-12-15 的 P1 验收记录为桌面版 12/12、纯文本版 7/7、无 GUI 存储版 10/10。此前已验证原生启动、LLDB 断点和本机 Release 部署 | 签名和公证、干净系统验收 |
 | Linux | 已有构建和 CI 配置 | 实机构建、部署与交互验收 |
 
 macOS 本机部署时，Qt 报告 Mimer SQL 插件缺少 `/usr/local/lib/libmimerapi.dylib`。应用使用的 Cocoa 和 SQLite 插件均通过部署检查。
@@ -180,7 +196,7 @@ Windows 历史候选包、原生操作及迁移测试的证据见 [验收清单]
 
 Windows 与 macOS 统一使用 Qt Fusion 控件样式、固定浅色调色板、14 逻辑像素基础字体及同一份应用级样式表，覆盖主窗口与对话框。系统深色模式不改变应用主题；字体仍按本机可用中文字体回退，字形、系统标题栏和屏幕缩放下的像素渲染可能存在差异。macOS 已通过界面测试和渲染检查，统一样式的 Windows 实机效果仍需复核。
 
-主窗口沿用 Python 版的配色、图标和布局：顶部“项目工具”依次提供项目设置、工种与颜色、工序库、施工资源、现场空间和工作日历；右侧为“重新排期”与项目预计完成卡片。任务操作位于任务表页内，保留原版三个页签、层级选择、图例和缩放控件。完成卡片与状态栏显示提前/延期及待排状态；排程历史选择位于状态栏。
+顶部“项目工具”提供项目设置、工种与颜色、工序库、施工资源、现场空间、工作日历和“导出 .PFL…”。右侧为“重新排期”与项目预计完成卡片。任务操作位于任务表页内，排程历史从状态栏选择。
 
 项目设置的“设置修改后”可选择自动重新排期或手动点击按钮。重排期间暂停编辑，失败时保留旧当前版本；手动保存后卡片标记“待重排”。选择任务后新增同级或子任务；点击空白或 Esc 可取消选择。选择施工工序后可按作业面拆分，勾选作业面并分别填写工期。再次拆分仅补建新作业面的子任务。在“约束关系”的“添加关系”菜单中可选择一对一、一对多、多对一，或将同一工序下的不同作业面按子任务保存顺序串联。任务表展示类型/事件状态、模板继承、噪音、工种、班组、工期、日期、原因和备注，汇总任务显示下级数量及混合工种。任务编辑提供工日/小时/分钟单位切换，1 工日固定为 480 分钟，换算后按整数分钟保存。修改施工段后，汇总的作业分钟数按下级重新汇总；已有计算日期时仍显示跨度自然日。仅含事件的汇总可为零合计工期，普通末级活动至少 5 分钟。
 
@@ -190,11 +206,11 @@ Windows 与 macOS 统一使用 Qt Fusion 控件样式、固定浅色调色板、
 
 工序库分为随工程保存的项目库和本机各项目共用的公共库。工序可在两库间复制，同名工序自动另存副本。工序之间的衔接规则在各库内维护。公共库保存在应用数据目录的 `public-process-library.db`。
 
-任务表、横道图和时标网络图分别在独立页签。横道图可单独展开/收起和筛选层级；滚轮缩放、Ctrl＋滚轮纵向滚动、Shift＋滚轮横向滚动，中键拖动平移，缩放滑块同步更新。横道图固定任务名称栏和日期栏；班组工作时段显示午休、休息日和每日工时限制留下的空档，汇总及自然连续活动保持连续跨度。网络图显示 FS 关系及间隔单位，归并分段关系并显示关键资源/开放事件驱动链。
+主窗口有任务表、横道图、双代号时标网络图和单代号时标网络图四个页签。横道图可单独展开/收起和筛选层级。滚轮缩放、Ctrl＋滚轮纵向滚动、Shift＋滚轮横向滚动，中键拖动平移，缩放滑块同步更新。横道图固定任务名称栏和日期栏，班组工作时段显示午休、休息日和每日工时限制留下的空档，汇总及自然连续活动保持连续跨度。两种网络图使用同一排程结果，显示 FS 关系与间隔。双代号用事件圆圈和工作箭线，单代号用活动方框。详见[网络图样式](docs/NETWORK_STYLE.md)。
 
 横道图与两种时标网络图均可导出当前比例下的完整日期范围，横道图采用当前层级和展开状态。PNG 分条渲染、压缩后原子写入，失败时保留已有文件；超宽图片会提示先缩小比例。
 
-本机数据库逐项核对见 [42 项数据库契约](docs/DATABASE_PARITY.md)，较大样本、约束验证与复现命令见 [性能记录](docs/PERFORMANCE.md)。当前本机已测 1000 和 5000 活动的三种策略及完整图片导出；5000 活动连续策略约需 9.9 分钟。该性能记录来自 Windows。
+数据库兼容性核对见 [数据库契约](docs/DATABASE_PARITY.md)。P1 引擎基准和早期 Windows 大样本及 PNG 导出记录见 [性能记录](docs/PERFORMANCE.md)。
 
 ## 分层
 
@@ -202,7 +218,7 @@ Windows 与 macOS 统一使用 Qt Fusion 控件样式、固定浅色调色板、
 
 `planforge_storage` 使用 QtSql/SQLite，`Database::session()` 统一管理连接、外键、提交和异常回滚。测试使用构建目录下的独立临时数据库。新建库与旧库迁移由 C++ 执行，不需要 Python。测试样本生成方式见 [数据库对照样本](tests/fixtures/database/README.md)。
 
-`planforge_application` 提供 `SchedulingService::recalculate()`，负责重建模板实例关系、根据项目设置构造日历、运行排程器并发布历史版本。计算失败时保持原当前版本。Widgets 应通过此入口重排，避免在窗口中重复计算或自行连接 SQLite。
+`planforge_application` 提供 `SchedulingService::recalculate()`，负责重建模板实例关系、根据项目设置构造日历、运行排程器并发布历史版本。计算失败时保留当前版本。`planforge_text` 负责 PFL 解析与 JSON 输出，启用存储后由 `planforge_snapshot` 负责 PFL 和 SQLite 工程之间的转换。
 
 `planforge_charts` 将图表准备、交互和绘图独立于窗口编排，预览与导出共用绘制代码。`chart_tests` 覆盖冻结栏、缩放锚点、预计工作时段、关键资源/事件驱动映射，以及 PNG 像素、完整尺寸和失败原子性。
 
