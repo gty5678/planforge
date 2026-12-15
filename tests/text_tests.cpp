@@ -112,7 +112,12 @@ private slots:
         QVERIFY(again.input);
         QCOMPARE(encode(*again.input),canonical);
         QCOMPARE(again.input->catalog.trades["安装"].color,"#335577");
-        QVERIFY(!parse(QByteArray(raw).replace("segment=1","segment=55")).input);
+        auto invalid=parse(QByteArray(raw).replace("segment=1","segment=55"),"broken.pfl");
+        QVERIFY(!invalid.input);
+        QCOMPARE(invalid.diagnostics.first().at.section,"ROUTE_STEPS");
+        QCOMPARE(invalid.diagnostics.first().at.file,"broken.pfl");
+        QCOMPARE(invalid.diagnostics.first().at.entity,"1");
+        QVERIFY(invalid.diagnostics.first().at.line>1);
         auto result=solve(i);
         auto json=resultFile(result,"工程");
         auto restored=readResult(json,i,"工程");
@@ -160,6 +165,21 @@ private slots:
         QVERIFY(!doc.save().isEmpty());
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(),"# external");
+        file.close();
+        auto local=doc.bytes();
+        QVERIFY(!doc.open(path).isEmpty());
+        QCOMPARE(doc.bytes(),local);
+        QVERIFY(doc.dirty());
+        QVERIFY(file.remove());
+        QVERIFY(!doc.save().isEmpty());
+        QVERIFY(!QFileInfo::exists(path));
+        auto copy=dir.filePath("副本.pfl");
+        QVERIFY(doc.saveAs(copy).isEmpty());
+        QVERIFY(!doc.dirty());
+        QVERIFY(!doc.saveAs(copy).isEmpty());
+        QVERIFY(doc.open(copy).isEmpty());
+        QCOMPARE(doc.bytes(),local);
+        QVERIFY(!doc.undo());
     }
     void invalid(){
         for(QByteArray tail:QList<QByteArray>{

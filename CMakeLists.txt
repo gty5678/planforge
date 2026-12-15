@@ -197,11 +197,13 @@ else()
     set_target_properties(planforge-cli PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE)
   endif()
 endif()
-if(WIN32 AND PLANFORGE_BUILD_STORAGE AND PLANFORGE_DEPLOY_BUILD_RUNTIME)
-  add_custom_command(TARGET planforge-cli POST_BUILD
-    COMMAND Qt6::windeployqt "$<IF:$<CONFIG:Debug>,--debug,--release>"
-      --no-translations --no-compiler-runtime --include-plugins qsqlite "$<TARGET_FILE:planforge-cli>"
-    VERBATIM)
+if(WIN32 AND PLANFORGE_DEPLOY_BUILD_RUNTIME)
+  if(PLANFORGE_BUILD_STORAGE)
+    add_custom_command(TARGET planforge-cli POST_BUILD
+      COMMAND Qt6::windeployqt "$<IF:$<CONFIG:Debug>,--debug,--release>"
+        --no-translations --no-compiler-runtime --include-plugins qsqlite "$<TARGET_FILE:planforge-cli>"
+      VERBATIM)
+  endif()
   if(BUILD_TESTING)
     add_custom_command(TARGET planforge-cli POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Qt6::Test>" "$<TARGET_FILE_DIR:planforge-cli>"
@@ -217,6 +219,10 @@ if(BUILD_TESTING)
   target_link_libraries(cli_tests PRIVATE ${cli_backend} Qt6::Test)
   target_compile_definitions(cli_tests PRIVATE EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples/" CLI_PATH="$<TARGET_FILE:planforge-cli>")
   add_dependencies(cli_tests planforge-cli)
+  if(PLANFORGE_BUILD_GUI)
+    target_compile_definitions(pfl_ui_tests PRIVATE CLI_PATH="$<TARGET_FILE:planforge-cli>")
+    add_dependencies(pfl_ui_tests planforge-cli)
+  endif()
   add_test(NAME cli_tests COMMAND cli_tests -o -,txt)
   set_tests_properties(cli_tests PROPERTIES ENVIRONMENT "TEMP=${CMAKE_CURRENT_BINARY_DIR}/test-temp;TMP=${CMAKE_CURRENT_BINARY_DIR}/test-temp;TMPDIR=${CMAKE_CURRENT_BINARY_DIR}/test-temp")
 endif()

@@ -11,7 +11,7 @@ build/pfl-legacy/planforge-cli migrate-db old.planforge --output new-project --j
 
 目标为新目录。只读 VACUUM INTO 包括已提交 WAL，升级前归档原表行，在临时副本检查完整性、外键及旧关系。比较 PFL 规范往返、输入摘要和排程结果，通过后在同一父目录发布 project.pfl、legacy.json 和 migration.json。后两者请随历史数据保存。当前有效计划偏好成为显式 PREVIOUS_PLAN。旧版未记录输入的历史无法复现。详见 [字段矩阵](PFL_PROJECT_PARITY.md)。
 
-empty_legacy.sql 可迁移。current.sql 与 legacy.sql 的关系 1 为父子之间的 FF，迁移返回错误 5。旧 export-db 仍为快照导出。不要用 import-db 代替迁移。原生桌面通过命令行迁移后打开 project.pfl。
+empty_legacy.sql 可迁移。current.sql 与 legacy.sql 的关系 1 为父子之间的 FF，迁移返回错误 5。旧 export-db 仍为快照导出。不要用 import-db 代替迁移。原生桌面“打开”可选择旧库，随后指定启用存储的 planforge-cli 和新目录，检查预览后执行迁移并打开 project.pfl。
 
 同路径保存以 QLockFile 协调，QSaveFile 提交前再次比对原始字节。不遵守锁的编辑器仍可能在最后检查和替换间写入。新建和另存为使用同目录临时文件与硬链接，要求新文件名及文件系统支持。保存失败时保留内存编辑。
 

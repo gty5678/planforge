@@ -8,13 +8,14 @@ struct Group {
     QMap<int,QVector<int>> faces;
 };
 template<class Table>
-void validateLinks(const Table &entities,const QMap<int,Dependency> &links){
+void validateLinks(const Table &entities,const QMap<int,Dependency> &links,
+                   const CatalogLocations &locations,const QString &section){
     QMap<int,int> degree;
     QMap<int,QSet<int>> next;
     for(const auto &d:links){
         if(!entities.contains(d.predecessor) || !entities.contains(d.successor) ||
            next[d.predecessor].contains(d.successor))
-            throw Diagnostic{{},"PFL300","模板关系重复或端点不存在 "+QString::number(d.id)};
+            throw Diagnostic{locations.value({section,d.id}),"PFL300","模板关系重复或端点不存在 "+QString::number(d.id)};
         next[d.predecessor].insert(d.successor);
         degree[d.predecessor]+=0;
         ++degree[d.successor];
@@ -25,28 +26,47 @@ void validateLinks(const Table &entities,const QMap<int,Dependency> &links){
         degree.remove(id);
         for(int child:next.value(id))if(!--degree[child])ready.append(child);
     }
-    if(!degree.empty())throw Diagnostic{{},"PFL500","模板关系循环"};
+    if(!degree.empty())for(const auto &d:links)if(degree.contains(d.predecessor))
+        throw Diagnostic{locations.value({section,d.id}),"PFL500","模板关系循环"};
 }
 }
-void compileCatalog(Input &input){
+void compileCatalog(Input &input,const CatalogLocations &locations){
     auto &m=input.model;
     const auto &c=input.catalog;
-    validateLinks(c.processes,c.processLinks);
-    validateLinks(c.steps,c.stepLinks);
+    validateLinks(c.processes,c.processLinks,locations,"PROCESS_LINKS");
+    validateLinks(c.steps,c.stepLinks,locations,"STEP_LINKS");
     for(const auto &s:c.steps)if(!c.processes.contains(s.templateId))
-        throw Diagnostic{{},"PFL300","步骤所属工序不存在"};
+        throw Diagnostic{locations.value({"WORK_STEPS",s.id}),"PFL300","步骤所属工序不存在"};
     for(const auto &d:c.stepLinks)if(c.steps[d.predecessor].templateId!=c.steps[d.successor].templateId)
-        throw Diagnostic{{},"PFL300","步骤关系跨模板"};
+        throw Diagnostic{locations.value({"STEP_LINKS",d.id}),"PFL300","步骤关系跨模板"};
     for(const auto &route:c.routes)if(route.alternativeRouteId &&
         (*route.alternativeRouteId==route.id || !c.routes.contains(*route.alternativeRouteId)))
-        throw Diagnostic{{},"PFL300","备用路线无效"};
+        throw Diagnostic{locations.value({"ROUTES",route.id}),"PFL300","备用路线无效"};
+    QSet<int> checked;
+    for(const auto &route:c.routes){
+        QSet<int> path;
+        auto id=route.id;
+        while(!checked.contains(id)){
+            if(path.contains(id))throw Diagnostic{locations.value({"ROUTES",id}),"PFL500","备用路线循环"};
+            path.insert(id);
+            const auto next=c.routes[id].alternativeRouteId;
+            if(!next)break;
+            id=*next;
+        }
+        checked.unite(path);
+    }
     QSet<QPair<int,int>> orders;
     for(const auto &s:c.routeSteps){
         if(!c.routes.contains(s.routeId) || !c.segments.contains(s.segmentId) ||
            (s.reverse && c.segments[s.segmentId].direction==PathDirection::Forward) ||
            orders.contains({s.routeId,s.sortOrder}))
-            throw Diagnostic{{},"PFL300","路线步骤引用、方向或顺序无效"};
+            throw Diagnostic{locations.value({"ROUTE_STEPS",s.id}),"PFL300","路线步骤引用、方向或顺序无效"};
         orders.insert({s.routeId,s.sortOrder});
+    }
+    if(c.processes.isEmpty() && c.routes.isEmpty()){
+        for(const auto &a:std::as_const(m.tasks))if(a.processTemplateId || a.workTemplateStepId || a.templateInstanceId || a.routeTemplateId)
+            throw Diagnostic{input.locations[a.id],"PFL300","任务模板引用无效"};
+        return;
     }
     QMap<int,QVector<int>> children,faces;
     QMap<int,int> instances;

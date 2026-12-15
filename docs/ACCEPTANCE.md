@@ -2,7 +2,7 @@
 
 ## 原生 PFL
 
-macOS arm64、Qt 6.12.0。GUI/STORAGE 分别为 OFF/OFF、ON/OFF、OFF/ON、ON/ON 的 CTest 分别通过 7、9、10、13 组。pfl_ui_tests 离屏执行 GUI 修改工期、保存、外部替换、重新排程、日期核对、批准基准、关闭重开。旧窗口测试单独运行。原生部署检查通过，otool -L 未发现 QtSql。Windows、Linux 尚待 CI。
+macOS arm64、Qt 6.12.0。GUI/STORAGE 分别为 OFF/OFF、ON/OFF、OFF/ON、ON/ON 的 CTest 分别通过 7、9、10、13 组。pfl_ui_tests 离屏执行 GUI 修改工期、保存、外部替换、重新排程、跨进程 CLI 报告比对、删除结果后取消并重算、批准基准、关闭重开。旧窗口测试单独运行。原生部署检查通过，otool -L 未发现 QtSql。Windows、Linux 尚待 CI。
 
 当前原生界面以工程记录表编辑关系、资源、日历及现场事实。兼容版的专用对话框、复杂批量预览、拖动排序、完整历史浏览和部分图表交互尚未全部移植。
 

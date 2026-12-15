@@ -189,7 +189,9 @@ bool readCatalog(Reader &r,const QString &s,Catalog &c){
         link.successor=r.integer("to");
         link.lagDays=r.number("lag_days");
         link.calendar=lagCalendar(r.get("calendar","calendar_day"));
-        link.category=r.get("category","process");
+        const QStringList categories{"process","material","drawing","inspection","handover","legal","logistics"};
+        link.category=categories[r.choice("category",categories,0)];
+        require(link.lagDays<=3650000,"间隔超限");
     }else if(s=="PATH_NODES"){
         int id=declare(c.nodes);
         c.nodes[id]={id,r.name(),pathNodeType(r.get("type","junction")),notes()};
@@ -323,6 +325,7 @@ void convert(const Document &records,ParseResult &out,Location root){
     Input input;
     auto &m=input.model;auto &site=m.site;auto &errors=out.diagnostics;
     Symbols names;
+    CatalogLocations locations;
     QMap<int,Activity> tasks;
     QMap<int,Resource> resources;
     QMap<int,Material> materials;
@@ -376,7 +379,10 @@ void convert(const Document &records,ParseResult &out,Location root){
                 v.availabilityExceptions[d]=r.boolean("available");
                 if(r.has("name"))input.catalog.exceptions[{v.id,d}]=r.get("name",{},true,true);
             }
-        }else if(!readCatalog(r,s,input.catalog))return;
+        }else {
+            if(!readCatalog(r,s,input.catalog))return;
+            locations[{s,r.row.at.entity.toInt()}]=r.row.at;
+        }
         r.finish();
     });
     if(!m.projectStart.isValid() && errors.isEmpty())errors.append({root,"PFL100","缺少 PROJECT start"});
@@ -388,7 +394,7 @@ void convert(const Document &records,ParseResult &out,Location root){
         if(resource.pathSegmentId || resource.type!=ResourceType::Access ||
            edge.fromNodeId==edge.toNodeId || !input.catalog.nodes.contains(edge.fromNodeId) ||
            !input.catalog.nodes.contains(edge.toNodeId)){
-            errors.append({root,"PFL300","路段端点或通道绑定无效 "+QString::number(edge.id)});
+            errors.append({locations.value({"PATH_SEGMENTS",edge.id}),"PFL300","路段端点或通道绑定无效 "+QString::number(edge.id)});
             return;
         }
         resource.pathSegmentId=edge.id;
@@ -491,7 +497,7 @@ void convert(const Document &records,ParseResult &out,Location root){
     }
     if(!errors.isEmpty())return;
     m.tasks=tasks.values();
-    try{compileCatalog(input);}
+    try{compileCatalog(input,locations);}
     catch(Diagnostic d){if(d.at.file.isEmpty())d.at.file=root.file;errors.append(d);return;}
     try{checkGraph(tasks,m.dependencies,false);}
     catch(int id){errors.append({input.locations[id],"PFL500","模板生成 FS 关系循环"});return;}
