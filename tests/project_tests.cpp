@@ -6,6 +6,24 @@ using namespace pf;
 class ProjectTests:public QObject {
     Q_OBJECT
 private slots:
+    void cancellationAndBadDemandPreservePublishedRun(){
+        QTemporaryDir dir;Database db(dir.filePath("cancel.db"));
+        Resource resource;resource.type=ResourceType::Equipment;resource.name="吊车";
+        int rid=db.addResource(resource);
+        Activity task;task.name="运输";task.type=ActivityType::Waiting;
+        int id=db.addTask(task,{rid});SchedulingService service(db);
+        auto first=service.recalculate();QVERIFY(first.runId>0);
+        std::atomic_bool cancel=true;
+        auto cancelled=service.recalculate(std::nullopt,&cancel);
+        QCOMPARE(cancelled.result.status,ScheduleStatus::Cancelled);
+        QCOMPARE(cancelled.runId,0);
+        auto demand=db.task(id)->resources.first();demand.demand=2;
+        db.saveOccupancy(id,OccupancyMode::ProductiveTime,{demand});
+        auto rejected=service.recalculate();
+        QCOMPARE(rejected.result.status,ScheduleStatus::Infeasible);QCOMPARE(rejected.runId,0);
+        QCOMPARE(db.currentScheduleRunId().value(),first.runId);
+        QCOMPARE(db.scheduleRuns().size(),1);
+    }
     void inventoryRoundTripAndAtomicEdit(){
         QTemporaryDir dir;auto path=dir.filePath("stock.db");Database db(path);Activity task;task.name="领料";task.type=ActivityType::Waiting;int id=db.addTask(task);
         auto start=civil(db.projectSettings().projectStart,QTime(8,0));SiteConditions site;site.materials={{1,"钢材","t",start,0}};

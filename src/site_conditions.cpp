@@ -46,9 +46,10 @@ void validateSite(const ScheduleModel &model,const ScheduleOptions &options){
 namespace {
 struct State {bool actual=false;int mask=0;};
 using Timeline=QMap<QDateTime,State>;
-Timeline changes(const SiteConditions &site,const SpaceRule &need,const ScheduleResult &result){
+Timeline changes(const SiteConditions &site,const SpaceRule &need,const ScheduleResult &result,const WorkCalendar *control){
     Timeline timeline;
     for(const auto &change:site.spaceChanges){
+        if(control)control->poll();
         if(change.spaceId!=need.spaceId || change.flag!=need.flag)continue;
         auto time=change.taskId?result.dates.value(change.taskId).finish:change.confirmedAt;
         if(!time.isValid())continue;
@@ -59,10 +60,11 @@ Timeline changes(const SiteConditions &site,const SpaceRule &need,const Schedule
     return timeline;
 }
 }
-QDateTime spaceOpening(const SiteConditions &site,int taskId,const Span &span,const ScheduleResult &result,QString &reason){
+QDateTime spaceOpening(const SiteConditions &site,int taskId,const Span &span,const ScheduleResult &result,QString &reason,const WorkCalendar *control){
     for(const auto &need:site.spaceRequirements){
+        if(control)control->poll();
         if(need.taskId!=taskId)continue;
-        const auto timeline=changes(site,need,result);const int expected=1<<int(need.value);
+        const auto timeline=changes(site,need,result,control);const int expected=1<<int(need.value);
         auto next=timeline.upperBound(span.start);
         bool matches=next!=timeline.cbegin() && std::prev(next)->mask==expected;
         while(matches && next!=timeline.cend() && next.key()<span.finish){matches=next->mask==expected;++next;}
@@ -82,7 +84,7 @@ void auditSite(const ScheduleModel &model,ScheduleResult &result){
             .arg(spaceLabels()[int(change.flag)],change.value?"是":"否",change.taskId?QString("预测 · 任务 %1 完成").arg(change.taskId):"事实");
     }
     for(auto it=result.forecast.cbegin();it!=result.forecast.cend();++it){
-        QString reason;if(spaceOpening(site,it.key(),result.dates.value(it.key()),result,reason)!=it->start)result.violations[it.key()]<<reason;
+        QString reason;if(spaceOpening(site,it.key(),result.dates.value(it.key()),result,reason,&model.calendar)!=it->start)result.violations[it.key()]<<reason;
     }
     result.siteTimeline.sort();
 }

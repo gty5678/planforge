@@ -1,0 +1,16 @@
+[FORMAT]
+version=1
+[PROJECT]
+start=2026-11-02T08:00
+[RESOURCES]
+E1 name="吊车" type=equipment
+S2 name="上午作业区" type=workface deactivation=EV3
+[TASKS]
+T1 name="普通吊装" type=wait duration=3h priority=99
+T2 name="限时吊装" type=wait duration=3h priority=5
+[EVENTS]
+EV3 name="作业区关闭" status=planned time=2026-11-02T12:00
+[REQUIREMENTS]
+T1 E1
+T2 E1
+T2 S2

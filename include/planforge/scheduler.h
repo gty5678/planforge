@@ -13,6 +13,7 @@ struct ScheduleModel {
 };
 class SchedulingEngine {
 public:
+    static ScheduleModel normalize(ScheduleModel model,const ScheduleOptions &options={});
     static void validate(const ScheduleModel &model,const ScheduleOptions &options,ScheduleResult &result);
     static ScheduleResult calculate(const ScheduleModel &model,const ScheduleOptions &options = {});
     static ScheduleResult calculate(const QVector<Activity> &tasks,
@@ -29,6 +30,7 @@ struct CriticalPathResult {
 };
 CriticalPathResult criticalPath(const QVector<Activity> &tasks,const QVector<Dependency> &dependencies,
     const ScheduleResult &schedule,const WorkCalendar &calendar = {},std::optional<double> crewMaxDailyHours = std::nullopt);
+CriticalPathResult criticalPath(const ScheduleModel &model,const ScheduleResult &schedule,const ScheduleOptions &options={});
 struct CrewWorkInterval {
     int taskId;
     QString taskName;

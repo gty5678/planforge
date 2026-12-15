@@ -176,10 +176,10 @@ bool editExecution(QWidget *parent,pf::Database &database,int id){
     form.addRow("实际工作区间",&intervals);
     QPlainTextEdit occupied;QStringList names;
     for(const auto &resource:database.resources())names<<QString::number(resource.id)+" "+resource.name;
-    occupied.setToolTip(names.join("\n"));occupied.setPlaceholderText("资源编号 / 开始 / 结束（悬停查看编号）");
+    occupied.setToolTip(names.join("\n"));occupied.setPlaceholderText("资源编号 / 开始 / 结束 / 数量（悬停查看编号）");
     for(auto it=facts.actualOccupancy.cbegin();it!=facts.actualOccupancy.cend();++it)for(const auto &part:it.value())
-        occupied.appendPlainText(QString::number(it.key())+" / "+stamp(part.start)+" / "+stamp(part.finish));
-    form.addRow("实际资源占用（每项 1 单位）",&occupied);
+        occupied.appendPlainText(QString::number(it.key())+" / "+stamp(part.start)+" / "+stamp(part.finish)+" / "+QString::number(facts.actualDemand.value(it.key(),1),'g',17));
+    form.addRow("实际资源占用（数量默认 1）",&occupied);
     return saveForm(dialog,form,[&]{
         ActivityExecution value;value.status=ExecutionStatus(status.currentIndex());
         value.actualStart=readTime(start.text());value.actualFinish=readTime(finish.text());value.resumeAt=readTime(resume.text());
@@ -191,8 +191,11 @@ bool editExecution(QWidget *parent,pf::Database &database,int id){
             value.actualWorkIntervals.append({readTime(parts.first()),readTime(parts.last())});
         }
         for(const auto &line:occupied.toPlainText().split('\n',Qt::SkipEmptyParts)){
-            const auto parts=line.split('/');if(parts.size()!=3)throw std::invalid_argument("请输入资源编号 / 开始 / 结束");
-            value.actualOccupancy[integer(parts[0])].append({readTime(parts[1]),readTime(parts[2])});
+            const auto parts=line.split('/');if(parts.size()!=3 && parts.size()!=4)throw std::invalid_argument("请输入资源编号 / 开始 / 结束 / 数量");
+            int id=integer(parts[0]);double amount=parts.size()==4?number(parts[3]):1;
+            if(value.actualOccupancy.contains(id) && amount!=value.actualDemand.value(id,1))throw std::invalid_argument("同一资源实际占用量须一致");
+            if(amount!=1)value.actualDemand[id]=amount;
+            value.actualOccupancy[id].append({readTime(parts[1]),readTime(parts[2])});
         }
         database.saveExecution(id,value);
     });

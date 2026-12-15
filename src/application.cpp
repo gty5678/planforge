@@ -5,6 +5,10 @@ namespace pf {
 ScheduleModel SchedulingService::loadModel(const ProjectSettings &p) {
     database_.syncProcessTemplateDependencies();database_.syncWorkTemplateDependencies();
     auto tasks=database_.tasks();
+    for(auto &task:tasks){
+        for(const auto &r:std::as_const(task.resources))task.requirements.append(r.requirement());
+        task.resources.clear();
+    }
     auto key=[](const Activity &task){return std::tuple(!task.previousDates,task.previousDates?task.previousDates->start:QDateTime(),task.sortOrder,task.id);};
     std::sort(tasks.begin(),tasks.end(),[&](const auto &a,const auto &b){return key(a)<key(b);});
     const auto calendar=p.calendar(database_.calendarExceptionMap());
@@ -28,7 +32,7 @@ SavedSchedule SchedulingService::recalculate(std::optional<ProjectSettings> sett
     for(auto it=result.crewAssignments.cbegin();it!=result.crewAssignments.cend();++it)stored[it.key()].crewId=it.value();
     for(auto it=result.productiveIntervals.cbegin();it!=result.productiveIntervals.cend();++it)stored[it.key()].productiveIntervals=it.value();
     // Calculation must finish successfully before the current-version transaction.
-    if(cancel && cancel->load()){result={};result.status=ScheduleStatus::Cancelled;return {0,std::move(result)};}
+    if(cancel && cancel->load()){result={};result.status=ScheduleStatus::Cancelled;result.termination="cancelled";return {0,std::move(result)};}
     auto run=database_.saveSchedule(stored,{},p.statusDate.isValid()?p.statusDate.toString(Qt::ISODate):QStringLiteral(""),token(p.optimizationGoal),&result);
     return {run,std::move(result)};
 }

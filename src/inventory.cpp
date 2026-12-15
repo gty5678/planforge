@@ -30,9 +30,11 @@ void validateStock(const ScheduleModel &model,const ScheduleOptions &options){
         if((entry.kind==StockKind::Pending || entry.kind==StockKind::Demand) && entry.time.isValid())throw std::invalid_argument("待到货或开始需求不能填写时间");
     }
 }
-QMap<int,double> outstanding(const SiteConditions &site,int taskId){
+QMap<int,double> outstanding(const SiteConditions &site,int taskId,const WorkCalendar *control){
     QMap<int,double> needs;
-    for(const auto &entry:site.stock)if(entry.taskId==taskId){
+    for(const auto &entry:site.stock){
+        if(control)control->poll();
+        if(entry.taskId!=taskId)continue;
         if(entry.kind==StockKind::Demand)needs[entry.materialId]+=entry.quantity;
         if(entry.kind==StockKind::Consumed)needs[entry.materialId]-=entry.quantity;
     }
@@ -41,9 +43,10 @@ QMap<int,double> outstanding(const SiteConditions &site,int taskId){
 namespace {
 struct Delta {double received=0,consumed=0,expected=0,reserved=0;};
 using Ledger=QMap<QDateTime,Delta>;
-Ledger ledger(const SiteConditions &site,const Material &material,const ScheduleResult &result,QDateTime boundary){
+Ledger ledger(const SiteConditions &site,const Material &material,const ScheduleResult &result,QDateTime boundary,const WorkCalendar *control){
     Ledger changes;changes[material.openingAt];
     for(const auto &entry:site.stock){
+        if(control)control->poll();
         if(entry.materialId!=material.id)continue;
         if(entry.kind==StockKind::Expected){
             auto time=entry.taskId?result.dates.value(entry.taskId).finish:entry.time;
@@ -53,17 +56,19 @@ Ledger ledger(const SiteConditions &site,const Material &material,const Schedule
             if(entry.kind==StockKind::Consumed)changes[entry.time].consumed+=entry.quantity;
         }
     }
-    for(auto it=result.reservations.cbegin();it!=result.reservations.cend();++it)
+    for(auto it=result.reservations.cbegin();it!=result.reservations.cend();++it){
+        if(control)control->poll();
         if(it->contains(material.id))changes[result.dates.value(it.key()).start].reserved+=it->value(material.id);
+    }
     return changes;
 }
 }
 QDateTime materialOpening(const SiteConditions &site,const ScheduleResult &result,const QMap<int,double> &needs,
-                          QDateTime earliest,QDateTime boundary,QString &reason){
+                          QDateTime earliest,QDateTime boundary,QString &reason,const WorkCalendar *control){
     if(needs.isEmpty())return earliest;
     for(const auto &material:site.materials){
         if(!needs.contains(material.id))continue;
-        auto changes=ledger(site,material,result,boundary);double balance=material.openingStock;
+        auto changes=ledger(site,material,result,boundary,control);double balance=material.openingStock;
         const double demand=needs[material.id];QDateTime safe;
         for(auto it=changes.cbegin();it!=changes.cend();++it){
             balance+=it->received+it->expected-it->consumed-it->reserved;
@@ -80,12 +85,14 @@ QDateTime materialOpening(const SiteConditions &site,const ScheduleResult &resul
 void auditStock(const ScheduleModel &model,const ScheduleOptions &options,ScheduleResult &result){
     const auto boundary=civil(options.statusDate,model.calendar.sessions.first().first);
     for(auto it=result.forecast.cbegin();it!=result.forecast.cend();++it){
-        if(outstanding(model.site,it.key())!=result.reservations.value(it.key()))result.violations[it.key()]<<"材料预留与剩余需求不符";
+        if(outstanding(model.site,it.key(),&model.calendar)!=result.reservations.value(it.key()))result.violations[it.key()]<<"材料预留与剩余需求不符";
     }
     for(const auto &material:model.site.materials){
-        auto changes=ledger(model.site,material,result,boundary);
+        auto changes=ledger(model.site,material,result,boundary,&model.calendar);
         double actual=material.openingStock,forecast=actual;
         for(auto it=changes.cbegin();it!=changes.cend();++it){
+            model.calendar.poll();
+            if(it.key()<material.openingAt && it->reserved>0)result.violations[0]<<"预留早于期初盘点";
             actual+=it->received-it->consumed;forecast+=it->received+it->expected-it->consumed-it->reserved;
             const auto label=it.key().toString(Qt::ISODate)+"  "+material.name+" ("+material.unit+")";
             if(actual<-1e-9)result.historicalConflicts[0]<<label+" 实际负库存";

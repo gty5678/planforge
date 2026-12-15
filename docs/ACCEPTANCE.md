@@ -1,5 +1,25 @@
 # 本机迁移验收清单
 
+## 2026-12-15 排程引擎 P0
+
+验收基线为 `5530ea0`。回归入口与复现命令见 [验证记录](VALIDATION.md)。本轮不涉及 P1 的构建分层、目标函数或完整结果存储。
+
+| 范围 | 行为与验证入口 |
+|---|---|
+| P0-01 资源 | `requireSingleDefinition` 和 `resolvedRequirementsFollowPool` 验证显式缺项、重复、冲突、需求非有限和改动公共容量。CLI 的 `engineRegressions` 覆盖实绩数量及 SQLite 往返。 |
+| P0-02 约束 | `downstreamRelease` 验证后继释放与真实自锁。`[开始,结束)`的边界规则为含开始、不含结束。`releaseAndCloseOnActualIntervals` 检查有效期和提前释放。`supplyAndStateAreNotProcessEdges` 与已有账本用例覆盖多批供货、保留未来预留、重复移交与冲突后重开。 |
+| P0-03 校验 | `verifyOtherHardRulesInDiagnostic`、`invalidEarlierCandidateCannotReplaceValid`、`historicalQuantityAndSummaryAudit` 和 `repairCrewWithInventoryAndSpace` 检查非法投影、事实、工期、班组、预留、占用和汇总。`cancellationAndBadDemandPreservePublishedRun` 验证原版本未被替换。 |
+| P0-04 修复 | `repairScarceMorning`、`crewWindowWithSameSkills`、`phaseWindows`、`boundedSearch` 及 `smallWindowOracle` 验证限时窗口、替代班组、尾段倒推、预算停止与 27 组整数小时穷举。 |
+
+### 求解边界
+
+- 约束图首先只检查真实 FS。资源事件和关闭状态可以提示计算顺序，材料和空间按当前账本判断。待排项仅在本轮增加日期后重试。未解析的释放预留在候选内生效，最终无法闭合时撤回预测并重算，未确认的资源保守阻塞。
+- 每个候选按原始约束独立核验。合法方案优先，待排集合只能保持或严格缩小。相同集合保留原策略的工期或连续性偏好，平分时保留先生成的方案。修复优先处理较早关闭的窗口，再看优先级和 ID。可提前处理受限任务及其前序，或排除阻塞者的原班组。每次从原始事实重新生成候选，临时顺序和班组历史不会写回输入。
+- ScheduleOptions 默认 maxCandidates 为 32，repairDepth 为 2（0 禁用局部回溯，上限 128），maxIterations 为 10 亿个检查点，horizonDays 为 36600 天（从项目开始与基准日中较晚者起算），timeoutMs 为 0（不设墙钟超时）。日历、资源、库存、空间与候选搜索共用停止检查。停止原因见 [JSON 契约](RESULT_SCHEMA.md)。
+- 有限启发式允许漏解。多项连锁释放、未解析的空间变化和不可比较的不同待排集合可能保留部分结果。没有求解最优性或全局不可行性证明。实际占用量支持每个任务资源组合一个值，不能按区间改变数量。
+
+## 历史迁移验收
+
 2026-11-04 复核结论：主要业务已有对应实现，但操作细节仍曾发现遗漏；本轮新增回归并修正，最终 Windows Debug/Release 各 9/9、Python 115 项通过。不能据此认定全部功能完全等价。现存差异、15 组参考图与原生/跨平台未验证项见 [PARITY_AUDIT.md](PARITY_AUDIT.md)。
 
 以下为 2026-11-03 至 2026-11-04 的迁移验收记录。现行开发、构建、打包步骤和平台状态见 [README](../README.md)。本轮迁移测试使用合成样本和独立临时库，原 MM 仓库及业务数据库保持原状。

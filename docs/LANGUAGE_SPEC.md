@@ -1,6 +1,6 @@
 # PFL v1 工程求解快照
 
-基于 887587b 的 model.h、scheduler.h、calendar.h 和 SchedulingService。GUI 默认导出 .pfl，.pf 和 .txt 使用相同的文本协议。GUI 工程以 SQLite 为准，不自动同步。参见 [住宅装修](../examples/construction.pf) 和 [现场规则](SITE_SCHEDULING.md)。
+PFL v1 与直接 API 共用 SchedulingEngine::normalize 的领域校验。GUI 默认导出 .pfl，.pf 和 .txt 使用相同的文本协议。GUI 工程以 SQLite 为准，不自动同步。参见 [住宅装修](../examples/construction.pf) 和 [现场规则](SITE_SCHEDULING.md)。
 
 ## 词法与边界
 
@@ -26,7 +26,7 @@ UTF-8，可有首 BOM，LF 或 CRLF。最多 16 MiB、每行 65536 个 UTF-16 �
 |DEPENDENCIES 活动 -> 活动|仅 FS，lag_days=0 非负且至多 3650000，calendar=calendar_day/workday，category=process/material/drawing/inspection/handover/legal/logistics*，source=manual/process_template/work_template/workface_flow/route_template*|
 |REQUIREMENTS T 资源|demand=1 正数，occupancy=full/productive/start/finish/until_release，首尾模式须 phase_minutes 正整数，释放模式须 release EV|
 |ACTUALS T|status! unknown/not_started/in_progress/suspended/completed/cancelled，缺记录即 unknown，start? finish? resume? 时刻，completed? 非负，remaining_minutes? 正整数，crew? C|
-|ACTUAL_WORK T / ACTUAL_OCCUPANCY T 资源|start! finish! 实际半开区间，有序且不重叠，实际占用每区间 1 单位|
+|ACTUAL_WORK T / ACTUAL_OCCUPANCY T 资源|start! finish! 实际半开区间，有序且不重叠，ACTUAL_OCCUPANCY 可带 demand=1，正数，同一任务和资源的所有区间必须一致|
 |SPACE_STATE 空间|at! 确认时刻，handed_over/accessible/restricted/protected/closed/accepted 中恰一个布尔属性|
 |SPACE_EFFECTS 活动 空间 / SPACE_CONDITIONS 活动 空间|同上布尔属性，分别为完成触发和前置条件，无 at|
 |MATERIALS M|name! 字符串，unit! 标签，opening! 实盘余额，opening_at! 时刻|
@@ -38,7 +38,7 @@ UTF-8，可有首 BOM，LF 或 CRLF。最多 16 MiB、每行 65536 个 UTF-16 �
 
 数据库导出展开两类模板 FS，按项目设置合并加班与例外。仅快照，不备份模板/关联行号、路径拓扑及 pathSegmentId、UI 配置、要求完工日、颜色、历史版本或旧进场备忘。assignedCrew 是历史显示投影，releaseAt 是求解中间值，取消指针是运行控制，均不入文件。分段后汇总任务保留的资源绑定可通过 REQUIREMENTS 往返，只有末级活动占用容量。
 
-GUI 导入预览确认后，可把已展开的生成关系转为独立手工 FS，保留端点、间隔、日历和类别。含 PREVIOUS_PLAN 的新工程将这些输入单独存入 imported_plan_preferences，首次发布后由正式排程结果接替。旧工程无需更新架构。CLI 的 import-db 仍采用严格导入策略，详见 [AI 操作步骤](AI_WORKFLOW.md)。
+GUI 导入预览确认后，可把已展开的生成关系转为独立手工 FS，保留端点、间隔、日历和类别。含 PREVIOUS_PLAN 的新工程将这些输入单独存入 imported_plan_preferences，首次发布后由正式排程结果接替。旧工程首次打开时自动补齐实际占用量列。CLI 的 import-db 仍采用严格导入策略，详见 [AI 操作步骤](AI_WORKFLOW.md)。
 
 错误按文件、行列（从 1 开始，UTF-16）、长度、分区、实体和中文消息报告。PFL100 词法/结构/未知字段，PFL200 重复，PFL300 引用，PFL400 类型/范围，PFL500 领域，PFL600 存储，PFL700 I/O 或编码，PFL800 参数，PFL900 运行错误。错误不产生可执行输入。
 
@@ -49,3 +49,10 @@ GUI 导入预览确认后，可把已展开的生成关系转为独立手工 FS�
 - 时间和数量边界详见 [现场语义](SITE_SCHEDULING.md)。project 的工时默认值取 GUI 项目设置 8 小时，none 对应直接调用 ScheduleOptions 的空值。生产率、数量须为正，效率 (0,1]，剩余分钟向上取整。期初可为负，保留历史异常。日历时段限整分钟。实绩工作和占用必须落在实际跨度内。阶段、日历及模板来源以外的作者信息不参与求解。
 - 规范输出按整数 ID、FS 端点排序；保留 sort_order 和有业务顺序的账本，允许重复分区。编码后超过同样的行长、记录或文件限制会拒绝输出。每次最多收集约 100 个错误。validate 的 PFL501（待发生）、PFL502（暂停待复工）为 warning。文件格式新增不兼容含义须提升版本。
 - 数据库存储覆盖和流程见 [AI 操作步骤](AI_WORKFLOW.md)，输出与退出码见 [结果契约](RESULT_SCHEMA.md)。
+
+## 排程引擎 P0 的输入边界
+
+- 显式池由 RESOURCES 唯一定义容量、技能、启停事件、有效日期和日历。活动按资源 ID 绑定数量和占用参数。同一活动重复引用、缺失 ID、非正或非有限需求、无效释放引用均为输入错误。历史实际数量由 ACTUAL_OCCUPANCY 的 demand 指定，和预测需求分别计量。旧版不支持新字段时，非单位数量不可无损降级。
+- C++ 调用可用 Activity.requirements 和 ResourceRequirement 引用 availableResources。ResourceDefinition 保存全局属性，Resource 仍可用于数据库、显示及旧的 Activity.resources 联合行。旧调用使用显式池时联合行的全局属性须与池一致，使用推导池时同 ID 的各行必须一致。修改定义时推荐只修改池，用 ID 需求避免维护副本。使用旧 Resource 位置聚合初始化的调用方应改为按字段赋值。normalize 返回解析后的副本，调用者原模型保持不变。
+- 通行资源的施工折减只改变本任务的占用量。正常通行、折减和封闭分别使用 0、traffic_reduction 和资源容量。物流按声明需求。共享班组按工种自动选择，固定需求不能直接指定班组。独立班组不使用共享池。要求班组的连续自然任务须能装入不中断的可用班次，否则待排。
+- FS 只来自 DEPENDENCIES。事件启停和有效期按实际占用区间检查。尾段自完工时刻向前量取自然分钟，遇冲突时先换算新的完工下界，再用工作日历反推起点。until_release 允许引用下游事件。空间与供货从账本判断，条件暂缺时可在新日期产生后重试。辅助排序和重试不会导出为 FS。

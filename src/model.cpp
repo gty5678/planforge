@@ -48,6 +48,9 @@ void ActivityExecution::validate(QDateTime boundary) const {
     if(remainingDurationMinutes && (!active || *remainingDurationMinutes<=0))throw std::invalid_argument("仅在施或暂停可填正数剩余分钟");
     if(!actualStart.isValid() && (completedQuantity || actualCrewId || !actualWorkIntervals.isEmpty()))throw std::invalid_argument("未开工不能填报施工记录");
     if(completedQuantity && (!std::isfinite(*completedQuantity) || *completedQuantity<0))throw std::invalid_argument("已完工程量无效");
+    for(auto [id,amount]:actualDemand.asKeyValueRange())
+        if(!actualOccupancy.contains(id) || actualOccupancy[id].isEmpty() || !std::isfinite(amount) || amount<=0)
+            throw std::invalid_argument("实际占用量无效");
     for(auto it=actualOccupancy.cbegin();it!=actualOccupancy.cend();++it){
         if(it.key()<=0 || it.key()==actualCrewId)throw std::invalid_argument("实际占用资源无效或重复");
         ActivityExecution check;check.status=status;check.actualStart=actualStart;check.actualFinish=actualFinish;

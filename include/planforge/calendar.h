@@ -1,5 +1,6 @@
 #pragma once
 #include "model.h"
+#include <functional>
 
 namespace pf {
 class WorkCalendar {
@@ -8,6 +9,9 @@ public:
     QMap<QDate, bool> exceptions;
     bool weekendWorking = false;
     bool ignoreNoiseRestrictions = false;
+    // Set only on a private calendar copy during search.
+    std::function<void(QDate)> checkpoint;
+    void poll(QDate date={}) const {if(checkpoint)checkpoint(date);}
     void validate() const;
     bool isWorkingDay(QDate date) const;
     int dailyMinutes() const;

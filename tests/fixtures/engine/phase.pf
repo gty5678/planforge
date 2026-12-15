@@ -1,0 +1,12 @@
+[FORMAT]
+version=1
+[PROJECT]
+start=2026-11-02T08:00
+[RESOURCES]
+E1 name="吊车" type=equipment
+[TASKS]
+T1 name="卸货" type=wait duration=4h calendar=elapsed
+T2 name="预装与起吊" type=wait duration=4h calendar=elapsed
+[REQUIREMENTS]
+T1 E1
+T2 E1 occupancy=finish phase_minutes=60

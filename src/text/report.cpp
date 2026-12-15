@@ -41,10 +41,13 @@ Object report(const Input &input,const ScheduleResult &result,int only){
         for(auto &v:a.resources)resources[v.id]=resourceId(v);
     }
     if(m.availableResources)for(auto &v:*m.availableResources)resources[v.id]=resourceId(v);
-    auto occupied=[&](const QMap<int,QVector<Span>> &map){
+    auto occupied=[&](const QMap<int,QVector<Span>> &map,const ActivityExecution *actual=nullptr){
         Array list;
-        for(auto [id,parts]:map.asKeyValueRange())
-            list.append(Object{{"resource_id",resources.value(id)},{"intervals",intervals(parts)}});
+        for(auto [id,parts]:map.asKeyValueRange()){
+            Object entry{{"resource_id",resources.value(id)},{"intervals",intervals(parts)}};
+            if(actual)entry["demand"]=actual->actualDemand.value(id,1);
+            list.append(entry);
+        }
         return list;
     };
     Array tasks,pending,impossible,violations,history;
@@ -64,7 +67,7 @@ Object report(const Input &input,const ScheduleResult &result,int only){
         if(!summary && !event){
             actual=Object{{"start",when(x.actualStart)},{"finish",when(x.actualFinish)},
                 {"completed_quantity",number(x.completedQuantity)},{"crew_id",crew(x.actualCrewId.value_or(0))},
-                {"work_intervals",intervals(x.actualWorkIntervals)},{"occupancy",occupied(x.actualOccupancy)}};
+                {"work_intervals",intervals(x.actualWorkIntervals)},{"occupancy",occupied(x.actualOccupancy,&x)}};
         }else if(event && a.eventStatus==EventStatus::Occurred)actual=Object{{"time",when(a.eventTime)}};
         if(result.forecast.contains(id)){
             auto f=interval(result.forecast[id]);f["remaining_minutes"]=number(forecastMinutes(a));forecast=f;
@@ -82,6 +85,15 @@ Object report(const Input &input,const ScheduleResult &result,int only){
             {"pending",result.pending.contains(id)},{"pending_reason",result.pending.value(id)},
             {"reason",result.reasons.value(id)},{"violations",Array::fromStringList(result.violations.value(id))},
             {"historical_conflicts",Array::fromStringList(result.historicalConflicts.value(id))}};
+        Array conflicts;
+        for(const auto &c:result.conflicts.value(id)){
+            Array blockers;
+            for(int other:c.blockers)blockers.append(ids.value(other));
+            conflicts.append(Object{{"code",c.code},{"resource_id",c.resourceId?Value(resources.value(c.resourceId)):Value()},
+                {"material_id",c.materialId?Value("M"+QString::number(c.materialId)):Value()},
+                {"blocking_tasks",blockers},{"window",interval(c.window)}});
+        }
+        row["conflicts"]=conflicts;
         if(only){
             Array links;
             for(auto &d:m.dependencies)if(d.successor==id)
@@ -100,6 +112,7 @@ Object report(const Input &input,const ScheduleResult &result,int only){
     Object summary{{"scheduled_leaf_count",scheduled},{"pending_leaf_count",pending.size()},
         {"forecast_finish",result.isComplete()?when(last):Value()},{"scheduled_subset_finish",when(last)}};
     return {{"result_schema_version",1},{"input_format_version",1},{"status",statusOf(result.status).name},
+        {"termination_reason",result.termination},{"candidate_count",result.candidates},{"verified_count",result.verified},
         {"publishable",result.publishable()},{"complete",result.isComplete()},{"project",project},{"summary",summary},
         {"tasks",tasks},{"pending_task_ids",pending},{"impossible",impossible},{"violations",violations},
         {"historical_conflicts",history},{"site_timeline",Array::fromStringList(result.siteTimeline)},{"diagnostics",Array{}}};

@@ -2,7 +2,7 @@
 #include "planforge/resource_allocation.h"
 #include "planforge/site_conditions.h"
 #include <algorithm>
-#include <cmath>
+#include <QElapsedTimer>
 #include <functional>
 #include <limits>
 #include <stdexcept>
@@ -12,6 +12,7 @@ namespace {
 using namespace pf;
 using Edges=QMap<int,QVector<int>>;
 struct CancelledCalculation {};
+struct Limit {QString reason;};
 void checkCancellation(const ScheduleOptions &options){
     if(options.cancelRequested && options.cancelRequested->load())throw CancelledCalculation{};
 }
@@ -27,105 +28,78 @@ bool reachable(const Edges &edges,int start,int target) {
 QString joined(const QSet<QString> &values) {
     auto list=values.values(); std::sort(list.begin(),list.end()); return list.join(QStringLiteral("、"));
 }
-void validateResource(const Resource &r) {
-    token(r.type);
-    if (!std::isfinite(r.capacity) || !std::isfinite(r.demand) || r.capacity<0 || r.demand<0)
-        throw std::invalid_argument("资源容量或需求无效");
-    for (auto it=r.dailyCapacity.cbegin();it!=r.dailyCapacity.cend();++it) {
-        if (!it.key().isValid() || it.value()<=0)
-            throw std::invalid_argument("班组每日容量无效");
-    }
-}
+struct Repair {
+    QVector<int> promote;
+    QMap<int,int> avoidCrew;
+    QSet<int> unresolved;
+};
 struct History {Span dates; QSet<int> workfaces; std::optional<int> parent;};
 struct Choice {ResourceSlot slot; int rank=0; double idle=0; int crewId=-1; QVector<Resource> resources;};
 ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Dependency> &dependencies,QDateTime projectStart,
-    const WorkCalendar &calendar,const std::optional<QVector<Resource>> &availableResources,const SiteConditions &site,const ScheduleOptions &options,bool groupContinuity=true) {
+    const WorkCalendar &calendar,const std::optional<QVector<Resource>> &availableResources,const SiteConditions &site,const ScheduleOptions &options,bool groupContinuity,const Repair &repair) {
     if (tasks.isEmpty()) return {};
-    calendar.validate();
-    if (!projectStart.isValid()) throw std::invalid_argument("无效项目起点");
-    QMap<int,Activity> byId; Edges children;QSet<int> summaries;
-    for(const auto &task:tasks)if(task.parentId)summaries.insert(*task.parentId);
-    for (const auto &task:tasks) {
-        token(task.type); token(task.calendar); token(task.eventStatus);
-        if((summaries.contains(task.id) || task.type==ActivityType::Milestone) && (task.execution.status!=ExecutionStatus::Unknown || task.production.mode!=DurationMode::Fixed))
-            throw std::invalid_argument("含实绩或生产率的活动不能作为汇总或里程碑");
-        if(task.type!=ActivityType::Milestone && task.eventStatus!=EventStatus::Derived)throw std::invalid_argument("普通活动不能使用里程碑状态");
-        if (byId.contains(task.id)) throw std::invalid_argument("重复任务编号");
-        // An all-event summary has a zero aggregate duration; it consumes no time itself.
-        if (task.durationMinutes<0 || (task.durationMinutes==0 && task.type!=ActivityType::Milestone && !summaries.contains(task.id)) || (task.type==ActivityType::Milestone && task.durationMinutes!=0)) throw std::invalid_argument("任务工期无效");
-        for (const auto &r:task.resources) validateResource(r);
-        byId[task.id]=task;
-        if (task.parentId) children[*task.parentId].append(task.id);
-    }
+    QMap<int,Activity> byId;
+    Edges children;
     QSet<int> leaves;
-    for (const auto &task:tasks) {
-        if (!children.contains(task.id)) leaves.insert(task.id);
-        QSet<int> ancestors{task.id}; auto parent=task.parentId;
-        while (parent) {
-            if (!byId.contains(*parent)) throw std::invalid_argument("父任务不存在");
-            if (ancestors.contains(*parent)) throw std::invalid_argument("任务层级成环");
-            ancestors.insert(*parent); parent=byId[*parent].parentId;
-        }
+    for(const auto &task:tasks){
+        byId[task.id]=task;
+        if(task.parentId)children[*task.parentId].append(task.id);
     }
-    QVector<Resource> pool=availableResources.value_or(QVector<Resource>{});
-    if (!availableResources) {
-        QSet<int> seen;
-        for (const auto &task:tasks) for (const auto &r:taskResources(task)) if (!seen.contains(r.id)) {seen.insert(r.id); pool.append(r);}
-    }
+    for(const auto &task:tasks)if(!children.contains(task.id))leaves.insert(task.id);
     QMap<int,Resource> resourcesById;
-    for (const auto &r:pool) {validateResource(r); resourcesById[r.id]=r;}
+    if(availableResources)for(const auto &r:*availableResources)resourcesById.insert(r.id,r);
+    else for(const auto &task:tasks)for(const auto &r:task.resources)resourcesById.insert(r.id,r);
+    const auto pool=resourcesById.values();
     const bool preserve=options.optimizationGoal==OptimizationGoal::Stable && options.resourceLevelingMode==ResourceLevelingMode::Delay;
     QMap<int,QVector<Dependency>> incoming; Edges outgoing,stableIncoming,availabilityIncoming;
     QMap<int,int> indegree; for (int id:leaves) indegree[id]=0;
-    QSet<QPair<int,int>> relationPairs,availabilityPairs,stablePairs;
-    for (const auto &d:dependencies) {
-        token(d.calendar);
-        if (!leaves.contains(d.predecessor) || !leaves.contains(d.successor)) throw std::invalid_argument("汇总任务不能参与任务关系，请只连接最末级任务");
-        if (!std::isfinite(d.lagDays) || d.lagDays < 0)
-            throw std::invalid_argument("关系间隔必须非负");
-        incoming[d.successor].append(d); outgoing[d.predecessor].append(d.successor); ++indegree[d.successor]; relationPairs.insert({d.predecessor,d.successor});
+    QSet<QPair<int,int>> relationPairs,stablePairs;
+    for(const auto &d:dependencies){
+        incoming[d.successor].append(d);outgoing[d.predecessor].append(d.successor);
+        ++indegree[d.successor];relationPairs.insert({d.predecessor,d.successor});
     }
-    auto leafOrder=leaves.values(); std::sort(leafOrder.begin(),leafOrder.end());
-    for (int id:leafOrder) for (const auto &r:taskResources(byId[id])) if (r.activationEventId) {
-        int activation=*r.activationEventId; auto pair=qMakePair(activation,id);
-        if (!leaves.contains(activation) || activation==id || availabilityPairs.contains(pair)) continue;
-        // The gate constrains the start even when a process relation already orders the pair.
-        availabilityPairs.insert(pair); availabilityIncoming[id].append(activation);
-        if (!relationPairs.contains(pair) && !reachable(outgoing,id,activation)) {
-            outgoing[activation].append(id); ++indegree[id];
-        }
+    auto leafOrder=leaves.values();std::sort(leafOrder.begin(),leafOrder.end());
+    // Information ordering only. Never copy these hints into the FS constraints.
+    auto hint=[&](int first,int second){
+        calendar.poll();
+        if(outgoing[first].contains(second) || reachable(outgoing,second,first))return;
+        outgoing[first].append(second);++indegree[second];
+    };
+    // Learn independent closing events before testing a space window. Opening
+    // changes and supplies are evaluated from the ledger, then retried if absent.
+    for(const auto &need:site.spaceRequirements)for(const auto &effect:site.spaceChanges){
+        calendar.poll();
+        if(effect.taskId && effect.spaceId==need.spaceId && effect.flag==need.flag && effect.value!=need.value && !repair.promote.contains(need.taskId))
+            hint(effect.taskId,need.taskId);
     }
     QSet<int> locked;
-    QSet<int> releaseCycles;
-    for(int id:leafOrder)for(const auto &resource:byId[id].resources)if(resource.occupancy==OccupancyMode::UntilReleaseEvent){
-        int event=resource.releaseEventId.value_or(-1);
-        if(!leaves.contains(event) || byId[event].type!=ActivityType::Milestone || reachable(outgoing,id,event)){
-            releaseCycles.insert(id);continue;
-        }
-        if(!outgoing[event].contains(id)){outgoing[event].append(id);++indegree[id];}
-        for(int other:leafOrder){
-            if(other==id || outgoing[id].contains(other) || reachable(outgoing,other,id))continue;
-            const auto &demands=byId[other].resources;
-            if(std::any_of(demands.cbegin(),demands.cend(),[&](const Resource &demand){return demand.id==resource.id;})){
-                outgoing[id].append(other);++indegree[other];
+    for(int id:leafOrder){
+        const auto &task=byId[id];
+        auto gates=[&](const Resource &r){
+            if(r.activationEventId)hint(*r.activationEventId,id);
+            if(r.deactivationEventId)hint(*r.deactivationEventId,id);
+        };
+        if(task.needsSharedCrew())for(const auto &r:pool)
+            if(r.type==ResourceType::Crew && r.enabled && r.skills.contains(task.trade))gates(r);
+        for(const auto &r:task.resources){
+            gates(r);
+            if(r.activationEventId && !(task.execution.actualStart.isValid() && r.occupancy==OccupancyMode::StartPhase))
+                availabilityIncoming[id].append(*r.activationEventId);
+            if(r.occupancy!=OccupancyMode::UntilReleaseEvent)continue;
+            const int event=*r.releaseEventId;
+            hint(event,id);
+            for(int other:leafOrder)if(other!=id){
+                calendar.poll();
+                for(const auto &d:byId[other].resources)if(d.id==r.id){
+                    hint(id,other);hint(event,other);
+                }
             }
         }
     }
-    for(int id:leafOrder)for(const auto &resource:byId[id].resources)if(resource.deactivationEventId){
-        const auto event=*resource.deactivationEventId;
-        if(!leaves.contains(event) || outgoing[event].contains(id) || reachable(outgoing,id,event))continue;
-        outgoing[event].append(id);++indegree[id];
-    }
-    for(const auto &delivery:site.stock)if(delivery.kind==StockKind::Expected && delivery.taskId){
-        for(const auto &need:site.stock)if(need.kind==StockKind::Demand && need.materialId==delivery.materialId){
-            if(reachable(outgoing,need.taskId,delivery.taskId) || outgoing[delivery.taskId].contains(need.taskId))continue;
-            outgoing[delivery.taskId].append(need.taskId);++indegree[need.taskId];
-        }
-    }
     for(const auto &need:site.spaceRequirements)for(const auto &change:site.spaceChanges){
-        if(!change.taskId || need.spaceId!=change.spaceId || need.flag!=change.flag || change.value!=need.value)continue;
-        if(reachable(outgoing,need.taskId,change.taskId)){locked.insert(need.taskId);continue;}
-        if(!outgoing[change.taskId].contains(need.taskId)){outgoing[change.taskId].append(need.taskId);++indegree[need.taskId];}
+        calendar.poll();
+        if(change.taskId && change.spaceId==need.spaceId && change.flag==need.flag && change.value==need.value &&
+            reachable(outgoing,need.taskId,change.taskId))locked.insert(need.taskId);
     }
     QMap<int,QVector<std::tuple<QDateTime,QDateTime,int>>> priorResourceTasks;
     QMap<int,int> priorCrew;
@@ -150,16 +124,31 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
             stablePairs.insert(pair); stableIncoming[succ].append(pred); outgoing[pred].append(succ); ++indegree[succ];
         }
     }
-    auto priority=[&](int id){const auto &t=byId[id];return std::tuple(!t.execution.actualStart.isValid(),-t.priority,t.sortOrder,id);};
-    QVector<int> queue,order; std::optional<int> activeGroup;
-    for (auto it=indegree.cbegin();it!=indegree.cend();++it) if (it.value()==0) queue.append(it.key());
-    while (!queue.isEmpty()) {
-        checkCancellation(options);
-        auto queueKey=[&](int id){const auto &t=byId[id]; bool continues=options.optimizationGoal==OptimizationGoal::Continuity && groupContinuity && activeGroup && t.needsSharedCrew() && t.parentId && t.parentId==activeGroup; return std::tuple(continues?0:1,priority(id));};
-        std::sort(queue.begin(),queue.end(),[&](int a,int b){return queueKey(a)<queueKey(b);});
-        int id=queue.takeFirst(); order.append(id);
-        if (options.optimizationGoal==OptimizationGoal::Continuity && groupContinuity && byId[id].needsSharedCrew() && byId[id].parentId) activeGroup=byId[id].parentId;
-        for (int succ:outgoing[id]) if (--indegree[succ]==0) queue.append(succ);
+    // Known external events consume no capacity. Resolve them before choosing
+    // between a later fixed delivery and an earlier event-backed delivery.
+    QVector<int> queue,order;
+    std::optional<int> activeGroup;
+    auto priority=[&](int id){
+        const auto &t=byId[id];
+        const bool external=t.eventStatus==EventStatus::Occurred || t.eventStatus==EventStatus::Planned;
+        const bool continues=activeGroup && t.needsSharedCrew() && t.parentId==activeGroup;
+        return std::tuple(!continues,!t.execution.actualStart.isValid(),!external,
+                          -repair.promote.lastIndexOf(id),-qint64(t.priority),t.sortOrder,id);
+    };
+    for(auto it=indegree.cbegin();it!=indegree.cend();++it)if(!it.value())queue.append(it.key());
+    while(!queue.isEmpty()){
+        calendar.poll();
+        // One deterministic scan per ready set, independent of std::sort's
+        // implementation and comparator count.
+        qsizetype first=0;
+        for(qsizetype i=1;i<queue.size();++i){
+            if(i%128==0)calendar.poll();
+            if(priority(queue[i])<priority(queue[first]))first=i;
+        }
+        const int id=queue.takeAt(first);order.append(id);
+        if(options.optimizationGoal==OptimizationGoal::Continuity && groupContinuity && byId[id].needsSharedCrew() && byId[id].parentId)
+            activeGroup=byId[id].parentId;
+        for(int succ:outgoing[id])if(--indegree[succ]==0)queue.append(succ);
     }
     if (order.size()!=leaves.size()) throw std::invalid_argument("任务关系中存在循环");
     auto baseline=calendar.nextWorkTime(projectStart);
@@ -180,34 +169,57 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
     };
     QMap<int,QSet<int>> retained;
     QSet<int> unknownRelease;
+    struct Hold {int owner,resource;double demand;QDateTime from;};
+    QMap<int,QVector<Hold>> holds;
+    auto resolve=[&](int event){
+        const auto release=result.dates.value(event).finish;
+        for(const auto &hold:holds.take(event)){
+            const auto from=hold.from;
+            if(release<=from)continue;
+            result.occupancy[hold.owner][hold.resource]={{from,release}};
+            auto &provisional=allocations[hold.resource];
+            provisional.removeIf([&](const Allocation &a){return a.taskId==hold.owner && a.start==from;});
+            allocations[hold.resource].append({from,release,hold.demand,hold.owner,{}});
+        }
+    };
     for(int id:leafOrder){
         const auto &facts=byId[id].execution;
-        facts.validate(statusFloor);
         if(facts.status!=ExecutionStatus::Unknown)result.actuals[id]=facts;
         if(facts.status!=ExecutionStatus::Cancelled)for(const auto &resource:byId[id].resources){
             if(resource.occupancy!=OccupancyMode::UntilReleaseEvent)continue;
             const auto event=byId.value(resource.releaseEventId.value_or(-1));
-            if(releaseCycles.contains(id) || event.eventStatus==EventStatus::Pending)unknownRelease.insert(resource.id);
+            if(repair.unresolved.contains(id) || event.eventStatus==EventStatus::Pending)unknownRelease.insert(resource.id);
         }
         if(facts.status==ExecutionStatus::Suspended || facts.status==ExecutionStatus::InProgress)
             for(const auto &resource:taskResources(byId[id]))if(resource.type!=ResourceType::Crew && resource.demand>0 &&
                 (resource.occupancy==OccupancyMode::FullActivitySpan || resource.occupancy==OccupancyMode::UntilReleaseEvent))retained[resource.id].insert(id);
         for(auto it=facts.actualOccupancy.cbegin();it!=facts.actualOccupancy.cend();++it)
-            for(const auto &part:it.value())allocations[it.key()].append({part.start,part.finish,1,id,{part}});
+            for(const auto &part:it.value())allocations[it.key()].append({part.start,part.finish,facts.actualDemand.value(it.key(),1),id,{part}});
         if(facts.actualCrewId)for(const auto &part:facts.actualWorkIntervals)
             allocations[*facts.actualCrewId].append({part.start,part.finish,1,id,{part}});
     }
-    for (int id:order) {
-        checkCancellation(options);
-        auto &task=byId[id];const auto &facts=task.execution;
+    // A ledger entry or a space effect may become known later in the pass.
+    // Retry only undated tasks, and only while at least one new date was committed.
+    qsizetype before;
+    do {
+      before=result.dates.size();
+      for (int id:order) {
+        calendar.poll();
+        if(result.dates.contains(id))continue;
+        result.conflicts.remove(id);
+        result.impossible.remove(id);
+        auto task=byId[id];const auto &facts=task.execution;
         if(facts.status==ExecutionStatus::Completed){
             result.dates[id]={facts.actualStart,facts.actualFinish};result.productiveIntervals[id]={};
             for(const auto &resource:taskResources(task))if(resource.occupancy==OccupancyMode::UntilReleaseEvent && facts.actualOccupancy.contains(resource.id)){
                 const auto release=result.dates.value(resource.releaseEventId.value_or(-1)).finish;
-                if(!release.isValid()){unknownRelease.insert(resource.id);continue;}
                 auto from=statusFloor.isValid()?statusFloor:facts.actualFinish;
+                if(!release.isValid()){
+                    holds[*resource.releaseEventId].append({id,resource.id,facts.actualDemand.value(resource.id,resource.demand),from});
+                    continue;
+                }
                 if(release>from){
-                    allocations[resource.id].append({from,release,resource.demand,id});
+                    allocations[resource.id].append({from,release,facts.actualDemand.value(resource.id,resource.demand),id});
                     result.occupancy[id][resource.id]={{from,release}};
                 }
             }
@@ -218,24 +230,27 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
         if(facts.actualStart.isValid() && !statusFloor.isValid()){result.reasons[id]="请设置基准日以计算剩余工作";continue;}
         const auto minutes=forecastMinutes(task);
         if(!minutes){result.reasons[id]="缺少剩余工作估计或剩余量为零，请确认完工";continue;}
-        if(task.production.mode==DurationMode::QuantityDriven && !task.needsSharedCrew()){result.reasons[id]="工程量模式需要分配一个共享班组";continue;}
         task.durationMinutes=*minutes;
         if (task.type==ActivityType::Milestone) {
-            if (task.eventStatus==EventStatus::Pending) {result.reasons[id]=QStringLiteral("外部事件尚未发生");continue;}
+            if (task.eventStatus==EventStatus::Pending) {result.conflicts[id].append({"EVENT_PENDING",0,{},{}});result.reasons[id]=QStringLiteral("外部事件尚未发生");continue;}
             if (task.eventStatus==EventStatus::Occurred) {
-                if (!task.eventTime.isValid()) {result.reasons[id]=QStringLiteral("事件尚未填写发生时间");continue;}
                 result.dates[id]={task.eventTime,task.eventTime};
-                result.reasons[id]="按实际发生时间记录";continue;
+                resolve(id);result.reasons[id]="按实际发生时间记录";continue;
             }
         }
         QStringList disabled;bool spatialOnly=true;
-        for (const auto &r:task.resources) if (r.type!=ResourceType::Crew && !r.enabled){disabled.append(r.name);spatialOnly&=r.type==ResourceType::Access || r.type==ResourceType::Workface;}
+        for (const auto &r:task.resources) if (r.type!=ResourceType::Crew && !r.enabled && !(facts.actualStart.isValid() && r.occupancy==OccupancyMode::StartPhase)){disabled.append(r.name);spatialOnly&=r.type==ResourceType::Access || r.type==ResourceType::Workface;}
         if (!disabled.isEmpty()) {result.reasons[id]=(spatialOnly?"所需作业面或路径已停用：":"所需资源已停用：")+disabled.join("、");continue;}
-        if(releaseCycles.contains(id)){result.reasons[id]="释放事件无效、循环或自锁";continue;}
+        if(repair.unresolved.contains(id)){
+            for(const auto &r:task.resources)if(r.occupancy==OccupancyMode::UntilReleaseEvent)
+                result.conflicts[id].append({"UNRESOLVED_RELEASE",r.id,{*r.releaseEventId},{}});
+            result.reasons[id]="释放事件未解析或资源自锁";continue;
+        }
         QVector<int> unavailable;
         for (const auto &d:incoming[id]) if (!result.dates.contains(d.predecessor)) unavailable.append(d.predecessor);
         for (int pred:availabilityIncoming[id]) if (!result.dates.contains(pred)) unavailable.append(pred);
         if (!unavailable.isEmpty()) {
+            result.conflicts[id].append({"PREDECESSOR_PENDING",0,unavailable,{}});
             bool event=false;QStringList names;
             for (int pred:unavailable) {event|=byId[pred].type==ActivityType::Milestone;names.append(byId[pred].name);}
             result.reasons[id]=event?QStringLiteral("等待前置事件：")+names.join(QStringLiteral("、")):QStringLiteral("前置任务尚未具备排程条件");continue;
@@ -250,29 +265,50 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
             event=d.calendar==LagCalendar::Workday?calendar.addMilliseconds(event,qRound64(d.lagDays*calendar.dailyMinutes()*60000)):event.addMSecs(qRound64(d.lagDays*86400000));
             constraints.append(usesWorkCalendar(task,calendar) && task.type!=ActivityType::Milestone?calendar.nextWorkTime(event):event);
         }
-        for (int pred:availabilityIncoming[id]) constraints.append(usesWorkCalendar(task,calendar)?calendar.nextWorkTime(result.dates[pred].finish):result.dates[pred].finish);
         auto selectedResources=taskResources(task);
         bool waitingRelease=false;
         for(auto &resource:selectedResources){
+            if(resource.occupancy==OccupancyMode::StartPhase && facts.actualStart.isValid())continue;
+            if(resource.activationEventId)resource.activationAt=result.dates.value(*resource.activationEventId).finish;
             if(resource.occupancy==OccupancyMode::UntilReleaseEvent){
                 resource.releaseAt=result.dates.value(*resource.releaseEventId).finish;
-                if(!resource.releaseAt.isValid())unknownRelease.insert(resource.id);
+                // Tentatively allocate through work completion. The open tail is
+                // guarded by holds until the downstream event gets a date.
+                if(!resource.releaseAt.isValid())resource.occupancy=OccupancyMode::FullActivitySpan;
             }
-            if(unknownRelease.contains(resource.id))waitingRelease=true;
+            if(unknownRelease.contains(resource.id)){
+                result.conflicts[id].append({"RELEASE_PENDING",resource.id,{},{}});
+                waitingRelease=true;
+            }
+            double open=resource.demand;
+            QVector<int> owners;
+            for(const auto &list:std::as_const(holds))for(auto h:list)if(h.resource==resource.id){
+                open+=h.demand;owners.append(h.owner);
+            }
+            if(!owners.isEmpty() && open>resource.capacity+1e-9){
+                result.conflicts[id].append({"OPEN_HOLD",resource.id,owners,{}});
+                waitingRelease=true;
+            }
         }
         if(waitingRelease){result.reasons[id]="等待共享资源释放事件确认";continue;}
         bool held=false;
-        for(const auto &resource:selectedResources)if(resource.demand>0)for(int owner:retained.value(resource.id))
-            if(owner!=id && !result.dates.contains(owner))held=true;
+        for(const auto &resource:selectedResources)if(resource.demand>0){
+            auto owners=retained.value(resource.id).values();
+            std::sort(owners.begin(),owners.end());
+            for(int owner:owners)if(owner!=id && !result.dates.contains(owner)){
+                held=true;
+                result.conflicts[id].append({"RETAINED_RESOURCE",resource.id,{owner},{}});
+            }
+        }
         if(held){result.reasons[id]="在施或暂停任务持续占用，尚未确定释放";continue;}
-        for (const auto &r:selectedResources) if (r.availableFrom.isValid()) constraints.append(civil(r.availableFrom,usesWorkCalendar(task,calendar)?calendar.sessions.first().first:QTime(0,0)));
         auto logicalStart=constraints.isEmpty()?baseline:*std::max_element(constraints.begin(),constraints.end());
-        if(task.type==ActivityType::Milestone && task.eventStatus==EventStatus::Planned){
-            if(!task.eventTime.isValid()){result.reasons[id]="事件尚未填写发生时间";continue;}
+        calendar.poll(logicalStart.date());
+        if(task.eventStatus==EventStatus::Planned){
             if(task.eventTime<statusFloor || (!incoming[id].isEmpty() && task.eventTime<logicalStart)){
                 result.reasons[id]="外部预计时间早于前置条件或基准日，请确认";continue;
             }
-            result.dates[id]={task.eventTime,task.eventTime};result.reasons[id]="按预计发生时间安排";continue;
+            calendar.poll(task.eventTime.date());
+            result.dates[id]={task.eventTime,task.eventTime};resolve(id);result.reasons[id]="按预计发生时间安排";continue;
         }
         QVector<Resource> fixed; QSet<int> workfaces,predecessorCrews;
         for (const auto &r:selectedResources) if (r.type!=ResourceType::Crew) {fixed.append(r);if(r.type==ResourceType::Workface) workfaces.insert(r.id);}
@@ -281,49 +317,87 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
         if (task.needsSharedCrew()) {
             candidates.clear();
             for (const auto &r:pool) if (r.type==ResourceType::Crew && r.enabled && r.skills.contains(task.trade)) candidates.append(r);
-            if (candidates.isEmpty()) {result.reasons[id]=QStringLiteral("没有具备“")+task.trade+QStringLiteral("”能力的可用班组，暂不排程");continue;}
+            if (candidates.isEmpty()) {result.conflicts[id].append({"NO_SKILLED_CREW",0,{},{}});result.reasons[id]=QStringLiteral("没有具备“")+task.trade+QStringLiteral("”能力的可用班组，暂不排程");continue;}
         }
         QVector<Choice> choices;
-        const auto needs=outstanding(site,id);QString shortage;
-        logicalStart=materialOpening(site,result,needs,logicalStart,statusFloor,shortage);
-        if(!logicalStart.isValid()){result.reasons[id]=shortage;continue;}
+        const auto needs=outstanding(site,id,&calendar);QString shortage;
+        logicalStart=materialOpening(site,result,needs,logicalStart,statusFloor,shortage,&calendar);
+        calendar.poll(logicalStart.date());
+        if(!logicalStart.isValid()){
+            for(int material:needs.keys()){
+                ScheduleConflict c{"MATERIAL_SHORTAGE",0,{}, {},material};
+                for(auto [other,reserved]:std::as_const(result.reservations).asKeyValueRange())
+                    if(reserved.contains(material))c.blockers.append(other);
+                result.conflicts[id].append(c);
+            }
+            result.reasons[id]=shortage;continue;
+        }
         QString blockedSpace;
         QSet<QString> capacityExceeded;
         for (const auto &crew:candidates) {
+            calendar.poll();
+            if(crew && repair.avoidCrew.value(id,-1)==crew->id)continue;
             Choice choice;choice.resources=fixed;
             if (crew) {choice.resources.append(*crew);choice.resources.last().occupancy=task.crewOccupancy;choice.crewId=crew->id;}
             auto earliest=logicalStart;
             if(crew && crew->availableFrom.isValid())earliest=std::max(earliest,civil(crew->availableFrom,QTime(0,0)));
             if(crew && crew->activationEventId){
-                if(!result.dates.contains(*crew->activationEventId))continue;
+                if(!result.dates.contains(*crew->activationEventId)){
+                    result.conflicts[id].append({"ACTIVATION_PENDING",crew->id,{*crew->activationEventId},{}});
+                    continue;
+                }
                 earliest=std::max(earliest,result.dates[*crew->activationEventId].finish);
             }
             blockedSpace.clear();
             while(true){
                 choice.slot=earliestResourceSlot(calendar,task,earliest,choice.resources,allocations,options);
-                if(!choice.slot.capacityExceeded.isEmpty())break;
-                QString reason;auto opening=spaceOpening(site,id,choice.slot.dates,result,reason);
+                if(choice.slot.unavailable || !choice.slot.capacityExceeded.isEmpty())break;
+                QString reason;auto opening=spaceOpening(site,id,choice.slot.dates,result,reason,&calendar);
                 if(opening==choice.slot.dates.start)break;
                 if(!opening.isValid()){blockedSpace=reason;break;}
                 earliest=opening;
             }
-            if(!blockedSpace.isEmpty())continue;
+            result.conflicts[id]+=choice.slot.conflicts;
+            if(choice.slot.unavailable)continue;
+            if(!blockedSpace.isEmpty()){
+                for(const auto &need:site.spaceRequirements)if(need.taskId==id){
+                    ScheduleConflict c{"SPACE_WINDOW",need.spaceId,{},choice.slot.dates};
+                    for(const auto &effect:site.spaceChanges)if(effect.taskId && effect.spaceId==need.spaceId && effect.flag==need.flag && effect.value!=need.value)
+                        c.blockers.append(effect.taskId);
+                    result.conflicts[id].append(c);
+                }
+                continue;
+            }
             if (!choice.slot.capacityExceeded.isEmpty()) {
                 capacityExceeded.unite(choice.slot.capacityExceeded);
                 continue;
             }
-            QVector<QDateTime> latest;
-            for (const auto &r:choice.resources) {
-                if(r.occupancy==OccupancyMode::UntilReleaseEvent)latest.append(r.releaseAt);
-                if (r.availableUntil.isValid()) latest.append(civil(r.availableUntil.addDays(1),QTime(0,0)));
-                if (r.deactivationEventId) {
-                    int event=*r.deactivationEventId;
-                    if (result.dates.contains(event)) latest.append(result.dates[event].start);
-                    else if(byId.contains(event) && byId[event].eventStatus==EventStatus::Occurred)latest.append(byId[event].eventTime);
-                    else if(!byId.contains(event) || byId[event].eventStatus==EventStatus::Pending)latest.append(QDateTime());
+            bool outside=false;
+            for(const auto &r:choice.resources){
+                const auto dates=choice.slot.dates;
+                const auto retainedFrom=facts.actualStart.isValid()?statusFloor:QDateTime();
+                const auto occupied=occupancyIntervals(r,dates,choice.slot.productiveIntervals,retainedFrom);
+                if(r.occupancy==OccupancyMode::UntilReleaseEvent && r.releaseAt<dates.finish){
+                    result.conflicts[id].append({"RELEASE_TOO_EARLY",r.id,{*r.releaseEventId},dates});outside=true;
+                }
+                for(const auto &part:occupied){
+                    bool closed=false;QDateTime end;
+                    if(r.availableUntil.isValid())end=civil(r.availableUntil.addDays(1),QTime(0,0));
+                    if(r.deactivationEventId){
+                        int event=*r.deactivationEventId;
+                        auto close=result.dates.value(event).start;
+                        if(!close.isValid() && byId[event].eventStatus==EventStatus::Planned)close=byId[event].eventTime;
+                        if(close.isValid() && (!end.isValid() || close<end))end=close;
+                        if(!close.isValid() && byId[event].eventStatus==EventStatus::Pending)closed=true;
+                    }
+                    if(closed || (end.isValid() && part.finish>end)){
+                        outside=true;
+                        result.conflicts[id].append({"RESOURCE_WINDOW",r.id,{}, {dates.start,end}});
+                        break;
+                    }
                 }
             }
-            if (!latest.isEmpty() && choice.slot.dates.finish>*std::min_element(latest.begin(),latest.end())) continue;
+            if(outside)continue;
             if (crew) {
                 const History *last=nullptr;
                 for (const auto &entry:history[crew->id]) if (entry.dates.finish<=choice.slot.dates.start && (!last || entry.dates.finish>last->dates.finish)) last=&entry;
@@ -337,7 +411,15 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
         }
         if (choices.isEmpty()) {
             if(!blockedSpace.isEmpty()){result.reasons[id]=locked.contains(id)?"空间状态循环或自锁；"+blockedSpace:blockedSpace;continue;}
-            if(!capacityExceeded.isEmpty())result.impossible.insert(id);
+            // Only an unconditional fixed demand gap proves local impossibility.
+            for(const auto &r:fixed){
+                double maximum=r.capacity;
+                for(int n:r.dailyCapacity)maximum=std::max(maximum,double(n));
+                if(r.demand>maximum+1e-9 && capacityExceeded.contains(r.name))result.impossible.insert(id);
+            }
+            if(std::any_of(result.conflicts[id].cbegin(),result.conflicts[id].cend(),[](const auto &c){return c.code=="CREW_CONTINUOUS_WINDOW";})){
+                result.reasons[id]="连续任务无法装入班组工作时段";continue;
+            }
             result.reasons[id]=capacityExceeded.isEmpty()
                 ?QStringLiteral("所需作业面或路径已停用，任务无法排入其有效期")
                 :QStringLiteral("资源需求超过容量：")+joined(capacityExceeded);
@@ -346,6 +428,12 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
         auto key=[&](const Choice &c){return std::tuple(options.optimizationGoal==OptimizationGoal::Continuity && c.rank!=0,c.slot.dates.start,c.slot.dates.finish,preserve && priorCrew.value(id,-1)!=c.crewId,c.rank,c.idle,c.crewId);};
         const auto &choice=*std::min_element(choices.begin(),choices.end(),[&](const Choice &a,const Choice &b){return key(a)<key(b);});
         record(id,choice.slot.dates,choice.resources,choice.crewId,choice.slot.productiveIntervals);
+        result.conflicts.remove(id);
+        for(const auto &r:taskResources(task))if(r.occupancy==OccupancyMode::UntilReleaseEvent && !result.dates.contains(*r.releaseEventId)){
+            auto from=facts.actualStart.isValid()?statusFloor:choice.slot.dates.start;
+            holds[*r.releaseEventId].append({id,r.id,r.demand,from});
+        }
+        resolve(id);
         QStringList reasons;
         if(!needs.isEmpty()){
             result.reservations[id]=needs;
@@ -368,13 +456,18 @@ ScheduleResult calculateBase(const QVector<Activity> &tasks,const QVector<Depend
             } else reasons.append(task.earliestStart.isValid()?QStringLiteral("由最早开始日期控制"):QStringLiteral("按计划起始日期安排"));
         }
         result.reasons[id]=reasons.join(QStringLiteral("；"));
-    }
+      }
+    }while(result.dates.size()>before && result.dates.size()<leafOrder.size());
+    for(auto [event,list]:holds.asKeyValueRange())for(auto h:list)
+        result.conflicts[h.owner].append({"UNRESOLVED_RELEASE",h.resource,{event},{}});
     for(int id:leafOrder){
         const auto &task=byId[id];
         if(statusFloor.isValid() && task.type!=ActivityType::Milestone && task.execution.status==ExecutionStatus::Unknown)
             result.reasons[id].prepend("实绩未知，按未开工预测；");
         if(task.execution.actualStart.isValid() && task.execution.status!=ExecutionStatus::Completed && result.dates.contains(id))
             result.reasons[id].prepend("剩余工作预测；");
+        if(!result.dates.contains(id) && task.execution.status!=ExecutionStatus::Cancelled && result.conflicts.value(id).isEmpty())
+            result.conflicts[id].append({"CONDITION_UNRESOLVED",0,{},{}});
         if(result.dates.contains(id) && task.execution.status!=ExecutionStatus::Completed && task.eventStatus!=EventStatus::Occurred)
             result.forecast[id]=result.dates[id];
     }
@@ -423,105 +516,209 @@ SwitchCount groupSwitchCount(const ScheduleResult &result,const QMap<int,Activit
     }
     return count;
 }
-ScheduleResult calculateOptimized(const QVector<Activity> &tasks,const QVector<Dependency> &dependencies,QDateTime projectStart,
-    const WorkCalendar &calendar,const std::optional<QVector<Resource>> &resources,const SiteConditions &site,const ScheduleOptions &options,
-    bool compare=true,bool groupContinuity=true,int rounds=3) {
-    auto result=calculateBase(tasks,dependencies,projectStart,calendar,resources,site,options,groupContinuity);
-    if (!compare) return result;
-    if(options.optimizationGoal==OptimizationGoal::Stable && !result.pendingTaskIds.isEmpty()){
-        auto fallback=options;fallback.optimizationGoal=OptimizationGoal::Earliest;
-        auto alternative=calculateBase(tasks,dependencies,projectStart,calendar,resources,site,fallback);
-        if(result.pendingTaskIds.contains(alternative.pendingTaskIds) && alternative.pendingTaskIds.size()<result.pendingTaskIds.size())return alternative;
+struct Search {
+    const ScheduleModel &model;
+    const ScheduleOptions &options;
+    SiteConditions site;
+    QMap<int,Activity> tasks;
+    std::optional<ScheduleResult> best;
+    int candidates=0,verified=0;
+
+    Search(const ScheduleModel &m,const ScheduleOptions &o):model(m),options(o),site(compiledSite(m)){
+        for(const auto &a:m.tasks)tasks.insert(a.id,a);
     }
-    if (options.optimizationGoal==OptimizationGoal::Earliest) {
-        for (auto goal:{OptimizationGoal::Continuity,OptimizationGoal::Stable}) {
-            auto alternativeOptions=options;alternativeOptions.optimizationGoal=goal;
-            auto candidate=calculateOptimized(tasks,dependencies,projectStart,calendar,resources,site,alternativeOptions,false);
-            const auto &pending=candidate.pendingTaskIds;
-            if (!result.pendingTaskIds.contains(pending)) continue;
-            if (pending.size()<result.pendingTaskIds.size() || projectFinish(candidate)<projectFinish(result))
-                result=std::move(candidate);
+    bool better(const ScheduleResult &a,const ScheduleResult &b) const {
+        if(a.status==ScheduleStatus::Invalid)return false;
+        if(b.status==ScheduleStatus::Invalid)return true;
+        if(!b.pendingTaskIds.contains(a.pendingTaskIds))return false;
+        if(a.pendingTaskIds.size()!=b.pendingTaskIds.size())return true;
+        if(options.optimizationGoal==OptimizationGoal::Stable)return false;
+        if(options.optimizationGoal==OptimizationGoal::Continuity){
+            int left=groupSwitchCount(a,tasks).total,right=groupSwitchCount(b,tasks).total;
+            if(left!=right)return left<right;
         }
-        return result;
+        return projectFinish(a)<projectFinish(b);
     }
-    if (result.dates.isEmpty() || options.optimizationGoal!=OptimizationGoal::Continuity || !groupContinuity || rounds<=0) return result;
-    QMap<int,Activity> byId;Edges children;QSet<int> leaves;
-    for (const auto &task:tasks) {byId[task.id]=task;if(task.parentId)children[*task.parentId].append(task.id);}
-    for (const auto &task:tasks) if (!children.contains(task.id)) leaves.insert(task.id);
-    auto quality=[&](const ScheduleResult &candidate){return qMakePair(groupSwitchCount(candidate,byId).total,projectFinish(candidate));};
-    auto alternative=calculateOptimized(tasks,dependencies,projectStart,calendar,resources,site,options,false,false);
-    if (alternative.dates.keys()==result.dates.keys() && quality(alternative)<quality(result)) result=alternative;
-    QMap<QPair<int,int>,int> relationGroupCounts;
-    for (const auto &d:dependencies) {
-        const auto &a=byId[d.predecessor];const auto &b=byId[d.successor];
-        if (a.independentCrew || b.independentCrew) continue;
-        if (!a.parentId || !b.parentId || a.parentId==b.parentId || a.trade!=b.trade) continue;
-        ++relationGroupCounts[{*a.parentId,*b.parentId}];
-    }
-    const auto switches=groupSwitchCount(result,byId);
-    for (auto it=switches.transitions.cbegin();it!=switches.transitions.cend();++it) {
-        int left=it.key().first,right=it.key().second;
-        if (it.value()<2 || !children.contains(left) || !children.contains(right)) continue;
-        if (!relationGroupCounts.contains({left,right})) relationGroupCounts[{left,right}]=0;
-        if (!relationGroupCounts.contains({right,left})) relationGroupCounts[{right,left}]=0;
-    }
-    QVector<std::tuple<int,int,int,int>> scores;
-    for (auto it=relationGroupCounts.cbegin();it!=relationGroupCounts.cend();++it) {
-        int a=it.key().first,b=it.key().second;
-        int transitions=switches.transitions.value({std::min(a,b),std::max(a,b)});
-        if ((it.value()>=2 || transitions>=2) && transitions>0) scores.append({transitions,it.value(),a,b});
-    }
-    std::sort(scores.begin(),scores.end(),std::greater<>());
-    if (scores.size()>8) scores.resize(8);
-    QSet<QPair<int,int>> dependencyPairs;Edges outgoing;
-    for (const auto &d:dependencies) {dependencyPairs.insert({d.predecessor,d.successor});outgoing[d.predecessor].append(d.successor);}
-    std::optional<QPair<int,int>> selectedEdge;QVector<Dependency> selectedBarriers;
-    auto bestQuality=quality(result);
-    for (const auto &[transitionCount,relationCount,predecessorGroup,successorGroup]:scores) {
-        Q_UNUSED(transitionCount);Q_UNUSED(relationCount);
-        QVector<int> before,after;
-        for (int id:children[predecessorGroup]) if (leaves.contains(id) && !byId[id].independentCrew) before.append(id);
-        for (int id:children[successorGroup]) if (leaves.contains(id) && !byId[id].independentCrew) after.append(id);
-        if (before.isEmpty() || after.isEmpty()) continue;
-        bool cycle=false;
-        for (int a:before) for (int b:after) if (reachable(outgoing,b,a)) cycle=true;
-        if (cycle) continue;
-        QVector<Dependency> barriers;
-        for (int a:before) for (int b:after) if (!dependencyPairs.contains({a,b})) barriers.append({a,b});
-        if (barriers.isEmpty()) continue;
-        auto candidate=calculateOptimized(tasks,dependencies+barriers,projectStart,calendar,resources,site,options,false,false);
-        if (candidate.dates.keys()!=result.dates.keys()) continue;
-        auto candidateQuality=quality(candidate);
-        if (candidateQuality<bestQuality) {
-            result=candidate;bestQuality=candidateQuality;selectedEdge=qMakePair(predecessorGroup,successorGroup);selectedBarriers=barriers;
+    // Each attempt replays the original facts into fresh calendars, allocations,
+    // reservations and crew history. No mutable solver state survives a rollback.
+    ScheduleResult attempt(const QVector<Dependency> &links,OptimizationGoal goal,bool grouped=true,Repair repair={}){
+        auto settings=options;settings.optimizationGoal=goal;
+        for(;;){
+            model.calendar.poll();
+            if(candidates>=options.maxCandidates)throw Limit{"candidate_limit"};
+            ++candidates;
+            auto r=calculateBase(model.tasks,links,model.projectStart,model.calendar,model.availableResources,site,settings,grouped,repair);
+            bool rollback=false;
+            for(auto [id,list]:std::as_const(r.conflicts).asKeyValueRange())for(const auto &conflict:list){
+                if(conflict.code=="UNRESOLVED_RELEASE" && r.forecast.contains(id)){
+                    repair.unresolved.insert(id);rollback=true;
+                }
+            }
+            if(rollback)continue;
+            SchedulingEngine::validate(model,options,r);
+            ++verified;
+            if(!best || better(r,*best))best=r;
+            return r;
         }
     }
-    if (selectedEdge) {
-        if (rounds>1) {
-            auto refined=calculateOptimized(tasks,dependencies+selectedBarriers,projectStart,calendar,resources,site,options,true,true,rounds-1);
-            if (refined.dates.keys()==result.dates.keys() && quality(refined)<=bestQuality) result=refined;
-        }
-        for (int group:{selectedEdge->first,selectedEdge->second}) for (int id:children[group]) {
-            if (!leaves.contains(id) || byId[id].independentCrew) continue;
-            auto &reason=result.reasons[id];if (!reason.isEmpty()) reason+=QStringLiteral("；");reason+=QStringLiteral("按同一任务组连续施工优化");
+    void repairConflicts(const ScheduleResult &base,const Repair &previous,int depth){
+        if(depth>=options.repairDepth || best->isComplete())return;
+        QVector<int> pending=base.conflicts.keys();
+        auto urgency=[&](int id){
+            QDateTime end;
+            for(const auto &c:base.conflicts.value(id))if(c.code=="RESOURCE_WINDOW" && c.window.finish.isValid())
+                if(!end.isValid() || c.window.finish<end)end=c.window.finish;
+            return std::tuple(!end.isValid(),end,-qint64(tasks[id].priority),id);
+        };
+        std::sort(pending.begin(),pending.end(),[&](int a,int b){return urgency(a)<urgency(b);});
+        auto tryChange=[&](const Repair &change){
+            auto r=attempt(model.dependencies,OptimizationGoal::Earliest,false,change);
+            if(!best->isComplete())repairConflicts(r,change,depth+1);
+        };
+        for(int id:pending){
+            if(best->isComplete() || base.impossible.contains(id))continue;
+            const auto list=base.conflicts.value(id);
+            QVector<int> blockers;
+            for(const auto &c:list)if(c.code=="CAPACITY" || c.code=="MATERIAL_SHORTAGE" || c.code=="SPACE_WINDOW")
+                blockers+=c.blockers;
+            if(blockers.isEmpty())continue;
+            if(!previous.promote.contains(id)){
+                Repair next=previous;
+                next.promote.append(id);
+                const auto task=tasks.value(id);
+                for(const auto &r:task.resources)for(auto gate:{r.activationEventId,r.deactivationEventId})
+                    if(gate && !next.promote.contains(*gate))next.promote.append(*gate);
+                // Promote the real prerequisites as well, so that an urgent task
+                // behind a gate can compete with initially ready activities.
+                for(qsizetype i=previous.promote.size();i<next.promote.size();++i){
+                    model.calendar.poll();
+                    for(const auto &d:model.dependencies)
+                        if(d.successor==next.promote[i] && !next.promote.contains(d.predecessor))next.promote.append(d.predecessor);
+                }
+                tryChange(next);
+            }
+            for(int other:blockers){
+                if(best->isComplete())return;
+                if(!base.crewAssignments.contains(other) || previous.avoidCrew.contains(other))continue;
+                auto next=previous;next.avoidCrew[other]=base.crewAssignments[other];
+                tryChange(next);
+            }
         }
     }
-    for (auto it=result.pending.begin();it!=result.pending.end();++it) it.value()=result.reasons.value(it.key());
-    return result;
-}
+    void optimize(const QVector<Dependency> &dependencies,int rounds=3){
+        const auto goal=options.optimizationGoal;
+        attempt(dependencies,goal);
+        if(goal==OptimizationGoal::Stable && !best->isComplete())attempt(dependencies,OptimizationGoal::Earliest);
+        if(goal==OptimizationGoal::Earliest){
+            attempt(dependencies,OptimizationGoal::Continuity);
+            attempt(dependencies,OptimizationGoal::Stable);
+        }
+        if(goal!=OptimizationGoal::Continuity || best->dates.isEmpty())return;
+        attempt(dependencies,goal,false);
+        const auto &byId=tasks;
+        Edges children;QSet<int> leaves;
+        for(const auto &task:tasks)if(task.parentId)children[*task.parentId].append(task.id);
+        for(const auto &task:tasks)if(!children.contains(task.id))leaves.insert(task.id);
+        QMap<QPair<int,int>,int> relationGroupCounts;
+        for (const auto &d:dependencies) {
+            const auto &a=byId[d.predecessor];const auto &b=byId[d.successor];
+            if (a.independentCrew || b.independentCrew) continue;
+            if (!a.parentId || !b.parentId || a.parentId==b.parentId || a.trade!=b.trade) continue;
+            ++relationGroupCounts[{*a.parentId,*b.parentId}];
+        }
+        const auto switches=groupSwitchCount(*best,byId);
+        for (auto it=switches.transitions.cbegin();it!=switches.transitions.cend();++it) {
+            int left=it.key().first,right=it.key().second;
+            if (it.value()<2 || !children.contains(left) || !children.contains(right)) continue;
+            if (!relationGroupCounts.contains({left,right})) relationGroupCounts[{left,right}]=0;
+            if (!relationGroupCounts.contains({right,left})) relationGroupCounts[{right,left}]=0;
+        }
+        QVector<std::tuple<int,int,int,int>> scores;
+        for (auto it=relationGroupCounts.cbegin();it!=relationGroupCounts.cend();++it) {
+            int a=it.key().first,b=it.key().second;
+            int transitions=switches.transitions.value({std::min(a,b),std::max(a,b)});
+            if ((it.value()>=2 || transitions>=2) && transitions>0) scores.append({transitions,it.value(),a,b});
+        }
+        std::sort(scores.begin(),scores.end(),std::greater<>());
+        if (scores.size()>8) scores.resize(8);
+        QSet<QPair<int,int>> dependencyPairs;Edges outgoing;
+        for (const auto &d:dependencies) {dependencyPairs.insert({d.predecessor,d.successor});outgoing[d.predecessor].append(d.successor);}
+        std::optional<QPair<int,int>> selectedEdge;QVector<Dependency> selectedBarriers;
+        for (const auto &[transitionCount,relationCount,predecessorGroup,successorGroup]:scores) {
+            Q_UNUSED(transitionCount);Q_UNUSED(relationCount);
+            QVector<int> before,after;
+            for (int id:children[predecessorGroup]) if (leaves.contains(id) && !byId[id].independentCrew) before.append(id);
+            for (int id:children[successorGroup]) if (leaves.contains(id) && !byId[id].independentCrew) after.append(id);
+            if (before.isEmpty() || after.isEmpty()) continue;
+            bool cycle=false;
+            for(int a:before)for(int b:after){model.calendar.poll();if(reachable(outgoing,b,a))cycle=true;}
+            if (cycle) continue;
+            QVector<Dependency> barriers;
+            for (int a:before) for (int b:after) if (!dependencyPairs.contains({a,b})) barriers.append({a,b});
+            if (barriers.isEmpty()) continue;
+            const auto previous=*best;
+            auto candidate=attempt(dependencies+barriers,goal,false);
+            if(better(candidate,previous)){
+                selectedEdge=qMakePair(predecessorGroup,successorGroup);selectedBarriers=barriers;
+            }
+        }
+        if(selectedEdge){
+            if(rounds>1)optimize(dependencies+selectedBarriers,rounds-1);
+            for(int group:{selectedEdge->first,selectedEdge->second})for(int id:children[group]){
+                if(!leaves.contains(id) || byId[id].independentCrew)continue;
+                best->reasons[id]+=QStringLiteral("；按同一任务组连续施工优化");
+                if(best->pending.contains(id))best->pending[id]=best->reasons[id];
+            }
+        }
+    }
+};
 }
 namespace pf {
-ScheduleResult SchedulingEngine::calculate(const ScheduleModel &model,const ScheduleOptions &options) try {
+ScheduleResult SchedulingEngine::calculate(const ScheduleModel &input,const ScheduleOptions &options) try {
     checkCancellation(options);
-    token(options.optimizationGoal);token(options.resourceLevelingMode);
-    model.calendar.validate();validateSite(model,options);
-    auto result=calculateOptimized(model.tasks,model.dependencies,model.projectStart,model.calendar,model.availableResources,compiledSite(model),options);
-    validate(model,options,result);
+    QElapsedTimer timer;timer.start();
+    auto copy=input;
+    copy.calendar.checkpoint=[&](QDate){checkCancellation(options);};
+    auto model=normalize(std::move(copy),options);
+    qint64 remaining=options.maxIterations;
+    const auto horizon=std::max(model.projectStart.date(),options.statusDate).addDays(options.horizonDays);
+    model.calendar.checkpoint=[&](QDate date){
+        checkCancellation(options);
+        if(date.isValid() && date>horizon)throw Limit{"horizon_limit"};
+        if(--remaining<0)throw Limit{"iteration_limit"};
+        if(options.timeoutMs && timer.hasExpired(options.timeoutMs))throw Limit{"timeout"};
+    };
+    Search search(model,options);
+    QString stop;
+    try{
+        search.optimize(model.dependencies);
+        const auto initial=*search.best;
+        search.repairConflicts(initial,{},0);
+    }catch(const Limit &limit){stop=limit.reason;}
     checkCancellation(options);
+    ScheduleResult result;
+    if(search.best)result=std::move(*search.best);
+    else{
+        result.status=ScheduleStatus::Invalid;
+        result.violations[0]<<"搜索预算耗尽，尚无经过校验的候选方案";
+    }
+    result.candidates=search.candidates;result.verified=search.verified;
+    if(stop.isEmpty()){
+        if(result.status==ScheduleStatus::Invalid)stop="no_valid_candidate";
+        else if(!result.impossible.isEmpty())stop="task_capacity_gap";
+        else if(!result.pendingTaskIds.isEmpty()){
+            stop="unresolved";
+            for(const auto &list:std::as_const(result.conflicts))for(const auto &c:list)
+                if(c.code=="RESOURCE_WINDOW" || c.code=="UNRESOLVED_RELEASE" || c.code=="CAPACITY" || c.code=="RELEASE_TOO_EARLY")
+                    stop="search_exhausted";
+        }
+        else stop="completed";
+    }
+    result.termination=stop;
     for(auto it=result.historicalConflicts.cbegin();it!=result.historicalConflicts.cend();++it)if(it.key())result.reasons[it.key()]+="；历史异常："+it.value().join("、");
     return result;
 }catch(const CancelledCalculation &){
-    ScheduleResult cancelled;cancelled.status=ScheduleStatus::Cancelled;return cancelled;
+    ScheduleResult cancelled;cancelled.status=ScheduleStatus::Cancelled;cancelled.termination="cancelled";return cancelled;
 }
 ScheduleResult SchedulingEngine::calculate(const QVector<Activity> &tasks,const QVector<Dependency> &dependencies,
     QDateTime projectStart,const WorkCalendar &calendar,const std::optional<QVector<Resource>> &resources,const ScheduleOptions &options) {

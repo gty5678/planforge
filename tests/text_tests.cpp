@@ -26,7 +26,7 @@ auto activityFields(const Activity &a){
         a.crewRequired,a.previousDates,a.previousCrewId,a.previousProductiveIntervals,a.manualOrder,
         a.independentCrew,a.crewOccupancy,p.mode,p.quantity,p.unit,p.unitsPerCrewHour,p.efficiency,
         x.status,x.actualStart,x.actualFinish,x.resumeAt,x.remainingDurationMinutes,x.completedQuantity,
-        x.actualWorkIntervals,x.actualCrewId,x.actualOccupancy);
+        x.actualWorkIntervals,x.actualCrewId,x.actualOccupancy,x.actualDemand);
 }
 template<class Rows,class Project>
 bool sameRows(const Rows &a,const Rows &b,Project fields){
@@ -43,6 +43,9 @@ void sameInput(const Input &a,const Input &b){
     QCOMPARE(bool(l.availableResources),bool(r.availableResources));
     if(l.availableResources)QVERIFY(sameRows(*l.availableResources,*r.availableResources,resourceFields));
     QVERIFY(sameRows(l.tasks,r.tasks,activityFields));
+    for(int i=0;i<l.tasks.size();++i)QVERIFY(sameRows(l.tasks[i].requirements,r.tasks[i].requirements,[](auto &q){
+        return std::tie(q.resourceId,q.demand,q.occupancy,q.phaseMinutes,q.releaseEventId);
+    }));
     for(int i=0;i<l.tasks.size();++i)QVERIFY(sameRows(l.tasks[i].resources,r.tasks[i].resources,resourceFields));
     QVERIFY(sameRows(l.dependencies,r.dependencies,[](auto &d){
         return std::tie(d.predecessor,d.successor,d.lagDays,d.calendar,d.category,d.sourceType);

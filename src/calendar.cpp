@@ -71,6 +71,7 @@ QDateTime WorkCalendar::nextWorkTime(QDateTime value) const {
     validate();
     if (!value.isValid()) throw std::invalid_argument("无效时间");
     for (int day = 0; day < 366000; ++day) {
+        poll(value.date());
         if (isWorkingDay(value.date())) {
             for (const auto &[start, finish] : sessions) {
                 auto begin = civil(value.date(), start);
@@ -91,6 +92,7 @@ QDateTime WorkCalendar::addMilliseconds(QDateTime value, qint64 milliseconds) co
     auto current = nextWorkTime(value);
     qint64 remaining = milliseconds;
     while (remaining > 0) {
+        poll(current.date());
         for (const auto &[start, finish] : sessions) {
             if (current.time() >= start && current.time() < finish) {
                 auto used = std::min(remaining, current.msecsTo(civil(current.date(), finish)));
@@ -112,6 +114,7 @@ QDateTime WorkCalendar::subtractMilliseconds(QDateTime current, qint64 milliseco
     if (!current.isValid()) throw std::invalid_argument("无效时间");
     qint64 remaining = milliseconds;
     while (remaining > 0) {
+        poll();
         bool usedSession = false;
         if (isWorkingDay(current.date())) {
             for (auto it = sessions.crbegin(); it != sessions.crend(); ++it) {
@@ -135,6 +138,7 @@ QVector<Span> WorkCalendar::intervals(QDateTime start, QDateTime finish) const {
     validate();
     QVector<Span> result;
     for (auto date = start.date(); date <= finish.date(); date = date.addDays(1)) {
+        poll();
         if (!isWorkingDay(date)) continue;
         for (const auto &[a,b] : sessions) {
             auto left = std::max(start, civil(date,a));

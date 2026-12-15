@@ -1,0 +1,12 @@
+[FORMAT]
+version=1
+[PROJECT]
+start=2026-11-02T08:00
+[RESOURCES]
+E1 name="设备" type=equipment capacity=2
+[TASKS]
+T1 name="已安装" type=wait duration=1h
+[ACTUALS]
+T1 status=completed start=2026-11-02T08:00 finish=2026-11-02T09:00
+[ACTUAL_OCCUPANCY]
+T1 E1 start=2026-11-02T08:00 finish=2026-11-02T09:00 demand=1.5

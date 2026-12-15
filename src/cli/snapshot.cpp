@@ -133,7 +133,7 @@ void insert(DatabaseSession &s,const text::Input &input,ImportPolicy policy){
                        nullable(x.remainingDurationMinutes),x.completedQuantity?QVariant(*x.completedQuantity):QVariant(),
                        detail::encodeIntervals(x.actualWorkIntervals),nullable(x.actualCrewId)});
             for(auto [rid,parts]:x.actualOccupancy.asKeyValueRange())
-                s.execute("INSERT INTO actual_occupancy(task_id,resource_id,intervals) VALUES(?,?,?)",{a.id,rid,detail::encodeIntervals(parts)});
+                s.execute("INSERT INTO actual_occupancy(task_id,resource_id,intervals,demand) VALUES(?,?,?,?)",{a.id,rid,detail::encodeIntervals(parts),x.actualDemand.value(rid,1)});
         }
     }
     for(auto &d:m.dependencies){
@@ -191,6 +191,7 @@ QJsonObject importFile(text::Input input,QString target,bool dry,ImportPolicy po
     QTemporaryDir dir(info.absoluteDir().filePath(".pfl-XXXXXX"));
     check(dir.isValid(),dir.errorString());
     auto tmp=dir.filePath("import.db");
+    input.model=SchedulingEngine::normalize(input.model,input.options);
     Database db(tmp);
     if(policy==ImportPolicy::IndependentProject){
         // The preview requires confirmation before detaching expanded links from templates.

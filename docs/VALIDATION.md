@@ -1,5 +1,35 @@
 # 验证记录
 
+## 2026-12-15 排程引擎 P0
+
+在 Apple M6、macOS 27.2.1、Qt 6.12.0 上使用 macos Release 预设。原始提交 `5530ea0` 通过 10/11 组，macOS 的 PFL 导入确认测试以窗口标题识别对话框失败。改用问题正文识别同一个确认框，保留历史偏好、取消、导入和重开断言。基线另行运行五个最小反例，均复现失败。最终 11/11 组通过，耗时 9.29 秒。QtTest 汇总含初始化和清理共 320 项通过、0 失败、9 跳过。跳过项是原 scheduler_parity_tests 中使用已退役非 FS 关系的案例，未新增跳过。未测试 Windows、Linux 或原生窗口人工操作。
+
+```bash
+cmake --preset macos
+cmake --build --preset macos -j8
+ctest --preset macos --output-on-failure
+build/macos/planforge-cli solve tests/fixtures/engine/window.pf --json
+build/macos/planforge-cli explain tests/fixtures/engine/phase.pf --task T2 --json
+build/macos/planforge-cli solve tests/fixtures/engine/release.pf --json
+build/macos/planforge-cli import-db tests/fixtures/engine/quantity.pf --output build/macos/quantity.db --dry-run --json
+```
+
+- 运行 core_tests、calendar_tests、scheduler_parity_tests、text_tests、cli_tests、database_tests、database_contract_tests、project_tests、network_tests、chart_tests 和 ui_tests。案例及搜索边界见 [P0 验收清单](ACCEPTANCE.md)。
+- 逐一比较基线和当前 CLI 的 solve 退出码、状态、summary，以及各任务的 forecast、occupancy、crew_id 和 pending。五个示例一致。minimal、construction 为 feasible 0，blocked、coverage 为 partial 10，invalid 为输入错误 4。新增样本中限时吊装从 08:00 开始，尾段起吊任务从 09:00 开始，模板在 10:00 拆模时释放。实际占用量 1.5 经 PFL、SQLite、PFL 往返一致。
+- 修订旧断言及数据的原因如下。显式池缺项、指向普通任务的释放引用必须报输入错误。禁用资源用例先检查缺项，再加入资源验证待排。推导池同一资源的每日容量必须一致。待发生事件不携带原预计时间。通道容量不能放宽，有明确缺口时即使开启超载分析也返回 Infeasible。原有 FS 排程对照文件未改。
+
+### 同机性能对照
+
+从 git archive 导出基线，在独立临时目录按同一预设构建。运行原 planforge_benchmark，每个策略、每个版本预热 1 次，再交替先后顺序测 5 次。参数为 `-n 1000 -g stable|earliest|continuity -o <独立结果路径>`，无 --export。1000 个末级任务、950 条 FS、12 个班组、4 个作业面。表中取 JSON schedule_ms 中位数，不包含图表准备及渲染。所有样本的内置校验均通过，修改版三种策略均以 completed 结束。
+
+| 策略 | 5530ea0 毫秒 | P0 毫秒 | 变化 | P0 构造 / 校验次数 |
+|---|---:|---:|---:|---:|
+| Stable | 137 | 153 | +11.7% | 1 / 1 |
+| Earliest | 412 | 464 | +12.6% | 3 / 3 |
+| Continuity | 2736 | 3030 | +10.7% | 20 / 20 |
+
+首轮使用 1 亿检查点时，Continuity 在第 18 个候选触限，只完成 17 次校验，该轮数据未用于上表。默认值调整到 10 亿后复测，保留 32 个候选和 2 层局部回溯上限。新增规范化、每候选校验和内层停止检查带来额外开销，本轮未做增量索引优化。
+
 ## 2026-11-04 额外增加单代号时标图
 
 保留双代号页，额外增加单代号页，主窗口为四页。NetworkWidget 支持独立构造的 SingleNode / DoubleArrow 样式，共用实际日期和关系端点；单代号以活动 ID 方框及 St/Fin 虚拟节点显示，各页独立缩放、关键路径开关和完整 PNG 导出。刷新与历史切换向两页传入同一准备结果；不新增排程版本或改业务输入。

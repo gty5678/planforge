@@ -898,7 +898,7 @@ T1 start=2026-10-01T08:00 finish=2026-10-01T17:00 crew=C2 intervals=[]
                 edit->setText(QDir::toNativeSeparators(path));
                 QMetaObject::invokeMethod(file,"accept");
             }else if(auto *box=qobject_cast<QMessageBox*>(modal)){
-                if(box->windowTitle()=="导入 PFL"){
+                if(box->text()=="导入到独立新工程并打开？"){
                     confirmed=box->informativeText().contains("历史偏好");
                     if(!cancel)for(auto *button:box->buttons()){
                         if(box->buttonRole(button)==QMessageBox::AcceptRole){button->click();return;}

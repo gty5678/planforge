@@ -31,6 +31,29 @@ class CliTests:public QObject {
         return doc.object();
     }
 private slots:
+    void engineRegressions(){
+        auto engine=[](QString name){return QString(EXAMPLES_DIR)+"../tests/fixtures/engine/"+name+".pf";};
+        const QMap<QString,QPair<QString,QString>> starts{
+            {"phase",{"T2","2026-11-02T09:00"}},{"release",{"T4","2026-11-02T10:00"}},{"window",{"T2","2026-11-02T08:00"}}};
+        for(auto [fixture,expected]:starts.asKeyValueRange()){
+            auto path=engine(fixture);
+            auto doc=call({"explain",path,"--task",expected.first});
+            QCOMPARE(doc["termination_reason"].toString(),"completed");
+            QCOMPARE(doc["tasks"].toArray().first().toObject()["forecast"].toObject()["start"].toString(),expected.second);
+            auto parsed=parse(bytes(path));QVERIFY(parsed.input);
+            auto &i=*parsed.input;
+            auto snapshot=encode(i);
+            QCOMPARE(call({"solve",path}),report(i,SchedulingEngine::calculate(i.model,i.options)));
+            QCOMPARE(encode(i),snapshot);
+        }
+        auto pending=call({"solve",sample("blocked")},10);
+        QCOMPARE(pending["termination_reason"].toString(),"unresolved");
+        QCOMPARE(pending["tasks"].toArray().last().toObject()["conflicts"].toArray().first().toObject()["code"].toString(),"EVENT_PENDING");
+        auto source=engine("quantity"),db=path("demand.db"),back=path("recovered.pf");
+        call({"import-db",source,"--output",db});call({"export-db",db,"--output",back});
+        QCOMPARE(call({"solve",source}),call({"solve",back}));
+        QCOMPARE(Database(db).tasks().first().execution.actualDemand.value(1),1.5);
+    }
     void commands(){
         auto src=sample("construction");auto original=bytes(src);
         auto parsed=parse(original);QVERIFY(parsed.input);

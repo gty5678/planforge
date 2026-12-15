@@ -99,6 +99,8 @@ void Database::initialize() {
             if (!columns(s, match.captured(1)).contains(match.captured(2))) s.execute(sql);
         }
         // Native C++ output extension; NULL means an older run has no exact ledger.
+        if(!columns(s,"actual_occupancy").contains("demand"))
+            s.execute("ALTER TABLE actual_occupancy ADD COLUMN demand REAL NOT NULL DEFAULT 1 CHECK(demand>0)");
         if(!columns(s,"task_schedule_results").contains("execution_status"))s.execute("ALTER TABLE task_schedule_results ADD COLUMN execution_status INTEGER");
         if(!columns(s,"task_schedule_results").contains("forecast_minutes"))s.execute("ALTER TABLE task_schedule_results ADD COLUMN forecast_minutes INTEGER");
         if(!columns(s,"task_resource_demands").contains("occupancy")){

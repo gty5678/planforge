@@ -212,7 +212,8 @@ QVector<Activity> Database::tasks(std::optional<int> scheduleRunId) const {
     session([&](DatabaseSession &s){
         for(const auto &row:s.rows("SELECT * FROM task_resource_demands ORDER BY resource_id")) {
             int task=row["task_id"].toInt(),resource=row["resource_id"].toInt();
-            if(!index.contains(task) || !byResource.contains(resource))continue;
+            if(!index.contains(task) || !byResource.contains(resource))
+                throw std::invalid_argument(QString("任务 %1 引用无效资源 %2").arg(task).arg(resource).toStdString());
             auto r=byResource[resource];r.occupancy=OccupancyMode(row["occupancy"].toInt());r.demand=row["demand_amount"].toDouble();
             r.phaseMinutes=row["phase_minutes"].toInt();if(!row["release_event_id"].isNull())r.releaseEventId=row["release_event_id"].toInt();
             result[index[task]].resources.append(r);
@@ -221,8 +222,12 @@ QVector<Activity> Database::tasks(std::optional<int> scheduleRunId) const {
     session([&](DatabaseSession &session){
         for(const auto &row:session.rows("SELECT * FROM task_production"))
             result[index[row["task_id"].toInt()]].production={DurationMode(row["mode"].toInt()),row["quantity"].toDouble(),row["unit"].toString(),row["hourly_rate"].toDouble(),row["efficiency"].toDouble()};
-        for(const auto &row:session.rows("SELECT * FROM actual_occupancy"))
-            result[index[row["task_id"].toInt()]].execution.actualOccupancy[row["resource_id"].toInt()]=detail::decodeIntervals(row["intervals"]).value();
+        for(const auto &row:session.rows("SELECT * FROM actual_occupancy")){
+            auto &x=result[index[row["task_id"].toInt()]].execution;
+            int id=row["resource_id"].toInt();
+            x.actualOccupancy[id]=detail::decodeIntervals(row["intervals"]).value();
+            if(row["demand"].toDouble()!=1)x.actualDemand[id]=row["demand"].toDouble();
+        }
         for(const auto &row:session.rows("SELECT * FROM activity_execution")){
             auto &execution=result[index.value(row["task_id"].toInt())].execution;
             execution.status=ExecutionStatus(row["status"].toInt());
@@ -292,14 +297,21 @@ void Database::saveProduction(int id,const ProductionModel &production,bool upda
 }
 void Database::saveOccupancy(int id,OccupancyMode crew,const QVector<Resource> &demands){
     session([&](DatabaseSession &session){
+        if(crew!=OccupancyMode::FullActivitySpan && crew!=OccupancyMode::ProductiveTime)
+            throw std::invalid_argument("班组占用模式无效");
+        QSet<int> seen;
         session.execute("UPDATE tasks SET crew_occupancy=? WHERE id=?",{int(crew),id});
         for(const auto &demand:demands){
+            if(seen.contains(demand.id) || !std::isfinite(demand.demand) || demand.demand<=0 ||
+               demand.occupancy<OccupancyMode::FullActivitySpan || demand.occupancy>OccupancyMode::UntilReleaseEvent)
+                throw std::invalid_argument("重复资源或无效需求");
+            seen.insert(demand.id);
             if((demand.occupancy==OccupancyMode::StartPhase || demand.occupancy==OccupancyMode::FinishPhase) && demand.phaseMinutes<=0)
                 throw std::invalid_argument("阶段占用须填写正分钟数");
             if(demand.occupancy==OccupancyMode::UntilReleaseEvent && (!demand.releaseEventId || *demand.releaseEventId==id ||
                 session.rows("SELECT id FROM tasks WHERE id=? AND task_type='milestone'",{*demand.releaseEventId}).isEmpty()))throw std::invalid_argument("请指定有效释放事件");
-            if(session.execute("UPDATE task_resource_demands SET occupancy=?,phase_minutes=?,release_event_id=? WHERE task_id=? AND resource_id=?",
-                {int(demand.occupancy),demand.phaseMinutes,nullableId(demand.releaseEventId),id,demand.id}).numRowsAffected()!=1)
+            if(session.execute("UPDATE task_resource_demands SET demand_amount=?,occupancy=?,phase_minutes=?,release_event_id=? WHERE task_id=? AND resource_id=?",
+                {demand.demand,int(demand.occupancy),demand.phaseMinutes,nullableId(demand.releaseEventId),id,demand.id}).numRowsAffected()!=1)
                 throw std::invalid_argument("任务资源需求已改变");
         }
     });
@@ -316,7 +328,7 @@ void Database::saveExecution(int id,const ActivityExecution &execution) {
             {id,int(execution.status),execution.actualStart.toString(Qt::ISODateWithMs),execution.actualFinish.toString(Qt::ISODateWithMs),execution.resumeAt.toString(Qt::ISODateWithMs),nullableId(execution.remainingDurationMinutes),
              execution.completedQuantity?QVariant(*execution.completedQuantity):QVariant(),detail::encodeIntervals(execution.actualWorkIntervals),nullableId(execution.actualCrewId)});
         for(auto it=execution.actualOccupancy.cbegin();it!=execution.actualOccupancy.cend();++it)
-            session.execute("INSERT INTO actual_occupancy(task_id,resource_id,intervals) VALUES(?,?,?)",{id,it.key(),detail::encodeIntervals(it.value())});
+            session.execute("INSERT INTO actual_occupancy(task_id,resource_id,intervals,demand) VALUES(?,?,?,?)",{id,it.key(),detail::encodeIntervals(it.value()),execution.actualDemand.value(it.key(),1)});
     });
 }
 int Database::addTask(Activity task,const QVector<int> &resources) {

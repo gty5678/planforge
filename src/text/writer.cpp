@@ -36,7 +36,7 @@ struct Writer {
 }
 static QByteArray render(const Input &input,bool decisions){
     Writer w;
-    const auto &m=input.model;const auto &o=input.options;const auto &c=m.calendar;
+    const auto m=SchedulingEngine::normalize(input.model,input.options);const auto &o=input.options;const auto &c=m.calendar;
     w.line("FORMAT","version=1");
     auto setting=[&](QString key,QString v){w.line("PROJECT",key+"="+v);};
     setting("name",quote(input.name));setting("start",timestamp(m.projectStart));
@@ -130,7 +130,8 @@ static QByteArray render(const Input &input,bool decisions){
     }
     if(!decisions)for(auto &a:tasks)for(auto part:a.execution.actualWorkIntervals)w.line("ACTUAL_WORK",activityId(a)+span(part));
     if(!decisions)for(const auto &a:tasks)for(auto [id,parts]:a.execution.actualOccupancy.asKeyValueRange())
-        for(auto part:parts)w.line("ACTUAL_OCCUPANCY",activityId(a)+" "+rid(id)+span(part));
+        for(auto part:parts)w.line("ACTUAL_OCCUPANCY",activityId(a)+" "+rid(id)+span(part)
+            +(a.execution.actualDemand.value(id,1)==1?QString():" demand="+n(a.execution.actualDemand[id])));
     for(bool condition:{false,true})for(auto &rule:condition?m.site.spaceRequirements:m.site.spaceChanges){
         if(decisions && !rule.taskId)continue;
         QString row=(rule.taskId?aid(rule.taskId)+" ":"")+rid(rule.spaceId)+" "+value(flags,int(rule.flag))+"="+b(rule.value)+at("at",rule.confirmedAt);

@@ -259,8 +259,12 @@ Window::Window(const QString &path,QWidget *parent):QMainWindow(parent),database
     connect(history_,&QComboBox::currentIndexChanged,this,[this](int index){if(index<0)return;try{database_.setCurrentScheduleRun(history_->itemData(index).toInt());refresh();}catch(const std::exception &e){warn(e);}});
     connect(watcher_,&QFutureWatcher<CalculationOutcome>::finished,this,[this]{const auto outcome=watcher_->result();bool success=outcome.saved && outcome.saved->runId>0;if(success)resultsDirty_=false;refresh();updateActions();if(!outcome.saved)QMessageBox::warning(this,"排程失败，已保留原当前版本",outcome.error);
         else if(outcome.saved->result.status==pf::ScheduleStatus::Cancelled)statusBar()->showMessage("已取消排程，保留原版本",5000);
+        else if(success && (outcome.saved->result.termination.endsWith("_limit") || outcome.saved->result.termination=="timeout"))
+            statusBar()->showMessage("达到排程搜索预算，已保存通过校验的方案",8000);
         else if(!success){
             const auto &result=outcome.saved->result;QStringList messages;
+            if(result.termination.endsWith("_limit") || result.termination=="timeout")
+                messages<<"达到排程搜索预算，未发布。";
             for(const auto &issues:result.violations)messages+=issues;
             for(int id:result.pendingTaskIds)messages<<QString::number(id)+"："+result.reasons.value(id);
             QMessageBox::information(this,result.status==pf::ScheduleStatus::Diagnostic?"需求诊断（不可执行，未发布）":"约束冲突（未发布）",messages.isEmpty()?"未发现超额需求":messages.join("\n"));

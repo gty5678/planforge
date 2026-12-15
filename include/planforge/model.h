@@ -25,12 +25,11 @@ OptimizationGoal optimizationGoal(const QString &value);
 ResourceLevelingMode resourceLevelingMode(const QString &value);
 QString token(ResourceType value);
 ResourceType resourceType(const QString &value);
-struct Resource {
+struct ResourceDefinition {
     int id = 0;
     QString name;
     ResourceType type = ResourceType::Resource;
     double capacity = 1;
-    double demand = 1;
     bool enabled = true;
     QStringList skills;
     QMap<QDate, bool> availabilityExceptions;
@@ -42,11 +41,23 @@ struct Resource {
     bool isWorkface = false;
     QString notes;
     QMap<QDate, int> dailyCapacity;
+    bool servesAsWorkface() const {return type==ResourceType::Workface || (type==ResourceType::Access && isWorkface);}
+};
+struct ResourceRequirement {
+    int resourceId=0;
+    double demand=1;
     OccupancyMode occupancy=OccupancyMode::FullActivitySpan;
     int phaseMinutes=0;
     std::optional<int> releaseEventId;
-    QDateTime releaseAt;
-    bool servesAsWorkface() const {return type==ResourceType::Workface || (type==ResourceType::Access && isWorkface);}
+};
+// Legacy joined row for database/UI reads and resolved engine inputs.
+struct Resource : ResourceDefinition {
+    double demand=1;
+    OccupancyMode occupancy=OccupancyMode::FullActivitySpan;
+    int phaseMinutes=0;
+    std::optional<int> releaseEventId;
+    QDateTime releaseAt,activationAt;
+    ResourceRequirement requirement() const {return {id,demand,occupancy,phaseMinutes,releaseEventId};}
 };
 struct Span { QDateTime start; QDateTime finish; bool operator==(const Span &) const = default; };
 enum class SpaceFlag { HandedOver, Accessible, Restricted, Protected, Closed, Accepted };
@@ -96,6 +107,8 @@ struct ActivityExecution {
     QVector<Span> actualWorkIntervals;
     std::optional<int> actualCrewId;
     QMap<int,QVector<Span>> actualOccupancy;
+    QMap<int,double> actualDemand;
+    bool operator==(const ActivityExecution &) const = default;
     void validate(QDateTime boundary={}) const;
 };
 struct MaterialDelivery {
@@ -151,6 +164,7 @@ struct Activity {
     ProductionModel production;
     OccupancyMode crewOccupancy=OccupancyMode::ProductiveTime;
 
+    QVector<ResourceRequirement> requirements;
     QString displayName(bool summary = false) const;
     bool needsSharedCrew() const { return crewRequired && !independentCrew; }
 };
@@ -168,6 +182,13 @@ struct Dependency {
     std::optional<int> workTemplateStepRelationId = std::nullopt;
 };
 enum class ScheduleStatus { Feasible, Partial, Infeasible, Diagnostic, Invalid, Cancelled };
+struct ScheduleConflict {
+    QString code;
+    int resourceId=0;
+    QVector<int> blockers;
+    Span window;
+    int materialId=0;
+};
 struct ScheduleResult {
     ScheduleStatus status=ScheduleStatus::Feasible;
     QMap<int,QStringList> violations;
@@ -184,6 +205,10 @@ struct ScheduleResult {
     QMap<int, int> crewAssignments;
     QSet<int> pendingTaskIds;
     QMap<int,QVector<Span>> productiveIntervals;
+    QMap<int,QVector<ScheduleConflict>> conflicts;
+    QString termination;
+    int candidates=0;
+    int verified=0;
     bool isComplete() const { return status==ScheduleStatus::Feasible && pendingTaskIds.isEmpty(); }
     bool publishable() const {return status==ScheduleStatus::Feasible || status==ScheduleStatus::Partial;}
 };
@@ -194,6 +219,11 @@ struct ScheduleOptions {
     int crewMaxConsecutiveDays = 0;
     ResourceLevelingMode resourceLevelingMode = ResourceLevelingMode::Delay;
     const std::atomic_bool *cancelRequested=nullptr;
+    int maxCandidates=32;
+    int repairDepth=2;
+    qint64 maxIterations=1000000000;
+    int horizonDays=36600;
+    int timeoutMs=0;
 };
 // UTC is a storage-neutral civil clock here, not a conversion from local time.
 inline QDateTime civil(QDate date, QTime time) { return QDateTime(date, time, QTimeZone::UTC); }

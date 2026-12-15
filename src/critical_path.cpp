@@ -5,6 +5,17 @@
 #include <stdexcept>
 
 namespace pf {
+CriticalPathResult criticalPath(const ScheduleModel &model,const ScheduleResult &schedule,const ScheduleOptions &options){
+    auto m=SchedulingEngine::normalize(model,options);
+    QMap<int,Resource> pool;
+    if(m.availableResources)for(const auto &r:*m.availableResources)pool.insert(r.id,r);
+    for(auto &a:m.tasks){
+        a.assignedCrew.reset();
+        auto crew=schedule.crewAssignments.value(a.id,-1);
+        if(pool.contains(crew))a.assignedCrew=pool.value(crew);
+    }
+    return criticalPath(m.tasks,m.dependencies,schedule,m.calendar,options.crewMaxDailyHours);
+}
 CriticalPathResult criticalPath(const QVector<Activity> &tasks,const QVector<Dependency> &dependencies,
     const ScheduleResult &schedule,const WorkCalendar &calendar,std::optional<double> crewMaxDailyHours) {
     CriticalPathResult result;
@@ -22,13 +33,14 @@ CriticalPathResult criticalPath(const QVector<Activity> &tasks,const QVector<Dep
         if(schedule.actuals.value(id).status==ExecutionStatus::Completed)continue;
         QMap<int,Resource> resources;
         for (const auto &r:taskResources(byId[id])) resources[r.id]=r;
-        if (byId[id].assignedCrew && byId[id].assignedCrew->enabled) resources[byId[id].assignedCrew->id]=*byId[id].assignedCrew;
+        if (byId[id].assignedCrew && byId[id].assignedCrew->enabled &&
+            schedule.crewAssignments.value(id,byId[id].assignedCrew->id)==byId[id].assignedCrew->id) resources[byId[id].assignedCrew->id]=*byId[id].assignedCrew;
         selected[id]=resources.values();
         for (auto it=resources.cbegin();it!=resources.cend();++it)
             if (it->capacity<=1 && it->dailyCapacity.isEmpty() && it->demand>0) resourceTasks[it.key()].append(id);
     }
     QSet<QPair<int,int>> resourcePairs;
-    for (auto ids:resourceTasks) {
+    for (auto [resource,ids]:resourceTasks.asKeyValueRange()) {
         auto key=[&](int id){auto span=schedule.dates[id];return std::tuple(span.start,span.finish,id);};
         std::sort(ids.begin(),ids.end(),[&](int a,int b){return key(a)<key(b);});
         for (qsizetype i=1;i<ids.size();++i) {
@@ -37,8 +49,15 @@ CriticalPathResult criticalPath(const QVector<Activity> &tasks,const QVector<Dep
             auto activityCalendar=resourceCalendar(calendar,selected[succ]);
             if (byId[succ].assignedCrew && crewMaxDailyHours) activityCalendar=activityCalendar.limitedDailyHours(std::min(*crewMaxDailyHours,activityCalendar.dailyMinutes()/60.0));
             auto required=schedule.dates[pred].finish;
+            auto successorStart=schedule.dates[succ].start;
+            if(schedule.occupancy.contains(pred) || schedule.occupancy.contains(succ)){
+                const auto left=schedule.occupancy.value(pred).value(resource);
+                const auto right=schedule.occupancy.value(succ).value(resource);
+                if(left.isEmpty() || right.isEmpty())continue;
+                required=left.last().finish;successorStart=right.first().start;
+            }
             if (usesWorkCalendar(byId[succ],activityCalendar)) required=activityCalendar.nextWorkTime(required);
-            if (std::abs(required.msecsTo(schedule.dates[succ].start))<=60000) {resourcePairs.insert(pair);resourceIncoming[succ].append(pred);}
+            if (std::abs(required.msecsTo(successorStart))<=60000) {resourcePairs.insert(pair);resourceIncoming[succ].append(pred);}
         }
     }
     for (auto it=selected.cbegin();it!=selected.cend();++it) {
@@ -47,8 +66,11 @@ CriticalPathResult criticalPath(const QVector<Activity> &tasks,const QVector<Dep
             int pred=*r.activationEventId;
             if (!dated.contains(pred) || pred==succ) continue;
             auto required=schedule.dates[pred].finish;
+            auto successorStart=schedule.dates[succ].start;
+            const auto occupancy=schedule.occupancy.value(succ).value(r.id);
+            if(!occupancy.isEmpty())successorStart=occupancy.first().start;
             if (usesWorkCalendar(byId[succ],activityCalendar)) required=activityCalendar.nextWorkTime(required);
-            if (std::abs(required.msecsTo(schedule.dates[succ].start))<=60000) availabilityIncoming[succ].append(pred);
+            if (std::abs(required.msecsTo(successorStart))<=60000) availabilityIncoming[succ].append(pred);
         }
     }
     QDateTime projectFinish;

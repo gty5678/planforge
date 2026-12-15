@@ -326,12 +326,18 @@ void convert(const Document &records,ParseResult &out,Location root){
             v.occupancy=OccupancyMode(r.choice("occupancy",occupations,0));
             if(v.occupancy==OccupancyMode::StartPhase || v.occupancy==OccupancyMode::FinishPhase)v.phaseMinutes=r.integer("phase_minutes");
             if(v.occupancy==OccupancyMode::UntilReleaseEvent)v.releaseEventId=r.id("release","EV");
-            a.resources.append(v);
+            if(m.availableResources)a.requirements.append(v.requirement());else a.resources.append(v);
         }else if(s=="ACTUALS"){
             unique(r);auto &a=tasks[leaf()];actualAt[a.id]=r.row.at;actual(r,a.execution);
         }else if(s=="ACTUAL_WORK" || s=="ACTUAL_OCCUPANCY"){
             auto &a=tasks[leaf()];auto &x=a.execution;
-            auto &parts=s=="ACTUAL_WORK"?x.actualWorkIntervals:x.actualOccupancy[r.id("@resource",resourceKinds)];
+            int id=s=="ACTUAL_WORK"?0:r.id("@resource",resourceKinds);
+            auto &parts=id?x.actualOccupancy[id]:x.actualWorkIntervals;
+            if(id){
+                double amount=r.number("demand",1);
+                require(amount>0 && (parts.isEmpty() || x.actualDemand.value(id,1)==amount),"实际占用量须为正且同一任务资源一致");
+                if(amount!=1)x.actualDemand[id]=amount;
+            }
             auto span=r.span();
             require(span.finish>span.start && (parts.isEmpty() || span.start>=parts.last().finish),"实际区间须有序且不重叠");
             parts.append(span);actualAt[a.id]=r.row.at;
@@ -384,6 +390,7 @@ void convert(const Document &records,ParseResult &out,Location root){
             if(summaries.contains(a.id))require(a.production.mode==DurationMode::Fixed,"汇总不能设置生产率");
             else if(a.type!=ActivityType::Milestone)require(a.durationMinutes>0,"末级活动工期须为正");
             a.execution.validate(boundary);forecastMinutes(a);
+            std::sort(a.requirements.begin(),a.requirements.end(),[](auto &x,auto &y){return x.resourceId<y.resourceId;});
             std::sort(a.resources.begin(),a.resources.end(),[](auto &x,auto &y){return x.id<y.id;});
         }catch(const std::invalid_argument &e){
             errors.append({actualAt.value(a.id,input.locations[a.id]),"PFL500",QString::fromUtf8(e.what())});
@@ -394,7 +401,7 @@ void convert(const Document &records,ParseResult &out,Location root){
     std::sort(m.dependencies.begin(),m.dependencies.end(),[](auto &a,auto &b){
         return std::tie(a.predecessor,a.successor)<std::tie(b.predecessor,b.successor);
     });
-    try{validateSite(m,input.options);}
+    try{SchedulingEngine::normalize(m,input.options);}
     catch(const std::invalid_argument &e){errors.append({siteAt,"PFL500",QString::fromUtf8(e.what())});return;}
     out.input=std::move(input);
 }
