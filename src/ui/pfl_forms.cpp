@@ -38,6 +38,29 @@ void put(Record &r,QString key,QString v,bool quoted=false){
     if(v.isEmpty())r.fields.remove(key);
     else r.fields[key]={{},v,quoted};
 }
+QString displayValue(QString token){
+    static const QMap<QString,QString> labels{
+            {"stable","保持原计划"},{"earliest","尽早完工"},{"continuity","减少班组切换"},
+            {"delay","顺延"},{"allow_overload","允许超载"},{"crew","班组"},{"equipment","设备"},
+            {"access","通道"},{"workface","作业面"},{"inspector","检查人员"},{"resource","其他资源"},
+            {"Mon,Tue,Wed,Thu,Fri","周一至周五"},{"Mon,Tue,Wed,Thu,Fri,Sat,Sun","每天"},
+            {"calendar_day","自然日"},{"workday","工作日"},{"process","工序"},{"inspection","检查"},
+            {"logistics","物流"},{"material","材料"},{"drawing","图纸"},{"handover","移交"},{"legal","手续"},
+            {"unknown","未知"},{"not_started","未开始"},{"in_progress","施工中"},{"suspended","暂停"},
+            {"completed","已完成"},{"cancelled","已取消"},{"pending","待发生"},{"expected","预计"},
+            {"received","已到货"},{"fixed","固定工期"},{"quantity","工程量驱动"},{"physical","物理时间"},
+            {"productive","工作区间"},{"start","开始阶段"},{"finish","结束阶段"},{"full","全程"},
+            {"until_release","直到释放"},{"true","是"},{"false","否"},{"","未设置"},
+            {"working","工作日历"},{"elapsed","自然连续"},{"work","施工"},{"wait","等待"},
+            {"milestone","里程碑"},{"execution","执行"},{"prerequisite","先决条件"},{"postcondition","后置条件"},
+            {"output","产出"},{"derived","推导"},{"planned","预计"},{"occurred","已发生"},
+            {"two_way","双向"},{"forward","单向"},{"junction","交叉点"},{"entrance","入口"},
+            {"loading","装卸点"},{"elevator","电梯"},{"stair","楼梯"},{"manual","手工"},{"route_template","路线生成"},{"workface_flow","作业面流水"},
+            {"handed_over","已移交"},{"accessible","可通行"},{"restricted","受限"},{"protected","受保护"},
+            {"closed","关闭"},{"accepted","已验收"},{"process_template","工序生成"},{"work_template","步骤生成"}
+        };
+    return labels.value(token,token);
+}
 class Form:public QDialog {
     QFormLayout *fields=new QFormLayout;
     QVector<std::function<void()>> collect;
@@ -61,7 +84,9 @@ public:
     }
     void row(QString label,QWidget *widget){fields->addRow(label,widget);}
     QLineEdit *line(Record &r,QString key,QString label,bool quoted=false,QString hint={}){
-        auto *w=new QLineEdit(value(r,key));
+        auto *w=new QLineEdit;
+        w->setMaxLength(text::maxBytes);
+        w->setText(value(r,key));
         w->setObjectName(key);
         w->setPlaceholderText(hint);
         row(label,w);
@@ -73,27 +98,9 @@ public:
     void choice(Record &r,QString key,QString label,QStringList options,QString fallback={}){
         auto *box=new QComboBox;
         box->setObjectName(key);
-        static const QMap<QString,QString> labels{
-            {"stable","保持原计划"},{"earliest","尽早完工"},{"continuity","减少班组切换"},
-            {"delay","顺延"},{"allow_overload","允许超载"},{"crew","班组"},{"equipment","设备"},
-            {"access","通道"},{"workface","作业面"},{"inspector","检查人员"},{"resource","其他资源"},
-            {"Mon,Tue,Wed,Thu,Fri","周一至周五"},{"Mon,Tue,Wed,Thu,Fri,Sat,Sun","每天"},
-            {"calendar_day","自然日"},{"workday","工作日"},{"process","工序"},{"inspection","检查"},
-            {"logistics","物流"},{"material","材料"},{"drawing","图纸"},{"handover","移交"},{"legal","手续"},
-            {"unknown","未知"},{"not_started","未开始"},{"in_progress","施工中"},{"suspended","暂停"},
-            {"completed","已完成"},{"cancelled","已取消"},{"pending","待发生"},{"expected","预计"},
-            {"received","已到货"},{"fixed","固定工期"},{"quantity","工程量驱动"},{"physical","物理时间"},
-            {"productive","工作区间"},{"start","开始阶段"},{"finish","结束阶段"},{"full","全程"},
-            {"until_release","直到释放"},{"true","是"},{"false","否"},{"","未设置"},
-            {"working","工作日历"},{"elapsed","自然连续"},{"work","施工"},{"wait","等待"},
-            {"milestone","里程碑"},{"execution","执行"},{"prerequisite","先决条件"},{"postcondition","后置条件"},
-            {"output","产出"},{"derived","推导"},{"planned","预计"},{"occurred","已发生"},
-            {"two_way","双向"},{"forward","单向"},{"junction","交叉点"},{"entrance","入口"},
-            {"loading","装卸点"},{"elevator","电梯"},{"stair","楼梯"}
-        };
         auto initial=r.fields.contains(key)?value(r,key):fallback;
         if(!options.contains(initial))options.prepend(initial);
-        for(const auto &option:options)box->addItem(labels.value(option,option),option);
+        for(const auto &option:options)box->addItem(displayValue(option),option);
         box->setCurrentIndex(options.indexOf(initial));
         row(label,box);
         collect.append([=,&r]{
@@ -406,7 +413,7 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
             ref("@resource","空间","RESOURCES");
         }
         for(auto key:QStringList{"handed_over","accessible","restricted","protected","closed","accepted"})
-            f.choice(r,key,key,{"","true","false"});
+            f.choice(r,key,displayValue(key),{"","true","false"});
         f.row("",new QLabel("每条规则只选一项属性。"));
     }else{
         if(section!="DELIVERIES")ref("@id","施工任务","TASKS");
@@ -747,46 +754,147 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
     auto *filter=new QLineEdit;
     filter->setPlaceholderText("搜索名称、编号或属性");
     layout->addWidget(filter);
+    auto *category=new QComboBox;
+    if(section=="RESOURCES"){
+        category->addItem("全部资源",QString());
+        for(auto key:{"crew","equipment","inspector","access","workface","resource"})
+            category->addItem(displayValue(key),key);
+        layout->addWidget(category);
+    }else{category->setParent(&dialog);category->hide();}
     auto *list=new QTreeWidget;
-    list->setHeaderLabels({"编号 / 日期","名称 / 对象","详情"});
+    list->setRootIsDecorated(false);
+    list->setAlternatingRowColors(true);
+    list->setSelectionBehavior(QAbstractItemView::SelectRows);
+    static const QMap<QString,QStringList> headers{
+        {"TRADES",{"工种","颜色","排序"}},
+        {"RESOURCES",{"编号","名称","类别","容量","班组技能","启用","作业面","备注"}},
+        {"DEPENDENCIES",{"前置任务","后继任务","来源","类别","间隔天数","日历"}},
+        {"PROCESSES",{"编号","工序","默认工种","生产率","单位","效率","备注"}},
+        {"WORK_STEPS",{"编号","步骤","工序","角色","类型","工种","分钟","顺序"}},
+        {"PROCESS_LINKS",{"编号","前置工序","后继工序","间隔天数","日历","类别"}},
+        {"STEP_LINKS",{"编号","前置步骤","后继步骤","间隔天数","日历","类别"}},
+        {"PATH_NODES",{"编号","节点","类型","备注"}},
+        {"PATH_SEGMENTS",{"编号","路段","起点","终点","方向","通道","分钟","备注"}},
+        {"ROUTES",{"编号","路线","默认工种","备用路线","备注"}},
+        {"ROUTE_STEPS",{"编号","路线","顺序","路段","反向","分钟","需求量"}},
+        {"MATERIALS",{"编号","材料","单位","期初库存","期初时刻"}},
+        {"ACTUALS",{"任务","状态","实际开始","实际完成","复工","完成量","剩余分钟","班组"}},
+        {"ACTUAL_WORK",{"任务","实际开始","实际结束"}},
+        {"ACTUAL_OCCUPANCY",{"任务","资源","实际开始","实际结束","占用量"}},
+        {"REQUIREMENTS",{"任务","资源","数量","阶段","阶段分钟","释放事件"}},
+        {"DELIVERIES",{"材料","数量","单位","状态","时刻","来源事件"}},
+        {"MATERIAL_DEMANDS",{"任务","材料","数量","单位"}},
+        {"ACTUAL_CONSUMPTION",{"任务","材料","数量","单位","实际时间"}},
+        {"SPACE_STATE",{"空间","属性","状态","确认时刻"}},
+        {"SPACE_EFFECTS",{"任务","空间","完成效果","状态"}},
+        {"SPACE_CONDITIONS",{"任务","空间","前提","状态"}}
+    };
+    list->setHeaderLabels(headers.value(section));
     layout->addWidget(list);
     auto *actions=new QHBoxLayout;
     layout->addLayout(actions);
-    QMap<QString,QString> taskNames;
-    if(section=="DEPENDENCIES"){
-        list->setSelectionMode(QAbstractItemView::ExtendedSelection);
-        auto input=doc.snapshot();
-        for(const auto &a:input->model.tasks)taskNames[activityId(a)]=a.name;
-    }
+    if(section=="DEPENDENCIES")list->setSelectionMode(QAbstractItemView::ExtendedSelection);
     Document entries;
     quint64 rev=0;
     auto reload=[&]{
         rev=doc.revision();
+        auto previous=list->currentItem()?list->currentItem()->text(0):QString();
         entries.clear();
         list->clear();
-        for(const auto &r:doc.records())if(r.at.section==section){
-            QStringList details;
-            for(auto [key,field]:r.fields.asKeyValueRange())
-                if(key!="@id" && key!="name")details<<key+"="+field.value;
-            QStringList cells{r.at.entity,value(r,"name"),details.join("   ")};
-            if(section=="DEPENDENCIES"){
-                auto to=value(r,"@to");
-                cells[0]+=" "+taskNames.value(r.at.entity);
-                cells[1]=to+" "+taskNames.value(to);
-            }
-            if(!cells.join(" ").contains(filter->text(),Qt::CaseInsensitive))continue;
-            auto *item=new QTreeWidgetItem(list,cells);
-            if(section=="TRADES")item->setForeground(1,QColor(value(r,"color")));
-            entries.append(r);
+        QMap<QString,QString> names;
+        QMap<QString,QMap<QString,QString>> library;
+        for(const auto &r:doc.records())if(r.fields.contains("name") && !r.at.entity.isEmpty()){
+            auto label=r.at.entity+" "+value(r,"name");
+            if(r.at.entity.front().isLetter())names[r.at.entity]=label;
+            else library[r.at.section][r.at.entity]=label;
         }
-        list->resizeColumnToContents(2);
+        auto append=[&](QStringList cells,const Record *record){
+            if(!cells.join(" ").contains(filter->text(),Qt::CaseInsensitive))return;
+            auto *item=new QTreeWidgetItem(list,cells);
+            if(!record){
+                item->setFlags(Qt::ItemIsEnabled);
+                item->setToolTip(2,"请从约束总览定位并编辑来源规则");
+                return;
+            }
+            if(section=="TRADES")item->setForeground(0,QColor(value(*record,"color")));
+            if(!previous.isEmpty() && cells.first()==previous && !list->currentItem())list->setCurrentItem(item);
+            entries.append(*record);
+        };
+        for(const auto &r:doc.records())if(r.at.section==section){
+            auto get=[&](QString key,QString fallback={}){
+                return r.fields.contains(key)?value(r,key):fallback;
+            };
+            auto ref=[&](QString key,QString table={}){
+                auto v=get(key);
+                return table.isEmpty()?names.value(v,v):library.value(table).value(v,v);
+            };
+            auto id=r.at.entity,name=get("name"),trade=get("trade","杂工");
+            auto task=ref("@id");
+            auto resource=ref("@resource");
+            QStringList cells;
+            if(section=="TRADES")cells={name,get("color"),get("sort_order","0")};
+            else if(section=="RESOURCES"){
+                if(category->currentIndex() && category->currentData().toString()!=get("type"))continue;
+                cells={id,name,displayValue(get("type")),get("capacity","1"),get("skills"),displayValue(get("enabled","true")),
+                    displayValue(get("type")=="workface"?"true":get("is_workface","false")),get("notes")};
+            }else if(section=="DEPENDENCIES")
+                cells={task,ref("@to"),displayValue(get("source","manual")),displayValue(get("category","process")),
+                       get("lag_days","0"),displayValue(get("calendar","calendar_day"))};
+            else if(section=="PROCESSES")cells={id,name,trade,get("productivity"),get("unit"),get("efficiency"),get("notes")};
+            else if(section=="WORK_STEPS")cells={id,name,ref("process","PROCESSES"),displayValue(get("role","execution")),
+                displayValue(get("type","work")),trade,get("duration_minutes","480"),get("sort_order","0")};
+            else if(section.endsWith("_LINKS")){
+                auto table=section=="STEP_LINKS"?"WORK_STEPS":"PROCESSES";
+                cells={id,ref("from",table),ref("to",table),get("lag_days","0"),displayValue(get("calendar","calendar_day")),displayValue(get("category","process"))};
+            }else if(section=="PATH_NODES")cells={id,name,displayValue(get("type","junction")),get("notes")};
+            else if(section=="PATH_SEGMENTS")cells={id,name,ref("from","PATH_NODES"),ref("to","PATH_NODES"),
+                displayValue(get("direction","two_way")),ref("resource"),get("travel_minutes","10"),get("notes")};
+            else if(section=="ROUTES")cells={id,name,trade,ref("alternative","ROUTES"),get("notes")};
+            else if(section=="ROUTE_STEPS")cells={id,ref("route","ROUTES"),get("sort_order","0"),ref("segment","PATH_SEGMENTS"),
+                displayValue(get("reverse","false")),get("duration_minutes"),get("demand","1")};
+            else if(section=="MATERIALS")cells={id,name,get("unit"),get("opening","0"),get("opening_at")};
+            else if(section=="ACTUALS")cells={task,displayValue(get("status")),get("start"),get("finish"),get("resume"),get("completed"),get("remaining_minutes"),ref("crew")};
+            else if(section=="ACTUAL_WORK")cells={task,get("start"),get("finish")};
+            else if(section=="ACTUAL_OCCUPANCY")cells={task,resource,get("start"),get("finish"),get("demand","1")};
+            else if(section=="REQUIREMENTS")cells={task,resource,get("demand","1"),displayValue(get("occupancy","full")),get("phase_minutes"),ref("release")};
+            else if(section=="DELIVERIES")cells={task,get("quantity"),get("unit"),displayValue(get("status")),get("time"),ref("source")};
+            else if(section.startsWith("SPACE_")){
+                for(auto key:{"handed_over","accessible","restricted","protected","closed","accepted"})if(r.fields.contains(key)){
+                    if(section=="SPACE_STATE")cells={task,displayValue(key),displayValue(get(key)),get("at")};
+                    else cells={task,resource,displayValue(key),displayValue(get(key))};
+                }
+            }else{
+                cells={task,ref("@material"),get("quantity"),get("unit")};
+                if(section=="ACTUAL_CONSUMPTION")cells<<get("time");
+            }
+            append(cells,&r);
+        }
+        if(section=="DEPENDENCIES"){
+            auto input=doc.snapshot();
+            QMap<int,QString> tasks;
+            for(const auto &a:input->model.tasks)tasks[a.id]=names.value(activityId(a));
+            for(const auto &d:input->model.dependencies)if(d.templateRelationId || d.workTemplateStepRelationId)
+                append({tasks[d.predecessor],tasks[d.successor],d.templateRelationId?"工序继承":"步骤继承",
+                        displayValue(d.category),QString::number(d.lagDays),displayValue(token(d.calendar))},nullptr);
+        }
+        for(int col=0;col<list->columnCount();++col){
+            list->resizeColumnToContents(col);
+            list->setColumnWidth(col,std::clamp(list->columnWidth(col),85,280));
+        }
     };
+    QObject::connect(category,&QComboBox::currentIndexChanged,&dialog,reload);
     auto button=[&](QString title,auto operation){
         auto *b=new QPushButton(title);
         actions->addWidget(b);
+        b->setEnabled(title!="编辑" && title!="删除" && title!="实例查询" && title!="资源日历");
+        if(!b->isEnabled())QObject::connect(list,&QTreeWidget::itemSelectionChanged,b,[=]{
+            auto count=list->selectedItems().size();
+            b->setEnabled(count==1 || (count>1 && title=="删除"));
+        });
         QObject::connect(b,&QPushButton::clicked,&dialog,[&,operation]{
             if(rev!=doc.revision()){reload();return;}
-            operation(list->indexOfTopLevelItem(list->currentItem()));
+            auto index=list->indexOfTopLevelItem(list->currentItem());
+            operation(index<entries.size()?index:-1);
             reload();
         });
         return b;
@@ -796,7 +904,7 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
        section=="MATERIAL_DEMANDS" || section=="DELIVERIES" || section=="REQUIREMENTS")
         button("批量新增",[&](int){batchSite(&dialog,doc,section);});
     if(section=="DEPENDENCIES"){
-        button("面内串联",[&](int){sequenceDialog(&dialog,doc);})->setObjectName("addWorkfaceSequence");
+        button("作业面串联",[&](int){sequenceDialog(&dialog,doc);})->setObjectName("addWorkfaceSequence");
         button("一对多",[&](int){batchLinks(&dialog,doc,false);});
         button("多对一",[&](int){batchLinks(&dialog,doc,true);});
     }

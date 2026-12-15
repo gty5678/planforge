@@ -206,6 +206,16 @@ private slots:
             modal("约束关系","relations");
             modal("通行路段","paths");
             modal("施工实绩","actuals");
+            modal("约束总览","constraints");
+            modal("工种与颜色","trades");
+            auto *search=window->findChild<QLineEdit *>("taskSearch");
+            tree->topLevelItem(0)->setExpanded(false);
+            search->setText("验收");
+            search->returnPressed();
+            QCOMPARE(tree->currentItem()->text(0),"T3");
+            QVERIFY(tree->topLevelItem(0)->isExpanded());
+            search->clear();
+            tabs->setCurrentWidget(single);
             QVERIFY(!window->windowTitle().contains('*'));
             tree->topLevelItem(0)->setExpanded(false);
             QTimer::singleShot(0,[]{

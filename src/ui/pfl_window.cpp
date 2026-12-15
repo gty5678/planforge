@@ -52,6 +52,16 @@
 
 namespace pf::ui {
 namespace {
+class TaskItem final:public QTreeWidgetItem {
+public:
+    using QTreeWidgetItem::QTreeWidgetItem;
+    int chartOrder=0;
+    bool operator<(const QTreeWidgetItem &other) const override {
+        auto *task=dynamic_cast<const TaskItem *>(&other);
+        return task?chartOrder<task->chartOrder:QTreeWidgetItem::operator<(other);
+    }
+};
+
 class PflWindow final:public QMainWindow {
     text::ProjectDocument doc;
     QString path;
@@ -98,7 +108,7 @@ class PflWindow final:public QMainWindow {
     QAction *automatic=nullptr,*cancelAction=nullptr;
     std::shared_ptr<std::atomic_bool> cancel;
     std::optional<ScheduleResult> current;
-    QMap<int,QTreeWidgetItem *> taskRows;
+    QMap<int,TaskItem *> taskRows;
     TaskTree *rows=new TaskTree;
     GanttWidget *gantt=new GanttWidget;
     NetworkWidget *network=new NetworkWidget;
@@ -162,7 +172,7 @@ class PflWindow final:public QMainWindow {
             return std::tie(a.sortOrder,a.id)<std::tie(b.sortOrder,b.id);
         });
         for(const auto &a:ordered){
-            auto *item=new QTreeWidgetItem({text::activityId(a),a.name,QString::number(a.durationMinutes)});
+            auto *item=new TaskItem({text::activityId(a),a.name,QString::number(a.durationMinutes)});
             item->setData(0,Qt::UserRole,a.id);
             static const QMap<QString,QString> types{{"work","施工"},{"logistics","物流"},{"inspection","验收"},{"milestone","事件"},{"wait","等待"}};
             item->setText(6,types.value(token(a.type),token(a.type)));
@@ -481,6 +491,12 @@ class PflWindow final:public QMainWindow {
             crewMonth->setSelectedDate(QDate::fromString(crewCalendar->topLevelItem(0)->text(2).left(10),Qt::ISODate));
         }
         filterIntervals();
+        int order=0;
+        for(const auto &row:prepared.rows())if(auto *task=taskRows.value(row.id))
+            task->chartOrder=++order;
+        auto scroll=rows->verticalScrollBar()->value();
+        rows->sortItems(0,Qt::AscendingOrder);
+        rows->verticalScrollBar()->setValue(scroll);
         gantt->setPreparedData(prepared);
         network->setPreparedData(prepared);
         single->setPreparedData(prepared);
@@ -569,6 +585,7 @@ public:
         rows->setUniformRowHeights(true);
         rows->setHeaderLabels({"编号","名称","工期（分钟）","开始","完成","原因","类型","工种","噪音","备注","班组","工序","状态","约束开始","作业面/通行","占用资源"});
         rows->setTreePosition(1);
+        rows->header()->setSortIndicatorShown(false);
         rows->setExpandsOnDoubleClick(false);
         int visual=0;
         for(int logical:{1,6,11,8,7,10,2,14,15,13,3,4,5,9,12,0})
@@ -645,8 +662,12 @@ public:
             {"运输路线","ROUTES"},{"路线步骤","ROUTE_STEPS"},{"空间状态","SPACE_STATE"},
             {"空间前提","SPACE_CONDITIONS"},{"完成效果","SPACE_EFFECTS"}});
         auto *site=menuBar()->addMenu("现场");
-        site->addAction("选中任务的生产率",this,[=,this]{
+        auto *production=site->addAction("选中任务的生产率",this,[=,this]{
             if(auto *item=rows->currentItem())run([=,this]{taskSite(this,doc,item->data(0,Qt::UserRole).toInt());});
+        });
+        production->setEnabled(false);
+        connect(rows,&QTreeWidget::currentItemChanged,this,[production](QTreeWidgetItem *item){
+            production->setEnabled(item && item->text(0).startsWith('T') && !item->childCount());
         });
         group(site,{{"施工实绩","ACTUALS"},{"实际工作区间","ACTUAL_WORK"},{"资源需求","REQUIREMENTS"},
             {"实际占用","ACTUAL_OCCUPANCY"},{"材料库存","MATERIALS"},{"材料需求","MATERIAL_DEMANDS"},
@@ -667,6 +688,16 @@ public:
             try{viewArchive(this,file);}
             catch(const std::exception &e){QMessageBox::warning(this,"读取失败",QString::fromUtf8(e.what()));}
         });
+        auto *help=menuBar()->addMenu("帮助");
+        help->addAction("PFL 编辑与排程",this,[this]{
+            QMessageBox::information(this,"PFL 工程",
+                "先打开或新建工程。在项目菜单设置日历、资源和约束，双击任务或资源编辑。\n\n"
+                "日期示例 2026-10-01，时刻示例 2026-10-01T08:30:15。班次用英文逗号分隔。"
+                "项目日历优先于资源出勤设置。\n\n"
+                "自动排程只更新内存结果。Ctrl+S 保存工程，设为基准才会写入计划基线。"
+                "文件菜单中的结果与当前路径及输入绑定，结果历史菜单可归档输入快照。\n\n"
+                "切换图表后用滚轮缩放，中键拖动。控制链表示本次排程的控制原因。");
+        })->setShortcut(QKeySequence::HelpContents);
         auto *projectBar=addToolBar("工程");
         projectBar->setMovable(false);
         auto tool=[this](QToolBar *bar,QString key,QString icon){
@@ -717,13 +748,17 @@ public:
         bar->addAction(actionIcon("expand"),"展开",this,[this]{depth->setValue(0);applyDepth();});
         bar->addAction(actionIcon("collapse"),"收起",this,[this]{depth->setValue(1);applyDepth();});
         auto *search=new QLineEdit;
+        search->setObjectName("taskSearch");
+        search->setMaximumWidth(320);
         search->setPlaceholderText("任务名称 · 回车定位");
         bar->addWidget(search);
         connect(search,&QLineEdit::returnPressed,this,[=,this]{
             auto hits=rows->findItems(search->text(),Qt::MatchContains|Qt::MatchRecursive,1);
             if(!hits.isEmpty()){
                 tabs->setCurrentWidget(rows);
-                rows->setCurrentItem(hits[(hits.indexOf(rows->currentItem())+1)%hits.size()]);
+                auto *hit=hits[(hits.indexOf(rows->currentItem())+1)%hits.size()];
+                for(auto *ancestor=hit->parent();ancestor;ancestor=ancestor->parent())ancestor->setExpanded(true);
+                rows->setCurrentItem(hit);
                 rows->scrollToItem(rows->currentItem());
             }
         });
