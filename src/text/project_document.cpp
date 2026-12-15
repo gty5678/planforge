@@ -592,12 +592,22 @@ QVector<Diagnostic> ProjectDocument::flow(int from,int to,int lagDays){
             tasks[key]=a.id;
         }
     }
+    bool matched=false;
     QStringList links;
     for(int id:faces.keys()){
         int left=tasks.value({from,id}),right=tasks.value({to,id});
-        if(left && right)links<<QString("T%1 -> T%2 source=workface_flow lag_days=%3").arg(left).arg(right).arg(lagDays);
+        if(!left || !right)continue;
+        matched=true;
+        bool duplicate=false;
+        for(const auto &d:input_->model.dependencies)if(d.predecessor==left && d.successor==right){
+            if(d.lagDays!=lagDays || d.calendar!=LagCalendar::CalendarDay)
+                return fileError(path_,"已有关系间隔或日历冲突");
+            duplicate=true;
+        }
+        if(!duplicate)links<<QString("T%1 -> T%2 source=workface_flow lag_days=%3").arg(left).arg(right).arg(lagDays);
     }
-    if(links.isEmpty())return fileError(path_,"没有共同作业面");
+    if(!matched)return fileError(path_,"没有共同作业面");
+    if(links.isEmpty())return {};
     return append("DEPENDENCIES",links.join(bytes_.contains("\r\n")?"\r\n":"\n"));
 }
 QVector<Diagnostic> ProjectDocument::instantiate(int templateId,bool route,const QString &name){
@@ -630,7 +640,7 @@ QVector<Diagnostic> ProjectDocument::instantiate(int templateId,bool route,const
             }
             appendTask(event?"EVENTS":"TASKS",row);
         }
-        if(next==root)return fileError(path_,"模板没有步骤");
+        if(next==root)total=480;
         appendTask("TASKS","T"+id(root)+" name="+quote(name)+origin+" trade="+quote(c.processes[templateId].defaultTrade)
             +" duration="+id(total)+"min");
     }else{

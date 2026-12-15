@@ -4,7 +4,9 @@
 #include <QTextCharFormat>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QCompleter>
 #include <QDateTimeEdit>
+#include <QTimeZone>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -49,6 +51,8 @@ public:
         scroll->setWidget(page);
         layout->addWidget(scroll);
         auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+        buttons->button(QDialogButtonBox::Ok)->setText("确定");
+        buttons->button(QDialogButtonBox::Cancel)->setText("取消");
         layout->addWidget(buttons);
         connect(buttons,&QDialogButtonBox::accepted,this,&QDialog::accept);
         connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);
@@ -68,6 +72,9 @@ public:
     void choice(Record &r,QString key,QString label,QStringList options,QString fallback={}){
         auto *box=new QComboBox;
         box->setObjectName(key);
+        box->setEditable(true);
+        box->setInsertPolicy(QComboBox::NoInsert);
+        box->completer()->setFilterMode(Qt::MatchContains);
         box->addItems(options);
         auto initial=r.fields.contains(key)?value(r,key):fallback;
         if(!options.contains(initial))box->insertItem(0,initial);
@@ -95,7 +102,7 @@ public:
             box->addItem(item.at.entity+"  "+value(item,"name"),item.at.entity);
         box->setCurrentIndex(std::max(0,box->findData(value(r,key))));
         row(label,box);
-        collect.append([=,&r]{put(r,key,box->currentData().toString());});
+        collect.append([=,&r]{put(r,key,box->itemData(box->findText(box->currentText())).toString());});
     }
     bool submit(){
         if(exec()!=Accepted)return false;
@@ -115,7 +122,9 @@ void projectSettings(QWidget *parent,ProjectDocument &doc){
 
     Form form(parent,"项目设置");
     form.line(settings,"name","工程名称",true);
-    auto *start=new QDateTimeEdit(input->model.projectStart);
+    auto *start=new QDateTimeEdit;
+    start->setTimeZone(input->model.projectStart.timeZone());
+    start->setDateTime(input->model.projectStart);
     start->setObjectName("projectStart");
     start->setDisplayFormat("yyyy-MM-dd HH:mm:ss.zzz");
     start->setCalendarPopup(true);

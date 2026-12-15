@@ -1,5 +1,6 @@
 #include "pfl_window.h"
 #include "pfl_forms.h"
+#include "appearance.h"
 #include "task_tree.h"
 #include <QMenuBar>
 #include "pfl_charts.h"
@@ -49,6 +50,7 @@ class PflWindow final:public QMainWindow {
     QTreeWidget *resourcesView=new QTreeWidget;
     NetworkWidget *single=new NetworkWidget(nullptr,NetworkWidget::Style::SingleNode);
     QAction *approveAction=nullptr,*exportAction=nullptr,*saveResult=nullptr;
+    QLabel *finishCard=new QLabel("尚未排程");
     QLabel *state=new QLabel("未排程");
     QString displayedPath;
     void updateActions(){
@@ -115,6 +117,8 @@ class PflWindow final:public QMainWindow {
             item->setText(7,a.trade);
             item->setText(8,a.noisy?"是":"否");
             item->setText(9,a.notes);
+            if(a.processTemplateId)item->setText(11,input->catalog.processes.value(*a.processTemplateId).name);
+            item->setText(12,a.type==ActivityType::Milestone?token(a.eventStatus):text::executionName(a.execution.status));
             if(input->catalog.trades.contains(a.trade))item->setForeground(7,QColor(input->catalog.trades[a.trade].color));
             taskRows[a.id]=item;
         }
@@ -131,6 +135,7 @@ class PflWindow final:public QMainWindow {
             publish(*input,*previous);
             return;
         }
+        finishCard->setText("暂无有效完工日期");
         state->setText(previous && same?"结果已过期":"未排程");
         for(auto *chart:QList<ChartView *>{gantt,network,single})chart->setEnabled(false);
         statusBar()->showMessage("双击任务或事件编辑设置。排程结果待更新");
@@ -371,6 +376,7 @@ class PflWindow final:public QMainWindow {
                 new QTreeWidgetItem(crewCalendar,{"C"+QString::number(*a.execution.actualCrewId),a.name,text::timestamp(part.start),text::timestamp(part.finish),"实际"});
             if(result.crewAssignments.contains(a.id)){
                 auto crew="C"+QString::number(result.crewAssignments[a.id]);
+                item->setText(10,crew);
                 for(const auto &part:result.productiveIntervals.value(a.id))
                     new QTreeWidgetItem(crewCalendar,{crew,a.name,text::timestamp(part.start),text::timestamp(part.finish),"排程"});
             }
@@ -382,6 +388,12 @@ class PflWindow final:public QMainWindow {
         for(auto *chart:QList<ChartView *>{gantt,network,single})chart->setEnabled(true);
         current=result;
         updateActions();
+        auto finish=result.isComplete()?result.objectives.finish:result.objectives.subsetFinish;
+        QString label=result.isComplete()?"计划完工  ":"已排部分完成  ";
+        label+=finish.isValid()?text::timestamp(finish):"—";
+        if(result.isComplete() && result.objectives.lateDays)
+            label+=QString("   延期 %1 天").arg(*result.objectives.lateDays);
+        finishCard->setText(label);
         state->setText(result.isComplete()?"完整方案":QString("部分方案 · %1 项待排").arg(result.pendingTaskIds.size()));
         statusBar()->showMessage(result.termination);
     }
@@ -434,6 +446,7 @@ class PflWindow final:public QMainWindow {
 public:
     ~PflWindow() override {if(cancel)cancel->store(true);}
     PflWindow(){
+        setStyleSheet(pythonApplicationStyle());
         setWindowTitle("Planforge");
         setCentralWidget(tabs);
         state->setObjectName("scheduleState");
@@ -441,7 +454,9 @@ public:
         rows->setObjectName("taskTree");
         resourcesView->setObjectName("resourceTree");
         resourcesView->setHeaderLabels({"编号","名称","类别","容量","技能","启用","备注"});
-        rows->setHeaderLabels({"编号","名称","工期（分钟）","开始","完成","原因","类型","工种","噪音","备注"});
+        rows->setAlternatingRowColors(true);
+        rows->setUniformRowHeights(true);
+        rows->setHeaderLabels({"编号","名称","工期（分钟）","开始","完成","原因","类型","工种","噪音","备注","班组","工序","状态"});
         for(int column:{1,3,4})rows->setColumnWidth(column,175);
         crewCalendar->setHeaderLabels({"班组","任务","开始","结束","来源"});
         crewCalendar->setSortingEnabled(true);
@@ -502,6 +517,8 @@ public:
             for(const auto &file:QSettings().value("recentPfl").toStringList())
                 menu->addAction(file,this,[this,file]{if(leave())load(file,false);});
         });
+        finishCard->setObjectName("projectFinish");
+        bar->addWidget(finishCard);
         bar->addAction("撤销",this,[this]{if(doc.undo())refresh();})->setShortcut(QKeySequence::Undo);
         bar->addAction("重做",this,[this]{if(doc.redo())refresh();})->setShortcut(QKeySequence::Redo);
         addToolBarBreak();
@@ -588,12 +605,28 @@ public:
             QMap<QString,QPair<int,bool>> choices;
             for(const auto &p:input->catalog.processes)choices[QString("作业 %1 %2").arg(p.id).arg(p.name)]={p.id,false};
             for(const auto &r:input->catalog.routes)choices[QString("路线 %1 %2").arg(r.id).arg(r.name)]={r.id,true};
-            if(choices.empty()){QMessageBox::information(this,"应用模板","请先在工程记录中定义作业或路线");return;}
+            if(choices.empty()){QMessageBox::information(this,"应用模板","请先在工序模板或路径与空间菜单定义作业或路线");return;}
             auto selected=QInputDialog::getItem(this,"应用模板","模板",choices.keys(),0,false);
             if(selected.isEmpty())return;
-            auto name=QInputDialog::getText(this,"应用模板","实例名称");
             auto [id,route]=choices[selected];
-            if(!name.isEmpty() && ok(doc.instantiate(id,route,name)))refresh();
+            auto initial=route?input->catalog.routes[id].name:input->catalog.processes[id].name;
+            auto name=QInputDialog::getText(this,"应用模板","实例名称",QLineEdit::Normal,initial);
+            if(name.trimmed().isEmpty())return;
+            auto draft=doc;
+            if(!ok(draft.instantiate(id,route,name)))return;
+            QStringList summary;
+            auto preview=*draft.snapshot();
+            for(const auto &a:preview.model.tasks)if(!input->locations.contains(a.id)){
+                auto line=text::activityId(a)+" "+a.name;
+                if(a.routeTemplateId)line+=" · "+input->catalog.routes[*a.routeTemplateId].name;
+                for(auto q:a.requirements)line+=" R"+QString::number(q.resourceId);
+                summary<<line;
+            }
+            for(const auto &d:preview.model.dependencies)if(!input->locations.contains(d.successor))
+                summary<<QString("%1 → %2  %3").arg(d.predecessor).arg(d.successor).arg(d.sourceType);
+            QMessageBox prompt(QMessageBox::Question,"实例预览",QString("确认创建 %1？").arg(name),QMessageBox::Ok|QMessageBox::Cancel,this);
+            prompt.setDetailedText(summary.join("\n"));
+            if(prompt.exec()==QMessageBox::Ok){doc=std::move(draft);refresh();}
         });
         bar->addAction("新增记录",this,[this]{editRecord(-1);});
         bar->addAction("删除记录",this,[this]{

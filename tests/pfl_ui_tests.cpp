@@ -1,6 +1,10 @@
+#include <QDialog>
 #include "ui/pfl_window.h"
 #include "planforge/text/project_document.h"
 #include "charts/gantt_widget.h"
+#include "charts/network_widget.h"
+#include <QCalendarWidget>
+#include <QLabel>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTimeEdit>
@@ -22,6 +26,110 @@
 class PflUiTests:public QObject {
     Q_OBJECT
 private slots:
+    void nativeGallery(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        for(QString file:{"coverage.pf","海润装修.pfl","native.pfl"}){
+            auto path=dir.filePath(file);
+            QVERIFY(QFile::copy(QString(EXAMPLES_DIR)+file,path));
+            std::unique_ptr<QMainWindow> window(pf::ui::createPflWindow(path));
+            QVERIFY(window);
+            if(file!="native.pfl")continue;
+            window->resize(1320,820);
+            window->show();
+            auto trigger=[&](QString name){
+                for(auto *a:window->findChildren<QAction *>())if(a->text()==name){a->trigger();return;}
+                QFAIL("action missing");
+            };
+            auto *tree=window->findChild<QTreeWidget *>("taskTree");
+            auto *tabs=window->findChild<QTabWidget *>();
+            auto *state=window->findChild<QLabel *>("scheduleState");
+            QVERIFY(tree && tabs && state);
+            trigger("重新排程");
+            QTRY_VERIFY_WITH_TIMEOUT(state->text().contains("方案"),10000);
+            auto folder=QString(UI_RENDER_DIRECTORY)+"/native";
+            QVERIFY(QDir().mkpath(folder));
+            auto capture=[&](QWidget *w,QString name){
+                QTest::qWait(20);
+                QVERIFY(w->grab().save(folder+"/"+name+".png"));
+            };
+            QStringList pages{"tasks","gantt","network","network-single"};
+            for(int i=0;i<pages.size();++i){
+                tabs->setCurrentIndex(i);
+                capture(window.get(),pages[i]);
+            }
+            auto *single=window->findChild<NetworkWidget *>("singleNode");
+            auto *dual=window->findChild<NetworkWidget *>("doubleArrow");
+            QVERIFY(single && dual);
+            QCOMPARE(single->style(),NetworkWidget::Style::SingleNode);
+            QCOMPARE(dual->style(),NetworkWidget::Style::DoubleArrow);
+            auto width=dual->dayWidth();
+            single->setDayWidth(width+40);
+            QCOMPARE(dual->dayWidth(),width);
+            QVERIFY(!single->links().isEmpty());
+            single->exportFullImage(dir.filePath("single.png"));
+            QVERIFY(!QImage(dir.filePath("single.png")).isNull());
+            auto modal=[&](QString action,QString name){
+                QTimer::singleShot(0,[&,name]{
+                    auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                    QVERIFY(dialog);
+                    capture(dialog,name);
+                    dialog->reject();
+                });
+                trigger(action);
+            };
+            tree->setCurrentItem(tree->topLevelItem(0)->child(0));
+            modal("编辑任务","task-editor");
+            modal("项目设置","project");
+            modal("项目日历","calendar");
+            modal("工序库","templates");
+            modal("施工资源","resources");
+            modal("约束关系","relations");
+            modal("通行路段","paths");
+            modal("施工实绩","actuals");
+            QVERIFY(!window->windowTitle().contains('*'));
+            tree->topLevelItem(0)->setExpanded(false);
+            QTimer::singleShot(0,[]{
+                auto *form=QApplication::activeModalWidget();
+                QCOMPARE(form->findChild<QDateTimeEdit *>("projectStart")->time(),QTime(8,0));
+                form->findChild<QLineEdit *>("name")->setText("施工 \"甲\"");
+                form->findChild<QLineEdit *>("crew_max_daily_hours")->setText("none");
+                form->findChild<QDateTimeEdit *>("projectStart")->setTime(QTime(8,30,25));
+                form->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+            });
+            trigger("项目设置");
+            QCOMPARE(tabs->currentWidget(),single);
+            QVERIFY(!tree->topLevelItem(0)->isExpanded());
+            QVERIFY(!single->isEnabled());
+            trigger("保存");
+            pf::text::ProjectDocument doc;
+            QVERIFY(doc.open(path).isEmpty());
+            QCOMPARE(doc.snapshot()->name,"施工 \"甲\"");
+            QVERIFY(!doc.snapshot()->options.crewMaxDailyHours);
+            QCOMPARE(doc.snapshot()->model.projectStart.time(),QTime(8,30,25));
+            auto before=doc.bytes();
+            QTimer::singleShot(0,[]{
+                auto *form=QApplication::activeModalWidget();
+                auto *calendar=form->findChild<QCalendarWidget *>();
+                for(int month:{10,11}){
+                    calendar->setSelectedDate(QDate(2026,month,15));
+                    for(auto *button:form->findChildren<QPushButton *>())
+                        if(button->text().startsWith("加入日期"))button->click();
+                }
+                form->findChild<QComboBox *>()->setCurrentIndex(1);
+                form->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+            });
+            trigger("项目日历");
+            trigger("保存");
+            QVERIFY(doc.open(path).isEmpty());
+            QCOMPARE(doc.snapshot()->model.calendar.exceptions.size(),3);
+            trigger("撤销");
+            trigger("保存");
+            QVERIFY(doc.open(path).isEmpty());
+            QCOMPARE(doc.bytes(),before);
+        }
+    }
     void nativeEventForm(){
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
