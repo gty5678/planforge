@@ -1,5 +1,7 @@
 # PFL 工程字段与迁移边界
 
+桌面编辑使用现有 PFL v1。原生自动排程与树层级偏好按路径写入 QSettings，旧归档中的开关不自动导入。原生结果归档包含输入快照，独立于 PREVIOUS_PLAN 和旧库历史。参见[原生 GUI 对照](NATIVE_GUI_PARITY.md)。
+
 以 f37811b 的 schema.inc、database.cpp 增量列和 imported_plan_preferences 为准。迁移目录内 project.pfl 可独立使用。legacy.json 按原表、原列保留升级前的一致性副本中的行，包括空值、时间戳和旧版额外列，二进制列为带 base64 键的对象。归档只供核对。下表中的原表字段在归档中仍可查到。
 
 |源表和列|工程含义与转换|

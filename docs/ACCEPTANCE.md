@@ -1,6 +1,12 @@
 # 本机迁移验收清单
 
-## 原生 PFL
+## 原生 PFL · Windows 本轮
+
+Windows 11，Visual Studio 2022 x64、Qt 6.12.0、Ninja Release、BUILD_TESTING=ON。GUI/STORAGE 为 ON/OFF、ON/ON、OFF/OFF 的 CTest 分别通过 9/9、13/13、7/7。构建目录为 build/native-parity、build/legacy-parity、build/cli-parity。dumpbin /dependents 和打开 native.pfl 的离屏进程均未发现 QtSql，默认部署目录无 QSQLITE。
+
+新旧界面截图由 pfl_ui_tests 的 nativeGallery 和 ui_tests 的 pythonUiRenderGallery 生成，分别位于构建目录的 ui-renders/native 与 ui-renders/parity。离屏运行需指定具有中文字体的 QT_QPA_FONTDIR。截图采用不同工程数据，只用于查看入口与布局。nativeBusinessForms 验证工种引用、通道容量、后继选择、实绩、分数需求和首段分钟保存重开。nativeEditing 对比 CLI 与共享求解报告并检查窗口日期。未进行全部人工、高 DPI 和跨平台验收。详见[逐项对照](NATIVE_GUI_PARITY.md)。
+
+## 原生 PFL · 既有记录
 
 macOS arm64、Qt 6.12.0。GUI/STORAGE 分别为 OFF/OFF、ON/OFF、OFF/ON、ON/ON 的 CTest 分别通过 7、9、10、13 组。pfl_ui_tests 离屏执行 GUI 修改工期、保存、外部替换、重新排程、跨进程 CLI 报告比对、删除结果后取消并重算、批准基准、关闭重开。旧窗口测试单独运行。原生部署检查通过，otool -L 未发现 QtSql。Windows、Linux 尚待 CI。
 
