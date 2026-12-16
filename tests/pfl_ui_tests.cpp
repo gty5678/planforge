@@ -884,6 +884,16 @@ private slots:
         QVERIFY_THROWS_EXCEPTION(std::runtime_error,pf::ui::archiveResult(history,doc.bytes(),decoded,path));
         auto archive=pf::ui::readArchive(history);
         QCOMPARE(archive.result.inputDigest,decoded.inputDigest);
+        QCOMPARE(archive.result.producerBuild,decoded.producerBuild);
+        QCOMPARE(shown.producerBuild,decoded.producerBuild);
+        auto old=decoded;
+        old.producerBuild.clear();
+        auto legacyPath=dir.filePath("legacy.history.json");
+        pf::ui::archiveResult(legacyPath,doc.bytes(),old,path);
+        QVERIFY(pf::ui::readArchive(legacyPath).result.producerBuild.isEmpty());
+        auto moved=dir.filePath("移动.history.json");
+        QVERIFY(QFile::rename(legacyPath,moved));
+        QVERIFY(pf::ui::readArchive(moved).result.producerBuild.isEmpty());
         auto draft=doc;
         QStringList preview;
         QVERIFY(!draft.importBaseline("unrelated",archive.input,decoded,preview).empty());

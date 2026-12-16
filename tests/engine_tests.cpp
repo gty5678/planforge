@@ -80,6 +80,12 @@ private slots:
         auto bytes=encodeSchedule(r);
         auto loaded=decodeSchedule(bytes);
         QCOMPARE(encodeSchedule(loaded),bytes);
+        QByteArray malformed;
+        QDataStream stream(&malformed,QIODevice::WriteOnly);
+        stream.setVersion(QDataStream::Qt_6_0);
+        stream<<quint32(1)<<ScheduleStatus::Feasible<<quint32(0xffffffff);
+        auto invalid=QCryptographicHash::hash(malformed,QCryptographicHash::Sha256)+malformed;
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,decodeSchedule(invalid));
         bytes.chop(1);
         QVERIFY_THROWS_EXCEPTION(std::runtime_error,decodeSchedule(bytes));
     }

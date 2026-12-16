@@ -134,17 +134,46 @@ inline void browseHistory(QWidget *parent,text::ProjectDocument &doc,QString pat
     tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     tree->setHeaderLabels({"名称","归档时间","状态","完工 / 部分完成","延期天","待排","班组变化"});
     layout->addWidget(tree);
+    // One scan at a time. Only verified summary strings cross back to the dialog.
+    std::unique_ptr<QThread> scan;
+    quint64 generation=0;
+    auto stopScan=[&]{
+        ++generation;
+        if(scan){
+            scan->requestInterruption();
+            scan->wait();
+            scan.reset();
+        }
+    };
     auto reload=[&]{
+        stopScan();
+        QStringList paths;
         tree->clear();
         dir.refresh();
         for(auto file:dir.entryInfoList({"*.history.json"},QDir::Files|QDir::NoSymLinks,QDir::Time)){
             QStringList cells{file.fileName().chopped(13),file.lastModified().toString("yyyy-MM-dd HH:mm:ss")};
-            try{cells<<archiveSummary(readArchive(file.absoluteFilePath()).result);}
-            catch(const std::exception &e){cells<<"无效"<<QString::fromUtf8(e.what());}
+            paths<<file.absoluteFilePath();
+            cells<<"待校验";
             auto *row=new QTreeWidgetItem(tree,cells);
             row->setData(0,Qt::UserRole,file.absoluteFilePath());
         }
-        for(int i=0;i<7;++i)tree->resizeColumnToContents(i);
+        for(int i=0;i<3;++i)tree->resizeColumnToContents(i);
+        scan.reset(QThread::create([paths,tree,epoch=generation,&generation]{
+            for(int i=0;i<paths.size();++i){
+                if(QThread::currentThread()->isInterruptionRequested())break;
+                QStringList summary;
+                try{summary=archiveSummary(readArchive(paths[i]).result);}
+                catch(const std::exception &e){summary<<"无效"<<QString::fromUtf8(e.what());}
+                QMetaObject::invokeMethod(tree,[tree,i,summary,epoch,&generation]{
+                    if(epoch!=generation)return;
+                    auto *row=tree->topLevelItem(i);
+                    for(int col=0;col<summary.size();++col)row->setText(2+col,summary[col]);
+                    if(i+1==tree->topLevelItemCount())
+                        for(int col=2;col<7;++col)tree->resizeColumnToContents(col);
+                },Qt::QueuedConnection);
+            }
+        }));
+        scan->start();
     };
     auto *tools=new QHBoxLayout;
     layout->addLayout(tools);
@@ -203,5 +232,6 @@ inline void browseHistory(QWidget *parent,text::ProjectDocument &doc,QString pat
         dialog.accept();
     });
     reload();dialog.resize(980,520);dialog.exec();
+    stopScan();
 }
 }
