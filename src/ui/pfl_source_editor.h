@@ -25,7 +25,12 @@ public:
     quint64 editGeneration() const {return serial;}
     void startRepair(QString file,QByteArray original,quint64 session=0);
     bool apply();
+    std::function<void(const text::Record &)> navigate;
+    bool locateRecord(const text::Record &record);
 private:
+    class SourceTools *tools;
+    void formatDocument();
+    void navigateLine(int line);
     enum State {Clean,Pending,Valid,Invalid,Conflict} state=Clean;
     text::ProjectDocument &doc;
     QPlainTextEdit *editor;

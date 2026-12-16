@@ -199,7 +199,7 @@ void PflWindow::refresh(){
     rows->setCurrentItem(taskRows.value(selected));
     rows->verticalScrollBar()->setValue(scroll);
     if(input->model.availableResources)for(const auto &r:*input->model.availableResources)
-        new QTreeWidgetItem(resourcesView,{text::resourceId(r),r.name,token(r.type),QString::number(r.capacity,'g',16),r.skills.join("、"),r.enabled?"是":"否",r.notes});
+        (new QTreeWidgetItem(resourcesView,{text::resourceId(r),r.name,token(r.type),QString::number(r.capacity,'g',16),r.skills.join("、"),r.enabled?"是":"否",r.notes}))->setData(0,Qt::UserRole,text::resourceId(r));
     if(!selectedResource.isEmpty()){
         auto matches=resourcesView->findItems(selectedResource,Qt::MatchExactly);
         if(!matches.empty())resourcesView->setCurrentItem(matches.first());

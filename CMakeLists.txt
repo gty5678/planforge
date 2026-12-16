@@ -49,7 +49,7 @@ if(PLANFORGE_BUILD_GUI)
   qt_add_resources(planforge_task_form planforge_assets PREFIX "/planforge" BASE assets FILES assets/planforge_icon.png)
   target_link_libraries(planforge_task_form PUBLIC planforge_model Qt6::Widgets)
   add_library(planforge_pfl_ui
-    src/ui/pfl_window.cpp src/ui/pfl_window_p.h src/ui/pfl_layout.cpp src/ui/pfl_source_editor.cpp src/ui/pfl_results.cpp src/ui/pfl_solver_process.cpp
+    src/ui/pfl_window.cpp src/ui/pfl_window_p.h src/ui/pfl_layout.cpp src/ui/pfl_source_editor.cpp src/ui/pfl_tools.cpp src/ui/pfl_results.cpp src/ui/pfl_solver_process.cpp
     src/ui/pfl_calendar.cpp src/ui/pfl_history.cpp src/ui/pfl_forms.cpp src/ui/pfl_managers.cpp src/ui/pfl_catalog.cpp src/ui/pfl_relations.cpp)
   target_include_directories(planforge_pfl_ui PUBLIC src)
   target_link_libraries(planforge_pfl_ui PUBLIC planforge_charts planforge_document PRIVATE planforge_task_form)

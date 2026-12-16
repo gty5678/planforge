@@ -1,4 +1,5 @@
 #include "pfl_history.h"
+#include "pfl_tools.h"
 #include "pfl_analysis.h"
 #include "pfl_solver_process.h"
 #include "pfl_charts.h"
@@ -284,6 +285,7 @@ void browseHistory(QWidget *parent,text::ProjectDocument &doc,QString path,const
         QMessageBox prompt(QMessageBox::Question,"批准基准",preview.first()+"\n确认更新稳定性基准？",
                            QMessageBox::Yes|QMessageBox::Cancel,&dialog);
         prompt.setDefaultButton(QMessageBox::Cancel);
+        preview<<sourceDiff(doc.bytes(),draft.bytes());
         prompt.setDetailedText(preview.join("\n"));
         if(prompt.exec()!=QMessageBox::Yes || doc.revision()!=rev)return;
         if(doc.filePath()!=path || text::sha256(text::readBounded(files.first(),text::archiveLimit))!=record.fileHash)

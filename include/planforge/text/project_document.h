@@ -65,6 +65,7 @@ public:
     QVector<Diagnostic> approve(const ScheduleResult &result);
     QVector<Diagnostic> importBaseline(const QString &source,const Input &previous,
                                        const ScheduleResult &result,QStringList &preview);
+    std::optional<QByteArray> previousBytes() const;
     bool undo();
     bool redo();
     QString filePath() const {return path_;}
@@ -89,6 +90,7 @@ private:
     std::optional<Input> input_;
     Document syntax_;
     QVector<Edit> edits_;
+    bool reversed_=false;
     qsizetype cursor_=0;
     quint64 revision_=0;
 };

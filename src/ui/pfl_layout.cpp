@@ -1,6 +1,7 @@
 #include <QScopedValueRollback>
 #include "pfl_window_p.h"
 #include "pfl_forms.h"
+#include "pfl_tools.h"
 #include "pfl_history.h"
 #include "pfl_charts.h"
 #include "appearance.h"
@@ -71,6 +72,7 @@ void PflWindow::instantiateTemplate(int id,bool route){
     for(const auto &d:preview.model.dependencies)if(!input->locations.contains(d.successor))
         summary<<QString("%1 → %2  %3").arg(d.predecessor).arg(d.successor).arg(d.sourceType);
     QMessageBox prompt(QMessageBox::Question,"实例预览",QString("确认创建 %1？").arg(name),QMessageBox::Ok|QMessageBox::Cancel,this);
+    summary<<sourceDiff(doc.bytes(),draft.bytes());
     prompt.setDetailedText(summary.join("\n"));
     if(prompt.exec()==QMessageBox::Ok && original==context())doc=std::move(draft);
 }
@@ -163,6 +165,53 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     source->history=[this](bool undo){
         if(undo?doc.undo():doc.redo())refresh();
     };
+    auto showSource=[this](text::Record r){
+        source->sync();
+        if(!source->locateRecord(r)){statusBar()->showMessage("尚未应用或无法唯一定位",5000);return;}
+        tabs->setCurrentWidget(source);
+    };
+    source->navigate=[this,showSource](const text::Record &r){
+        if(editing)return;
+        auto s=r.at.section,id=r.at.entity;
+        if(s=="TASKS" || s=="EVENTS"){
+            auto item=taskRows.value(id.mid(s=="EVENTS"?2:1).toInt());
+            if(!item)return;
+            for(auto p=item->parent();p;p=p->parent())p->setExpanded(true);
+            tabs->setCurrentWidget(rows);rows->setCurrentItem(item);rows->scrollToItem(item);
+        }else if(s=="RESOURCES"){
+            for(int i=0;i<resourcesView->topLevelItemCount();++i){
+                auto item=resourcesView->topLevelItem(i);
+                if(item->data(0,Qt::UserRole).toString()!=id)continue;
+                tabs->setCurrentWidget(resourcesView);resourcesView->setCurrentItem(item);resourcesView->scrollToItem(item);return;
+            }
+            statusBar()->showMessage("推导资源池中没有独立条目",5000);
+        }else if(s=="PROCESSES" || s=="DEPENDENCIES"){
+            QScopedValueRollback lock(editing,true);
+            manage(this,doc,s,{},r.at.line,showSource);
+        }else{
+            tabs->setCurrentWidget(records);
+            for(int i=0;i<doc.records().size();++i)if(doc.records()[i].at.line==r.at.line)records->setCurrentItem(records->topLevelItem(i));
+        }
+    };
+    for(auto view:QList<QTreeWidget *>{rows,resourcesView,records}){
+        view->setContextMenuPolicy(Qt::ActionsContextMenu);
+        view->addAction("定位 PFL 源码",this,[this,view,showSource]{
+            auto item=view->currentItem();
+            if(!item)return;
+            if(view==records){
+                int i=records->indexOfTopLevelItem(item);
+                if(i>=0 && i<doc.records().size())showSource(doc.records()[i]);
+                return;
+            }
+            auto key=item->data(0,Qt::UserRole);
+            for(const auto &r:doc.records()){
+                if(view==resourcesView && r.at.section=="RESOURCES" && r.at.entity==key.toString()){showSource(r);return;}
+                if(view==rows && (r.at.section=="TASKS" || r.at.section=="EVENTS") &&
+                    r.at.entity.mid(r.at.section=="EVENTS"?2:1).toInt()==key.toInt()){showSource(r);return;}
+            }
+            statusBar()->showMessage("由规则生成或无法唯一定位",5000);
+        })->setObjectName("locateSource");
+    }
     source->commit=[this]{applyDraft();};
     source->discard=[this]{source->sync(true);};
     analysis->setObjectName("scheduleAnalysis");
@@ -193,14 +242,14 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         for(auto [title,key]:items)menu->addAction(title,this,[=,this]{
             if(key=="PROCESSES" || key=="SITE"){
                 QString target;
-                run([&]{target=catalogWorkspace(this,doc,key=="SITE",[this](int id,bool route){instantiateTemplate(id,route);});});
+                run([&]{target=catalogWorkspace(this,doc,key=="SITE",[this](int id,bool route){instantiateTemplate(id,route);},showSource);});
                 if(!target.isEmpty())for(auto *item:taskRows)if(item->text(0)==target){
                     tabs->setCurrentWidget(rows);
                     rows->setCurrentItem(item);
                     rows->scrollToItem(item);
                     break;
                 }
-            }else run([=,this]{manage(this,doc,key);});
+            }else run([=,this]{manage(this,doc,key,{},0,showSource);});
         })->setObjectName(key);
     };
     settings->addAction("约束总览",this,[=,this]{run([this]{overview(this,doc);});})->setObjectName("constraints");

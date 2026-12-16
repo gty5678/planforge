@@ -207,7 +207,7 @@ static void routeDraft(QWidget *parent,ProjectDocument &doc,QString owner,Docume
     dialog.resize(530,420);dialog.exec();
 }
 
-QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::function<void(int,bool)> instantiate){
+QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::function<void(int,bool)> instantiate,std::function<void(text::Record)> locate){
     QDialog dialog(parent);
     dialog.setWindowTitle(site?"现场空间":"工序库");
     auto *root=new QVBoxLayout(&dialog);
@@ -358,6 +358,11 @@ QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::fun
     auto *up=button(tools,"上移",[&]{move(-1);});
     auto *down=button(tools,"下移",[&]{move(1);});
     tools->addStretch();
+    if(locate)button(tools,"定位 PFL 源码",[&]{
+        for(const auto &r:doc.records())if(r.at.section==section && r.at.entity==id()){
+            locate(r);dialog.accept();break;
+        }
+    });
     auto *apply=button(tools,site?"生成物流":"创建实例",[&]{if(instantiate)instantiate(id().toInt(),site);refresh();});
     auto *draft=button(tools,"路线草稿",[&]{routeDraft(&dialog,doc,id(),details);refresh();});
     auto update=[&]{

@@ -58,6 +58,10 @@ struct ParseResult {
     QVector<Diagnostic> diagnostics;
 };
 const QMap<QString,QStringList> &sectionArguments();
+// Field hints are advisory. Conversion remains authoritative.
+QMap<QString,QString> fieldHints(const QString &section);
+QString quote(QString value);
+std::optional<Record> scanRecord(QStringView line,Location at);
 ParseResult parse(QByteArray bytes,QString file={}, Document *syntax=nullptr);
 void convert(const Document &records,ParseResult &result,Location root);
 QString activityId(const Activity &task);

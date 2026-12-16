@@ -1,4 +1,5 @@
 #include "pfl_source_editor.h"
+#include "pfl_tools.h"
 #include <QPlainTextEdit>
 #include <QTreeWidget>
 #include <QPushButton>
@@ -74,7 +75,21 @@ SourceEditor::SourceEditor(text::ProjectDocument &document,QWidget *parent):QWid
     status=new QLabel;
     status->setObjectName("sourceState");
     bar->addWidget(status,1);
-    editor=new QPlainTextEdit;
+    tools=new SourceTools(this);
+    editor=tools->edit;
+    tools->validRows=[this]{
+        return !dirty() && !repairing && !stale() && !converted?&doc.records():nullptr;
+    };
+    tools->format=[this]{formatDocument();};
+    tools->locate=[this](int line){navigateLine(line);};
+    tools->draft=[this]{
+        if(auto bytes=candidate())tools->showDiff("未应用草稿",base,*bytes,true);
+    };
+    tools->transaction=[this]{
+        if(repairing)return;
+        if(auto old=doc.previousBytes())tools->showDiff(QString("工程事务 · %1 · r%2").arg(path).arg(doc.revision()),*old,doc.bytes(),!dirty());
+        else status->setText("当前工程没有事务记录");
+    };
     editor->setObjectName("pflSource");
     auto font=QFontDatabase::systemFont(QFontDatabase::FixedFont);
     font.setFamilies({"Consolas","Menlo","DejaVu Sans Mono",font.family(),"Microsoft YaHei","PingFang SC","Noto Sans CJK SC"});
@@ -82,7 +97,7 @@ SourceEditor::SourceEditor(text::ProjectDocument &document,QWidget *parent):QWid
     editor->setTabStopDistance(editor->fontMetrics().horizontalAdvance(' ')*4);
     editor->setLineWrapMode(QPlainTextEdit::NoWrap);
     editor->installEventFilter(this);
-    layout->addWidget(editor,4);
+    layout->addWidget(tools,4);
     issues=new QTreeWidget;
     issues->setObjectName("sourceDiagnostics");
     issues->setRootIsDecorated(false);
@@ -93,6 +108,7 @@ SourceEditor::SourceEditor(text::ProjectDocument &document,QWidget *parent):QWid
         auto ranges=editor->extraSelections();
         int i=item->data(0,Qt::UserRole).toInt();
         if(i<0 || i>=ranges.size())return;
+        tools->reveal(ranges[i].cursor.blockNumber()+1);
         editor->setTextCursor(ranges[i].cursor);
         editor->centerCursor();
         editor->setFocus();
@@ -136,9 +152,102 @@ SourceEditor::SourceEditor(text::ProjectDocument &document,QWidget *parent):QWid
     });
     setEnabled(false);
 }
+namespace {
+bool sameIdentity(const text::Record &a,const text::Record &b){
+    if(a.at.section!=b.at.section || a.at.entity!=b.at.entity)return false;
+    for(auto key:text::sectionArguments().value(a.at.section))
+        if(a.fields.value(key).value!=b.fields.value(key).value)return false;
+    return true;
+}
+}
+bool SourceEditor::locateRecord(const text::Record &record){
+    if(repairing || stale())return false;
+    if(!dirty()){tools->jump(record.at.line,record.at.column);return true;}
+    if(record.at.entity.isEmpty())return false;
+    int line=0,column=1;
+    for(const auto &r:tools->records())if(sameIdentity(r,record)){
+        if(line || r.fields.value("name").value!=record.fields.value("name").value)return false;
+        line=r.at.line;column=r.at.column;
+    }
+    if(!line)return false;
+    tools->jump(line,column);return true;
+}
+void SourceEditor::navigateLine(int line){
+    if(!navigate || repairing || stale())return;
+    auto rows=tools->records();
+    for(const auto &row:std::as_const(rows))if(row.at.line==line){
+        if(!dirty()){
+            auto target=row;
+            navigate(target);return;
+        }
+        if(row.at.entity.isEmpty())break;
+        auto matches=[&](const auto &r){return sameIdentity(row,r);};
+        const auto &valid=doc.records();
+        if(std::count_if(rows.cbegin(),rows.cend(),matches)!=1 || std::count_if(valid.cbegin(),valid.cend(),matches)!=1)break;
+        auto target=*std::find_if(valid.cbegin(),valid.cend(),matches);
+        if(target.fields.value("name").value!=row.fields.value("name").value)break;
+        if(row.at.section=="DEPENDENCIES"){
+            auto uniqueTask=[](const text::Document &list,const QString &id)->const text::Record *{
+                const text::Record *found=nullptr;
+                for(const auto &r:list)if((r.at.section=="TASKS" || r.at.section=="EVENTS") && r.at.entity==id){
+                    if(found)return nullptr;
+                    found=&r;
+                }
+                return found;
+            };
+            for(auto key:{"@id","@to"}){
+                auto id=row.fields.value(key).value;
+                auto a=uniqueTask(valid,id),b=uniqueTask(rows,id);
+                if(!a || !b || a->fields.value("name").value!=b->fields.value("name").value){
+                    status->setText("关系端点尚未应用或无法唯一定位");return;
+                }
+            }
+        }
+        navigate(target);return;
+    }
+    status->setText("尚未应用或无法唯一定位");
+}
+void SourceEditor::formatDocument(){
+    auto bytes=candidate();
+    if(!bytes || stale() || converted || (dirty() && !canApply())){
+        QMessageBox::information(this,"格式化","请先通过校验并确认源码可无损转换。");return;
+    }
+    auto before=ticket();
+    try{
+        auto parsed=text::parse(*bytes,path);
+        if(!parsed.input)return;
+        auto formatted=text::encode(*parsed.input);
+        auto after=text::parse(formatted,path);
+        if(!after.input || text::encode(*after.input)!=formatted || text::fingerprint(*parsed.input)!=text::fingerprint(*after.input))
+            throw std::invalid_argument("无法确认格式化前后语义一致");
+        // Keep the original BOM and line endings via the normal draft path.
+        auto normalized=QString::fromUtf8(formatted);
+        if(normalized==shadow){status->setText("已是规范格式");return;}
+        QByteArray preview=base.startsWith("\xef\xbb\xbf")?QByteArray("\xef\xbb\xbf"):QByteArray();
+        int i=0;
+        for(auto part:QStringView(normalized).tokenize(u'\n')){
+            if(i)preview+=!lines.styles.isEmpty() && lines.styles.at(i<=lines.styles.size()?i-1:0)=='C'?"\r\n":"\n";
+            preview+=part.toUtf8();++i;
+        }
+        QMessageBox box(QMessageBox::Question,"格式化文档",
+            "规范输出会重排记录、补齐默认值并将注释移到文件开头。展开详细信息查看差异。生成草稿？",
+            QMessageBox::Ok|QMessageBox::Cancel,this);
+        box.setDefaultButton(QMessageBox::Cancel);
+        box.setDetailedText(sourceDiff(*bytes,preview));
+        if(box.exec()!=QMessageBox::Ok || before!=ticket() || stale())return;
+        auto c=editor->textCursor();
+        c.select(QTextCursor::Document);c.insertText(normalized);
+    }catch(const std::exception &e){QMessageBox::warning(this,"无法格式化",QString::fromUtf8(e.what()));}
+}
+
 bool SourceEditor::eventFilter(QObject *obj,QEvent *event){
     if(obj==editor && (event->type()==QEvent::ShortcutOverride || event->type()==QEvent::KeyPress)){
         auto key=static_cast<QKeyEvent *>(event);
+        if(key->key()==Qt::Key_Space && key->modifiers()==Qt::ControlModifier){
+            event->accept();
+            if(event->type()==QEvent::KeyPress)tools->complete();
+            return true;
+        }
         if(key->matches(QKeySequence::Undo) || key->matches(QKeySequence::Redo)){
             event->accept();
             if(event->type()==QEvent::KeyPress){
@@ -168,6 +277,7 @@ bool SourceEditor::stale() const {
     return revision!=doc.revision() || (!repairing && path!=doc.filePath());
 }
 void SourceEditor::bind(quint64 next){
+    tools->resetIndex();
     epoch=next;
     sync(true);
 }
@@ -183,6 +293,7 @@ void SourceEditor::sync(bool reset){
     load();
 }
 void SourceEditor::startRepair(QString file,QByteArray original,quint64 session){
+    tools->resetIndex();
     epoch=session;
     revision=doc.revision();
     repairing=true;
@@ -205,7 +316,8 @@ void SourceEditor::load(){
     for(qsizetype i=base.indexOf('\n');i>=0;i=base.indexOf('\n',i+1))
         lines.styles.append(i && base[i-1]=='\r'?'C':'L');
     auto normalized=QString::fromUtf8(base).replace("\r\n","\n");
-    editor->setPlainText(normalized);
+    if(editor->document()->toRawText().replace(QChar::ParagraphSeparator,'\n')!=normalized)editor->setPlainText(normalized);
+    else editor->document()->clearUndoRedoStacks();
     shadow=originalText=editor->document()->toRawText().replace(QChar::ParagraphSeparator,'\n');
     converted=normalized!=originalText;
     if(converted){

@@ -1,4 +1,5 @@
 #include "pfl_form_p.h"
+#include "pfl_tools.h"
 
 namespace pf::ui {
 using namespace forms;
@@ -16,8 +17,10 @@ void importProcesses(QWidget *parent,ProjectDocument &doc){
     QMessageBox prompt(QMessageBox::Question,"复制工序库",
         QString("复制 %1 个工序及其步骤与衔接规则？编号将重新分配，同名工种保留本工程颜色。不会导入任务或现场记录。")
         .arg(preview.size()),QMessageBox::Ok|QMessageBox::Cancel,parent);
-    prompt.setDetailedText(preview.join("\n"));
-    if(prompt.exec()==QMessageBox::Ok)checked(parent,doc.applyChanges(rev,changes));
+    auto draft=doc;
+    if(!checked(parent,draft.applyChanges(rev,changes)))return;
+    prompt.setDetailedText(preview.join("\n")+"\n"+sourceDiff(doc.bytes(),draft.bytes()));
+    if(prompt.exec()==QMessageBox::Ok && doc.revision()==rev)doc=std::move(draft);
 }
 
 void showInstances(QWidget *parent,ProjectDocument &doc,QString key,QString id){
@@ -78,6 +81,9 @@ void forms::removeTemplate(QDialog &dialog,ProjectDocument &doc,const Record &r)
         auto *dropButton=choice.addButton("同时删除派生约束",QMessageBox::DestructiveRole);
         auto *cancelButton=choice.addButton("取消",QMessageBox::RejectRole);
         choice.setDefaultButton(cancelButton);
+        auto keep=doc;
+        auto keepErrors=keep.applyChanges(rev,keepPlan.changes);
+        if(keepErrors.isEmpty())details<<sourceDiff(doc.bytes(),keep.bytes());
         choice.setDetailedText(details.join("\n"));
         choice.exec();
         if(choice.clickedButton()==keepButton){
@@ -85,7 +91,7 @@ void forms::removeTemplate(QDialog &dialog,ProjectDocument &doc,const Record &r)
                 QMessageBox::warning(&dialog,"无法保留施工逻辑",keepPlan.diagnostics.first().message);
                 return;
             }
-            checked(&dialog,doc.applyChanges(rev,keepPlan.changes));
+            if(doc.revision()==rev && checked(&dialog,keepErrors))doc=std::move(keep);
             return;
         }
         if(choice.clickedButton()==dropButton){
@@ -105,17 +111,19 @@ void forms::removeTemplate(QDialog &dialog,ProjectDocument &doc,const Record &r)
             QStringList text;
             text<<"将消失的有效约束："<<(lost.isEmpty()?QStringList{"（无）"}:lost);
             text<<"受影响任务："<<(affected.isEmpty()?QStringList{"（无）"}:affected);
+            auto drop=doc;
+            if(!checked(&dialog,drop.applyChanges(rev,dropPlan.changes)))return;
+            text<<sourceDiff(doc.bytes(),drop.bytes());
             confirm.setDetailedText(text.join("\n"));
             confirm.exec();
-            if(confirm.clickedButton()==confirmButton)
-                checked(&dialog,doc.applyChanges(rev,dropPlan.changes));
+            if(confirm.clickedButton()==confirmButton && doc.revision()==rev)doc=std::move(drop);
             return;
         }
         return;
     }
 }
 
-void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selected){
+void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selected,int focusLine,std::function<void(Record)> locate){
     if(!doc.snapshot())return;
     if(selected=="+"){editBusiness(parent,doc,section,{});return;}
     if(!selected.isEmpty()){
@@ -195,6 +203,7 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
             }
             if(section=="TRADES")item->setForeground(0,QColor(value(*record,"color")));
             if(!previous.isEmpty() && cells.first()==previous && !list->currentItem())list->setCurrentItem(item);
+            if(focusLine && focusLine==record->at.line)list->setCurrentItem(item);
             entries.append(*record);
         };
         for(const auto &r:doc.records())if(r.at.section==section){
@@ -268,7 +277,8 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
             auto count=list->selectedItems().size();
             b->setEnabled(count==1 || (count>1 && title=="删除"));
         });
-        QObject::connect(b,&QPushButton::clicked,&dialog,[&,operation]{
+        QObject::connect(b,&QPushButton::clicked,&dialog,[&,operation,title]{
+            if(focusLine && title!="定位 PFL 源码")return;
             if(rev!=doc.revision()){reload();return;}
             auto index=list->indexOfTopLevelItem(list->currentItem());
             operation(index<entries.size()?index:-1);
@@ -311,6 +321,14 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
         if(!refs.empty()){QMessageBox::information(&dialog,"请先处理资源引用",refs.join("\n"));return;}
         if(QMessageBox::question(&dialog,"删除确认","删除"+titles.value(section)+" "+r.at.entity+" "+value(r,"name")+"？")!=QMessageBox::Yes)return;
         checked(&dialog,section=="TRADES"?doc.changeTrade(rev,value(r,"name"),{},{},0):doc.applyChanges(rev,{{r,{}}}));
+    });
+    if(focusLine){
+        QObject::disconnect(list,&QTreeWidget::itemDoubleClicked,edit,&QPushButton::click);
+        for(int i=0;i<actions->count();++i)actions->itemAt(i)->widget()->hide();
+    }
+    if(locate)button("定位 PFL 源码",[&](int i){
+        if(i<0){QMessageBox::information(&dialog,"定位","请选择显式记录。派生关系由规则生成。");return;}
+        locate(entries[i]);dialog.accept();
     });
     auto *close=new QPushButton("关闭");
     layout->addWidget(new QLabel("确认的编辑已保留在内存中。请在主窗口保存工程。"));

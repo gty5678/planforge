@@ -80,6 +80,19 @@ Record scan(QStringView line,Location at) {
 
 const QMap<QString,QStringList> &sectionArguments(){return positions;}
 
+std::optional<Record> scanRecord(QStringView line,Location at){
+    if(!positions.contains(at.section))return {};
+    int offset=0;
+    while(!line.empty() && blank(line.front())){line.slice(1);++offset;}
+    if(line.empty() || line.front()=='#' || line.front()=='[')return {};
+    try{
+        auto row=scan(line,at);
+        row.at.column+=offset;
+        for(auto &field:row.fields)field.at.column+=offset;
+        return row;
+    }catch(const Diagnostic &){return {};}
+}
+
 ParseResult parse(QByteArray bytes,QString file,Document *syntax){
     ParseResult out;
     Location root{file,{},{},1,1,0,true};

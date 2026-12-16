@@ -26,6 +26,56 @@ QMap<int,QSet<QPair<int,int>>> routeGaps(const Catalog &catalog){
     }
     return gaps;
 }
+
+// Generated additions contain only section headers and complete records.
+// Insert before independent trailing comments and whitespace, never between
+// an introductory comment and its record. Keep the old order as a fallback.
+QByteArray insertSections(const QByteArray &base,const QByteArray &tail,const QByteArray &nl){
+    if(tail.isEmpty())return base;
+    QMap<QByteArray,QByteArray> groups;
+    QList<QByteArray> order;
+    QByteArray section;
+    for(auto row:tail.split('\n')){
+        if(row.endsWith('\r'))row.chop(1);
+        if(row.isEmpty())continue;
+        if(row.startsWith('[')){
+            section=row;
+            if(!groups.contains(section))order<<section;
+        }else groups[section]+=row+nl;
+    }
+    auto lines=base.split('\n');
+    QMap<QByteArray,int> ends;
+    for(int i=0;i<lines.size();++i){
+        auto row=lines[i];
+        if(!i && row.startsWith("\xef\xbb\xbf"))row.remove(0,3);
+        row=row.trimmed();
+        if(row.isEmpty() || row.startsWith('#'))continue;
+        if(row.startsWith('['))section=row.split('#').first().trimmed();
+        ends[section]=i;
+    }
+    QByteArray missing;
+    for(auto key:order){
+        if(!ends.contains(key)){missing+=key+nl+groups[key];continue;}
+        int i=ends[key];
+        auto ending=lines[i].endsWith('\r')?QByteArray("\r\n"):i+1<lines.size()?QByteArray("\n"):nl;
+        auto rows=groups[key];
+        rows.replace(nl,ending);
+        if(i+1<lines.size())lines[i]+='\n'+rows.chopped(1);
+        else lines[i]+=ending+rows;
+    }
+    auto result=lines.join('\n');
+    if(!missing.isEmpty()){
+        if(!result.endsWith('\n'))result+=nl;
+        result+=missing;
+    }
+    auto legacy=base+(base.endsWith('\n')?QByteArray():nl)+tail;
+    if(result==legacy)return result;
+    auto old=parse(legacy),next=parse(result);
+    try{
+        if(old.input && next.input && encode(*old.input)==encode(*next.input))return result;
+    }catch(const std::exception &){}
+    return legacy;
+}
 }
 QVector<Diagnostic> ProjectDocument::fileError(const QString &path,const QString &message){
     return {{{path,{},{},1,1,0,true}, "PFL700",message}};
@@ -133,6 +183,28 @@ QByteArray renderRecord(const Record &record){
     }
     return parts.join(' ').toUtf8();
 }
+void patchFields(QString &line,const Record *row,const Record *after,int end,int offset=0){
+    QMap<int,QPair<int,QString>> edits;
+    QString extra;
+    for(auto [k,f]:after->fields.asKeyValueRange()){
+        auto value=f.quoted?quote(f.value):f.value;
+        if(!row->fields.contains(k))extra+=" "+k+"="+value;
+        else{
+            const auto old=row->fields.value(k);
+            if(old.value!=f.value || old.quoted!=f.quoted)
+                edits[old.at.column-1]={old.at.length,value};
+        }
+    }
+    for(auto [k,f]:row->fields.asKeyValueRange())if(!after->fields.contains(k)){
+        int prefix=int(k.size())+1;
+        edits[f.at.column-1-prefix]={prefix+f.at.length,{}};
+    }
+    line.insert(end,extra);
+    for(auto it=edits.end();it!=edits.begin();){
+        --it;
+        line.replace(it.key()-offset,it->first,it->second);
+    }
+}
 QPair<qsizetype,qsizetype> bounds(const QByteArray &data,const Record &row){
     qsizetype offset=data.startsWith("\xef\xbb\xbf")?3:0;
     for(int i=1;i<row.at.line;++i)offset=data.indexOf('\n',offset)+1;
@@ -204,33 +276,13 @@ QVector<Diagnostic> ProjectDocument::applyChanges(quint64 expected,const QVector
             for(const auto &f:row->fields)end=std::max(end,f.at.column-1+f.at.length);
             if(!after)line.remove(row->at.column-1,end-row->at.column+1);
             else{
-                QMap<int,QPair<int,QString>> edits;
-                QString extra;
-                for(auto [k,f]:after->fields.asKeyValueRange()){
-                    auto value=f.quoted?quote(f.value):f.value;
-                    if(!row->fields.contains(k))extra+=" "+k+"="+value;
-                    else{
-                        const auto old=row->fields.value(k);
-                        if(old.value!=f.value || old.quoted!=f.quoted)
-                            edits[old.at.column-1]={old.at.length,value};
-                    }
-                }
-                for(auto [k,f]:row->fields.asKeyValueRange())if(!after->fields.contains(k)){
-                    int prefix=int(k.size())+1;
-                    edits[f.at.column-1-prefix]={prefix+f.at.length,{}};
-                }
-                line.insert(end,extra);
-                for(auto it=edits.end();it!=edits.begin();){
-                    --it;
-                    line.replace(it.key(),it->first,it->second);
-                }
+                patchFields(line,row,&*after,end);
             }
             bytes=line.toUtf8();
         }
     }catch(const std::exception &e){return fileError(path_,QString::fromUtf8(e.what()));}
     auto candidate=lines.join('\n');
-    if(!tail.isEmpty() && !candidate.endsWith('\n'))candidate+=nl;
-    candidate+=tail;
+    candidate=insertSections(candidate,tail,nl);
     return apply({0,bytes_,candidate});
 }
 QVector<Diagnostic> ProjectDocument::changeTrade(quint64 expected,const QString &oldName,
@@ -460,7 +512,10 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
                         touched=true;
                     }
                     if(!touched)continue;
-                    replacement=renderRecord(row);
+                    auto [offset,length]=bounds(bytes_,*it);
+                    auto line=QString::fromUtf8(bytes_.mid(offset,length));
+                    patchFields(line,&*it,&row,int(line.size()),it->at.column-1);
+                    replacement=line.toUtf8();
                 }
             }else if(section=="REQUIREMENTS"){
                 const QString resource=row.fields.value("@resource").value;
@@ -520,10 +575,7 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
             for(const auto &key:keys)bindings+=id.toUtf8()+" "+key.toUtf8()+newline;
         }
         if(!bindings.isEmpty())additional+="[REQUIREMENTS]"+newline+bindings;
-        if(!additional.isEmpty()){
-            if(!candidate.endsWith('\n'))candidate+=newline;
-            candidate+=additional;
-        }
+        candidate=insertSections(candidate,additional,newline);
         return apply({0,bytes_,candidate});
     }catch(const std::invalid_argument &e){
         return fileError(path_,QString::fromUtf8(e.what()));
@@ -914,7 +966,7 @@ QVector<Diagnostic> ProjectDocument::instantiate(int templateId,bool route,const
         appendTask("TASKS","T"+id(root)+" name="+quote(name)+placement+origin+" duration="+id(total)+"min");
     }
     const QString newline=bytes_.contains("\r\n")?"\r\n":"\n";
-    return apply({bytes_.size(),{},(newline+records.join(newline)+newline).toUtf8()});
+    return apply({0,bytes_,insertSections(bytes_,(records.join(newline)+newline).toUtf8(),newline.toUtf8())});
 }
 QVector<Diagnostic> ProjectDocument::writeBaseline(const Input &baseline){
     auto candidate=bytes_;
@@ -927,7 +979,7 @@ QVector<Diagnostic> ProjectDocument::writeBaseline(const Input &baseline){
     if(offset>=0){
         auto suffix=canonical.mid(offset);
         if(bytes_.contains("\r\n"))suffix.replace("\n","\r\n");
-        candidate+=suffix;
+        candidate=insertSections(candidate,suffix,bytes_.contains("\r\n")?"\r\n":"\n");
     }
     return apply({0,bytes_,candidate});
 }
@@ -949,6 +1001,7 @@ QVector<Diagnostic> ProjectDocument::apply(Edit edit){
     if(errors.isEmpty()){
         edits_.resize(cursor_);
         edits_.append(std::move(edit));
+        reversed_=false;
         ++cursor_;
     }
     return errors;
@@ -963,15 +1016,22 @@ QVector<Diagnostic> ProjectDocument::create(const QString &path){
 }
 QVector<Diagnostic> ProjectDocument::append(const QString &section,const QString &record){
     const QByteArray newline=bytes_.contains("\r\n")?"\r\n":"\n";
-    QByteArray addition=bytes_.endsWith('\n')?QByteArray():newline;
-    addition+='['+section.toLatin1()+']'+newline+record.toUtf8()+newline;
-    return apply({bytes_.size(),{},addition});
+    auto addition='['+section.toLatin1()+']'+newline+record.toUtf8()+newline;
+    return apply({0,bytes_,insertSections(bytes_,addition,newline)});
 }
 QVector<Diagnostic> ProjectDocument::addTask(int id,const QString &name){
     return append("TASKS","T"+QString::number(id)+" name="+quote(name));
 }
 QVector<Diagnostic> ProjectDocument::addEquipment(int id,const QString &name){
     return append("RESOURCES","E"+QString::number(id)+" type=equipment name="+quote(name));
+}
+std::optional<QByteArray> ProjectDocument::previousBytes() const {
+    auto index=reversed_?cursor_:cursor_-1;
+    if(index<0 || index>=edits_.size())return {};
+    const auto &edit=edits_[index];
+    auto result=bytes_;
+    result.replace(edit.offset,(reversed_?edit.before:edit.after).size(),reversed_?edit.after:edit.before);
+    return result;
 }
 bool ProjectDocument::replay(const Edit &edit,bool forward){
     auto candidate=bytes_;
@@ -980,11 +1040,13 @@ bool ProjectDocument::replay(const Edit &edit,bool forward){
 }
 bool ProjectDocument::undo(){
     if(!cursor_ || !replay(edits_[cursor_-1],false))return false;
+    reversed_=true;
     --cursor_;
     return true;
 }
 bool ProjectDocument::redo(){
     if(cursor_==edits_.size() || !replay(edits_[cursor_],true))return false;
+    reversed_=false;
     ++cursor_;
     return true;
 }

@@ -1,4 +1,5 @@
 #include "pfl_form_p.h"
+#include "pfl_tools.h"
 
 namespace pf::ui {
 using namespace forms;
@@ -70,7 +71,13 @@ void forms::batchLinks(QWidget *parent,ProjectDocument &doc,bool reverse){
         put(r,reverse?"@id":"@to",ids.value(choices->item(i)->data(Qt::UserRole).toInt()));
         changes.append(Change{{},r});
     }
-    if(!changes.empty())checked(parent,doc.applyChanges(rev,changes));
+    if(changes.empty())return;
+    auto draft=doc;
+    if(!checked(parent,draft.applyChanges(rev,changes)))return;
+    QMessageBox confirm(QMessageBox::Question,"批量关系","应用这些关系？",QMessageBox::Ok|QMessageBox::Cancel,parent);
+    confirm.setDetailedText(sourceDiff(doc.bytes(),draft.bytes()));
+    confirm.setDefaultButton(QMessageBox::Cancel);
+    if(confirm.exec()==QMessageBox::Ok && rev==doc.revision())doc=std::move(draft);
 }
 void overview(QWidget *parent,ProjectDocument &doc){
     auto input=doc.snapshot();
@@ -317,8 +324,10 @@ void splitFaces(QWidget *parent,text::ProjectDocument &doc,int id){
         QMessageBox::Ok|QMessageBox::Cancel,parent);
     if(policyBox)confirm.setInformativeText(strategy+"。请展开详细信息核对关系。");
     confirm.setDefaultButton(QMessageBox::Cancel);
+    auto revision=doc.revision();
+    details<<sourceDiff(doc.bytes(),draft.bytes());
     confirm.setDetailedText(details.join("\n"));
-    if(confirm.exec()!=QMessageBox::Ok)return;
+    if(confirm.exec()!=QMessageBox::Ok || revision!=doc.revision())return;
     doc=std::move(draft);
 }
 void flowFaces(QWidget *parent,text::ProjectDocument &doc,int id){
