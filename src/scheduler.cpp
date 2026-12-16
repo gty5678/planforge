@@ -57,6 +57,7 @@ struct Search {
             model.calendar.poll();
             if(candidates>=options.maxCandidates)throw Limit{"candidate_limit"};
             ++candidates;
+            if(options.progress)options.progress("candidate",candidates,verified);
             auto r=serial(graph,links,settings,grouped,repair);
             bool rollback=false;
             for(auto [id,list]:std::as_const(r.conflicts).asKeyValueRange())for(const auto &conflict:list){
@@ -68,6 +69,7 @@ struct Search {
             if(rollback)continue;
             SchedulingEngine::validate(model,options,r);
             ++verified;
+            if(options.progress)options.progress("verified",candidates,verified);
             r.search.strategy=goal;
             r.search.selectedCandidate=candidates;
             r.objectives=evaluate(graph,options,r);

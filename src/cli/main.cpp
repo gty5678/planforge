@@ -3,6 +3,7 @@
 #include "planforge/text/pfl.h"
 #include <QCoreApplication>
 #include <QFile>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QJsonArray>
@@ -53,7 +54,7 @@ int run(QStringList args,bool machine){
     if(machine && args.size()==2 && (args.contains("--help") || args.contains("--version")))args.removeOne("--json");
     if(args==QStringList{"--help"} || args==QStringList{"--version"}){
         QString message=args.first()=="--version"?"planforge-cli 0.1.0 (PFL v1)":
-            "planforge-cli --capabilities --json\nplanforge-cli present FILE --result FILE --view FILE --json\nplanforge-cli validate|solve FILE [--json] [solve: --result FILE [--view FILE]] [--output FILE]\n"
+            "planforge-cli --capabilities --json\nplanforge-cli present FILE --result FILE --view FILE --json [--progress]\nplanforge-cli validate|solve FILE [--json] [solve: --result FILE [--view FILE] [--progress]] [--output FILE]\n"
             "planforge-cli compare BASELINE ALTERNATIVE [--json] [--output FILE]\n"
             "planforge-cli migrate-db PROJECT --output NEW_DIRECTORY [--dry-run] [--json]\n"
             "planforge-cli export-db PROJECT --output FILE [--json]\n"
@@ -70,10 +71,11 @@ int run(QStringList args,bool machine){
         if(args.isEmpty() || args.first().startsWith("--"))fail(2,"缺少第二个方案");
         alternative=args.takeFirst();
     }
-    bool jsonFlag=false,dry=false;
+    bool jsonFlag=false,dry=false,progress=false;
     while(!args.isEmpty()){
         auto key=args.takeFirst();
-        if(key=="--json" && !jsonFlag)jsonFlag=true;
+        if(key=="--progress" && !progress && (command=="solve" || command=="present"))progress=true;
+        else if(key=="--json" && !jsonFlag)jsonFlag=true;
         else if(key=="--dry-run" && (command=="import-db" || command=="migrate-db") && !dry)dry=true;
         else if(key=="--output" && output.isNull() && !args.isEmpty() && !args.first().startsWith("--"))output=args.takeFirst();
         else if((key=="--result" || key=="--view") && (command=="solve" || command=="present") &&
@@ -126,6 +128,19 @@ int run(QStringList args,bool machine){
         catch(const std::invalid_argument &e){fail(4,QString::fromUtf8(e.what()),file);}
         catch(const std::exception &e){fail(3,QString::fromUtf8(e.what()),file);}
     };
+    QElapsedTimer throttle;
+    auto notify=[&](const char *stage,int candidates=-1,int verified=-1){
+        if(!progress)return;
+        QJsonObject event{{"v",1},{"stage",stage}};
+        if(candidates>=0){
+            if(candidates>1 && throttle.isValid() && throttle.elapsed()<250)return;
+            throttle.start();
+            event["candidates"]=candidates;
+            event["verified"]=verified;
+        }
+        print("PF_PROGRESS "+QJsonDocument(event).toJson(QJsonDocument::Compact)+'\n',stderr);
+    };
+    notify("parse");
     auto raw=viewPath.isEmpty()?QByteArray():read(path,maxBytes);
     auto input=[&]{
         if(viewPath.isEmpty())return load(path);
@@ -169,10 +184,14 @@ int run(QStringList args,bool machine){
         input.options.cancelRequested=&cancelled;
         auto source=QFileInfo(path).canonicalFilePath();
         QByteArray bytes;
+        notify(command=="present"?"present":"solve");
+        if(progress && command=="solve")input.options.progress=notify;
         if(command=="present")bytes=read(resultPath,resultLimit);
         auto result=command=="present"?readResult(bytes,input,source):solve(input);
+        notify("report");
         CriticalPathResult chain;
         doc=report(input,result,selected,&chain);
+        notify("output");
         code=exitCode(result.status);
         if(!resultPath.isEmpty() && result.publishable()){
             if(command=="solve"){

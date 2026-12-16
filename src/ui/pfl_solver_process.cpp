@@ -76,7 +76,7 @@ void SolverProcess::launch(){
     auto &r=active->request;
     phase=State::Starting;
     discard=State::Idle;
-    output.clear();errors.clear();error.clear();
+    output.clear();errors.clear();error.clear();line.clear();stderrBytes=0;
     try{
         r.hash=text::sha256(r.bytes);
         r.digest=text::fingerprint(r.input);
@@ -92,7 +92,7 @@ void SolverProcess::launch(){
         if(!QFileInfo(executable).isAbsolute() || !QFileInfo(executable).isExecutable())
             throw std::runtime_error("请恢复同包 planforge-cli 并检查执行权限");
         child.setProgram(executable);
-        child.setArguments({r.existing?"present":"solve",snapshot,"--json","--result",resultPath,"--view",viewPath});
+        child.setArguments({r.existing?"present":"solve",snapshot,"--progress","--json","--result",resultPath,"--view",viewPath});
         timer.start(15000);
         child.start(QIODevice::ReadOnly);
     }catch(const std::exception &e){
@@ -109,17 +109,38 @@ void SolverProcess::abort(QString message){
 void SolverProcess::drain(){
     auto out=child.readAllStandardOutput(),err=child.readAllStandardError();
     if(!active || phase==State::Cancelling)return;
-    if(output.size()+out.size()>limit || errors.size()+err.size()>(1<<20)){
+    if(output.size()+out.size()>limit || stderrBytes+err.size()>(1<<20)){
         abort("CLI 输出超过限制");
         return;
     }
     output+=out;
-    errors+=err;
+    stderrBytes+=err.size();
+    static const QMap<QString,QString> labels{{"parse","读取与校验"},{"present","读取历史结果"},
+        {"solve","构建约束"},{"candidate","搜索候选"},{"verified","候选已校验"},{"report","生成分析"},{"output","写入结果"}};
+    for(char ch:err){
+        if(ch!='\n'){
+            if(line.size()<4096)line+=ch;
+            continue;
+        }
+        auto record=std::exchange(line,QByteArray());
+        if(!record.startsWith("PF_PROGRESS ")){
+            if(errors.size()<512)errors+=record.left(512-errors.size())+'\n';
+            continue;
+        }
+        if(record.size()>=4096 || !progress)continue;
+        auto event=QJsonDocument::fromJson(record.mid(12)).object();
+        auto label=labels.value(event["stage"].toString());
+        if(event["v"]!=1 || label.isEmpty())continue;
+        int count=event["candidates"].toInt(-1),verified=event["verified"].toInt(-1);
+        if(count>=verified && verified>=0)label+=QString(" · 候选 %1 / 已验证 %2").arg(count).arg(verified);
+        progress(label);
+    }
 }
 void SolverProcess::finish(){
     if(!active)return;
     timer.stop();
     if(child.isOpen())drain();
+    if(!line.startsWith("PF_PROGRESS "))errors+=line.left(512);
     auto job=std::move(*active);
     active.reset();
     const auto &r=job.request;

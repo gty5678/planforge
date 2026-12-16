@@ -8,6 +8,7 @@
 #include <QStringList>
 #include <optional>
 #include <atomic>
+#include <functional>
 
 namespace pf {
 enum class CalendarType { Working, Elapsed };
@@ -278,6 +279,7 @@ struct ScheduleOptions {
     int horizonDays=36600;
     int timeoutMs=0;
     QDate requiredFinish{};
+    std::function<void(const char *,int,int)> progress;
 };
 // UTC is a storage-neutral civil clock here, not a conversion from local time.
 inline QDateTime civil(QDate date, QTime time) { return QDateTime(date, time, QTimeZone::UTC); }

@@ -27,6 +27,7 @@ public:
     void submit(Request request,Callback done);
     void cancel(State reason=State::Cancelled);
     std::function<void()> solveStarted;
+    std::function<void(QString)> progress;
     State state() const {return phase;}
     QString temporaryPath() const {return directory?directory->path():QString();}
     QString programPath() const {return child.program();}
@@ -41,7 +42,8 @@ private:
     std::optional<Job> pending,active;
     std::unique_ptr<QTemporaryDir> directory;
     QString snapshot,resultPath,viewPath,error;
-    QByteArray output,errors;
+    QByteArray output,errors,line;
+    qint64 stderrBytes=0;
     QProcess child;
     QTimer timer;
     void launch();

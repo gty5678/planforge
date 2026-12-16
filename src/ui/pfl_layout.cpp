@@ -4,6 +4,7 @@
 #include "appearance.h"
 #include "icons.h"
 #include <QMenuBar>
+#include <QProgressBar>
 #include <QToolButton>
 #include <QSplitter>
 #include <QFormLayout>
@@ -86,6 +87,12 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     setWindowTitle("Planforge");
     setCentralWidget(tabs);
     state->setObjectName("scheduleState");
+    auto *busy=new QProgressBar;
+    busy->setRange(0,0);
+    busy->setFixedWidth(80);
+    statusBar()->addPermanentWidget(busy);
+    busy->hide();
+    solver.progress=[this](QString label){state->setText(label);};
     statusBar()->addPermanentWidget(state);
     rows->setObjectName("taskTree");
     resourcesView->setObjectName("resourceTree");
@@ -356,6 +363,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         if(on && !current)replan.start();else replan.stop();
     });
     cancelAction=projectBar->addAction("取消排程",this,[this]{solver.cancel();replan.stop();cancelAction->setEnabled(false);state->setText(current?"已取消 · 保留有效方案":"已取消");});
+    connect(cancelAction,&QAction::changed,busy,[this,busy]{busy->setVisible(cancelAction->isEnabled());});
     cancelAction->setEnabled(false);
     approveAction=projectBar->addAction("设为基准",this,[this]{if(current && ok(doc.approve(*current)))refresh();});
     auto *stretch=new QWidget;

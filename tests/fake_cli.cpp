@@ -21,6 +21,13 @@ int main(int argc,char **argv){
     QFile input(args.at(1));
     if(!input.open(QIODevice::ReadOnly))return 3;
     auto raw=input.readAll();
+    if(raw.contains("events")){
+        fputs("noise\nPF_PROGRESS {\"v\":1,",stderr);
+        fflush(stderr);
+        QThread::msleep(20);
+        fputs("\"stage\":\"parse\"}\nPF_PROGRESS {bad}\nPF_PROGRESS {\"v\":2,\"stage\":\"output\"}\n",stderr);
+        fputs(("PF_PROGRESS "+QByteArray(5000,'x')+"\n").constData(),stderr);
+    }
     if(raw.contains("stall"))QThread::sleep(30);
     if(raw.contains("crash")){
 #ifdef Q_OS_WIN

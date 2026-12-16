@@ -44,6 +44,20 @@ private slots:
             auto doc=call(QStringList{"solve"}+args+QStringList{src+".view"},code);
             QCOMPARE(call(QStringList{"present"}+args+QStringList{src+".second"},code),doc);
             QCOMPARE(bytes(src+".view"),bytes(src+".second"));
+            for(QString command:{"solve","present"}){
+                QProcess child;
+                QStringList arguments{command,src,"--progress","--json","--output",src+command+".report"};
+                if(command=="present")arguments<< "--result"<<result<<"--view"<<src+".third";
+                child.start(CLI_PATH,arguments);
+                QVERIFY(child.waitForFinished());
+                QCOMPARE(child.exitCode(),code);
+                auto out=child.readAllStandardOutput();
+                QCOMPARE(out,bytes(src+command+".report"));
+                QCOMPARE(businessResult(QJsonDocument::fromJson(out).object()),doc);
+                auto log=child.readAllStandardError();
+                QVERIFY(log.contains("PF_PROGRESS ") && log.contains("parse") && log.contains("output"));
+                QCOMPARE(log.contains("candidate"),command=="solve");
+            }
             call({"solve",src,"--result",src},3);
             call({"solve",src,"--result",result},3);
         }

@@ -104,6 +104,11 @@ private slots:
             QVERIFY2(!error.isEmpty(),mode);
             QCOMPARE(client.state(),Client::State::Failed);
         }
+        QStringList events;
+        client.progress=[&](QString label){events<<label;};
+        client.submit(request("events"),done);
+        QTRY_COMPARE(client.state(),Client::State::Succeeded);
+        QCOMPARE(events,QStringList{"读取与校验"});
         Client limited(FAKE_CLI,3000,1024);
         limited.submit(request("flood"),done);
         QTRY_COMPARE(limited.state(),Client::State::Failed);

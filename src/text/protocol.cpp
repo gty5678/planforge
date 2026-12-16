@@ -9,7 +9,7 @@ QString sha256(const QByteArray &bytes){
 }
 QJsonObject capabilities(){
     return {{"result_envelopes",QJsonArray{1,2}},{"pfl_version",1},{"result_schema_version",1},{"view_schema_version",1},
-            {"engine_build",ENGINE_BUILD},{"features",QJsonArray{"solve","present","view"}}};
+            {"engine_build",ENGINE_BUILD},{"features",QJsonArray{"solve","present","view","progress-v1"}}};
 }
 Presentation verifyPresentation(const Input &input,const ScheduleResult &result,const QString &snapshotHash,
                                 const QByteArray &bytes,const QByteArray &output,const QByteArray &view){
