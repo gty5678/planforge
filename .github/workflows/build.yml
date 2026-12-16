@@ -14,7 +14,7 @@ jobs:
           - os: ubuntu-24.04
             arch: linux_gcc_64
             preset: linux
-          - os: macos-14
+          - os: macos-15
             arch: clang_64
             preset: macos
     runs-on: ${{ matrix.os }}
@@ -28,11 +28,34 @@ jobs:
       - name: Linux build and font dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ninja-build zlib1g-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 fonts-noto-cjk xvfb xauth
+      - name: Install Windows Qt from the MSVC repository
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pip install aqtinstall==3.3.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $root = Join-Path $env:RUNNER_TEMP Qt
+          python tools/install-qt-msvc.py $root
+          if ($LASTEXITCODE) { python tools/install-qt-msvc.py $root }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $kit = Join-Path $root '6.12.0/msvc2022_64'
+          "Qt6_ROOT=$kit" >> $env:GITHUB_ENV
+          "$kit/bin" >> $env:GITHUB_PATH
       - uses: jurplel/install-qt-action@v4
+        if: runner.os != 'Windows'
+        id: qt
+        continue-on-error: true
         with:
           version: '6.12.0'
           arch: ${{ matrix.arch }}
           cache: true
+      - name: Retry Qt once without restoring the cache
+        if: steps.qt.outcome == 'failure'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.0'
+          arch: ${{ matrix.arch }}
+          cache: false
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
       - name: Build
@@ -54,17 +77,17 @@ jobs:
         run: cmake --install build/${{ matrix.preset }} --prefix out
       - name: Validate deployed application
         if: runner.os != 'Linux'
-        run: cmake "-DPLANFORGE_INSTALL_PREFIX=${{ github.workspace }}/out" -P cmake/verify_deployment.cmake
+        run: cmake "-DPLANFORGE_INSTALL_PREFIX=${{ github.workspace }}/out" -DPLANFORGE_CHECK_FAILURES=ON -P cmake/verify_deployment.cmake
       - name: Validate deployed application under X11
         if: runner.os == 'Linux'
-        run: xvfb-run -a cmake "-DPLANFORGE_INSTALL_PREFIX=${{ github.workspace }}/out" -P cmake/verify_deployment.cmake
+        run: xvfb-run -a cmake "-DPLANFORGE_INSTALL_PREFIX=${{ github.workspace }}/out" -DPLANFORGE_CHECK_FAILURES=ON -P cmake/verify_deployment.cmake
       - name: Keep test diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: diagnostics-${{ matrix.os }}
           path: |
-            build/${{ matrix.preset }}/Testing/Temporary/
+            build/**/Testing/Temporary/
             build/${{ matrix.preset }}/ui-renders/
       - name: Keep unsigned application
         uses: actions/upload-artifact@v4
@@ -73,7 +96,9 @@ jobs:
           path: out/
   headless:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
+      - run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk ninja-build
       - uses: actions/checkout@v4
       - uses: jurplel/install-qt-action@v4
         with:
@@ -86,3 +111,8 @@ jobs:
       - run: cmake --preset linux -B build/legacy -DPLANFORGE_BUILD_GUI=ON -DPLANFORGE_BUILD_STORAGE=ON
       - run: cmake --build build/legacy --parallel 3
       - run: ctest --test-dir build/legacy --output-on-failure
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diagnostics-headless
+          path: build/**/Testing/Temporary/
