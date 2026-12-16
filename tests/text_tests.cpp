@@ -66,6 +66,80 @@ void sameInput(const Input &a,const Input &b){
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void structuredDiff(){
+        auto check=[](QByteArray a,QByteArray b){
+            auto result=lineDiff(a,b);
+            QByteArray rebuilt;
+            int old=0;
+            for(const auto &change:result.lines){
+                if(change.oldLine){
+                    QCOMPARE(change.oldLine,++old);
+                    QCOMPARE(change.bytes,result.before.at(old-1));
+                }
+                if(change.newLine)rebuilt+=change.bytes;
+            }
+            QCOMPARE(rebuilt,b);
+        };
+        check({},{});check("a\n","");check("","b\n");
+        check("\xef\xbb\xbf[FORMAT]\r\n# 一\n# 一\n","[FORMAT]\n# 一\r\n# 二");
+        auto repeated=QByteArray("same\n").repeated(600);
+        check("a\n"+repeated+"z","a\n"+QByteArray("extra\n").repeated(120)+repeated+"z");
+        check("head\n"+repeated+"last","head\nlast");
+        check("[A]\n1\n[B]\n2\n","[B]\n2\n[A]\n1\n");
+        check(repeated,QByteArray("rewrite\n").repeated(700));
+        auto big=lineDiff(QByteArray("# a\n").repeated(300000),QByteArray("# b\n").repeated(300000));
+        QVERIFY(big.fallback);QVERIFY(big.lines.empty());
+    }
+    void operationNames(){
+        QTemporaryDir dir;
+        ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("a.pfl")).empty());
+        auto start=doc.revision();
+        QVERIFY(doc.addTask(1,"一").empty());
+        QCOMPARE(doc.revision(),start+1);
+        QVERIFY(doc.lastOperation().contains("新增任务"));
+        QVERIFY(doc.undo());QVERIFY(doc.lastOperation().contains("撤销"));
+        QVERIFY(doc.redo());QVERIFY(doc.lastOperation().contains("重做"));
+        QVERIFY(doc.undo());QVERIFY(doc.addEquipment(1,"设备").empty());
+        QVERIFY(!doc.redo());QVERIFY(doc.lastOperation().contains("资源"));
+        auto name=doc.lastOperation();
+        QVERIFY(doc.replaceText(doc.revision(),doc.bytes()).empty());
+        QCOMPARE(doc.lastOperation(),name);
+        auto draft=doc;
+        QVERIFY(draft.addTask(1,"候选").empty());
+        auto expected=draft.bytes();
+        QVERIFY(doc.commitPreview(std::move(draft)));QCOMPARE(doc.bytes(),expected);
+        QVERIFY(doc.undo());
+        auto stale=doc;QVERIFY(stale.addTask(2,"过期").empty());
+        QVERIFY(doc.addEquipment(2,"设备二").empty());
+        auto saved=doc.bytes();
+        QVERIFY(!doc.commitPreview(std::move(stale)));QCOMPARE(doc.bytes(),saved);
+        QVERIFY(doc.open(doc.filePath()).empty());QVERIFY(doc.lastOperation().isEmpty());
+    }
+    void completionRules(){
+        for(auto s:sectionArguments().keys())QVERIFY2(!fieldHints(s).isEmpty(),qPrintable(s));
+        Document rows;
+        auto raw=header+"[TASKS]\nT1 name=\"父\"\nT2 parent=T1 name=\"子\" type=wait\nT3 name=\"另\" type=wait\n"
+            "[EVENTS]\nEV4 name=\"事件\"\n[RESOURCES]\nC1 type=crew name=\"班组\"\nE2 type=equipment name=\"设备\"\n"
+            "R3 type=access name=\"通道\"\nS4 type=workface name=\"空间\"\nR5 type=inspector name=\"检查\"\n";
+        QVERIFY(parse(raw,{},&rows).input);
+        auto options=[&](QString s,QString line){
+            return completions(rows,s,line,int(line.size()),99).values.keys();
+        };
+        QCOMPARE(options("REQUIREMENTS","T2 "),QStringList({"E2","R3","R5","S4"}));
+        QCOMPARE(options("SPACE_EFFECTS","EV4 "),QStringList({"R3","S4"}));
+        QCOMPARE(options("DEPENDENCIES","T2 -> "),QStringList({"EV4","T3"}));
+        QCOMPARE(options("TASKS","T1 parent="),QStringList({"T3"}));
+        QVERIFY(options("TASKS","T1 name=\"井#\\\"😀\" # ").empty());
+        QVERIFY(!options("TASKS","T1 name=\"井#\\\"😀\" ").contains("name=\"\""));
+        QVERIFY(!options("REQUIREMENTS","T2 E2 occupancy=full ").contains("release="));
+        QVERIFY(options("REQUIREMENTS","T2 E2 occupancy=until_release ").contains("release="));
+        QVERIFY(!options("EVENTS","EV4 status=pending ").contains("time="));
+        QCOMPARE(options("PATH_SEGMENTS","1 resource="),QStringList({"R3"}));
+        QCOMPARE(options("PATH_SEGMENTS","1 direction="),QStringList({"forward","two_way"}));
+        auto mid=completions(rows,"TASKS","T2 type=waX notes=\"😀\" #尾",10,99);
+        QCOMPARE(mid.start,8);QCOMPARE(mid.end,11);QVERIFY(mid.values.contains("wait"));
+    }
     void repairConflict(){
         QTemporaryDir dir;
         ProjectDocument d;

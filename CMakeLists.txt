@@ -49,7 +49,7 @@ if(PLANFORGE_BUILD_GUI)
   qt_add_resources(planforge_task_form planforge_assets PREFIX "/planforge" BASE assets FILES assets/planforge_icon.png)
   target_link_libraries(planforge_task_form PUBLIC planforge_model Qt6::Widgets)
   add_library(planforge_pfl_ui
-    src/ui/pfl_window.cpp src/ui/pfl_window_p.h src/ui/pfl_layout.cpp src/ui/pfl_source_editor.cpp src/ui/pfl_tools.cpp src/ui/pfl_results.cpp src/ui/pfl_solver_process.cpp
+    src/ui/pfl_window.cpp src/ui/pfl_window_p.h src/ui/pfl_layout.cpp src/ui/pfl_source_editor.cpp src/ui/pfl_tools.cpp src/ui/pfl_search.cpp src/ui/pfl_diff_view.cpp src/ui/pfl_results.cpp src/ui/pfl_solver_process.cpp
     src/ui/pfl_calendar.cpp src/ui/pfl_history.cpp src/ui/pfl_forms.cpp src/ui/pfl_managers.cpp src/ui/pfl_catalog.cpp src/ui/pfl_relations.cpp)
   target_include_directories(planforge_pfl_ui PUBLIC src)
   target_link_libraries(planforge_pfl_ui PUBLIC planforge_charts planforge_document PRIVATE planforge_task_form)
@@ -144,7 +144,7 @@ foreach(file IN LISTS model_sources core_sources protocol_sources internal_heade
   string(SHA256 protocol_digest "${protocol_digest}${hash}")
 endforeach()
 add_library(planforge_document src/text/protocol.cpp src/text/result.cpp src/cli/files.cpp src/text/catalog.cpp
-  src/text/document_baseline.cpp src/text/document_catalog.cpp src/text/project_document.cpp src/text/parser.cpp src/text/conversion.cpp src/text/writer.cpp)
+  src/text/document_baseline.cpp src/text/document_catalog.cpp src/text/project_document.cpp src/text/parser.cpp src/text/completion.cpp src/text/line_diff.cpp src/text/conversion.cpp src/text/writer.cpp)
 target_link_libraries(planforge_document PUBLIC planforge_model)
 add_library(planforge_text src/text/solve.cpp src/text/report.cpp src/text/compare.cpp)
 set_source_files_properties(src/text/protocol.cpp PROPERTIES COMPILE_DEFINITIONS "ENGINE_BUILD=\"${protocol_digest}\"")

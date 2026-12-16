@@ -16,6 +16,8 @@
 #include <QElapsedTimer>
 #include <QCoreApplication>
 #include <QMessageBox>
+#include <QKeyEvent>
+#include <QInputMethodEvent>
 
 namespace pf::ui {
 // QTextDocument counts the underlying undo steps, including those in an edit
@@ -80,6 +82,10 @@ SourceEditor::SourceEditor(text::ProjectDocument &document,QWidget *parent):QWid
     tools->validRows=[this]{
         return !dirty() && !repairing && !stale() && !converted?&doc.records():nullptr;
     };
+    tools->rawDraft=[this]()->std::optional<QByteArray>{
+        if(converted || state==Conflict || stale())return {};
+        return candidate();
+    };
     tools->format=[this]{formatDocument();};
     tools->locate=[this](int line){navigateLine(line);};
     tools->draft=[this]{
@@ -87,7 +93,7 @@ SourceEditor::SourceEditor(text::ProjectDocument &document,QWidget *parent):QWid
     };
     tools->transaction=[this]{
         if(repairing)return;
-        if(auto old=doc.previousBytes())tools->showDiff(QString("工程事务 · %1 · r%2").arg(path).arg(doc.revision()),*old,doc.bytes(),!dirty());
+        if(auto old=doc.previousBytes())tools->showDiff(QString("%1 · %2 · r%3 · %4").arg(doc.lastOperation(),path).arg(doc.revision()).arg(doc.changeSummary()),*old,doc.bytes(),!dirty());
         else status->setText("当前工程没有事务记录");
     };
     editor->setObjectName("pflSource");
@@ -97,6 +103,7 @@ SourceEditor::SourceEditor(text::ProjectDocument &document,QWidget *parent):QWid
     editor->setTabStopDistance(editor->fontMetrics().horizontalAdvance(' ')*4);
     editor->setLineWrapMode(QPlainTextEdit::NoWrap);
     editor->installEventFilter(this);
+    editor->viewport()->installEventFilter(this);
     layout->addWidget(tools,4);
     issues=new QTreeWidget;
     issues->setObjectName("sourceDiagnostics");
@@ -159,53 +166,54 @@ bool sameIdentity(const text::Record &a,const text::Record &b){
         if(a.fields.value(key).value!=b.fields.value(key).value)return false;
     return true;
 }
-}
-bool SourceEditor::locateRecord(const text::Record &record){
-    if(repairing || stale())return false;
-    if(!dirty()){tools->jump(record.at.line,record.at.column);return true;}
-    if(record.at.entity.isEmpty())return false;
-    int line=0,column=1;
-    for(const auto &r:tools->records())if(sameIdentity(r,record)){
-        if(line || r.fields.value("name").value!=record.fields.value("name").value)return false;
-        line=r.at.line;column=r.at.column;
+const text::Record *uniqueMatch(const text::Document &rows,const text::Record &ref){
+    const text::Record *match=nullptr;
+    for(const auto &r:rows)if(sameIdentity(r,ref)){
+        if(match || r.fields.value("name").value!=ref.fields.value("name").value)return nullptr;
+        match=&r;
     }
-    if(!line)return false;
-    tools->jump(line,column);return true;
+    return match;
+}
+const text::Record *mapRecord(const text::Record &r,const text::Document &from,const text::Document &to){
+    if(r.at.entity.isEmpty() || !uniqueMatch(from,r))return nullptr;
+    auto match=uniqueMatch(to,r);
+    if(!match)return nullptr;
+    for(auto key:text::sectionArguments().value(r.at.section)){
+        auto id=r.fields.value(key).value;
+        if(id.isEmpty() || !id.front().isLetter())continue;
+        QString section=id.startsWith("EV")?"EVENTS":id.startsWith("T")?"TASKS":id.startsWith("M")?"MATERIALS":"RESOURCES";
+        if(section==r.at.section)continue;
+        const text::Record *definition=nullptr;
+        for(const auto &entry:from)if(entry.at.section==section && entry.at.entity==id){
+            if(definition)return nullptr;
+            definition=&entry;
+        }
+        if(!definition || !uniqueMatch(to,*definition))return nullptr;
+    }
+    return match;
+}
+}
+bool SourceEditor::locate(const NavigationTarget &t){
+    if(repairing || stale() || epoch!=t.epoch || revision!=t.revision)return false;
+    const auto &valid=doc.records();
+    auto row=std::lower_bound(valid.cbegin(),valid.cend(),t.row.at.line,[](const auto &r,int line){return r.at.line<line;});
+    if(row==valid.cend() || row->at.line!=t.row.at.line || !sameIdentity(*row,t.row) ||
+       row->fields.value("name").value!=t.row.fields.value("name").value)return false;
+    auto draft=tools->records();
+    auto match=dirty()?mapRecord(*row,valid,draft):&*row;
+    if(!match)return false;
+    tools->jump(match->at.line,match->at.column);return true;
 }
 void SourceEditor::navigateLine(int line){
     if(!navigate || repairing || stale())return;
     auto rows=tools->records();
     for(const auto &row:std::as_const(rows))if(row.at.line==line){
-        if(!dirty()){
-            auto target=row;
-            navigate(target);return;
-        }
-        if(row.at.entity.isEmpty())break;
-        auto matches=[&](const auto &r){return sameIdentity(row,r);};
-        const auto &valid=doc.records();
-        if(std::count_if(rows.cbegin(),rows.cend(),matches)!=1 || std::count_if(valid.cbegin(),valid.cend(),matches)!=1)break;
-        auto target=*std::find_if(valid.cbegin(),valid.cend(),matches);
-        if(target.fields.value("name").value!=row.fields.value("name").value)break;
-        if(row.at.section=="DEPENDENCIES"){
-            auto uniqueTask=[](const text::Document &list,const QString &id)->const text::Record *{
-                const text::Record *found=nullptr;
-                for(const auto &r:list)if((r.at.section=="TASKS" || r.at.section=="EVENTS") && r.at.entity==id){
-                    if(found)return nullptr;
-                    found=&r;
-                }
-                return found;
-            };
-            for(auto key:{"@id","@to"}){
-                auto id=row.fields.value(key).value;
-                auto a=uniqueTask(valid,id),b=uniqueTask(rows,id);
-                if(!a || !b || a->fields.value("name").value!=b->fields.value("name").value){
-                    status->setText("关系端点尚未应用或无法唯一定位");return;
-                }
-            }
-        }
-        navigate(target);return;
+        auto match=dirty()?mapRecord(row,rows,doc.records()):&row;
+        if(!match)break;
+        auto copy=*match;
+        navigate(copy);return;
     }
-    status->setText("尚未应用或无法唯一定位");
+    status->setText("尚未应用、记录或引用端点缺失、改名或不唯一");
 }
 void SourceEditor::formatDocument(){
     auto bytes=candidate();
@@ -229,18 +237,35 @@ void SourceEditor::formatDocument(){
             if(i)preview+=!lines.styles.isEmpty() && lines.styles.at(i<=lines.styles.size()?i-1:0)=='C'?"\r\n":"\n";
             preview+=part.toUtf8();++i;
         }
+        if(preview.size()>text::maxBytes)throw std::invalid_argument("包含原始换行的规范输出超过 16 MiB");
         QMessageBox box(QMessageBox::Question,"格式化文档",
             "规范输出会重排记录、补齐默认值并将注释移到文件开头。展开详细信息查看差异。生成草稿？",
             QMessageBox::Ok|QMessageBox::Cancel,this);
         box.setDefaultButton(QMessageBox::Cancel);
-        box.setDetailedText(sourceDiff(*bytes,preview));
+        previewDiff(box,*bytes,preview);
         if(box.exec()!=QMessageBox::Ok || before!=ticket() || stale())return;
         auto c=editor->textCursor();
+        tools->unfold();
         c.select(QTextCursor::Document);c.insertText(normalized);
+        if(candidate()!=preview){
+            editor->undo();
+            QMessageBox::warning(this,"格式化","换行映射与预览不一致，已撤回。");
+        }
     }catch(const std::exception &e){QMessageBox::warning(this,"无法格式化",QString::fromUtf8(e.what()));}
 }
 
 bool SourceEditor::eventFilter(QObject *obj,QEvent *event){
+    // Never let a destructive gesture silently operate on hidden lines.
+    if(event->type()==QEvent::ContextMenu || event->type()==QEvent::DragEnter ||
+       event->type()==QEvent::Drop || event->type()==QEvent::InputMethod)tools->unfold();
+    if(obj==editor && event->type()==QEvent::KeyPress){
+        auto k=static_cast<QKeyEvent *>(event);
+        if(k->key()==Qt::Key_Delete || k->key()==Qt::Key_Backspace ||
+           k->matches(QKeySequence::Cut) || k->matches(QKeySequence::Paste) ||
+           k->matches(QKeySequence::Undo) || k->matches(QKeySequence::Redo) ||
+           (!k->text().isEmpty() && !(k->modifiers() & (Qt::ControlModifier|Qt::MetaModifier))))
+            tools->unfold();
+    }
     if(obj==editor && (event->type()==QEvent::ShortcutOverride || event->type()==QEvent::KeyPress)){
         auto key=static_cast<QKeyEvent *>(event);
         if(key->key()==Qt::Key_Space && key->modifiers()==Qt::ControlModifier){
@@ -316,7 +341,10 @@ void SourceEditor::load(){
     for(qsizetype i=base.indexOf('\n');i>=0;i=base.indexOf('\n',i+1))
         lines.styles.append(i && base[i-1]=='\r'?'C':'L');
     auto normalized=QString::fromUtf8(base).replace("\r\n","\n");
-    if(editor->document()->toRawText().replace(QChar::ParagraphSeparator,'\n')!=normalized)editor->setPlainText(normalized);
+    if(editor->document()->toRawText().replace(QChar::ParagraphSeparator,'\n')!=normalized){
+        tools->unfold();
+        editor->setPlainText(normalized);
+    }
     else editor->document()->clearUndoRedoStacks();
     shadow=originalText=editor->document()->toRawText().replace(QChar::ParagraphSeparator,'\n');
     converted=normalized!=originalText;

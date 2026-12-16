@@ -8,43 +8,6 @@
 #include <stdexcept>
 
 namespace pf::text {
-QMap<QString,QString> fieldHints(const QString &section){
-    static const QMap<QString,QString> hints{
-        {"FORMAT","version:1"},
-        {"PROJECT","name:string start:datetime data_date:date required_finish:date objective:stable/earliest/continuity resource_leveling:delay/allow_overload crew_max_daily_hours:number crew_max_consecutive_days:int pool:explicit/inferred"},
-        {"CALENDAR","workdays:days sessions:intervals ignore_noise:bool"},
-        {"CALENDAR_EXCEPTIONS","working:bool name:string"},
-        {"TRADES","name:string color:string sort_order:int"},
-        {"RESOURCE_AVAILABILITY","available:bool name:string"},
-        {"RESOURCE_CAPACITY","capacity:int"},
-        {"ACTUAL_WORK","start:datetime finish:datetime"},
-        {"ACTUAL_OCCUPANCY","start:datetime finish:datetime demand:number"},
-        {"PREVIOUS_PLAN","start:datetime finish:datetime crew:crew"},
-        {"DELIVERIES","quantity:number unit:string status:pending/expected/received source:EVENTS time:datetime"},
-        {"MATERIAL_DEMANDS","quantity:number unit:string"},
-        {"ACTUAL_CONSUMPTION","quantity:number unit:string time:datetime"},
-        {"RESOURCES","name:string type:crew/equipment/workface/access/inspector/resource capacity:number enabled:bool skills:list available_from:date available_until:date activation:EVENTS deactivation:EVENTS is_workface:bool notes:string"},
-        {"TASKS","type:work/logistics/inspection/wait duration:duration mode:fixed/quantity/physical crew_required:bool independent_crew:bool crew_occupancy:productive/full noisy:bool spatial:reduce/normal/close traffic_reduction:number"},
-        {"EVENTS","status:derived/pending/planned/occurred time:datetime"},
-        {"DEPENDENCIES","lag_days:number calendar:calendar_day/workday category:process/material/drawing/inspection/handover/legal/logistics source:manual/process_template/work_template/workface_flow/route_template"},
-        {"REQUIREMENTS","demand:number occupancy:full/productive/start/finish/until_release phase_minutes:int release:EVENTS"},
-        {"ACTUALS","status:unknown/not_started/in_progress/suspended/completed/cancelled start:datetime finish:datetime resume:datetime completed:number remaining_minutes:int crew:crew"},
-        {"MATERIALS","name:string unit:string opening:number opening_at:datetime"},
-        {"WORK_STEPS","name:string process:PROCESSES sort_order:int"},
-        {"ROUTE_STEPS","route:ROUTES segment:PATH_SEGMENTS reverse:bool demand:number duration_minutes:int sort_order:int"},
-        {"ROUTES","name:string alternative:ROUTES"},
-        {"PROCESSES","name:string"},
-        {"PROCESS_LINKS","from:PROCESSES to:PROCESSES"},
-        {"STEP_LINKS","from:WORK_STEPS to:WORK_STEPS"}
-    };
-    auto fields=hints.value(section);
-    if(section=="TASKS" || section=="EVENTS")
-        fields+=" name:string parent:TASKS earliest:datetime priority:int sort_order:int manual_order:bool notes:string calendar:working/elapsed trade:TRADES process:PROCESSES step:WORK_STEPS route:ROUTES instance:TASKS";
-    QMap<QString,QString> result;
-    for(auto f:fields.split(' ',Qt::SkipEmptyParts))result[f.section(':',0,0)]=f.section(':',1);
-    return result;
-}
-
 QString activityId(const Activity &t){return (t.type==ActivityType::Milestone?"EV":"T")+QString::number(t.id);}
 QString resourceId(const Resource &r){return prefix(r.type)+QString::number(r.id);}
 QString executionName(ExecutionStatus s){return executions.at(int(s));}

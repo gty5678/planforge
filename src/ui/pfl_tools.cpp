@@ -8,7 +8,6 @@
 #include <QPushButton>
 #include <QBoxLayout>
 #include <QSplitter>
-#include <QMessageBox>
 #include <QPainter>
 #include <QSyntaxHighlighter>
 #include <QRegularExpression>
@@ -117,7 +116,7 @@ SourceTools::SourceTools(QWidget *parent):QWidget(parent){
         bar->show();
         replacement->setVisible(replace);
         if(edit->textCursor().hasSelection())query->setText(edit->textCursor().selectedText().replace(QChar::ParagraphSeparator,'\n'));
-        query->setFocus();query->selectAll();search();
+        query->setFocus();query->selectAll();invalidateSearch(0);
     };
     button("查找",[find]{find(false);});
     button("替换",[find]{find(true);});
@@ -200,18 +199,21 @@ SourceTools::SourceTools(QWidget *parent):QWidget(parent){
     searchDelay.setSingleShot(true);
     connect(&debounce,&QTimer::timeout,this,&SourceTools::rebuild);
     connect(&searchDelay,&QTimer::timeout,this,&SourceTools::search);
-    connect(query,&QLineEdit::textChanged,this,[this]{searchDelay.start(160);});
+    connect(query,&QLineEdit::textChanged,this,[this]{invalidateSearch(160);});
     connect(query,&QLineEdit::returnPressed,this,[this]{step(false);});
-    for(auto box:{exact,word,regex})connect(box,&QCheckBox::toggled,this,&SourceTools::search);
+    for(auto box:{exact,word,regex})connect(box,&QCheckBox::toggled,this,[this]{invalidateSearch(0);});
+    connect(replacement,&QLineEdit::textChanged,this,[this]{++replacementId;});
     connect(edit,&QPlainTextEdit::cursorPositionChanged,this,&SourceTools::sync);
     connect(edit->document(),&QTextDocument::contentsChange,this,[this,bar](int,int lost,int added){
         if(!lost && !added)return;
-        debounce.start(220);related->hide();hits.clear();
-        if(bar->isVisible())searchDelay.start(180);
+        unfold();
+        debounce.start(220);related->hide();
+        invalidateSearch(bar->isVisible()?180:-1);
     });
 }
 
 void SourceTools::resetIndex(){
+    invalidateSearch(-1);
     unfold();sections.clear();index.clear();links.clear();children.clear();
     tree->clear();related->hide();
     debounce.start(0);
@@ -289,9 +291,13 @@ void SourceTools::sync(){
 }
 void SourceTools::fold(int i,bool hide){
     auto &s=sections[i];
-    if(s.folded==hide || !s.block.isValid())return;
+    if(s.folded==hide)return;
+    if(!s.block.isValid()){s.folded=false;return;}
     auto end=i+1<sections.size()?sections[i+1].block:QTextBlock();
     s.folded=hide;
+    auto item=tree->topLevelItem(i);
+    int hidden=(end.isValid()?end.blockNumber():edit->blockCount())-s.block.blockNumber()-1;
+    item->setText(0,item->text(0).section("  ▶",0,0)+(hide?QString("  ▶ 隐藏 %1 行").arg(hidden):QString()));
     if(hide)edit->setTextCursor(QTextCursor(s.block));
     for(auto b=s.block.next();b.isValid() && b!=end;b=b.next()){
         b.setVisible(!hide);b.setLineCount(hide?0:1);
@@ -315,233 +321,31 @@ void SourceTools::jump(int line,int column){
     edit->setTextCursor(c);edit->centerCursor();edit->setFocus();
 }
 
-void SourceTools::search(){
-    searchDelay.stop();hits.clear();
-    auto pattern=query->text();
-    count->clear();count->setToolTip({});
-    if(pattern.isEmpty())return;
-    if(!regex->isChecked())pattern=QRegularExpression::escape(pattern);
-    if(word->isChecked())pattern="\\b(?:"+pattern+")\\b";
-    QRegularExpression re(pattern,QRegularExpression::UseUnicodePropertiesOption |
-        (exact->isChecked()?QRegularExpression::NoPatternOption:QRegularExpression::CaseInsensitiveOption));
-    if(!re.isValid()){count->setText("正则错误");count->setToolTip(re.errorString());return;}
-    auto s=edit->document()->toRawText().replace(QChar::ParagraphSeparator,'\n');
-    auto it=re.globalMatch(s);
-    int total=0;
-    while(it.hasNext()){
-        auto m=it.next();
-        if(!m.capturedLength()){hits.clear();count->setText("不支持零宽");return;}
-        if(++total<=50000)hits.append({int(m.capturedStart()),int(m.capturedEnd())});
-        else {count->setText(">50000 · 请缩小范围");hits.clear();return;}
-    }
-    count->setText(QString::number(total)+" 处");
-}
-void SourceTools::step(bool reverse){
-    if(searchDelay.isActive() || hits.empty())search();
-    if(hits.empty())return;
-    auto c=edit->textCursor();
-    auto it=std::lower_bound(hits.cbegin(),hits.cend(),reverse?c.selectionStart():c.selectionEnd(),
-        [](auto pair,int pos){return pair.first<pos;});
-    if(reverse){if(it==hits.cbegin())it=hits.cend();--it;}
-    else if(it==hits.cend())it=hits.cbegin();
-    c.setPosition(it->first);reveal(c.blockNumber()+1);
-    c.setPosition(it->second,QTextCursor::KeepAnchor);reveal(c.blockNumber()+1);
-    edit->setTextCursor(c);edit->centerCursor();
-}
-void SourceTools::replace(bool all){
-    search();
-    if(hits.empty())return;
-    auto c=edit->textCursor();
-    auto spans=hits;
-    auto value=replacement->text();
-    if(!all){
-        QPair<int,int> pair{c.selectionStart(),c.selectionEnd()};
-        if(!hits.contains(pair)){step(false);return;}
-        spans={pair};
-    }else{
-        int rev=edit->document()->revision();
-        if(QMessageBox::question(this,"替换草稿",QString("替换全部 %1 处？").arg(spans.size()),
-            QMessageBox::Ok|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Ok || rev!=edit->document()->revision())return;
-    }
-    if(qint64(value.size())*spans.size()>text::maxBytes){count->setText("替换过大");return;}
-    unfold();
-    // Replace one contiguous range for dense matches. Avoid thousands of
-    // layout passes and a separate undo command for each substitution.
-    if(spans.size()>512){
-        auto raw=edit->document()->toRawText().replace(QChar::ParagraphSeparator,'\n');
-        QString result;
-        int pos=spans.first().first;
-        for(auto [start,end]:std::as_const(spans)){
-            result+=QStringView(raw).mid(pos,start-pos);
-            result+=value;
-            pos=end;
-        }
-        c.setPosition(spans.first().first);
-        c.setPosition(pos,QTextCursor::KeepAnchor);
-        c.insertText(result);
-    }else{
-        c.beginEditBlock();
-        for(auto i=spans.crbegin();i!=spans.crend();++i){
-            c.setPosition(i->first);c.setPosition(i->second,QTextCursor::KeepAnchor);c.insertText(value);
-        }
-        c.endEditBlock();
-    }
-    edit->setTextCursor(c);edit->setFocus();
-}
-
 void SourceTools::complete(){
     auto c=edit->textCursor();
     auto line=c.block().text();
-    auto left=line.left(c.positionInBlock());
-    static const QRegularExpression parts(R"pfl(#[^\n]*|"(?:\\.|[^"\\])*"?|[^\s="#]+|=)pfl");
+    auto rows=records();
     QString section;
-    records();
     for(const auto &s:std::as_const(sections))if(s.block.blockNumber()<=c.blockNumber())section=s.name;
-    int start=left.size();
-    while(start && !left[start-1].isSpace() && left[start-1]!='=')--start;
-    auto prefix=left.mid(start);
+    auto result=text::completions(rows,section,line,c.positionInBlock(),c.blockNumber()+1);
     QMenu menu(this);
     menu.setObjectName("sourceSuggestions");
-    auto offer=[&](QString value,QString hint={}){
-        if(!value.startsWith(prefix,Qt::CaseInsensitive) || menu.actions().size()>=120)return;
-        menu.addAction(value+(hint.isEmpty()?QString():"   ·   "+hint))->setData(value);
-    };
-    if(left.trimmed().isEmpty() || left.trimmed().startsWith('['))
-        for(auto key:text::sectionArguments().keys())offer("["+key+"]");
-    auto hints=text::fieldHints(section);
-    auto args=text::sectionArguments().value(section);
-    int position=0;
-    QString key;
-    auto it=parts.globalMatch(line);
-    while(it.hasNext()){
-        auto m=it.next();
-        int i=m.capturedStart();
-        auto v=m.captured();
-        if(v.startsWith('#')){if(i<left.size())return;break;}
-        if(v.startsWith('"') && i<left.size() && (m.capturedEnd()>left.size() || !v.endsWith('"')))return;
-        if(m.capturedEnd()<line.size() && line[m.capturedEnd()]=='='){
-            if(m.capturedEnd()+1==start)key=v;
-            else hints.remove(v);
-        }
-        if(i<start && position<args.size())++position;
-    }
-    if(section=="PROJECT" || section=="FORMAT" || section=="CALENDAR")
-        for(const auto &r:std::as_const(index))if(r.at.section==section && r.at.line!=c.blockNumber()+1)
-            for(auto k:r.fields.keys())hints.remove(k);
-    if(section=="RESOURCES" && line.trimmed().startsWith('C') && !line.contains("crew_demand="))hints["crew_demand"]="number";
-    if(section=="TASKS" && line.contains("mode=quantity"))
-        for(auto k:{"quantity","unit","productivity","efficiency"})if(!line.contains(QString(k)+"="))hints[k]=QString(k)=="unit"?"string":"number";
-    QString type=hints.value(key);
-    if(key.isEmpty() && position<args.size()){
-        key=args[position];
-        if(key=="@arrow")offer("->");
-        else if(key=="@material" || section=="DELIVERIES")type="MATERIALS";
-        else if(key=="@resource" || (key=="@id" && section.startsWith("RESOURCE_")) || section=="SPACE_STATE")type="RESOURCES";
-        else if(section=="DEPENDENCIES" || section=="PREVIOUS_PLAN")type="activity";
-        else if(section.startsWith("ACTUAL") || section=="REQUIREMENTS" || section=="MATERIAL_DEMANDS" || section.startsWith("SPACE_"))type="TASKS";
-    }
-    if(key.isEmpty()){
-        static const QMap<QString,QString> descriptions{
-            {"name","名称 · 双引号字符串"},{"notes","备注 · 双引号字符串"},{"parent","父任务 · T 编号"},
-            {"priority","优先级 · 整数，默认 50"},{"duration","工期 · 默认 480min"},{"lag_days","间隔天数 · 默认 0"},
-            {"ignore_noise","忽略噪声限制 · 默认 false"},{"enabled","启用 · 默认 true"},
-            {"capacity","容量 · 默认 1"},{"start","开始时刻"},{"sort_order","顺序 · 整数，默认 0"}
-        };
-        for(auto [field,kind]:hints.asKeyValueRange())
-            offer(field+"="+(kind=="string"?"\"\"":""),descriptions.value(field,kind));
-    }else if(type=="bool"){offer("true");offer("false");}
-    else if(type=="string")offer("\"\"");
-    else if(type=="days"){offer("Mon,Tue,Wed,Thu,Fri");offer("Mon,Tue,Wed,Thu,Fri,Sat,Sun");}
-    else if(type=="intervals")offer("08:00-12:00,13:00-17:00");
-    else if(type.contains('/') || type=="1"){
-        for(auto option:type.split('/')){
-            if(key=="type" && section=="RESOURCES"){
-                auto id=line.trimmed().left(1);
-                if(id!=(option=="crew"?"C":option=="equipment"?"E":option=="workface"?"S":"R"))continue;
-            }
-            offer(option);
-        }
-    }else if(!type.isEmpty()){
-        auto self=line.simplified().section(' ',0,0);
-        for(const auto &r:std::as_const(index)){
-            auto s=r.at.section,id=r.at.entity,name=r.fields.value("name").value;
-            if(type!=s && !(type=="activity" && (s=="TASKS" || s=="EVENTS")) &&
-               !(type=="crew" && s=="RESOURCES" && id.startsWith('C')))continue;
-            if((key=="parent" || key=="@to" || key=="alternative") && self==id)continue;
-            if(section.startsWith("SPACE_") && s=="RESOURCES" && !id.startsWith('S') &&
-                r.fields.value("type").value!="access" && r.fields.value("is_workface").value!="true")continue;
-            if(s=="TRADES"){
-                if(name.isEmpty() || name.contains(QChar::Null) || name.contains('\r'))continue;
-                id=text::quote(name);
-            }
-            if(!id.isEmpty())offer(id,name+"  L"+QString::number(r.at.line));
-        }
-    }
+    for(auto [value,hint]:result.values.asKeyValueRange())
+        menu.addAction((value+(hint.isEmpty()?QString():"   ·   "+hint)).replace("&","&&"))->setData(value);
     if(menu.isEmpty())return;
     if(menu.actions().size()==120)menu.addAction("仅显示前 120 项，请继续输入")->setEnabled(false);
     int revision=edit->document()->revision();
+    auto request=searchId;
     auto action=menu.exec(edit->viewport()->mapToGlobal(edit->cursorRect().bottomLeft()));
-    if(!action || revision!=edit->document()->revision())return;
+    if(!action || request!=searchId || revision!=edit->document()->revision())return;
     auto insert=action->data().toString();
-    if(left.size()<line.size() && !line[left.size()].isSpace() && line[left.size()]!='#'){
-        if(line[left.size()]==']' && insert.endsWith(']'))insert.chop(1);
-        else if(line[left.size()]=='=' && insert.contains('='))insert=insert.section('=',0,0);
-        else return;
-    }
-    c.setPosition(c.block().position()+start,QTextCursor::KeepAnchor);
+    unfold();
+    int offset=c.block().position();
+    c.setPosition(offset+result.start);
+    c.setPosition(offset+result.end,QTextCursor::KeepAnchor);
     c.insertText(insert);
     if(insert.endsWith("\"\""))c.movePosition(QTextCursor::Left);
     edit->setTextCursor(c);edit->setFocus();
 }
 
-QString sourceDiff(const QByteArray &before,const QByteArray &after,int limit){
-    if(before==after)return "无变更";
-    if(before.count('\n')>300000 || after.count('\n')>300000)
-        return QString("超过 30 万行，仅显示大小变化 %1 → %2 字节").arg(before.size()).arg(after.size());
-    auto a=before.split('\n'),b=after.split('\n');
-    QStringList output;
-    QString oldSection,newSection;
-    int i=0,j=0;
-    auto section=[](QString &name,const QByteArray &line){
-        auto s=QString::fromUtf8(line).trimmed();
-        if(s.startsWith('['))name=s.section('#',0,0).trimmed();
-    };
-    auto show=[&](const QByteArray &line){
-        return (line.startsWith("\xef\xbb\xbf")?QString("⟨BOM⟩"):QString())+QString::fromUtf8(line).replace('\r',"␍");
-    };
-    while(i<a.size() || j<b.size()){
-        if(i<a.size())section(oldSection,a[i]);
-        if(j<b.size())section(newSection,b[j]);
-        if(i<a.size() && j<b.size() && a[i]==b[j]){++i;++j;continue;}
-        if(output.size()>=limit){
-            output<<QString("… 已截断，原文 %1 行，现文 %2 行").arg(a.size()).arg(b.size());break;
-        }
-        bool add=i==a.size(),del=j==b.size();
-        for(int k=1;k<=32 && !add && !del;++k){
-            if(i+k<a.size() && a[i+k]==b[j])del=true;
-            else if(j+k<b.size() && b[j+k]==a[i])add=true;
-        }
-        if(!add){output<<QString::number(j+1)+"  − "+oldSection+"  "+show(a[i]);++i;}
-        if(!del){output<<QString::number(j+1)+"  + "+newSection+"  "+show(b[j]);++j;}
-    }
-    return output.join('\n');
-}
-void SourceTools::showDiff(QString title,const QByteArray &a,const QByteArray &b,bool navigable){
-    QDialog dialog(this);
-    dialog.setWindowTitle(title);
-    auto layout=new QVBoxLayout(&dialog);
-    auto list=new QListWidget;
-    layout->addWidget(list);
-    list->addItems(sourceDiff(a,b).split('\n'));
-    auto full=new QPushButton("查看全部差异");
-    layout->addWidget(full);
-    connect(full,&QPushButton::clicked,&dialog,[&]{list->clear();list->addItems(sourceDiff(a,b,INT_MAX).split('\n'));full->hide();});
-    int rev=edit->document()->revision();
-    if(navigable)connect(list,&QListWidget::itemActivated,&dialog,[&](QListWidgetItem *item){
-        int line=item->text().section(' ',0,0).toInt();
-        if(line && rev==edit->document()->revision()){dialog.accept();jump(qMin(line,edit->blockCount()));}
-    });
-    dialog.resize(840,500);
-    dialog.exec();
-}
 }

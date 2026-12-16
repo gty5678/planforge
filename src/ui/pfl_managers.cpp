@@ -18,9 +18,9 @@ void importProcesses(QWidget *parent,ProjectDocument &doc){
         QString("复制 %1 个工序及其步骤与衔接规则？编号将重新分配，同名工种保留本工程颜色。不会导入任务或现场记录。")
         .arg(preview.size()),QMessageBox::Ok|QMessageBox::Cancel,parent);
     auto draft=doc;
-    if(!checked(parent,draft.applyChanges(rev,changes)))return;
-    prompt.setDetailedText(preview.join("\n")+"\n"+sourceDiff(doc.bytes(),draft.bytes()));
-    if(prompt.exec()==QMessageBox::Ok && doc.revision()==rev)doc=std::move(draft);
+    if(!checked(parent,draft.applyChanges(rev,changes,"复制工序库")))return;
+    previewDiff(prompt,doc.bytes(),draft.bytes(),preview);
+    if(prompt.exec()==QMessageBox::Ok)acceptPreview(parent,doc,std::move(draft));
 }
 
 void showInstances(QWidget *parent,ProjectDocument &doc,QString key,QString id){
@@ -50,8 +50,10 @@ void forms::removeTemplate(QDialog &dialog,ProjectDocument &doc,const Record &r)
             "删除路线和步骤，并清除相关备用路线及物流任务上的路线引用？保留现有任务、实绩、通道和显式运输关系。",
             QMessageBox::Yes|QMessageBox::Cancel,&dialog);
         prompt.setDefaultButton(QMessageBox::Cancel);
-        prompt.setDetailedText(details.join("\n"));
-        if(prompt.exec()==QMessageBox::Yes)checked(&dialog,doc.applyChanges(rev,changes));
+        auto draft=doc;
+        if(!checked(&dialog,draft.applyChanges(rev,changes,"解除路线引用")))return;
+        previewDiff(prompt,doc.bytes(),draft.bytes(),details);
+        if(prompt.exec()==QMessageBox::Yes)acceptPreview(&dialog,doc,std::move(draft));
         return;
     }
     if(section=="PROCESSES"){
@@ -82,16 +84,16 @@ void forms::removeTemplate(QDialog &dialog,ProjectDocument &doc,const Record &r)
         auto *cancelButton=choice.addButton("取消",QMessageBox::RejectRole);
         choice.setDefaultButton(cancelButton);
         auto keep=doc;
-        auto keepErrors=keep.applyChanges(rev,keepPlan.changes);
-        if(keepErrors.isEmpty())details<<sourceDiff(doc.bytes(),keep.bytes());
-        choice.setDetailedText(details.join("\n"));
+        auto keepErrors=keep.applyChanges(rev,keepPlan.changes,"解除工序继承并保留关系");
+        if(keepErrors.isEmpty())previewDiff(choice,doc.bytes(),keep.bytes(),details);
+        else choice.setDetailedText(details.join("\n"));
         choice.exec();
         if(choice.clickedButton()==keepButton){
             if(!keepPlan.diagnostics.isEmpty()){
                 QMessageBox::warning(&dialog,"无法保留施工逻辑",keepPlan.diagnostics.first().message);
                 return;
             }
-            if(doc.revision()==rev && checked(&dialog,keepErrors))doc=std::move(keep);
+            if(checked(&dialog,keepErrors))acceptPreview(&dialog,doc,std::move(keep));
             return;
         }
         if(choice.clickedButton()==dropButton){
@@ -112,11 +114,10 @@ void forms::removeTemplate(QDialog &dialog,ProjectDocument &doc,const Record &r)
             text<<"将消失的有效约束："<<(lost.isEmpty()?QStringList{"（无）"}:lost);
             text<<"受影响任务："<<(affected.isEmpty()?QStringList{"（无）"}:affected);
             auto drop=doc;
-            if(!checked(&dialog,drop.applyChanges(rev,dropPlan.changes)))return;
-            text<<sourceDiff(doc.bytes(),drop.bytes());
-            confirm.setDetailedText(text.join("\n"));
+            if(!checked(&dialog,drop.applyChanges(rev,dropPlan.changes,"解除工序继承并移除派生关系")))return;
+            previewDiff(confirm,doc.bytes(),drop.bytes(),text);
             confirm.exec();
-            if(confirm.clickedButton()==confirmButton && doc.revision()==rev)doc=std::move(drop);
+            if(confirm.clickedButton()==confirmButton)acceptPreview(&dialog,doc,std::move(drop));
             return;
         }
         return;

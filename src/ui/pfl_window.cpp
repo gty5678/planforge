@@ -1,6 +1,8 @@
 #include "pfl_window_p.h"
 #include "task_dialog.h"
 #include <cstdio>
+#include <QScopeGuard>
+#include <QElapsedTimer>
 #include <QCryptographicHash>
 #include <QFileDialog>
 #include <QScrollBar>
@@ -108,6 +110,11 @@ bool PflWindow::leave(){
     return choice==QMessageBox::Discard || (choice==QMessageBox::Save && ok(doc.save()));
 }
 void PflWindow::refresh(){
+    QElapsedTimer timer;
+    if(qEnvironmentVariableIsSet("PFL_MEASURE"))timer.start();
+    auto timing=qScopeGuard([&]{
+        if(timer.isValid())qInfo()<<"P11REFRESH"<<doc.bytes().size()<<timer.nsecsElapsed()/1000;
+    });
     source->sync();
     rows->viewGeneration=++generation;
     solver.cancel(SolverProcess::State::Stale);

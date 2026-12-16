@@ -60,6 +60,15 @@ struct ParseResult {
 const QMap<QString,QStringList> &sectionArguments();
 // Field hints are advisory. Conversion remains authoritative.
 QMap<QString,QString> fieldHints(const QString &section);
+// One-based source coordinates. Zero denotes absence on that side.
+struct DiffLine {int oldLine,newLine;QByteArray bytes;};
+struct LineDiff {QList<QByteArray> before;QList<DiffLine> lines;bool fallback=false;};
+LineDiff lineDiff(const QByteArray &a,const QByteArray &b);
+struct Completion {
+    int start=0,end=0;
+    QMap<QString,QString> values;
+};
+Completion completions(const Document &rows,QString section,QString line,int cursor,int number);
 QString quote(QString value);
 std::optional<Record> scanRecord(QStringView line,Location at);
 ParseResult parse(QByteArray bytes,QString file={}, Document *syntax=nullptr);

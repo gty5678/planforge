@@ -1,5 +1,6 @@
 #pragma once
 #include "planforge/text/pfl.h"
+#include <memory>
 
 namespace pf::text {
 struct TaskMatch {
@@ -27,7 +28,7 @@ public:
         QVector<Diagnostic> diagnostics;
         QStringList disappearedEdges, solidifiedEdges, affectedTasks, removedRecords;
     };
-    QVector<Diagnostic> applyChanges(quint64 expected,const QVector<Change> &changes);
+    QVector<Diagnostic> applyChanges(quint64 expected,const QVector<Change> &changes,QString operation={});
     QVector<Diagnostic> changeTrade(quint64 expected,const QString &oldName,
                                     const QString &name,const QString &color,int order);
     QVector<Change> detachRoute(int id) const;
@@ -65,6 +66,9 @@ public:
     QVector<Diagnostic> approve(const ScheduleResult &result);
     QVector<Diagnostic> importBaseline(const QString &source,const Input &previous,
                                        const ScheduleResult &result,QStringList &preview);
+    QString lastOperation() const;
+    QString changeSummary() const;
+    bool commitPreview(ProjectDocument &&candidate);
     std::optional<QByteArray> previousBytes() const;
     bool undo();
     bool redo();
@@ -80,6 +84,7 @@ private:
     struct Edit {
         qsizetype offset;
         QByteArray before,after;
+        QString name="编辑工程";
     };
     QVector<Diagnostic> apply(Edit edit);
     QVector<Diagnostic> append(const QString &section,const QString &record);
@@ -90,7 +95,8 @@ private:
     std::optional<Input> input_;
     Document syntax_;
     QVector<Edit> edits_;
-    bool reversed_=false;
+    std::shared_ptr<const int> session_=std::make_shared<const int>(0);
+    bool reversed_=false,redone_=false;
     qsizetype cursor_=0;
     quint64 revision_=0;
 };

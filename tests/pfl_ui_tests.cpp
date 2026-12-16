@@ -2,6 +2,7 @@
 #include "ui/pfl_tools.h"
 #include <QTextLayout>
 #include <QMenu>
+#include <QClipboard>
 #include <QSaveFile>
 #include <QStatusBar>
 #include <QSemaphore>
@@ -78,6 +79,135 @@ private slots:
         QVERIFY(doc.addEquipment(1,"机械").empty());
         QCOMPARE(doc.bytes().count("[RESOURCES]"),1);
         QVERIFY(doc.undo());QCOMPARE(doc.bytes(),added);
+    }
+    void foldedEditing(){
+        QTemporaryDir dir;
+        ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("fold.pfl")).empty());
+        auto raw=QByteArray::fromHex("efbbbf")+doc.bytes()+"[TASKS]\r\nT1 name=\"中文😀\"\n[RESOURCES]\r\n[EVENTS]";
+        QVERIFY(doc.replaceText(doc.revision(),raw).empty());
+        auto rev=doc.revision();
+        pf::ui::SourceEditor page(doc);page.sync();page.show();
+        auto v=page.findChild<QPlainTextEdit *>("pflSource");
+        auto tree=page.findChild<QTreeWidget *>("sourceOutline");
+        auto fold=[&]{
+            QTRY_COMPARE(tree->topLevelItemCount(),5);
+            tree->setCurrentItem(tree->topLevelItem(2));
+            page.findChild<QPushButton *>("sourceFold")->click();
+            QVERIFY(!v->document()->findBlockByNumber(5).isVisible());
+            QVERIFY(!page.dirty());
+        };
+        for(auto key:{Qt::Key_Delete,Qt::Key_Backspace,Qt::Key_X,Qt::Key_V}){
+            fold();
+            QTextCursor c(v->document()->findBlockByNumber(key==Qt::Key_Backspace?6:4));
+            if(key==Qt::Key_Delete){
+                v->selectAll();v->copy();
+                QVERIFY(QApplication::clipboard()->text().contains("中文😀"));
+                c.movePosition(QTextCursor::EndOfBlock);
+            }
+            if(key==Qt::Key_X || key==Qt::Key_V){
+                c.movePosition(QTextCursor::End,QTextCursor::KeepAnchor);
+                QApplication::clipboard()->setText("# 粘贴");
+            }
+            v->setTextCursor(c);
+            QTest::keyClick(v,key,key==Qt::Key_X || key==Qt::Key_V?Qt::ControlModifier:Qt::NoModifier);
+            QVERIFY(page.dirty());
+            for(auto b=v->document()->begin();b.isValid();b=b.next())QVERIFY(b.isVisible());
+            v->undo();QVERIFY(!page.dirty());QCOMPARE(doc.bytes(),raw);QCOMPARE(doc.revision(),rev);
+            QTest::qWait(260);
+        }
+    }
+    void boundedSearch(){
+        QTemporaryDir dir;
+        ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("search.pfl")).empty());
+        auto base=doc.bytes();
+        for(int n:{512,513}){
+            auto raw=QByteArray::fromHex("efbbbf")+base+"# "+QByteArray("汉😀").repeated(n)+"\r\n# 尾";
+            QVERIFY(doc.replaceText(doc.revision(),raw).empty());
+            pf::ui::SourceEditor page(doc);page.sync();page.show();
+            auto v=page.findChild<QPlainTextEdit *>("pflSource");
+            for(auto b:page.findChildren<QPushButton *>())if(b->text()=="替换")b->click();
+            auto q=page.findChild<QLineEdit *>("sourceFind");
+            auto value=page.findChild<QLineEdit *>("sourceReplace");
+            auto count=page.findChild<QLabel *>("sourceCount");
+            auto all=page.findChild<QPushButton *>("replaceAll");
+            q->setText("汉😀");value->setText("中文");
+            QTRY_COMPARE(count->text(),QString::number(n)+" 处");
+            value->setText(QString(12000,QChar(0x4e00)));
+            all->click();QVERIFY(count->text().contains("16 MiB"));QVERIFY(!page.dirty());
+            value->setText("中文");
+            for(int i=0;i<3;++i){
+                QTimer::singleShot(0,&page,[&,i]{
+                    auto box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                    if(!box)return;
+                    if(i==1)value->setText("替换");
+                    box->button(!i?QMessageBox::Cancel:QMessageBox::Ok)->click();
+                });
+                all->click();QCOMPARE(page.dirty(),i==2);
+            }
+            v->undo();QVERIFY(!page.dirty());v->redo();
+            QTRY_VERIFY(page.canApply());QVERIFY(page.apply());
+            QCOMPARE(doc.bytes(),QByteArray(raw).replace("汉😀","替换"));
+            QVERIFY(doc.undo());QCOMPARE(doc.bytes(),raw);
+        }
+        auto large=doc.bytes()+QByteArray("\n#"+QByteArray(1000,'x')).repeated(1000);
+        QVERIFY(doc.replaceText(doc.revision(),large).empty());
+        pf::ui::SourceEditor page(doc);page.sync();page.show();
+        auto q=page.findChild<QLineEdit *>("sourceFind");
+        auto count=page.findChild<QLabel *>("sourceCount");
+        q->setText("x");
+        QTRY_VERIFY(count->text().contains("50000"));
+        auto regex=page.findChild<QCheckBox *>("sourceRegex");
+        regex->setChecked(true);
+        q->setText(QString(513,'x'));QTRY_COMPARE(count->text(),QString("正则超限"));
+        q->setText("x{500}");QTRY_COMPARE(count->text(),QString("2000 处"));
+        for(int i=0;i<50;++i)q->setText("x{"+QString::number(i+1)+"}");
+        q->setText("尾");
+        QTRY_COMPARE(count->text(),QString("1 处"));
+        regex->setChecked(false);q->setText("x");
+        QTest::qWait(165);
+        QVERIFY(doc.create(dir.filePath("next.pfl")).empty());page.bind(2);
+        q->setText("version");QTRY_COMPARE(count->text(),QString("1 处"));
+        QVERIFY(!page.dirty());
+        for(int i=0;i<6;++i){
+            pf::ui::SourceEditor temp(doc);temp.sync();
+            temp.findChild<QCheckBox *>("sourceRegex")->setChecked(true);
+            auto query=temp.findChild<QLineEdit *>("sourceFind");
+            query->setText("version");QTest::keyClick(query,Qt::Key_Return);
+        }
+        QTest::qWait(100);
+        QCOMPARE(count->text(),QString("1 处"));
+    }
+    void searchBoundaries(){
+        if(!qEnvironmentVariableIsSet("PFL_MEASURE"))return;
+        QTemporaryDir dir;ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("boundaries.pfl")).empty());
+        auto base=doc.bytes();
+        for(int n:{12,512,513}){
+            auto raw=QByteArray::fromHex("efbbbf")+base;
+            for(int i=0;i<n;++i)raw+="# 示例😀 "+QByteArray(n==12?30000:100,'a')+(i%2?"\r\n":"\n");
+            QVERIFY(doc.replaceText(doc.revision(),raw).empty());
+            for(int i=0;i<20;++i){
+                pf::ui::SourceEditor page(doc);page.sync();page.show();
+                for(auto b:page.findChildren<QPushButton *>())if(b->text()=="替换")b->click();
+                auto query=page.findChild<QLineEdit *>("sourceFind");
+                query->setText("示例😀");QTest::keyClick(query,Qt::Key_Return);
+                auto count=page.findChild<QLabel *>("sourceCount");
+                QTRY_COMPARE(count->text(),QString::number(n)+" 处");
+                page.findChild<QLineEdit *>("sourceReplace")->setText("测试");
+                QTimer::singleShot(0,&page,[]{
+                    if(auto m=qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))m->button(QMessageBox::Ok)->click();
+                });
+                QElapsedTimer timer;timer.start();
+                page.findChild<QPushButton *>("replaceAll")->click();
+                auto us=timer.nsecsElapsed()/1000;
+                qInfo().noquote()<<"BOUNDARY"<<n<<i<<raw.size()<<doc.records().size()<<us<<peak();
+                QVERIFY(page.dirty());
+                page.findChild<QPlainTextEdit *>("pflSource")->undo();
+                QVERIFY(!page.dirty());
+            }
+        }
     }
     void sourceReading(){
         QTemporaryDir dir;
@@ -219,6 +349,60 @@ private slots:
         click("格式化文档");QVERIFY(!page.dirty());
         QVERIFY(doc.undo());QCOMPARE(doc.bytes(),raw);
     }
+    void formatMixedFolded(){
+        QTemporaryDir dir;
+        ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("mixed.pfl")).empty());
+        auto raw=QByteArray::fromHex("efbbbf")+"[FORMAT]\r\nversion=1\n[PROJECT]\r\nstart=2026-12-01T08:00\n[TASKS]\r\nT1 name=\"中文😀\" type=wait # 注";
+        QVERIFY(doc.replaceText(doc.revision(),raw).empty());
+        auto rev=doc.revision();
+        pf::ui::SourceEditor page(doc);page.sync();page.show();
+        auto tree=page.findChild<QTreeWidget *>("sourceOutline");
+        QTRY_COMPARE(tree->topLevelItemCount(),3);
+        tree->setCurrentItem(tree->topLevelItem(2));page.findChild<QPushButton *>("sourceFold")->click();
+        auto canonical=pf::text::encode(*doc.snapshot());
+        auto expected=QByteArray::fromHex("efbbbf");
+        int i=0;
+        for(auto c:canonical){
+            if(c=='\n' && (++i==1 || i==3 || i>=5))expected+='\r';
+            expected+=c;
+        }
+        for(auto choice:{QMessageBox::Cancel,QMessageBox::Ok}){
+            QString preview;
+            QTimer::singleShot(0,&page,[&]{
+                auto box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                if(!box)return;
+                preview=box->detailedText();box->button(choice)->click();
+            });
+            for(auto b:page.findChildren<QPushButton *>())if(b->text()=="格式化文档")b->click();
+            QCOMPARE(preview,pf::ui::sourceDiff(raw,expected));
+            QCOMPARE(doc.revision(),rev);QCOMPARE(doc.bytes(),raw);
+            QCOMPARE(page.dirty(),choice==QMessageBox::Ok);
+        }
+        QTRY_VERIFY(page.canApply());QVERIFY(page.apply());
+        QCOMPARE(doc.bytes(),expected);QVERIFY(doc.undo());QCOMPARE(doc.bytes(),raw);
+    }
+    void sourceNavigationIdentity(){
+        QTemporaryDir dir;ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("identity.pfl")).empty());
+        auto raw=doc.bytes()+"[TASKS]\nT1 name=\"甲\" type=wait\nT2 name=\"乙\" type=wait\n[DEPENDENCIES]\nT1 -> T2\n";
+        QVERIFY(doc.replaceText(doc.revision(),raw).empty());
+        pf::ui::SourceEditor page(doc);page.bind(1);
+        auto view=page.findChild<QPlainTextEdit *>("pflSource");
+        auto task=page.target(doc.records().at(2)),edge=page.target(doc.records().last());
+        view->insertPlainText("# 😀\n");
+        QVERIFY(page.locate(task));QCOMPARE(view->textCursor().blockNumber(),6);
+        auto input=[&](QByteArray bytes){view->selectAll();view->insertPlainText(QString::fromUtf8(bytes));};
+        input(QByteArray(raw).replace("甲","更名"));
+        QVERIFY(!page.locate(task));QVERIFY(!page.locate(edge));
+        input(raw+"[TASKS]\nT1 name=\"甲\"\n");QVERIFY(!page.locate(task));
+        input(QByteArray(raw).replace("T1 name=\"甲\" type=wait\n",""));
+        QVERIFY(!page.locate(edge));QCOMPARE(doc.bytes(),raw);
+        page.bind(2);QVERIFY(!page.locate(task));
+        auto current=page.target(doc.records().at(2));
+        QVERIFY(doc.addTask(3,"丙").empty());page.sync();
+        QVERIFY(!page.locate(current));
+    }
     void sourceGuiLinks(){
         QTemporaryDir dir;
         auto file=dir.filePath("links.pfl");
@@ -285,7 +469,7 @@ private slots:
             }
             QFile file(dir.filePath(QString::number(n)+".pfl"));
             QVERIFY(file.open(QIODevice::WriteOnly));file.write(bytes);file.close();
-            for(int k=0;k<10;++k){
+            for(int k=0;k<20;++k){
                 ProjectDocument doc;
                 QElapsedTimer t;t.start();
                 QVERIFY(doc.open(file.fileName()).empty());
@@ -320,6 +504,96 @@ private slots:
                 auto gui=t.restart();
                 qInfo().noquote()<<"P1DATA"<<n<<k<<bytes.size()<<doc.records().size()<<load<<index<<input<<validate<<apply<<delta<<gui<<longest<<peak();
             }
+        }
+    }
+    void editorWorkload(){
+        if(!qEnvironmentVariableIsSet("PFL_MEASURE"))return;
+        QTemporaryDir dir;
+        ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("workload.pfl")).empty());
+        QByteArray raw=doc.bytes()+"[RESOURCES]\nS1 type=workface name=\"东\"\nS2 type=workface name=\"南\"\nE3 type=equipment name=\"设备\"\n"
+            "[PROCESSES]\n1 name=\"工序\"\n[WORK_STEPS]\n1 process=1 name=\"准备\"\n[TASKS]\n";
+        QByteArray dep="[DEPENDENCIES]\n",req="[REQUIREMENTS]\n";
+        for(int i=1;i<=5000;++i){
+            auto id="T"+QByteArray::number(i);
+            raw+=id+" name=\"施工\" duration=30min crew_required=false\n";
+            if(i>10)dep+="T"+QByteArray::number(i-10)+" -> "+id+"\n";
+            req+=id+" E3\n";
+        }
+        raw+=dep+req;
+        QVERIFY(doc.replaceText(doc.revision(),raw).empty());
+        auto large=QByteArray(raw).replace("施工","安装");
+        for(int k=0;k<20;++k){
+            pf::ui::SourceEditor page(doc);page.sync();page.show();
+            auto v=page.findChild<QPlainTextEdit *>("pflSource");
+            auto q=page.findChild<QLineEdit *>("sourceFind");
+            auto count=page.findChild<QLabel *>("sourceCount");
+            auto regex=page.findChild<QCheckBox *>("sourceRegex");
+            for(auto b:page.findChildren<QPushButton *>())if(b->text()=="替换")b->click();
+            auto tools=static_cast<pf::ui::SourceTools *>(v->parentWidget()->parentWidget());
+            tools->rebuild();
+            QApplication::processEvents();
+            QElapsedTimer t,clock;clock.start();
+            qint64 last=0,worst=0;
+            QTimer beat;
+            beat.setTimerType(Qt::PreciseTimer);
+            connect(&beat,&QTimer::timeout,&page,[&]{
+                qint64 now=clock.nsecsElapsed()/1000;
+                worst=qMax(worst,now-last);last=now;
+            });
+            beat.start(5);
+            auto measure=[&](const char *name,auto fn){
+                QTest::qWait(6);worst=0;last=clock.nsecsElapsed()/1000;
+                t.start();fn();
+                auto us=t.nsecsElapsed()/1000;
+                QApplication::processEvents();
+                worst=qMax(worst,clock.nsecsElapsed()/1000-last);
+                qInfo().noquote()<<"P11DATA"<<name<<k<<raw.size()<<doc.records().size()<<us<<worst<<peak();
+            };
+            v->setTextCursor(QTextCursor(v->document()->findBlockByNumber(2500)));
+            measure("middle",[&]{v->insertPlainText("中文😀");v->viewport()->repaint();});
+            measure("delete",[&]{v->textCursor().deletePreviousChar();v->viewport()->repaint();});
+            measure("paste",[&]{v->insertPlainText(QString("# 大段文本\n").repeated(500));v->viewport()->repaint();});
+            measure("draft_index",[&]{tools->rebuild();});
+            page.sync(true);tools->rebuild();
+            auto search=[&](QString pattern){
+                q->setText(pattern);
+                QTest::keyClick(q,Qt::Key_Return);
+                QElapsedTimer wait;wait.start();
+                while(count->text()=="搜索中…" && wait.elapsed()<4000)QTest::qWait(1);
+                QCOMPARE(count->text(),QString("5000 处"));
+            };
+            measure("literal",[&]{search("施工");});
+            measure("regex",[&]{regex->setChecked(true);search("施[工]");});
+            measure("rapid",[&]{
+                for(int i=1;i<=30;++i)q->setText("T"+QString::number(i));
+                regex->setChecked(false);search("施工");
+            });
+            auto tree=page.findChild<QTreeWidget *>("sourceOutline");
+            tree->setCurrentItem(tree->topLevelItem(5));
+            page.findChild<QPushButton *>("sourceFold")->click();
+            page.findChild<QLineEdit *>("sourceReplace")->setText("安装");
+            measure("replace5000",[&]{
+                QTimer::singleShot(0,&page,[]{
+                    if(auto m=qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))m->button(QMessageBox::Ok)->click();
+                });
+                page.findChild<QPushButton *>("replaceAll")->click();
+            });
+            QCOMPARE(v->toPlainText().count("安装"),5000);v->undo();QVERIFY(!page.dirty());
+            measure("diff5000",[&]{QVERIFY(pf::ui::sourceDiff(raw,large).contains("10000"));});
+            measure("diff_page",[&]{
+                QTimer::singleShot(0,&page,[]{
+                    if(auto d=qobject_cast<QDialog *>(QApplication::activeModalWidget())){
+                        d->findChild<QSpinBox *>()->setValue(2);d->reject();
+                    }
+                });
+                tools->showDiff("diff",raw,large,false);
+            });
+            measure("parse",[&]{QVERIFY(pf::text::parse(raw).input);});
+            measure("insert",[&]{auto d=doc;QVERIFY(d.addTask(5010,"新增").empty());});
+            measure("instantiate",[&]{auto d=doc;QVERIFY(d.instantiate(1,false,"模板").empty());});
+            measure("split",[&]{auto d=doc;QVERIFY(d.split(2,{{1,15},{2,15}}).empty());});
+            q->setText("T");QTest::keyClick(q,Qt::Key_Return);
         }
     }
     void sourceLocalHistory(){

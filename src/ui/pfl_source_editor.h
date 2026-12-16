@@ -26,7 +26,10 @@ public:
     void startRepair(QString file,QByteArray original,quint64 session=0);
     bool apply();
     std::function<void(const text::Record &)> navigate;
-    bool locateRecord(const text::Record &record);
+    struct NavigationTarget {quint64 epoch,revision;text::Record row;};
+    NavigationTarget target(const text::Record &r) const {return {epoch,doc.revision(),r};}
+    bool locate(const NavigationTarget &target);
+    bool locateRecord(const text::Record &r){return locate(target(r));}
 private:
     class SourceTools *tools;
     void formatDocument();

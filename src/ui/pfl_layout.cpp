@@ -7,6 +7,7 @@
 #include "appearance.h"
 #include "icons.h"
 #include <QMenuBar>
+#include <QScrollBar>
 #include <QProgressBar>
 #include <QToolButton>
 #include <QSplitter>
@@ -72,9 +73,8 @@ void PflWindow::instantiateTemplate(int id,bool route){
     for(const auto &d:preview.model.dependencies)if(!input->locations.contains(d.successor))
         summary<<QString("%1 → %2  %3").arg(d.predecessor).arg(d.successor).arg(d.sourceType);
     QMessageBox prompt(QMessageBox::Question,"实例预览",QString("确认创建 %1？").arg(name),QMessageBox::Ok|QMessageBox::Cancel,this);
-    summary<<sourceDiff(doc.bytes(),draft.bytes());
-    prompt.setDetailedText(summary.join("\n"));
-    if(prompt.exec()==QMessageBox::Ok && original==context())doc=std::move(draft);
+    previewDiff(prompt,doc.bytes(),draft.bytes(),summary);
+    if(prompt.exec()==QMessageBox::Ok && original==context())acceptPreview(this,doc,std::move(draft));
 }
 
 PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
@@ -211,6 +211,39 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             }
             statusBar()->showMessage("由规则生成或无法唯一定位",5000);
         })->setObjectName("locateSource");
+    }
+    // Use the same hit regions as chart tooltips, and reject overlapping nodes.
+    for(auto chart:QList<ChartView *>{gantt,network,single}){
+        chart->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(chart,&QWidget::customContextMenuRequested,this,[this,chart](QPoint p){
+            if(!current || !chart->isEnabled())return;
+            int id=0;
+            int y=p.y()+chart->verticalScrollBar()->value();
+            if(chart==gantt && p.y()>=GanttWidget::HeaderHeight){
+                int i=(y-GanttWidget::HeaderHeight)/GanttWidget::RowHeight;
+                auto visible=gantt->visibleRows();
+                if(i>=0 && i<visible.size())id=visible[i].id;
+            }else if(chart!=gantt && p.y()>=NetworkWidget::HeaderHeight){
+                auto nodes=static_cast<NetworkWidget *>(chart)->nodeGeometry();
+                QPoint point(p.x()+chart->horizontalScrollBar()->value(),y);
+                for(auto [task,node]:nodes.asKeyValueRange())if(node.body.adjusted(-5,-6,5,6).contains(point)){
+                    if(id){statusBar()->showMessage("多个对象重叠，请从任务树定位",5000);return;}
+                    id=task;
+                }
+            }
+            if(!id)return;
+            for(const auto &r:doc.records())if((r.at.section=="TASKS" || r.at.section=="EVENTS") &&
+                r.at.entity.mid(r.at.section=="EVENTS"?2:1).toInt()==id){
+                auto destination=source->target(r);
+                QMenu menu(this);
+                auto action=menu.addAction("定位 PFL 源码");
+                if(menu.exec(chart->viewport()->mapToGlobal(p))==action){
+                    if(source->locate(destination))tabs->setCurrentWidget(source);
+                    else statusBar()->showMessage("工程已改变或无法唯一定位",5000);
+                }
+                return;
+            }
+        });
     }
     source->commit=[this]{applyDraft();};
     source->discard=[this]{source->sync(true);};
@@ -392,7 +425,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         for(auto [section,count]:counts.asKeyValueRange())preview<<section+" × "+QString::number(count);
         if(QMessageBox::warning(this,"删除任务及关联记录",rows->currentItem()->text(1)+"\n"+preview.join("\n"),
                 QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Yes &&
-                before==context() && ok(doc.applyChanges(before.revision,changes)))refresh();
+                before==context() && ok(doc.applyChanges(before.revision,changes,"删除任务子树")))refresh();
     });
     child->setEnabled(false);
     remove->setEnabled(false);

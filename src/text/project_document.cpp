@@ -106,7 +106,7 @@ QVector<Diagnostic> ProjectDocument::accept(QByteArray candidate,const QString &
 QVector<Diagnostic> ProjectDocument::replaceText(quint64 expected,const QByteArray &candidate){
     if(!input_ || expected!=revision_)return fileError(path_,"工程未打开或版本已变化");
     if(candidate.size()>maxBytes)return fileError(path_,"文件超过 16 MiB");
-    return apply({0,bytes_,candidate});
+    return apply({0,bytes_,candidate,"应用源码"});
 }
 ProjectDocument ProjectDocument::validationSnapshot() const {
     ProjectDocument snapshot;
@@ -141,6 +141,7 @@ QVector<Diagnostic> ProjectDocument::open(const QString &path){
     if(errors.isEmpty()){
         path_=canonical;
         saved_=bytes_;
+        session_=std::make_shared<const int>(0);
         edits_.clear();
         cursor_=0;
     }
@@ -161,6 +162,7 @@ QVector<Diagnostic> ProjectDocument::setDuration(int taskId,int minutes){
         Edit edit{lineStart+prefix.toUtf8().size(),
                   insert?QByteArray():line.mid(start,loc.length).toUtf8(),
                   (insert?QByteArray(" duration="):QByteArray())+QByteArray::number(minutes)+"min"};
+        edit.name="修改任务工期 "+id;
         return apply(std::move(edit));
     }
     return {{{path_,"TASKS",id},"PFL300","找不到任务"}};
@@ -242,7 +244,7 @@ int ProjectDocument::nextId(const QString &section) const {
     while(used.contains(id))++id;
     return id;
 }
-QVector<Diagnostic> ProjectDocument::applyChanges(quint64 expected,const QVector<Change> &changes){
+QVector<Diagnostic> ProjectDocument::applyChanges(quint64 expected,const QVector<Change> &changes,QString operation){
     if(expected!=revision_ || !input_)return fileError(path_,"工程已改变，请重新打开编辑窗口");
     QMap<QStringList,const Record *> index;
     for(const auto &r:syntax_){
@@ -283,7 +285,15 @@ QVector<Diagnostic> ProjectDocument::applyChanges(quint64 expected,const QVector
     }catch(const std::exception &e){return fileError(path_,QString::fromUtf8(e.what()));}
     auto candidate=lines.join('\n');
     candidate=insertSections(candidate,tail,nl);
-    return apply({0,bytes_,candidate});
+    if(operation.isEmpty() && !changes.empty()){
+        const auto &c=changes.first();
+        auto section=c.after?c.after->at.section:c.before->at.section;
+        QString verb=!c.before?"新增":!c.after?"删除":"修改";
+        if(changes.size()>1)verb="批量编辑";
+        operation=verb+(section=="RESOURCES"?QString("资源"):section=="DEPENDENCIES"?QString("依赖关系"):
+                        section=="TASKS"?QString("任务"):section)+QString("（%1 条）").arg(changes.size());
+    }
+    return apply({0,bytes_,candidate,operation});
 }
 QVector<Diagnostic> ProjectDocument::changeTrade(quint64 expected,const QString &oldName,
                                                 const QString &name,const QString &color,int order){
@@ -339,7 +349,7 @@ QVector<Diagnostic> ProjectDocument::updateRecord(int index,const Record &record
 QVector<Diagnostic> ProjectDocument::removeRecord(int index){
     if(index<0 || index>=syntax_.size())return fileError(path_,"记录不存在");
     auto [start,size]=bounds(bytes_,syntax_[index]);
-    return apply({start,bytes_.mid(start,size),{}});
+    return apply({start,bytes_.mid(start,size),{},"删除 "+syntax_[index].at.section});
 }
 namespace {
 QMap<int,QString> workfaceIds(const Input &input){
@@ -576,7 +586,7 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
         }
         if(!bindings.isEmpty())additional+="[REQUIREMENTS]"+newline+bindings;
         candidate=insertSections(candidate,additional,newline);
-        return apply({0,bytes_,candidate});
+        return apply({0,bytes_,candidate,(exists?"编辑任务 ":"新增任务 ")+newKey});
     }catch(const std::invalid_argument &e){
         return fileError(path_,QString::fromUtf8(e.what()));
     }
@@ -621,7 +631,7 @@ QVector<Diagnostic> ProjectDocument::moveTask(int id,std::optional<int> parent,s
         r.fields["manual_order"].value="true";
         changes.append(Change{rows[sibling],r});
     }
-    return applyChanges(revision_,changes);
+    return applyChanges(revision_,changes,"移动任务");
 }
 namespace {
 struct SplitEdgeSpec {
@@ -847,7 +857,7 @@ QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minut
         }
         for(const auto &edge:inherited)changes.append(Change{{},dependencyRecord(edge)});
     }
-    return applyChanges(revision_,changes);
+    return applyChanges(revision_,changes,"拆分任务 T"+QString::number(parent));
 }
 QVector<Diagnostic> ProjectDocument::flow(int from,int to,int lagDays){
     if(!input_ || from==to || lagDays<0)return fileError(path_,"请选择两个不同汇总任务和非负间隔");
@@ -966,7 +976,7 @@ QVector<Diagnostic> ProjectDocument::instantiate(int templateId,bool route,const
         appendTask("TASKS","T"+id(root)+" name="+quote(name)+placement+origin+" duration="+id(total)+"min");
     }
     const QString newline=bytes_.contains("\r\n")?"\r\n":"\n";
-    return apply({0,bytes_,insertSections(bytes_,(records.join(newline)+newline).toUtf8(),newline.toUtf8())});
+    return apply({0,bytes_,insertSections(bytes_,(records.join(newline)+newline).toUtf8(),newline.toUtf8()),"模板实例化 "+name});
 }
 QVector<Diagnostic> ProjectDocument::writeBaseline(const Input &baseline){
     auto candidate=bytes_;
@@ -981,7 +991,7 @@ QVector<Diagnostic> ProjectDocument::writeBaseline(const Input &baseline){
         if(bytes_.contains("\r\n"))suffix.replace("\n","\r\n");
         candidate=insertSections(candidate,suffix,bytes_.contains("\r\n")?"\r\n":"\n");
     }
-    return apply({0,bytes_,candidate});
+    return apply({0,bytes_,candidate,"导入计划基准"});
 }
 QVector<Diagnostic> ProjectDocument::apply(Edit edit){
     if(edit.before==edit.after)return {};
@@ -1001,7 +1011,7 @@ QVector<Diagnostic> ProjectDocument::apply(Edit edit){
     if(errors.isEmpty()){
         edits_.resize(cursor_);
         edits_.append(std::move(edit));
-        reversed_=false;
+        redone_=reversed_=false;
         ++cursor_;
     }
     return errors;
@@ -1017,13 +1027,52 @@ QVector<Diagnostic> ProjectDocument::create(const QString &path){
 QVector<Diagnostic> ProjectDocument::append(const QString &section,const QString &record){
     const QByteArray newline=bytes_.contains("\r\n")?"\r\n":"\n";
     auto addition='['+section.toLatin1()+']'+newline+record.toUtf8()+newline;
-    return apply({0,bytes_,insertSections(bytes_,addition,newline)});
+    QString name=section=="TASKS"?"新增任务":section=="RESOURCES"?"新增资源":section=="DEPENDENCIES"?"新增依赖关系":"新增 "+section;
+    return apply({0,bytes_,insertSections(bytes_,addition,newline),name});
 }
 QVector<Diagnostic> ProjectDocument::addTask(int id,const QString &name){
     return append("TASKS","T"+QString::number(id)+" name="+quote(name));
 }
 QVector<Diagnostic> ProjectDocument::addEquipment(int id,const QString &name){
     return append("RESOURCES","E"+QString::number(id)+" type=equipment name="+quote(name));
+}
+bool ProjectDocument::commitPreview(ProjectDocument &&candidate){
+    if(session_!=candidate.session_ || revision_+1!=candidate.revision_ ||
+       saved_!=candidate.saved_ || candidate.previousBytes()!=bytes_)return false;
+    *this=std::move(candidate);
+    return true;
+}
+QString ProjectDocument::lastOperation() const {
+    auto i=reversed_?cursor_:cursor_-1;
+    if(i<0 || i>=edits_.size())return {};
+    return QString(reversed_?"撤销 · ":redone_?"重做 · ":"提交 · ")+edits_[i].name;
+}
+QString ProjectDocument::changeSummary() const {
+    auto old=previousBytes();
+    if(!old)return {};
+    auto plain=[&]{return QString("文本 %1 → %2 字节").arg(old->size()).arg(bytes_.size());};
+    if(syntax_.size()>20000 || old->size()+bytes_.size()>4*1024*1024)return plain();
+    Document before;
+    if(!parse(*old,path_,&before).input)return plain();
+    QMap<QStringList,const Record *> seen;
+    for(const auto &r:std::as_const(before)){
+        auto key=identity(r);
+        if(seen.contains(key))return plain();
+        seen[key]=&r;
+    }
+    int added=0,changed=0;
+    QSet<QStringList> unique;
+    for(const auto &r:syntax_){
+        auto key=identity(r);
+        if(unique.contains(key))return plain();
+        unique.insert(key);
+        auto prev=seen.take(key);
+        if(!prev){++added;continue;}
+        bool differs=prev->fields.keys()!=r.fields.keys();
+        for(auto [k,v]:r.fields.asKeyValueRange())if(prev->fields.value(k).value!=v.value)differs=true;
+        if(differs)++changed;
+    }
+    return QString("记录新增 %1，删除 %2，修改 %3").arg(added).arg(seen.size()).arg(changed);
 }
 std::optional<QByteArray> ProjectDocument::previousBytes() const {
     auto index=reversed_?cursor_:cursor_-1;
@@ -1040,12 +1089,14 @@ bool ProjectDocument::replay(const Edit &edit,bool forward){
 }
 bool ProjectDocument::undo(){
     if(!cursor_ || !replay(edits_[cursor_-1],false))return false;
+    redone_=false;
     reversed_=true;
     --cursor_;
     return true;
 }
 bool ProjectDocument::redo(){
     if(cursor_==edits_.size() || !replay(edits_[cursor_],true))return false;
+    redone_=true;
     reversed_=false;
     ++cursor_;
     return true;
@@ -1059,6 +1110,7 @@ QVector<Diagnostic> ProjectDocument::saveAs(const QString &path){
     auto errors=writeNewFile(path,bytes_);
     if(!errors.empty())return errors;
     path_=QFileInfo(path).canonicalFilePath();
+    session_=std::make_shared<const int>(0);
     saved_=bytes_;
     return {};
 }

@@ -285,12 +285,11 @@ void browseHistory(QWidget *parent,text::ProjectDocument &doc,QString path,const
         QMessageBox prompt(QMessageBox::Question,"批准基准",preview.first()+"\n确认更新稳定性基准？",
                            QMessageBox::Yes|QMessageBox::Cancel,&dialog);
         prompt.setDefaultButton(QMessageBox::Cancel);
-        preview<<sourceDiff(doc.bytes(),draft.bytes());
-        prompt.setDetailedText(preview.join("\n"));
+        previewDiff(prompt,doc.bytes(),draft.bytes(),preview);
         if(prompt.exec()!=QMessageBox::Yes || doc.revision()!=rev)return;
         if(doc.filePath()!=path || text::sha256(text::readBounded(files.first(),text::archiveLimit))!=record.fileHash)
             throw std::runtime_error("工程或归档已更改，请重新选择");
-        doc=std::move(draft);
+        acceptPreview(parent,doc,std::move(draft));
         dialog.accept();
     });
     reload();dialog.resize(980,520);dialog.exec();
