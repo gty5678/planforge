@@ -352,6 +352,7 @@ T1   name="甲" trade="安装"  # 原文
         QVERIFY_THROWS_EXCEPTION(std::invalid_argument,readResult(json,edit,"工程"));
     }
     void boundedReads(){
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,readEnvelope(QByteArray(300,'[')));
         QTemporaryFile file;
         QVERIFY(file.open());
         QCOMPARE(file.write("abcd"),4);

@@ -2,6 +2,7 @@
 #include <QCryptographicHash>
 #include <QDataStream>
 #include <QIODevice>
+#include <QtEndian>
 #include <stdexcept>
 
 namespace pf {
@@ -33,6 +34,17 @@ struct Reader {
         if constexpr(requires {readRecord(*this,v);})readRecord(*this,v);
         else stream>>v;
     }
+    void checkLength(){
+        // Qt_6_0 encodes byte lengths as big-endian quint32, including QString.
+        auto *device=stream.device();
+        auto header=device->peek(4);
+        if(header.size()!=4)throw std::invalid_argument("排程字段长度缺失");
+        const auto length=qFromBigEndian<quint32>(header.constData());
+        if(length!=0xffffffff && length>device->bytesAvailable()-4)
+            throw std::invalid_argument("排程字段长度越界");
+    }
+    void field(QString &value){checkLength();stream>>value;}
+    void field(QByteArray &value){checkLength();stream>>value;}
     template<typename T> void field(QList<T> &values){
         for(auto n=count();n;--n)field(values.emplaceBack());
     }

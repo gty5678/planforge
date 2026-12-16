@@ -20,6 +20,22 @@ QByteArray readBounded(const QString &path,qint64 limit,bool privateFile){
         throw std::runtime_error("读取失败或文件大小已变化");
     return bytes;
 }
+QJsonObject readEnvelope(const QByteArray &data){
+    // Both container schemas are small objects with large opaque strings.
+    // Bound structural tokens before allowing Qt to allocate a JSON tree.
+    bool quoted=false,escaped=false;
+    int tokens=0;
+    for(char ch:data){
+        if(escaped){escaped=false;continue;}
+        if(quoted && ch=='\\'){escaped=true;continue;}
+        if(ch=='"'){quoted=!quoted;continue;}
+        if(!quoted && (ch=='{' || ch=='[' || ch==',' || ch==':') && ++tokens>256)
+            throw std::invalid_argument("结果或历史容器结构超限");
+    }
+    auto obj=QJsonDocument::fromJson(data).object();
+    if(obj.isEmpty())throw std::invalid_argument("结果或历史 JSON 无效");
+    return obj;
+}
 QByteArray decodeBounded(const QString &encoded,qint64 limit){
     if(encoded.isEmpty() || encoded.size()%4 || encoded.size()/4*3-2>limit)
         throw std::invalid_argument("Base64 长度异常或超限");
@@ -58,10 +74,12 @@ QByteArray fingerprint(Input input){
 QByteArray resultFile(const ScheduleResult &result,const QString &source){
     if(!result.publishable() || result.stale || result.legacy || result.inputDigest.size()!=32 || source.isEmpty())
         throw std::invalid_argument("排程结果不可发布");
+    auto payload=encodeSchedule(result);
+    if(payload.size()>maxScheduleBytes)throw std::invalid_argument("排程载荷超限");
     QJsonObject envelope{{"result_schema_version",1},{"engine",engine},{"source",source},
         {"input_sha256",QString::fromLatin1(result.inputDigest.toHex())},
         {"status",result.status==ScheduleStatus::Feasible?"feasible":"partial"},
-        {"schedule_v1",QString::fromLatin1(encodeSchedule(result).toBase64())}};
+        {"schedule_v1",QString::fromLatin1(payload.toBase64())}};
     if(!result.producerBuild.isEmpty()){
         envelope["result_schema_version"]=2;
         envelope["engine"]="planforge";
@@ -72,7 +90,7 @@ QByteArray resultFile(const ScheduleResult &result,const QString &source){
 }
 ScheduleResult readResult(const QByteArray &data,const Input &input,const QString &source){
     if(data.size()>resultLimit)throw std::invalid_argument("结果文件超限");
-    auto obj=QJsonDocument::fromJson(data).object();
+    auto obj=readEnvelope(data);
     const auto digest=fingerprint(input);
     const bool modern=obj["result_schema_version"]==2;
     if(modern){

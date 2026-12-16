@@ -36,7 +36,7 @@ struct Archive {
     QByteArray raw;
 };
 inline Archive readArchive(QString file){
-    auto archive=QJsonDocument::fromJson(text::readBounded(file,text::archiveLimit)).object();
+    auto archive=text::readEnvelope(text::readBounded(file,text::archiveLimit));
     auto bytes=text::decodeBounded(archive["pfl_base64"].toString(),text::maxBytes);
     auto envelope=archive["result"].toObject();
     auto source=envelope["source"].toString();
