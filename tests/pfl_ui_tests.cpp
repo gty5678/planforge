@@ -937,6 +937,71 @@ private slots:
         QVERIFY(window);
         QCOMPARE(QDir(dir.path()).entryList({"*.db","*-wal","*.planforge"},QDir::Files).size(),0);
     }
+    void calendarIsolation(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        const auto path=dir.filePath("calendar-fields.pf");
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                    "[RESOURCES]\nC1 name=\"甲\" type=crew skills=杂工\n"
+                    "C2 name=\"乙\" type=crew skills=杂工\n[RESOURCE_AVAILABILITY]\nC2 2026-11-02 available=true name=\"乙班\"\nC2 2026-12-03 available=false\nC1 2026-11-02 available=false name=\"停工\"\n"
+                    "C1 2026-12-01 available=true name=\"调休\"\n"
+                    "[RESOURCE_CAPACITY]\nC2 2026-12-04 capacity=4\nC1 2026-11-02 capacity=2\nC1 2026-12-01 capacity=3\n"
+                    "[TASKS]\nT1 name=\"试验\" crew_required=false\n");
+        }
+        {
+            ProjectDocument doc;
+            QVERIFY(doc.open(path).isEmpty());
+            auto check=[&](QString resource,QStringList expected){
+                QStringList days;
+                QTimer::singleShot(0,[&]{
+                    auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                    QVERIFY(dialog);
+                    auto *list=dialog->findChild<QListWidget *>("modifiedDates");
+                    for(int i=0;i<list->count();++i)days<<list->item(i)->text();
+                    dialog->reject();
+                });
+                pf::ui::calendarEditor(nullptr,doc,resource);
+                QCOMPARE(days,expected);
+            };
+            check("C1",{"2026-11-02","2026-12-01"});
+            check("C2",{"2026-11-02","2026-12-03","2026-12-04"});
+            check("",{});
+            auto original=doc.bytes();
+            auto revision=doc.revision();
+            auto other=doc.snapshot()->model.availableResources->at(1);
+            QTimer::singleShot(0,[]{
+                auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                dialog->findChild<QCalendarWidget *>()->setSelectedDate(QDate(2026,12,3));
+                for(auto *button:dialog->findChildren<QPushButton *>())
+                    if(button->text().startsWith("加入日期")){button->click();break;}
+                dialog->findChild<QLineEdit *>("dailyCapacity")->setText("5");
+                dialog->accept();
+            });
+            pf::ui::calendarEditor(nullptr,doc,"C1");
+            QCOMPARE(doc.revision(),revision+1);
+            QVERIFY(doc.undo());
+            QCOMPARE(doc.bytes(),original);
+            QVERIFY(doc.redo());
+            QVERIFY(doc.save().isEmpty());
+            QVERIFY(doc.open(path).isEmpty());
+            check("C1",{"2026-11-02","2026-12-01","2026-12-03"});
+            check("C2",{"2026-11-02","2026-12-03","2026-12-04"});
+            auto input=doc.snapshot();
+            QCOMPARE(input->model.availableResources->at(1).dailyCapacity,other.dailyCapacity);
+            QCOMPARE(input->model.availableResources->at(1).availabilityExceptions,other.availabilityExceptions);
+            QCOMPARE(input->catalog.exceptions.value({2,QDate(2026,11,2)}),QString("乙班"));
+            QVERIFY(doc.bytes().contains("C2 2026-12-04 capacity=4"));
+            QProcess cli;
+            cli.start(CLI_PATH,{"validate",path,"--json"});
+            QVERIFY(cli.waitForFinished());
+            QCOMPARE(cli.exitCode(),0);
+        }
+    }
     void calendarIndependentFields(){
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);
