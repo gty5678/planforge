@@ -5,6 +5,7 @@
 #include <QSaveFile>
 #include <QStatusBar>
 #include <QScrollBar>
+#include <QScopeGuard>
 #include <QMessageBox>
 
 namespace pf::ui {
@@ -25,6 +26,13 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
     auto prepared=prepareCharts(input,result,view.chain);
 
     if(result.inputDigest!=text::fingerprint(input))return;
+    const bool crewSort=crewCalendar->isSortingEnabled(),timeSort=timeline->isSortingEnabled();
+    crewCalendar->setSortingEnabled(false);
+    timeline->setSortingEnabled(false);
+    auto restore=qScopeGuard([&]{
+        crewCalendar->setSortingEnabled(crewSort);
+        timeline->setSortingEnabled(timeSort);
+    });
     crewCalendar->clear();
 
     for(const auto &a:input.model.tasks){
@@ -61,6 +69,9 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
         new QTreeWidgetItem(timeline,{text::timestamp(issue.window.start),issue.code,issue.source,
             QString::number(issue.resourceId?issue.resourceId:issue.materialId),QString::number(id),details});
     }
+    crewCalendar->setSortingEnabled(crewSort);
+    timeline->setSortingEnabled(timeSort);
+    restore.dismiss();
     timelineFilter->textChanged(timelineFilter->text());
     if(crewCalendar->topLevelItemCount()){
         crewCalendar->sortItems(2,Qt::AscendingOrder);

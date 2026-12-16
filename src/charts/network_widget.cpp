@@ -8,6 +8,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <utility>
+#include <set>
 
 namespace {
 const QColor criticalColor("#D32F2F"),activityColor("#263238"),relationColor("#79838B");
@@ -126,8 +127,19 @@ void NetworkWidget::rebuildNetwork() {
         links_.append({{a,b},1,label,true});
         criticalPairs_.insert({a,b});
     }
-    QVector<Event> ready;for(auto it=degrees.cbegin();it!=degrees.cend();++it)if(!it.value())ready.append(it.key());QMap<Event,int> numbers;int number=1;
-    while(!ready.isEmpty()){std::sort(ready.begin(),ready.end(),[&](Event a,Event b){return std::tuple(times[a],a)<std::tuple(times[b],b);});auto current=ready.takeFirst();numbers[current]=++number;for(auto next:outgoing[current])if(--degrees[next]==0)ready.append(next);}
+    // Keep the same (time, event) order without re-sorting every remaining event.
+    std::set<std::pair<QDateTime,Event>> ready;
+    for(auto it=degrees.cbegin();it!=degrees.cend();++it)
+        if(!it.value())ready.emplace(times.value(it.key()),it.key());
+    QMap<Event,int> numbers;
+    int number=1;
+    while(!ready.empty()){
+        auto current=ready.begin()->second;
+        ready.erase(ready.begin());
+        numbers[current]=++number;
+        for(auto next:outgoing.value(current))
+            if(--degrees[next]==0)ready.emplace(times.value(next),next);
+    }
     if (numbers.size() != degrees.size()) layoutError_ = QStringLiteral("网络图约束存在循环，请在「约束关系」中检查。");
     else for(const auto &task:network_.tasks)eventNumbers_[task.id]={numbers[event(task.id,false)],numbers[event(task.id,true)]};
     scaleChanged();updateScrollbars();viewport()->update();

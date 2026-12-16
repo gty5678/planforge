@@ -13,7 +13,7 @@ int main(int argc,char **argv){
     app.setApplicationVersion("0.1.0");
     parser.addVersionOption();
     parser.addHelpOption();
-    parser.addOption({"check-engine","检查同包 CLI 求解与结果发布"});
+    parser.addOption(QCommandLineOption("check-engine","检查同包 CLI 求解与结果发布"));
     parser.addPositionalArgument("project","PFL 工程","[project]");
     parser.process(app);
     if(parser.positionalArguments().size()>1)parser.showHelp(2);
