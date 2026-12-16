@@ -17,6 +17,7 @@ public:
         QByteArray bytes;
         text::Input input;
         std::optional<ScheduleResult> existing;
+        QString importPath;
         quint64 id=0;
         QString hash;
         QByteArray digest;
@@ -43,11 +44,12 @@ private:
     std::optional<Job> pending,active;
     std::unique_ptr<QTemporaryDir> directory;
     QString snapshot,resultPath,viewPath,error;
-    QByteArray output,errors,line;
+    QByteArray output,errors,line,expectedResult;
     qint64 stderrBytes=0;
     QProcess child;
     QTimer timer;
     void launch();
+    void startChild();
     void drain();
     void abort(QString message);
     struct Validation {

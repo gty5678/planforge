@@ -56,7 +56,7 @@ private:
     QAction *automatic=nullptr,*cancelAction=nullptr;
     SolverProcess solver;
     quint64 generation=0;
-    void request(std::optional<ScheduleResult> existing);
+    void request(std::optional<ScheduleResult> existing,QString importPath={});
     std::optional<ScheduleResult> current;
     QMap<int,TaskItem *> taskRows;
     TaskTree *rows=new TaskTree;

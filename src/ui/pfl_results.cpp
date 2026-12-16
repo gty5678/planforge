@@ -98,7 +98,8 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
         label+=QString("   延期 %1 天").arg(*result.objectives.lateDays);
     finishCard->setText(label);
     state->setText(result.isComplete()?"完整方案":QString("部分方案 · %1 项待排").arg(result.pendingTaskIds.size()));
-    statusBar()->showMessage(result.termination);
+    const bool budget=QStringList{"timeout","candidate_limit","iteration_limit","horizon_limit"}.contains(result.termination);
+    statusBar()->showMessage(budget?"搜索预算已耗尽 · "+result.termination:result.termination);
     emit scheduleFinished();
 }
 void PflWindow::resultDialog(bool save){
@@ -115,22 +116,20 @@ void PflWindow::resultDialog(bool save){
             if(!file.open(QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.commit())
                 QMessageBox::warning(this,"保存失败",file.errorString());
         }else{
-            auto input=*doc.snapshot();
-            auto result=text::readResult(text::readBounded(target,text::resultLimit),input,path);
-            request(result);
+            request(std::nullopt,target);
         }
     }catch(const std::exception &e){QMessageBox::warning(this,"结果文件",QString::fromUtf8(e.what()));}
 }
 void PflWindow::solve(){request(std::nullopt);}
-void PflWindow::request(std::optional<ScheduleResult> existing){
+void PflWindow::request(std::optional<ScheduleResult> existing,QString importPath){
     replan.stop();
     auto input=doc.snapshot();
     if(!input)return;
     cancelAction->setEnabled(true);
-    state->setText(existing?"准备展示…":"排程中…");
+    state->setText(existing || !importPath.isEmpty()?"准备展示…":"排程中…");
     state->setToolTip({});
     statusBar()->clearMessage();
-    solver.submit({path,generation,doc.revision(),doc.bytes(),*input,existing},
+    solver.submit({path,generation,doc.revision(),doc.bytes(),*input,existing,importPath},
         [this](const SolverProcess::Request &r,const ScheduleResult &result,const text::Presentation &view,QString error){
             if(generation!=r.generation || doc.revision()!=r.revision || path!=r.project ||
                text::sha256(doc.bytes())!=r.hash || text::fingerprint(*doc.snapshot())!=r.digest)return;

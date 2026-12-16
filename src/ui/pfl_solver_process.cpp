@@ -77,6 +77,7 @@ void SolverProcess::launch(){
     auto &r=active->request;
     phase=State::Starting;
     discard=State::Idle;
+    snapshot.clear();expectedResult.clear();
     output.clear();errors.clear();error.clear();line.clear();stderrBytes=0;
     try{
         r.hash=text::sha256(r.bytes);
@@ -89,7 +90,45 @@ void SolverProcess::launch(){
         create(snapshot,r.bytes);
         snapshot=QFileInfo(snapshot).canonicalFilePath();
         if(snapshot.isEmpty())throw std::runtime_error("无法定位排程快照");
-        if(r.existing)create(resultPath,text::resultFile(*r.existing,snapshot));
+        if(!r.existing && r.importPath.isEmpty()){
+            startChild();
+            return;
+        }
+        phase=State::Validating;
+        struct Replay {ScheduleResult result; QByteArray bytes; QString failure;};
+        auto replay=std::make_shared<Replay>();
+        worker.reset(QThread::create([r,snapshot=snapshot,replay]{
+            try{
+                replay->result=r.existing?*r.existing:
+                    text::readResult(text::readBounded(r.importPath,text::resultLimit),r.input,r.project);
+                replay->bytes=text::resultFile(replay->result,snapshot);
+            }catch(const std::exception &e){replay->failure=QString::fromUtf8(e.what());}
+            catch(...){replay->failure="导入校验异常";}
+        }));
+        connect(worker.get(),&QThread::finished,this,[this,replay,id=r.id]{
+            worker->wait();
+            worker.reset();
+            if(!active || active->request.id!=id)return;
+            if(discard!=State::Idle || !replay->failure.isEmpty()){
+                error=replay->failure;
+                complete({},-1);
+                return;
+            }
+            active->request.existing=std::move(replay->result);
+            expectedResult=std::move(replay->bytes);
+            startChild();
+        },Qt::QueuedConnection);
+        worker->start();
+    }catch(const std::exception &e){
+        error=QString::fromUtf8(e.what());
+        complete({},-1);
+    }
+}
+void SolverProcess::startChild(){
+    const auto &r=active->request;
+    phase=State::Starting;
+    try{
+        if(r.existing)create(resultPath,expectedResult);
         if(!QFileInfo(executable).isAbsolute() || !QFileInfo(executable).isExecutable())
             throw std::runtime_error("请恢复同包 planforge-cli 并检查执行权限");
         child.setProgram(executable);
@@ -98,7 +137,7 @@ void SolverProcess::launch(){
         child.start(QIODevice::ReadOnly);
     }catch(const std::exception &e){
         error=QString::fromUtf8(e.what());
-        finish();
+        complete({},-1);
     }
 }
 void SolverProcess::abort(QString message){
@@ -151,7 +190,7 @@ void SolverProcess::finish(){
     auto checked=std::make_shared<Validation>();
     const auto id=active->request.id;
     worker.reset(QThread::create([checked,r=active->request,snapshot=snapshot,resultPath=resultPath,
-                                  viewPath=viewPath,limit=limit,output=std::move(output),
+                                  viewPath=viewPath,limit=limit,output=std::move(output),expected=std::move(expectedResult),
                                   normal=child.exitStatus()==QProcess::NormalExit,code]{
         try{
             if(!normal)throw std::runtime_error("CLI 异常退出");
@@ -170,7 +209,7 @@ void SolverProcess::finish(){
             if((!r.existing && result.producerBuild!=text::capabilities()["engine_build"].toString()) ||
                (result.isComplete()?0:10)!=code || result.inputDigest!=r.digest ||
                text::sha256(text::readBounded(snapshot,text::maxBytes,true))!=r.hash ||
-               (r.existing && bytes!=text::resultFile(*r.existing,snapshot)))
+               (r.existing && bytes!=expected))
                 throw std::runtime_error("退出状态、结果或快照不匹配");
             checked->view=text::verifyPresentation(r.input,result,r.hash,bytes,output,
                 text::readBounded(viewPath,std::min(limit,text::viewLimit),true));
@@ -190,6 +229,7 @@ void SolverProcess::complete(const Validation &checked,int code){
     const auto &r=job.request;
     if(error.isEmpty())error=checked.failure;
     phase=discard!=State::Idle?discard:!error.isEmpty()?State::Failed:code==0?State::Succeeded:State::Partial;
+    expectedResult.clear();
     directory.reset();
     if(pending)QTimer::singleShot(0,this,&SolverProcess::launch);
     if(discard!=State::Idle)return;

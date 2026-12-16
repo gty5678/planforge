@@ -109,6 +109,16 @@ private slots:
         client.submit(request("events"),done);
         QTRY_COMPARE(client.state(),Client::State::Succeeded);
         QCOMPARE(events,QStringList{"读取与校验"});
+        auto bad=request("invalid");
+        bad.importPath=QDir::tempPath()+"/missing-pfl-result";
+        client.submit(bad,done);
+        QCOMPARE(client.state(),Client::State::Validating);
+        auto temp=client.temporaryPath();
+        client.cancel();
+        QTRY_COMPARE(client.state(),Client::State::Cancelled);
+        QVERIFY(!QFileInfo::exists(temp));
+        client.submit(bad,done);
+        QTRY_COMPARE(client.state(),Client::State::Failed);
         Client limited(FAKE_CLI,3000,1024);
         limited.submit(request("flood"),done);
         QTRY_COMPARE(limited.state(),Client::State::Failed);
