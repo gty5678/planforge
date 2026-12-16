@@ -8,7 +8,8 @@ public:
         std::optional<Record> before, after;
     };
     enum class SplitPolicy {
-        Whole,   // propagate whole-task external constraints to every execution workface
+        Whole,   // initial split only; ambiguous supplements require an explicit choice
+        CopyCommon, // explicitly copy matching external links shared by all children
         AddOnly  // explicit supplement mode: add workfaces without inheriting external constraints
     };
     struct ProcessDetachPlan {
@@ -23,7 +24,7 @@ public:
     QVector<Change> detachProcess(int id) const;
     QVector<Change> detachProcess(int id,bool preserveDerived) const;
     ProcessDetachPlan planDetachProcess(int id,bool preserveDerived=true) const;
-    QVector<Change> copyProcesses(const ProjectDocument &source) const;
+    QVector<Change> copyProcesses(const ProjectDocument &source,const QSet<int> &selection={}) const;
     QVector<Diagnostic> sequenceFaces(quint64 expected,int parent,const QVector<int> &ordered,
                                       int lag,LagCalendar calendar);
     Document subtreeRecords(int root) const;
@@ -50,14 +51,18 @@ public:
     QVector<Diagnostic> instantiate(int templateId,bool route,const QString &name,
                                     std::optional<int> parent={},QDateTime earliest={},bool singleTask=false);
     QVector<Diagnostic> approve(const ScheduleResult &result);
+    QVector<Diagnostic> importBaseline(const QString &source,const Input &previous,
+                                       const ScheduleResult &result,QStringList &preview);
     bool undo();
     bool redo();
+    QString filePath() const {return path_;}
     bool dirty() const { return bytes_!=saved_; }
     quint64 revision() const { return revision_; }
     const QByteArray &bytes() const { return bytes_; }
     std::optional<Input> snapshot() const { return input_; }
 
 private:
+    QVector<Diagnostic> writeBaseline(const Input &baseline);
     struct Edit {
         qsizetype offset;
         QByteArray before,after;

@@ -66,6 +66,66 @@ void sameInput(const Input &a,const Input &b){
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void selectedLibraryAndMappedHistory(){
+        QTemporaryDir dir;
+        auto file=[&](QString name,QByteArray body){
+            QFile f(dir.filePath(name));
+            if(!f.open(QIODevice::WriteOnly))return QString();
+            f.write(header+body);
+            return f.fileName();
+        };
+        ProjectDocument source,target;
+        auto library=file("library.pfl","[TRADES]\n"
+            "name=\"木工\" color=\"#112233\"\n"
+            "[PROCESSES]\n"
+            "1 name=\"支模\" trade=\"木工\"\n"
+            "2 name=\"拆模\"\n"
+            "[WORK_STEPS]\n"
+            "1 process=1 name=\"测量\"\n"
+            "2 process=1 name=\"安装\"\n"
+            "3 process=2 name=\"拆除\"\n"
+            "[STEP_LINKS]\n"
+            "1 from=1 to=2\n"
+            "[PROCESS_LINKS]\n"
+            "1 from=1 to=2\n");
+        auto project=file("project.pfl","[TRADES]\n"
+            "name=\"木工\" color=\"#445566\"\n"
+            "[PROCESSES]\n"
+            "1 name=\"支模\"\n"
+            "[TASKS]\n"
+            "T1 name=\"准备\" duration=1h crew_required=false\n");
+        QVERIFY(source.open(library).empty());
+        QVERIFY(target.open(project).empty());
+        auto bytes=target.bytes();
+        auto changes=target.copyProcesses(source,{1});
+        QVERIFY(target.applyChanges(target.revision(),changes).empty());
+        QCOMPARE(target.snapshot()->catalog.steps.size(),2);
+        QCOMPARE(target.snapshot()->catalog.stepLinks.size(),1);
+        QVERIFY(target.snapshot()->catalog.processLinks.empty());
+        QCOMPARE(target.snapshot()->catalog.steps[1].templateId,2);
+        QVERIFY(target.bytes().contains("#445566"));
+        QVERIFY(!target.bytes().contains("#112233"));
+        QVERIFY(target.undo());
+        QCOMPARE(target.bytes(),bytes);
+        QVERIFY(target.applyChanges(target.revision(),target.copyProcesses(source,{1,2})).empty());
+        QCOMPARE(target.snapshot()->catalog.processLinks[1].predecessor,2);
+        QCOMPARE(target.snapshot()->catalog.processLinks[1].successor,3);
+        QVERIFY(QFile::remove(library));
+        QVERIFY(target.save().empty());
+        QVERIFY(target.open(project).empty());
+        auto previous=*target.snapshot();
+        auto result=solve(previous);
+        QVERIFY(result.publishable());
+        QVERIFY(target.setDuration(1,120).empty());
+        auto edited=target.bytes();
+        QStringList preview;
+        QVERIFY(target.importBaseline(target.filePath(),previous,result,preview).empty());
+        QVERIFY(preview.size()>1);
+        QCOMPARE(target.snapshot()->model.tasks.first().durationMinutes,120);
+        QVERIFY(target.snapshot()->model.tasks.first().previousDates.has_value());
+        QVERIFY(target.undo());
+        QCOMPARE(target.bytes(),edited);
+    }
     void compoundChanges(){
         QTemporaryDir dir;
         QFile file(dir.filePath("edit.pfl"));
@@ -216,6 +276,8 @@ T1   name="甲" trade="安装"  # 原文
         QVERIFY(doc.undo());
         QVERIFY(doc.undo());
         QCOMPARE(doc.bytes(),raw);
+        QVERIFY(doc.copyProcesses(doc,{999}).isEmpty());
+        QCOMPARE(doc.copyProcesses(doc,{1}).size(),doc.copyProcesses(doc).size());
         auto imports=doc.copyProcesses(doc);
         QVERIFY(doc.applyChanges(doc.revision(),imports).isEmpty());
         QCOMPARE(doc.snapshot()->catalog.steps.size(),4);
@@ -330,6 +392,21 @@ T1   name="甲" trade="安装"  # 原文
         QCOMPARE(doc.bytes(),local);
         QVERIFY(!doc.undo());
     }
+private:
+    static void verifyFsDates(const Input &input){
+        const auto result=solve(input);
+        const auto &calendar=input.model.calendar;
+        for(const auto &edge:input.model.dependencies){
+            const auto finish=result.dates.value(edge.predecessor).finish;
+            const auto start=result.dates.value(edge.successor).start;
+            QVERIFY(finish.isValid() && start.isValid());
+            const auto earliest=edge.calendar==LagCalendar::Workday
+                ?calendar.addMilliseconds(finish,qRound64(edge.lagDays*calendar.dailyMinutes()*60000))
+                :finish.addMSecs(qRound64(edge.lagDays*86400000));
+            QVERIFY(earliest.isValid() && start>=earliest);
+        }
+    }
+private slots:
     void splitWholeConstraints(){
         QTemporaryDir dir;
         QFile file(dir.filePath("split-whole.pf"));
@@ -346,6 +423,7 @@ T1 name="前置一" duration=2h crew_required=false
 T2 name="待拆" duration=3h crew_required=false
 T3 name="后继" duration=2h crew_required=false
 T4 name="前置二" duration=2h crew_required=false
+T7 name="第二后继" duration=1h crew_required=false
 T8 name="局部前置" duration=1h crew_required=false
 [REQUIREMENTS]
 T2 E9 demand=0.5 occupancy=start phase_minutes=10
@@ -353,6 +431,7 @@ T2 E9 demand=0.5 occupancy=start phase_minutes=10
 T1 -> T2 lag_days=1 calendar=workday category=inspection source=manual
 T4 -> T2 lag_days=1 calendar=calendar_day category=material source=manual
 T2 -> T3 lag_days=2 calendar=workday category=handover source=manual
+T2 -> T7 lag_days=1 calendar=calendar_day category=inspection source=manual
 )");
         file.close();
         ProjectDocument doc;
@@ -368,7 +447,8 @@ T2 -> T3 lag_days=2 calendar=workday category=handover source=manual
         for(const auto &a:input->model.tasks)if(a.parentId==2)children.append(a.id);
         QCOMPARE(children.size(),3);
         QCOMPARE(doc.taskDescendants(2).size(),3);
-        QCOMPARE(input->model.dependencies.size(),9);
+        QCOMPARE(input->model.dependencies.size(),12);
+        verifyFsDates(*input);
         QMap<QPair<int,int>,Dependency> deps;
         for(const auto &d:input->model.dependencies){
             QVERIFY(d.predecessor!=2 && d.successor!=2);
@@ -387,6 +467,7 @@ T2 -> T3 lag_days=2 calendar=workday category=handover source=manual
             QCOMPARE(incomingSecond.calendar,LagCalendar::CalendarDay);
             QCOMPARE(incomingSecond.category,QString("material"));
             QVERIFY(deps.contains({child,3}));
+            QVERIFY(deps.contains({child,7}));
             const auto outgoing=deps[{child,3}];
             QCOMPARE(outgoing.lagDays,2.0);
             QCOMPARE(outgoing.calendar,LagCalendar::Workday);
@@ -420,8 +501,9 @@ T2 -> T3 lag_days=2 calendar=workday category=handover source=manual
         local.fields["@to"].value="T"+QString::number(children.first());
         QVERIFY(doc.applyChanges(doc.revision(),{ProjectDocument::Change{{},local}}).isEmpty());
         auto beforeSupplement=doc.snapshot();
-        QCOMPARE(beforeSupplement->model.dependencies.size(),7);
-        QVERIFY2(doc.split(2,{{3,30}}).isEmpty(),"supplement succeeds");
+        QCOMPARE(beforeSupplement->model.dependencies.size(),9);
+        QVERIFY(!doc.split(2,{{3,30}}).isEmpty());
+        QVERIFY2(doc.split(2,{{3,30}},ProjectDocument::SplitPolicy::CopyCommon).isEmpty(),"supplement succeeds");
         auto supplemented=doc.snapshot();
         QVERIFY(supplemented);
         int added=0;
@@ -437,10 +519,10 @@ T2 -> T3 lag_days=2 calendar=workday category=handover source=manual
         QVERIFY(newDeps.contains({newId,3}));
         QVERIFY(!newDeps.contains({8,newId}));
         QVERIFY(newDeps.contains({8,children.first()}));
-        QCOMPARE(supplemented->model.dependencies.size(),10);
+        QCOMPARE(supplemented->model.dependencies.size(),13);
         // Supplementary local surviving edge on the old children is untouched.
         QVERIFY(doc.undo());
-        QCOMPARE(doc.snapshot()->model.dependencies.size(),7);
+        QCOMPARE(doc.snapshot()->model.dependencies.size(),9);
         // Repeated split of already existing workfaces is a no-op.
         auto repeatedRev=doc.revision();
         QVERIFY(doc.split(2,{{1,60}}).isEmpty());
@@ -476,6 +558,7 @@ T2 -> T3 lag_days=1 calendar=workday category=inspection source=manual
             else QVERIFY(d.predecessor!=2 && d.successor==3);
         }
         QVERIFY(childA && childB && childA!=childB);
+        verifyFsDates(*input);
         auto result=solve(*input);
         QVERIFY(result.dates.contains(childA) && result.dates.contains(childB));
         for(int child:{childA,childB}){
@@ -541,6 +624,39 @@ S2 type=workface name="西"
 T2 name="施工" duration=4h mode=quantity quantity=10 unit=m2 productivity=1
 )", "quantity mode reject split");
     }
+    void splitSupplementNeedsChoice(){
+        QTemporaryDir dir;
+        QFile file(dir.filePath("one-face.pf"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("\xef\xbb\xbf"+QByteArray(header).replace("\n","\r\n")+
+                   "# local FS\r\n[RESOURCES]\r\nS1 type=workface name=\"东\"\r\nS2 type=workface name=\"西\"\r\n"
+                   "[TASKS]\r\nT1 name=\"局部\" duration=1h\r\nT2 name=\"施工\" duration=2h\r\n");
+        file.close();
+        ProjectDocument doc;
+        QVERIFY(doc.open(file.fileName()).isEmpty());
+        QVERIFY(doc.split(2,{{1,60}}).isEmpty());
+        Record local;
+        local.at.section="DEPENDENCIES";
+        local.fields["@id"].value="T1";
+        local.fields["@arrow"].value="->";
+        local.fields["@to"].value="T3";
+        QVERIFY(doc.insertRecord(local).isEmpty());
+        QVERIFY(doc.save().isEmpty());
+        QVERIFY(doc.open(file.fileName()).isEmpty());
+        const auto bytes=doc.bytes();
+        const auto rev=doc.revision();
+        QVERIFY(!doc.split(2,{{2,60}}).isEmpty());
+        QCOMPARE(doc.bytes(),bytes);
+        QCOMPARE(doc.revision(),rev);
+        QVERIFY(!doc.undo());
+        QVERIFY(doc.split(2,{{2,60}},ProjectDocument::SplitPolicy::AddOnly).isEmpty());
+        QCOMPARE(doc.snapshot()->model.dependencies.size(),1);
+        QCOMPARE(doc.snapshot()->model.dependencies.first().successor,3);
+        QVERIFY(doc.bytes().startsWith("\xef\xbb\xbf"));
+        QVERIFY(doc.bytes().contains("# local FS\r\n"));
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),bytes);
+    }
     void splitSupplementConflict(){
         QTemporaryDir dir;
         QFile file(dir.filePath("split-conflict.pf"));
@@ -571,7 +687,7 @@ T6 -> T3 lag_days=0 calendar=calendar_day category=process source=manual
         QVERIFY2(openErrors.isEmpty(),qPrintable(openErrors.isEmpty()?"":openErrors.first().message));
         auto before=doc.bytes();
         auto rev=doc.revision();
-        auto errors=doc.split(2,{{3,60}});
+        auto errors=doc.split(2,{{3,60}},ProjectDocument::SplitPolicy::CopyCommon);
         QVERIFY(!errors.isEmpty());
         QVERIFY(errors.first().message.contains("整体继承"));
         QCOMPARE(doc.bytes(),before);
@@ -626,6 +742,7 @@ T2 status=completed start=2026-10-01T08:00 finish=2026-10-01T09:00
         QCOMPARE(before->model.dependencies.size(),3);
         QMap<QPair<int,int>,Dependency> beforeDeps;
         for(const auto &d:before->model.dependencies)beforeDeps[{d.predecessor,d.successor}]=d;
+        verifyFsDates(*before);
         const auto firstRule=beforeDeps[{2,3}];
         const auto secondRule=beforeDeps[{11,12}];
         const auto crossRule=beforeDeps[{3,5}];
@@ -666,6 +783,7 @@ T2 status=completed start=2026-10-01T08:00 finish=2026-10-01T09:00
         QVERIFY(reopened.open(file.fileName()).isEmpty());
         auto reopenedInput=reopened.snapshot();
         QCOMPARE(reopenedInput->model.dependencies.size(),3);
+        verifyFsDates(*reopenedInput);
         for(const auto &d:reopenedInput->model.dependencies)QVERIFY(afterDeps.contains({d.predecessor,d.successor}));
         // Undo/redo restore both rule-derived and solidified states.
         QVERIFY(doc.undo());
@@ -685,6 +803,7 @@ T2 status=completed start=2026-10-01T08:00 finish=2026-10-01T09:00
         QVERIFY(doc.applyChanges(doc.revision(),plan1.changes).isEmpty());
         auto simplified=doc.snapshot();
         QCOMPARE(simplified->model.dependencies.size(),3);
+        verifyFsDates(*simplified);
         for(const auto &d:simplified->model.dependencies){
             QCOMPARE(d.sourceType,QString("manual"));
             QVERIFY(!d.templateRelationId && !d.workTemplateStepRelationId);

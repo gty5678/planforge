@@ -738,6 +738,8 @@ QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minut
                     normalizedExplicitSource(d.sourceType)};
             }
         }
+        if(!groups.isEmpty() && policy!=SplitPolicy::CopyCommon)
+            return fileError(path_,"无法区分整体继承与手工关系，请明确选择复制共同关系或仅新增作业面");
         QVector<SplitEdgeSpec> inherited;
         for(const auto &group:groups){
             if(group.byChild.isEmpty())continue;
@@ -899,6 +901,67 @@ QVector<Diagnostic> ProjectDocument::approve(const ScheduleResult &result){
         if(result.crewAssignments.contains(a.id))a.previousCrewId=result.crewAssignments[a.id];
         if(result.productiveIntervals.contains(a.id))a.previousProductiveIntervals=result.productiveIntervals[a.id];
     }
+    return writeBaseline(baseline);
+}
+
+QVector<Diagnostic> ProjectDocument::importBaseline(const QString &source,const Input &previous,
+                                                   const ScheduleResult &result,QStringList &preview){
+    preview.clear();
+    if(!input_ || source!=path_ || !result.publishable() || result.stale || result.legacy ||
+       result.inputDigest!=fingerprint(previous))return fileError(path_,"历史来源或结果无效");
+    if(result.inputDigest==fingerprint(*input_)){
+        preview<<QString("输入一致，替换基准，共 %1 项日期。").arg(result.dates.size());
+        return approve(result);
+    }
+    QMap<int,Activity> old;
+    QSet<int> parents;
+    for(const auto &a:previous.model.tasks){
+        old[a.id]=a;
+        if(a.parentId)parents.insert(*a.parentId);
+    }
+    auto baseline=*input_;
+    for(const auto &a:baseline.model.tasks)if(a.parentId)parents.insert(*a.parentId);
+    auto crews=[](const Input &input){
+        QMap<int,QString> names;
+        if(input.model.availableResources)for(const auto &r:*input.model.availableResources)
+            if(r.type==ResourceType::Crew && r.enabled)names.insert(r.id,r.name);
+        return names;
+    };
+    auto before=crews(previous),now=crews(baseline);
+    int count=0;
+    for(auto &a:baseline.model.tasks){
+        auto b=old.take(a.id);
+        auto span=result.dates.value(a.id);
+        auto id=activityId(a)+" "+a.name;
+        auto crew=result.crewAssignments.value(a.id);
+        bool valid=b.id==a.id && a.name==b.name && a.type==b.type && a.parentId==b.parentId &&
+            a.trade==b.trade && a.processTemplateId==b.processTemplateId && a.workTemplateStepId==b.workTemplateStepId &&
+            a.templateInstanceId==b.templateInstanceId && a.routeTemplateId==b.routeTemplateId &&
+            !parents.contains(a.id) && span.start.isValid() && span.finish.isValid() && span.start<=span.finish &&
+            (!crew || (now.contains(crew) && before.contains(crew) && now[crew]==before[crew]));
+        auto end=span.start;
+        for(const auto &part:result.productiveIntervals.value(a.id)){
+            if(!part.start.isValid() || !part.finish.isValid() || part.start<end ||
+               part.start>=part.finish || part.finish>span.finish)valid=false;
+            end=part.finish;
+        }
+        if(!valid){preview<<"跳过（汇总、身份、日期或班组不兼容） "+id;continue;}
+        ++count;
+        a.previousDates=span;
+        a.previousCrewId.reset();
+        a.previousProductiveIntervals.reset();
+        if(crew)a.previousCrewId=crew;
+        if(result.productiveIntervals.contains(a.id))a.previousProductiveIntervals=result.productiveIntervals.value(a.id);
+        preview<<"导入 "+id+"  "+timestamp(span.start)+" → "+timestamp(span.finish)+
+            (crew?"  C"+QString::number(crew):QString())+QString("  %1 段").arg(result.productiveIntervals.value(a.id).size());
+    }
+    for(const auto &a:old)preview<<"跳过（已删除） "+activityId(a)+" "+a.name;
+    if(!count)return fileError(path_,"没有可可靠映射的历史活动");
+    preview.prepend(QString("输入已变化，导入 %1 项，跳过项保留原基准。").arg(count));
+    return writeBaseline(baseline);
+}
+
+QVector<Diagnostic> ProjectDocument::writeBaseline(const Input &baseline){
     auto candidate=bytes_;
     for(auto it=syntax_.crbegin();it!=syntax_.crend();++it)if(it->at.section=="PREVIOUS_PLAN"){
         auto [start,size]=bounds(bytes_,*it);

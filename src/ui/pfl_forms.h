@@ -6,6 +6,7 @@ namespace pf::ui {
 void projectSettings(QWidget *,text::ProjectDocument &);
 void calendarEditor(QWidget *,text::ProjectDocument &,QString resource={});
 void overview(QWidget *,text::ProjectDocument &);
+QString catalogWorkspace(QWidget *,text::ProjectDocument &,bool,std::function<void(int,bool)>);
 void manage(QWidget *,text::ProjectDocument &,QString section,QString selected={});
 void taskSite(QWidget *,text::ProjectDocument &,int id);
 void splitFaces(QWidget *,text::ProjectDocument &,int id);

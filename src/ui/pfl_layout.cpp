@@ -20,6 +20,57 @@
 #include <QApplication>
 
 namespace pf::ui {
+void PflWindow::instantiateTemplate(int id,bool route){
+    auto input=doc.snapshot();
+    if(!input)return;
+    auto initial=route?input->catalog.routes[id].name:input->catalog.processes[id].name;
+    QDialog options(this);
+    options.setWindowTitle("实例参数");
+    QFormLayout layout(&options);
+    QLineEdit label(initial);
+    layout.addRow("实例名称",&label);
+    QComboBox parent;
+    parent.addItem("顶层",0);
+    for(const auto &task:input->model.tasks)if(task.type!=ActivityType::Milestone)
+        parent.addItem(text::activityId(task)+" "+task.name,task.id);
+    layout.addRow("上级任务",&parent);
+    QCheckBox limit("指定最早开始");
+    QDateTimeEdit earliest;
+    earliest.setTimeZone(input->model.projectStart.timeZone());
+    earliest.setDisplayFormat("yyyy-MM-dd HH:mm:ss.zzz");
+    earliest.setDateTime(input->model.projectStart);
+    earliest.setCalendarPopup(true);
+    earliest.setEnabled(false);
+    connect(&limit,&QCheckBox::toggled,&earliest,&QWidget::setEnabled);
+    layout.addRow(&limit,&earliest);
+    QCheckBox one("只创建一个工序任务");
+    if(!route)layout.addRow(&one);
+    QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+    connect(&buttons,&QDialogButtonBox::accepted,&options,&QDialog::accept);
+    connect(&buttons,&QDialogButtonBox::rejected,&options,&QDialog::reject);
+    layout.addRow(&buttons);
+    if(options.exec()!=QDialog::Accepted)return;
+    auto name=label.text();
+    if(name.trimmed().isEmpty())return;
+    auto draft=doc;
+    auto parentId=parent.currentData().toInt();
+    if(!ok(draft.instantiate(id,route,name,parentId?std::optional<int>(parentId):std::nullopt,
+                             limit.isChecked()?earliest.dateTime():QDateTime(),one.isChecked())))return;
+    QStringList summary;
+    auto preview=*draft.snapshot();
+    for(const auto &a:preview.model.tasks)if(!input->locations.contains(a.id)){
+        auto line=text::activityId(a)+" "+a.name;
+        if(a.routeTemplateId)line+=" · "+input->catalog.routes[*a.routeTemplateId].name;
+        for(auto q:a.requirements)line+=" R"+QString::number(q.resourceId);
+        summary<<line;
+    }
+    for(const auto &d:preview.model.dependencies)if(!input->locations.contains(d.successor))
+        summary<<QString("%1 → %2  %3").arg(d.predecessor).arg(d.successor).arg(d.sourceType);
+    QMessageBox prompt(QMessageBox::Question,"实例预览",QString("确认创建 %1？").arg(name),QMessageBox::Ok|QMessageBox::Cancel,this);
+    prompt.setDetailedText(summary.join("\n"));
+    if(prompt.exec()==QMessageBox::Ok)doc=std::move(draft);
+}
+
 PflWindow::PflWindow(){
     setWindowIcon(applicationIcon());
     setStyleSheet(pythonApplicationStyle()+QStringLiteral(
@@ -96,6 +147,19 @@ PflWindow::PflWindow(){
         }
     });
     tabs->addTab(timePage,"现场时间线与冲突");
+    tabs->addTab(analysis,"排程分析");
+    analysis->setObjectName("scheduleAnalysis");
+    connect(analysis,&QTreeWidget::itemActivated,this,[this](QTreeWidgetItem *item,int column){
+        auto resource=item->data(3,Qt::UserRole).toString();
+        if(column==3 && !resource.isEmpty()){
+            auto found=resourcesView->findItems(resource,Qt::MatchExactly);
+            if(!found.empty()){tabs->setCurrentWidget(resourcesView);resourcesView->setCurrentItem(found.first());return;}
+        }
+        auto key=item->data(0,Qt::UserRole).toString();
+        for(auto *task:taskRows)if(task->text(0)==key){
+            tabs->setCurrentWidget(rows);rows->setCurrentItem(task);rows->scrollToItem(task);return;
+        }
+    });
     auto *files=menuBar()->addMenu("文件");
     auto run=[this](auto action){
         auto rev=doc.revision();
@@ -108,14 +172,23 @@ PflWindow::PflWindow(){
     settings->addAction("项目日历",this,[=,this]{run([this]{calendarEditor(this,doc);});})->setObjectName("projectCalendar");
     auto group=[=,this](QMenu *menu,QList<QPair<QString,QString>> items){
         for(auto [title,key]:items)menu->addAction(title,this,[=,this]{
-            run([=,this]{manage(this,doc,key);});
+            if(key=="PROCESSES" || key=="SITE"){
+                QString target;
+                run([&]{target=catalogWorkspace(this,doc,key=="SITE",[this](int id,bool route){instantiateTemplate(id,route);});});
+                if(!target.isEmpty())for(auto *item:taskRows)if(item->text(0)==target){
+                    tabs->setCurrentWidget(rows);
+                    rows->setCurrentItem(item);
+                    rows->scrollToItem(item);
+                    break;
+                }
+            }else run([=,this]{manage(this,doc,key);});
         })->setObjectName(key);
     };
     settings->addAction("约束总览",this,[=,this]{run([this]{overview(this,doc);});})->setObjectName("constraints");
     group(settings,{{"工种与颜色","TRADES"},{"施工资源","RESOURCES"},{"约束关系","DEPENDENCIES"}});
     group(menuBar()->addMenu("工序模板"),{{"工序库","PROCESSES"},{"工序衔接","PROCESS_LINKS"},
         {"模板步骤","WORK_STEPS"},{"步骤关系","STEP_LINKS"}});
-    group(menuBar()->addMenu("路径与空间"),{{"路径节点","PATH_NODES"},{"通行路段","PATH_SEGMENTS"},
+    group(menuBar()->addMenu("路径与空间"),{{"现场空间","SITE"},{"路径节点","PATH_NODES"},{"通行路段","PATH_SEGMENTS"},
         {"运输路线","ROUTES"},{"路线步骤","ROUTE_STEPS"},{"空间状态","SPACE_STATE"},
         {"空间前提","SPACE_CONDITIONS"},{"完成效果","SPACE_EFFECTS"}});
     auto *site=menuBar()->addMenu("现场");
@@ -130,6 +203,7 @@ PflWindow::PflWindow(){
         {"实际占用","ACTUAL_OCCUPANCY"},{"材料库存","MATERIALS"},{"材料需求","MATERIAL_DEMANDS"},
         {"到货","DELIVERIES"},{"实际消耗","ACTUAL_CONSUMPTION"}});
     auto *history=menuBar()->addMenu("结果历史");
+    history->addAction("历史浏览器",this,[=,this]{run([&]{browseHistory(this,doc,path,current);});});
     auto *archive=history->addAction("归档当前快照",this,[this]{
         auto rev=doc.revision();
         if(!current)return;
@@ -299,7 +373,7 @@ PflWindow::PflWindow(){
         split->setEnabled(item && item->text(0).startsWith('T'));
         flow->setEnabled(item && item->childCount());
     });
-    bar->addAction(actionIcon("template_add"),"应用模板",this,[this]{
+    bar->addAction(actionIcon("template_add"),"应用模板",this,[=,this]{
         auto input=doc.snapshot();
         if(!input)return;
         QMap<QString,QPair<int,bool>> choices;
@@ -309,52 +383,7 @@ PflWindow::PflWindow(){
         auto selected=QInputDialog::getItem(this,"应用模板","模板",choices.keys(),0,false);
         if(selected.isEmpty())return;
         auto [id,route]=choices[selected];
-        auto initial=route?input->catalog.routes[id].name:input->catalog.processes[id].name;
-        QDialog options(this);
-        options.setWindowTitle("实例参数");
-        QFormLayout layout(&options);
-        QLineEdit label(initial);
-        layout.addRow("实例名称",&label);
-        QComboBox parent;
-        parent.addItem("顶层",0);
-        for(const auto &task:input->model.tasks)if(task.type!=ActivityType::Milestone)
-            parent.addItem(text::activityId(task)+" "+task.name,task.id);
-        layout.addRow("上级任务",&parent);
-        QCheckBox limit("指定最早开始");
-        QDateTimeEdit earliest;
-        earliest.setTimeZone(input->model.projectStart.timeZone());
-        earliest.setDisplayFormat("yyyy-MM-dd HH:mm:ss.zzz");
-        earliest.setDateTime(input->model.projectStart);
-        earliest.setCalendarPopup(true);
-        earliest.setEnabled(false);
-        connect(&limit,&QCheckBox::toggled,&earliest,&QWidget::setEnabled);
-        layout.addRow(&limit,&earliest);
-        QCheckBox one("只创建一个工序任务");
-        if(!route)layout.addRow(&one);
-        QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
-        connect(&buttons,&QDialogButtonBox::accepted,&options,&QDialog::accept);
-        connect(&buttons,&QDialogButtonBox::rejected,&options,&QDialog::reject);
-        layout.addRow(&buttons);
-        if(options.exec()!=QDialog::Accepted)return;
-        auto name=label.text();
-        if(name.trimmed().isEmpty())return;
-        auto draft=doc;
-        auto parentId=parent.currentData().toInt();
-        if(!ok(draft.instantiate(id,route,name,parentId?std::optional<int>(parentId):std::nullopt,
-                                 limit.isChecked()?earliest.dateTime():QDateTime(),one.isChecked())))return;
-        QStringList summary;
-        auto preview=*draft.snapshot();
-        for(const auto &a:preview.model.tasks)if(!input->locations.contains(a.id)){
-            auto line=text::activityId(a)+" "+a.name;
-            if(a.routeTemplateId)line+=" · "+input->catalog.routes[*a.routeTemplateId].name;
-            for(auto q:a.requirements)line+=" R"+QString::number(q.resourceId);
-            summary<<line;
-        }
-        for(const auto &d:preview.model.dependencies)if(!input->locations.contains(d.successor))
-            summary<<QString("%1 → %2  %3").arg(d.predecessor).arg(d.successor).arg(d.sourceType);
-        QMessageBox prompt(QMessageBox::Question,"实例预览",QString("确认创建 %1？").arg(name),QMessageBox::Ok|QMessageBox::Cancel,this);
-        prompt.setDetailedText(summary.join("\n"));
-        if(prompt.exec()==QMessageBox::Ok){doc=std::move(draft);refresh();}
+        run([&]{instantiateTemplate(id,route);});
     });
     files->addAction("新增记录",this,[this]{editRecord(-1);});
     files->addAction("删除记录",this,[this]{

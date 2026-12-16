@@ -51,6 +51,9 @@ void PflWindow::refresh(){
     cancelAction->setEnabled(false);
     auto previous=std::move(current);
     current.reset();
+    analysis->clear();
+    analysis->setColumnCount(1);
+    analysis->setHeaderLabels({"未计算 · 请查看状态栏"});
     updateActions();
     bool same=displayedPath==path;
     displayedPath=path;

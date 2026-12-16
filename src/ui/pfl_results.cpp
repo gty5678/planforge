@@ -1,3 +1,4 @@
+#include "pfl_analysis.h"
 #include "pfl_window_p.h"
 #include "pfl_charts.h"
 #include <QFileDialog>
@@ -76,6 +77,7 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result){
     network->setPreparedData(prepared);
     single->setPreparedData(prepared);
     for(auto *chart:QList<ChartView *>{gantt,network,single})chart->setEnabled(true);
+    populateAnalysis(analysis,input,result);
     current=result;
     updateActions();
     auto finish=result.isComplete()?result.objectives.finish:result.objectives.subsetFinish;

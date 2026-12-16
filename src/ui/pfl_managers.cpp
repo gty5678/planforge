@@ -35,6 +35,86 @@ void showInstances(QWidget *parent,ProjectDocument &doc,QString key,QString id){
     dialog.exec();
 }
 
+void forms::removeTemplate(QDialog &dialog,ProjectDocument &doc,const Record &r){
+    auto section=r.at.section;
+    auto rev=doc.revision();
+    if(section=="ROUTES"){
+        auto changes=doc.detachRoute(r.at.entity.toInt());
+        QStringList details;
+        for(const auto &change:changes)
+            details<<(change.after?"解除引用 ":"删除 ")+change.before->at.section+" "+change.before->at.entity;
+        QMessageBox prompt(QMessageBox::Warning,"删除路线",
+            "删除路线和步骤，并清除相关备用路线及物流任务上的路线引用？保留现有任务、实绩、通道和显式运输关系。",
+            QMessageBox::Yes|QMessageBox::Cancel,&dialog);
+        prompt.setDefaultButton(QMessageBox::Cancel);
+        prompt.setDetailedText(details.join("\n"));
+        if(prompt.exec()==QMessageBox::Yes)checked(&dialog,doc.applyChanges(rev,changes));
+        return;
+    }
+    if(section=="PROCESSES"){
+        const int processId=r.at.entity.toInt();
+        auto keepPlan=doc.planDetachProcess(processId,true);
+        auto dropPlan=doc.planDetachProcess(processId,false);
+        QStringList details;
+        details<<"解除引用与删除记录："<<(keepPlan.removedRecords.isEmpty()?QStringList{"（无）"}:keepPlan.removedRecords);
+        if(!keepPlan.solidifiedEdges.isEmpty()){
+            details<<"将固化为显式 FS 关系的原有效约束：";
+            details<<keepPlan.solidifiedEdges;
+        }
+        if(!keepPlan.disappearedEdges.isEmpty()){
+            details<<"同时删除派生约束时将消失的有效约束：";
+            details<<keepPlan.disappearedEdges;
+        }
+        if(!keepPlan.affectedTasks.isEmpty()){
+            details<<"受影响任务：";
+            details<<keepPlan.affectedTasks;
+        }
+        QMessageBox choice(QMessageBox::Warning,"删除工序",
+            QString("删除工序 %1 及所属步骤和关系规则，并解除任务上的模板引用。\n"
+                    "默认“解除继承，保留施工逻辑”会将即将消失的生成关系固化为显式 FS；"
+                    "“同时删除派生约束”是破坏性操作。").arg(value(r,"name")),
+            QMessageBox::NoButton,&dialog);
+        auto *keepButton=choice.addButton("解除继承，保留施工逻辑",QMessageBox::AcceptRole);
+        auto *dropButton=choice.addButton("同时删除派生约束",QMessageBox::DestructiveRole);
+        auto *cancelButton=choice.addButton("取消",QMessageBox::RejectRole);
+        choice.setDefaultButton(cancelButton);
+        choice.setDetailedText(details.join("\n"));
+        choice.exec();
+        if(choice.clickedButton()==keepButton){
+            if(!keepPlan.diagnostics.isEmpty()){
+                QMessageBox::warning(&dialog,"无法保留施工逻辑",keepPlan.diagnostics.first().message);
+                return;
+            }
+            checked(&dialog,doc.applyChanges(rev,keepPlan.changes));
+            return;
+        }
+        if(choice.clickedButton()==dropButton){
+            QStringList lost=dropPlan.disappearedEdges;
+            QStringList affected=dropPlan.affectedTasks;
+            if(!dropPlan.diagnostics.isEmpty()){
+                QMessageBox::warning(&dialog,"删除工序",dropPlan.diagnostics.first().message);
+                return;
+            }
+            QMessageBox confirm(QMessageBox::Warning,"确认删除派生约束",
+                QString("将删除工序 %1 及其派生约束，且不会把它们固化为显式关系。\n"
+                        "请确认以下有效约束和受影响任务。").arg(value(r,"name")),
+                QMessageBox::NoButton,&dialog);
+            auto *confirmButton=confirm.addButton("确认删除派生约束",QMessageBox::DestructiveRole);
+            auto *confirmCancel=confirm.addButton("取消",QMessageBox::RejectRole);
+            confirm.setDefaultButton(confirmCancel);
+            QStringList text;
+            text<<"将消失的有效约束："<<(lost.isEmpty()?QStringList{"（无）"}:lost);
+            text<<"受影响任务："<<(affected.isEmpty()?QStringList{"（无）"}:affected);
+            confirm.setDetailedText(text.join("\n"));
+            confirm.exec();
+            if(confirm.clickedButton()==confirmButton)
+                checked(&dialog,doc.applyChanges(rev,dropPlan.changes));
+            return;
+        }
+        return;
+    }
+}
+
 void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selected){
     if(!doc.snapshot())return;
     if(selected=="+"){editBusiness(parent,doc,section,{});return;}
@@ -223,81 +303,7 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
             return;
         }
         auto r=entries[i];
-        if(section=="ROUTES"){
-            auto changes=doc.detachRoute(r.at.entity.toInt());
-            QStringList details;
-            for(const auto &change:changes)
-                details<<(change.after?"解除引用 ":"删除 ")+change.before->at.section+" "+change.before->at.entity;
-            QMessageBox prompt(QMessageBox::Warning,"删除路线",
-                "删除路线和步骤，并清除相关备用路线及物流任务上的路线引用？保留现有任务、实绩、通道和显式运输关系。",
-                QMessageBox::Yes|QMessageBox::Cancel,&dialog);
-            prompt.setDefaultButton(QMessageBox::Cancel);
-            prompt.setDetailedText(details.join("\n"));
-            if(prompt.exec()==QMessageBox::Yes)checked(&dialog,doc.applyChanges(rev,changes));
-            return;
-        }
-        if(section=="PROCESSES"){
-            const int processId=r.at.entity.toInt();
-            auto keepPlan=doc.planDetachProcess(processId,true);
-            auto dropPlan=doc.planDetachProcess(processId,false);
-            QStringList details;
-            details<<"解除引用与删除记录："<<(keepPlan.removedRecords.isEmpty()?QStringList{"（无）"}:keepPlan.removedRecords);
-            if(!keepPlan.solidifiedEdges.isEmpty()){
-                details<<"将固化为显式 FS 关系的原有效约束：";
-                details<<keepPlan.solidifiedEdges;
-            }
-            if(!keepPlan.disappearedEdges.isEmpty()){
-                details<<"同时删除派生约束时将消失的有效约束：";
-                details<<keepPlan.disappearedEdges;
-            }
-            if(!keepPlan.affectedTasks.isEmpty()){
-                details<<"受影响任务：";
-                details<<keepPlan.affectedTasks;
-            }
-            QMessageBox choice(QMessageBox::Warning,"删除工序",
-                QString("删除工序 %1 及所属步骤和关系规则，并解除任务上的模板引用。\n"
-                        "默认“解除继承，保留施工逻辑”会将即将消失的生成关系固化为显式 FS；"
-                        "“同时删除派生约束”是破坏性操作。").arg(value(r,"name")),
-                QMessageBox::NoButton,&dialog);
-            auto *keepButton=choice.addButton("解除继承，保留施工逻辑",QMessageBox::AcceptRole);
-            auto *dropButton=choice.addButton("同时删除派生约束",QMessageBox::DestructiveRole);
-            auto *cancelButton=choice.addButton("取消",QMessageBox::RejectRole);
-            choice.setDefaultButton(cancelButton);
-            choice.setDetailedText(details.join("\n"));
-            choice.exec();
-            if(choice.clickedButton()==keepButton){
-                if(!keepPlan.diagnostics.isEmpty()){
-                    QMessageBox::warning(&dialog,"无法保留施工逻辑",keepPlan.diagnostics.first().message);
-                    return;
-                }
-                checked(&dialog,doc.applyChanges(rev,keepPlan.changes));
-                return;
-            }
-            if(choice.clickedButton()==dropButton){
-                QStringList lost=dropPlan.disappearedEdges;
-                QStringList affected=dropPlan.affectedTasks;
-                if(!dropPlan.diagnostics.isEmpty()){
-                    QMessageBox::warning(&dialog,"删除工序",dropPlan.diagnostics.first().message);
-                    return;
-                }
-                QMessageBox confirm(QMessageBox::Warning,"确认删除派生约束",
-                    QString("将删除工序 %1 及其派生约束，且不会把它们固化为显式关系。\n"
-                            "请确认以下有效约束和受影响任务。").arg(value(r,"name")),
-                    QMessageBox::NoButton,&dialog);
-                auto *confirmButton=confirm.addButton("确认删除派生约束",QMessageBox::DestructiveRole);
-                auto *confirmCancel=confirm.addButton("取消",QMessageBox::RejectRole);
-                confirm.setDefaultButton(confirmCancel);
-                QStringList text;
-                text<<"将消失的有效约束："<<(lost.isEmpty()?QStringList{"（无）"}:lost);
-                text<<"受影响任务："<<(affected.isEmpty()?QStringList{"（无）"}:affected);
-                confirm.setDetailedText(text.join("\n"));
-                confirm.exec();
-                if(confirm.clickedButton()==confirmButton)
-                    checked(&dialog,doc.applyChanges(rev,dropPlan.changes));
-                return;
-            }
-            return;
-        }
+        if(section=="ROUTES" || section=="PROCESSES"){removeTemplate(dialog,doc,r);return;}
         QStringList refs;
         if(section=="RESOURCES")for(const auto &row:doc.records())if(row.at.section!=section)
             for(const auto &field:row.fields)if(!field.quoted && field.value==r.at.entity)
@@ -315,4 +321,5 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
     dialog.resize(820,510);
     dialog.exec();
 }
+
 }

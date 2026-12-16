@@ -1,10 +1,29 @@
 # 本机迁移验收清单
 
+## 2026-12-16 原生 GUI 增强回归
+
+Windows 11 x64，MSVC 2022、Qt 6.12.0、Ninja Release。使用临时工程和离屏 Qt，中文字体目录由 QT_QPA_FONTDIR 指定。构建目录沿用已有的 native-parity、cli-parity 和 legacy-parity。
+
+- 原生 GUI 9/9、纯 CLI 7/7、兼容构建 13/13。日志在 `build/p1-native.log`、`build/p1-cli.log`、`build/p1-legacy.log`。原生程序的 dumpbin 直接依赖中 Qt 模块为 Widgets、Gui、Core，见 `build/p1-deps.log`，原生目录未找到 QSQLITE。
+- `catalogAndCalendar` 覆盖工序搜索、切换关系、排序和重开、实例定位、路段耗时与通道容量同事务撤销、路线断点拒绝及反向后一次提交和撤销、夜间班次重开求解。日历字段独立性和跨月修改仍由 crewBatch 和 calendarIndependentFields 验证。
+- `publicLibraryTransfer` 在两个独立文档间双向复制并撤销。`selectedLibraryAndMappedHistory` 检查选择范围、编号重映射、颜色冲突、移除库后独立求解、工期变化后的基准导入和撤销。
+- `partialAnalysis` 使用 blocked.pf 对照共享报告的末级计数和部分状态。`nativeGallery` 创建两份历史并打开对比。`nativeEditing` 核对 GUI 和 CLI 结果、归档拒绝覆盖、来源检查、只读打开及批准撤销。
+- `build/p1-smoke.log` 记录三份示例临时副本。native.pfl 和海润装修.pfl 得到完整方案，coverage.pf 得到部分方案，退出码为 10。三份 validate 均返回 0，运行后副本与示例哈希一致。单次校验加求解含命令启动及 JSON 输出分别用时 71、543、62 毫秒，只作本机样本。
+- 100% 和 150% 的离屏图分别在 `build/native-parity/ui-renders/native/` 和 `native-hidpi/`。重点文件为 templates、site、project、calendar、analysis、history、library 的 PNG。150% 用 QT_SCALE_FACTOR=1.5 和 PF_TEST_HIDPI=1 运行 pfl_ui_tests，15 项通过，日志为 `build/p1-hidpi.log`。
+- 850×600 大项目连续撤销重做仍合并为一次求解请求，1320×820 示例可切换图表与分析页。未做对照版本性能基准，未完成人工键盘、复杂网络密集布局或 macOS、Linux 验收。离屏图只作布局证据。
+
 ## 原生 PFL · Windows 本轮
 
 Windows 11，Visual Studio 2022 x64、Qt 6.12.0、Ninja Release、BUILD_TESTING=ON。GUI/STORAGE 为 ON/OFF、ON/ON、OFF/OFF 的 CTest 分别通过 9/9、13/13、7/7。构建目录为 build/native-parity、build/legacy-parity、build/cli-parity。dumpbin /dependents 和打开 native.pfl 的离屏进程均未发现 QtSql，默认部署目录无 QSQLITE。
 
 新旧界面截图由 pfl_ui_tests 的 nativeGallery 和 ui_tests 的 pythonUiRenderGallery 生成，分别位于构建目录的 ui-renders/native 与 ui-renders/parity。离屏运行需指定具有中文字体的 QT_QPA_FONTDIR。运行 [tools/compare-native-gui.ps1](../tools/compare-native-gui.ps1) 可将 14 组截图打包为 build/native-parity-comparison.html。截图采用不同工程数据，只用于查看入口与布局。nativeBusinessForms 验证工种引用、通道容量、后继选择、实绩、分数需求和首段分钟保存重开。nativeEditing 在文件对话框中保存窗口求解结果，解码后与 CLI 报告对比，并通过窗口加载 CLI 的结果文件。largeProjectDebounce 在 850×600 窗口和海润装修临时副本上验证连续修改合并请求和不自动保存。crewBatch 验证跨月出勤、每日容量保留和关闭管理器后只求解一次。QT_SCALE_FACTOR=1.5 的原生离屏测试通过，仍待人工及其他平台验收。详见[逐项对照](NATIVE_GUI_PARITY.md)。
+
+## 2026-12-16 P0 补充回归
+
+- `splitSupplementNeedsChoice` 在修补前复现了单作业面手工边在保存重开后被默认复制的问题。修补后未选择策略时拒绝补建，字节、版本与撤销历史保持不变。显式仅新增模式保留原边、BOM 和 CRLF 注释。
+- `splitWholeConstraints` 验证多前驱和多后继、共同关系显式复制和局部边排除。`splitPreviewAndUndo` 验证主窗口确认拆分后仅触发一次自动排程，以及保存重开后的工作日间隔。
+- `detachProcessKeepsEffectiveEdges` 对删除前、固化后和重开后的求解日期逐边核验 FS 间隔。预演失败时只返回诊断与预览信息，变更集为空。
+- `calendarIndependentFields` 增加跨月出勤、容量、备注同时提交，验证单次撤销、重做、保存重开及 CLI 与文档求解报告一致。
 
 ## 2026-12-15 原生 PFL 正确性修复（P0-01 / P0-02 / P0-03）
 

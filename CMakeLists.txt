@@ -56,7 +56,7 @@ if(PLANFORGE_BUILD_GUI)
   target_link_libraries(planforge_task_form PUBLIC planforge_core Qt6::Widgets)
   add_library(planforge_pfl_ui
     src/ui/pfl_window.cpp src/ui/pfl_window_p.h src/ui/pfl_layout.cpp src/ui/pfl_results.cpp
-    src/ui/pfl_forms.cpp src/ui/pfl_managers.cpp src/ui/pfl_relations.cpp)
+    src/ui/pfl_forms.cpp src/ui/pfl_managers.cpp src/ui/pfl_catalog.cpp src/ui/pfl_relations.cpp)
   target_include_directories(planforge_pfl_ui PUBLIC src)
   target_link_libraries(planforge_pfl_ui PUBLIC planforge_charts planforge_text Qt6::Concurrent PRIVATE planforge_task_form)
   if(PLANFORGE_BUILD_STORAGE)

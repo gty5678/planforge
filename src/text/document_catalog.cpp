@@ -88,12 +88,11 @@ ProjectDocument::ProcessDetachPlan ProjectDocument::planDetachProcess(int id,boo
     auto errors=baselineDraft.applyChanges(revision_,baseline);
     if(!errors.isEmpty()){
         plan.diagnostics=errors;
-        plan.changes=baseline;
         return plan;
     }
     const auto afterSnapshot=baselineDraft.snapshot();
     for(const auto &d:afterSnapshot->model.dependencies)after[{d.predecessor,d.successor}]=d;
-    QVector<Dependency> disappeared,conflicts;
+    QVector<Dependency> disappeared;
     for(auto it=before.cbegin();it!=before.cend();++it){
         const auto &old=it.value();
         const auto found=after.constFind(it.key());
@@ -107,27 +106,17 @@ ProjectDocument::ProcessDetachPlan ProjectDocument::planDetachProcess(int id,boo
             plan.diagnostics.append({{path_,{},{}},"PFL500",
                 QString("删除工序会使关系 %1 的间隔、日历或类别发生变化，无法保持原有施工逻辑")
                     .arg(edgeLabel(old,names))});
-            conflicts.append(old);
         }
     }
     for(auto it=after.cbegin();it!=after.cend();++it){
         if(before.contains(it.key()))continue;
         plan.diagnostics.append({{path_,{},{}},"PFL500",
             QString("删除工序会产生新的有效关系 %1，拒绝静默改变施工逻辑").arg(edgeLabel(it.value(),names))});
-        conflicts.append(it.value());
     }
     for(int taskId:std::as_const(affectedIds))plan.affectedTasks<<activityLabel(names,taskId);
+    if(!plan.diagnostics.isEmpty())return plan;
     if(!preserveDerived){
         plan.changes=baseline;
-        return plan;
-    }
-    if(!plan.diagnostics.isEmpty()){
-        plan.changes=baseline;
-        if(!conflicts.isEmpty()){
-            auto duplicate=explicitDependency(conflicts.first(),names);
-            plan.changes.append(Change{{},duplicate});
-            plan.changes.append(Change{{},duplicate});
-        }
         return plan;
     }
     QVector<Change> candidate=baseline;
@@ -143,7 +132,6 @@ ProjectDocument::ProcessDetachPlan ProjectDocument::planDetachProcess(int id,boo
     auto finalErrors=finalDraft.applyChanges(revision_,candidate);
     if(!finalErrors.isEmpty()){
         plan.diagnostics=finalErrors;
-        plan.changes=candidate;
         return plan;
     }
     const auto finalSnapshot=finalDraft.snapshot();
@@ -151,7 +139,6 @@ ProjectDocument::ProcessDetachPlan ProjectDocument::planDetachProcess(int id,boo
     for(const auto &d:finalSnapshot->model.dependencies)finalEdges[{d.predecessor,d.successor}]=d;
     if(finalEdges.size()!=before.size()){
         plan.diagnostics.append({{path_,{},{}},"PFL500","固化声明关系后有效约束数量与原施工逻辑不一致"});
-        plan.changes=candidate;
         return plan;
     }
     for(auto it=before.cbegin();it!=before.cend();++it){
@@ -159,14 +146,13 @@ ProjectDocument::ProcessDetachPlan ProjectDocument::planDetachProcess(int id,boo
         if(found==finalEdges.cend() || !sameEffective(it.value(),found.value())){
             plan.diagnostics.append({{path_,{},{}},"PFL500",
                 QString("固化声明关系后 %1 的约束与原施工逻辑不一致").arg(edgeLabel(it.value(),names))});
-            plan.changes=candidate;
             return plan;
         }
     }
     plan.changes=candidate;
     return plan;
 }
-QVector<ProjectDocument::Change> ProjectDocument::copyProcesses(const ProjectDocument &source) const {
+QVector<ProjectDocument::Change> ProjectDocument::copyProcesses(const ProjectDocument &source,const QSet<int> &selection) const {
     if(!input_ || !source.input_)return {};
     const QStringList sections{"PROCESSES","WORK_STEPS","PROCESS_LINKS","STEP_LINKS"};
     QMap<QString,QSet<int>> occupied;
@@ -174,7 +160,19 @@ QVector<ProjectDocument::Change> ProjectDocument::copyProcesses(const ProjectDoc
     QMap<QString,int> cursor;
     for(const auto &r:syntax_)if(sections.contains(r.at.section))
         occupied[r.at.section].insert(r.at.entity.toInt());
-    for(const auto &r:source.syntax_)if(sections.contains(r.at.section)){
+    auto include=[&](const Record &r){
+        const auto &section=r.at.section;
+        if(!sections.contains(section))return false;
+        if(selection.isEmpty())return true;
+        if(section=="PROCESSES")return selection.contains(r.at.entity.toInt());
+        if(section=="WORK_STEPS")return selection.contains(field(r,"process").toInt());
+        auto owner=[&](QString key){
+            auto id=field(r,key).toInt();
+            return section=="PROCESS_LINKS"?id:source.input_->catalog.steps.value(id).templateId;
+        };
+        return selection.contains(owner("from")) && selection.contains(owner("to"));
+    };
+    for(const auto &r:source.syntax_)if(include(r)){
         auto &next=cursor[r.at.section];
         do{
             if(next==INT_MAX)throw std::overflow_error("模板编号空间已满");
@@ -186,7 +184,7 @@ QVector<ProjectDocument::Change> ProjectDocument::copyProcesses(const ProjectDoc
     QSet<QString> trades;
     for(auto r:source.syntax_){
         const auto &section=r.at.section;
-        if(!sections.contains(section))continue;
+        if(!include(r))continue;
         auto map=[&](QString key,QString target){
             auto old=field(r,key).toInt();
             r.fields[key].value=QString::number(ids.value(target).value(old));

@@ -150,7 +150,8 @@ inline const QMap<QString,QString> titles{
     {"DELIVERIES","到货"},{"ACTUAL_CONSUMPTION","实际消耗"},{"SPACE_STATE","空间状态"},
     {"SPACE_EFFECTS","完成效果"},{"SPACE_CONDITIONS","空间前提"}
 };
-void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr);
+void removeTemplate(QDialog &,ProjectDocument &,const Record &);
+void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr,QString owner={});
 void batchSite(QWidget *,ProjectDocument &,QString);
 void batchLinks(QWidget *,ProjectDocument &,bool);
 void sequenceDialog(QWidget *,ProjectDocument &);

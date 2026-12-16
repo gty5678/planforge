@@ -47,6 +47,7 @@ private:
     QLabel *tradeLegend=new QLabel;
     QLineEdit *timelineFilter=new QLineEdit;
     QTreeWidget *crewCalendar=new QTreeWidget;
+    QTreeWidget *analysis=new QTreeWidget;
     QTreeWidget *timeline=new QTreeWidget;
     QCalendarWidget *crewMonth=new QCalendarWidget;
     QCheckBox *filterCrew=new QCheckBox("只显示所选日期");
@@ -76,6 +77,7 @@ private:
     void publish(const text::Input &input,const ScheduleResult &result);
     void resultDialog(bool save);
     void solve();
+    void instantiateTemplate(int id,bool route);
     void closeEvent(QCloseEvent *e) override {if(leave())e->accept();else e->ignore();}
 public:
     ~PflWindow() override {if(cancel)cancel->store(true);}

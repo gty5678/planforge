@@ -227,7 +227,7 @@ void splitFaces(QWidget *parent,text::ProjectDocument &doc,int id){
         durations[r.id]=spin;
     }
     form.row("",table);
-    form.row("",new QLabel("拆分后原任务每条入边传播到所有作业面子任务，每条出边从所有子任务连接到原后继；不会自动串联各作业面。"));
+    if(existing.isEmpty())form.row("",new QLabel("拆分后原任务每条入边传播到所有作业面子任务，每条出边从所有子任务连接到原后继；不会自动串联各作业面。"));
     auto *all=new QSpinBox;
     all->setRange(0,INT_MAX);
     form.row("统一分钟",all);
@@ -238,10 +238,11 @@ void splitFaces(QWidget *parent,text::ProjectDocument &doc,int id){
     if(!existing.isEmpty()){
         policyBox=new QComboBox;
         policyBox->setObjectName("splitInheritance");
-        policyBox->addItem("整体继承原任务外部约束（默认）",int(ProjectDocument::SplitPolicy::Whole));
+        policyBox->addItem("有外部关系时请明确选择",int(ProjectDocument::SplitPolicy::Whole));
+        policyBox->addItem("复制所有已有子任务的共同外部关系",int(ProjectDocument::SplitPolicy::CopyCommon));
         policyBox->addItem("仅新增作业面，不继承外部约束",int(ProjectDocument::SplitPolicy::AddOnly));
         form.row("补建作业面继承",policyBox);
-        form.row("",new QLabel("只传播所有已有子任务共同且参数一致的整体约束；局部手工边不会传播。"));
+        form.row("",new QLabel("共同关系可能包含手工边，尤其是仅有一个子任务时。请核对预览。"));
     }
     if(!form.submit() || rev!=doc.revision())return;
     QMap<int,int> minutes;
@@ -307,12 +308,14 @@ void splitFaces(QWidget *parent,text::ProjectDocument &doc,int id){
     details<<(addedEdges.isEmpty()?QStringList{"（无）"}:addedEdges);
     details<<"将移除或替换的原关系：";
     details<<(removedEdges.isEmpty()?QStringList{"（无）"}:removedEdges);
-    const bool whole=policy==ProjectDocument::SplitPolicy::Whole;
-    details<<"继承策略："<<(whole?"整体继承原任务外部约束（默认）":"仅新增作业面，不继承外部约束");
+    const QString strategy=!policyBox?"初次拆分，整体继承":
+        policy==ProjectDocument::SplitPolicy::Whole?"无可继承的外部关系":policyBox->currentText();
+    details<<"继承策略："<<strategy;
     QMessageBox confirm(QMessageBox::Question,"拆分预览",
         QString("将新增 %1 个子任务、新增 %2 条关系，并移除或替换 %3 条原关系。\n确认应用本次拆分？")
             .arg(newTasks.size()).arg(addedEdges.size()).arg(removedEdges.size()),
         QMessageBox::Ok|QMessageBox::Cancel,parent);
+    if(policyBox)confirm.setInformativeText(strategy+"。请展开详细信息核对关系。");
     confirm.setDefaultButton(QMessageBox::Cancel);
     confirm.setDetailedText(details.join("\n"));
     if(confirm.exec()!=QMessageBox::Ok)return;

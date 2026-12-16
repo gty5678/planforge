@@ -22,19 +22,118 @@ void projectSettings(QWidget *parent,ProjectDocument &doc){
     start->setDisplayFormat("yyyy-MM-dd HH:mm:ss.zzz");
     start->setCalendarPopup(true);
     form.row("开工时刻",start);
-    form.line(settings,"required_finish","要求完工",false,"yyyy-MM-dd");
-    form.line(settings,"data_date","基准日",false,"yyyy-MM-dd");
+    auto dateField=[&](QString key,QString label){
+        auto *date=new QDateEdit;
+        date->setObjectName(key);
+        date->setCalendarPopup(true);
+        date->setDisplayFormat("yyyy-MM-dd");
+        date->setDateRange(QDate(1,1,1),QDate(9999,12,31));
+        bool enabled=settings.fields.contains(key);
+        date->setDate(enabled?QDate::fromString(value(settings,key),Qt::ISODate):input->model.projectStart.date());
+        auto *check=new QCheckBox("指定");
+        check->setChecked(enabled);
+        date->setEnabled(enabled);
+        QObject::connect(check,&QCheckBox::toggled,date,&QWidget::setEnabled);
+        auto *panel=new QWidget;
+        auto *row=new QHBoxLayout(panel);
+        row->setContentsMargins(0,0,0,0);
+        row->addWidget(check);row->addWidget(date,1);
+        form.row(label,panel);
+        return [=,&settings]{put(settings,key,check->isChecked()?date->date().toString(Qt::ISODate):QString());};
+    };
+    auto finish=dateField("required_finish","要求完工");
+    auto baseline=dateField("data_date","基准日");
     form.choice(settings,"objective","优化目标",{"stable","earliest","continuity"},"stable");
     form.choice(settings,"resource_leveling","资源平衡",{"delay","allow_overload"},"delay");
-    form.line(settings,"crew_max_daily_hours","班组每日工时",false,"默认 8，无上限填 none");
-    form.line(settings,"crew_max_consecutive_days","连续工作天数");
+    auto *hours=new QDoubleSpinBox;
+    hours->setObjectName("crew_max_daily_hours");
+    hours->setDecimals(6);
+    hours->setRange(0,24);
+    hours->setSingleStep(0.5);
+    hours->setSpecialValueText("无限制");
+    hours->setValue(input->options.crewMaxDailyHours.value_or(0));
+    double originalHours=hours->value();
+    form.row("每日工时上限",hours);
+    auto *streak=new QSpinBox;
+    streak->setRange(0,INT_MAX);
+    streak->setSpecialValueText("无限制");
+    int originalDays=value(settings,"crew_max_consecutive_days").toInt();
+    streak->setValue(originalDays);
+    form.row("连续工作天数",streak);
     QString weekdays="Mon,Tue,Wed,Thu,Fri";
     form.choice(settings,"workdays","工作日",{weekdays,weekdays+",Sat,Sun"},weekdays);
     QStringList sessions;
     for(auto [a,b]:input->model.calendar.sessions)sessions<<a.toString("HH:mm")+"-"+b.toString("HH:mm");
-    form.line(settings,"sessions","有效班次",false,sessions.join(','));
+    auto *shifts=new QTableWidget(0,2);
+    shifts->setObjectName("sessions");
+    shifts->setHorizontalHeaderLabels({"开始","结束"});
+    shifts->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    shifts->setFixedHeight(136);
+    form.row("有效班次",shifts);
+    auto *total=new QLabel;
+    auto read=[&]{
+        QStringList parts;
+        for(int i=0;i<shifts->rowCount();++i){
+            auto time=[&](int c){return static_cast<QTimeEdit *>(shifts->cellWidget(i,c))->time().toString("HH:mm");};
+            parts<<time(0)+"-"+time(1);
+        }
+        parts.sort();
+        return parts;
+    };
+    auto validate=[&]{
+        int minutes=0;
+        QTime previous;
+        auto parts=read();
+        for(auto part:parts){
+            auto a=QTime::fromString(part.left(5),"HH:mm"),b=QTime::fromString(part.right(5),"HH:mm");
+            if(a>=b || a<previous){total->setText("班次重叠、逆序或跨午夜，请调整");return false;}
+            minutes+=a.secsTo(b)/60;
+            previous=b;
+        }
+        total->setText(minutes?parts.join("，")+QString(" · 共 %1 分钟").arg(minutes):"至少需要一个班次");
+        return minutes>0;
+    };
+    auto append=[&](QTime a,QTime b){
+        int row=shifts->rowCount();
+        shifts->insertRow(row);
+        for(int c=0;c<2;++c){
+            auto *time=new QTimeEdit(c?b:a);
+            time->setDisplayFormat("HH:mm");
+            shifts->setCellWidget(row,c,time);
+            QObject::connect(time,&QTimeEdit::timeChanged,shifts,validate);
+        }
+        shifts->setCurrentCell(row,0);
+        validate();
+    };
+    for(auto [a,b]:input->model.calendar.sessions)append(a,b);
+    auto *controls=new QWidget;
+    auto *bar=new QHBoxLayout(controls);
+    bar->setContentsMargins(0,0,0,0);
+    auto action=[&](QString text,auto fn){
+        auto *b=new QPushButton(text);
+        bar->addWidget(b);
+        QObject::connect(b,&QPushButton::clicked,shifts,fn);
+    };
+    action("新增",[&]{append({8,0},{12,0});});
+    action("删除",[&]{shifts->removeRow(shifts->currentRow());validate();});
+    action("午间",[&]{append({12,0},{13,0});});
+    action("夜间",[&]{append({19,0},{21,0});});
+    action("排序",[&]{
+        auto parts=read();
+        shifts->setRowCount(0);
+        for(auto part:parts)append(QTime::fromString(part.left(5),"HH:mm"),QTime::fromString(part.right(5),"HH:mm"));
+    });
+    form.row("",controls);
+    total->setWordWrap(true);
+    form.row("生效预览",total);
+    form.resize(640,740);
     form.flag(settings,"ignore_noise","忽略噪音限制");
     while(form.submit()){
+        if(!validate())continue;
+        finish();baseline();
+        if(hours->value()!=originalHours)put(settings,"crew_max_daily_hours",hours->value()==0?QString("none"):QString::number(hours->value(),'g',12));
+        if(streak->value()!=originalDays)put(settings,"crew_max_consecutive_days",QString::number(streak->value()));
+        if(read()!=sessions)put(settings,"sessions",read().join(','));
         if(start->dateTime()!=input->model.projectStart)put(settings,"start",timestamp(start->dateTime()));
         QVector<Change> changes;
         auto remaining=settings.fields;
@@ -93,7 +192,20 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
     layout->addLayout(form);
     auto *month=new QCalendarWidget;
     month->setSelectedDate(input->model.projectStart.date());
-    form->addRow("选择日期",month);
+    auto *dates=new QWidget;
+    auto *pair=new QHBoxLayout(dates);
+    pair->setContentsMargins(0,0,0,0);
+    pair->addWidget(month);
+    auto *modified=new QListWidget;
+    modified->setObjectName("modifiedDates");
+    modified->setMaximumWidth(150);
+    modified->setToolTip("已修改日期，双击定位");
+    for(const auto &r:existing)if(!modified->findItems(value(r,"@date"),Qt::MatchExactly).size())modified->addItem(value(r,"@date"));
+    modified->sortItems();
+    pair->addWidget(modified);
+    form->addRow("选择日期",dates);
+    auto locate=[=](QListWidgetItem *item){month->setSelectedDate(QDate::fromString(item->text(),Qt::ISODate));};
+    QObject::connect(modified,&QListWidget::itemDoubleClicked,month,locate);
     for(const auto &r:source){
         if(r.at.section!=exceptionSection || value(r,"@id")!=exceptionId)continue;
         const auto date=QDate::fromString(value(r,"@date"),Qt::ISODate);
@@ -213,7 +325,8 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
             summary->setText(text+"。请先加入至少一个日期。");
             return;
         }
-        text+="："+list.join("、");
+        text+="："+list.mid(0,6).join("、");
+        if(list.size()>6)text+=" … "+list.last()+"（全部日期见上表）";
         const auto attendance=dataLabel(attendanceMode);
         text+="\n出勤："+attendanceText(attendance);
         if(!project)text+="；容量："+capacityText(dataLabel(capacityMode));
@@ -224,7 +337,7 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
             for(const auto &day:list)
                 if(!existing.contains(calendarKey(exceptionSection,exceptionId,day)))missing<<day;
             if(!missing.isEmpty())
-                text+="\n提示：以下日期没有例外记录，仅设置备注会被拒绝："+missing.join("、");
+                text+="\n提示：以下日期没有例外记录，仅设置备注会被拒绝："+missing.mid(0,4).join("、");
         }
         summary->setText(text);
     };
@@ -245,6 +358,26 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
         if(days->findItems(day,Qt::MatchExactly).isEmpty())days->addItem(day);
         updateSummary();
     });
+    QObject::connect(days,&QListWidget::itemDoubleClicked,month,locate);
+    auto *until=new QDateEdit(month->selectedDate());
+    until->setObjectName("rangeEnd");
+    until->setCalendarPopup(true);
+    until->setDisplayFormat("yyyy-MM-dd");
+    dateButtons->addWidget(until);
+    for(bool weekend:{false,true}){
+        auto *range=new QPushButton(weekend?"仅加入周末":"加入至该日");
+        dateButtons->addWidget(range);
+        QObject::connect(range,&QPushButton::clicked,&dialog,[&,weekend]{
+            auto first=month->selectedDate(),last=until->date();
+            if(last<first)std::swap(first,last);
+            if(first.daysTo(last)>3660){QMessageBox::warning(&dialog,"日期范围","每次最多选择 3661 天");return;}
+            QSet<QString> known;
+            for(int i=0;i<days->count();++i)known.insert(days->item(i)->text());
+            for(auto d=first;d<=last;d=d.addDays(1))
+                if((!weekend || d.dayOfWeek()>5) && !known.contains(d.toString(Qt::ISODate)))days->addItem(d.toString(Qt::ISODate));
+            updateSummary();
+        });
+    }
     QObject::connect(discard,&QPushButton::clicked,&dialog,[&]{
         for(auto *item:days->selectedItems())delete item;
         updateSummary();
@@ -414,11 +547,18 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
     dialog.exec();
 }
 namespace forms {
-void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::optional<Record> original,QVector<Change> *batch){
+void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::optional<Record> original,QVector<Change> *batch,QString owner){
     auto rev=doc.revision();
     auto source=doc.records();
     auto r=original.value_or(Record{});
     r.at.section=section;
+    if(!owner.isEmpty()){
+        if(section=="STEP_LINKS")source.removeIf([&](const Record &step){
+            return step.at.section=="WORK_STEPS" && value(step,"process")!=owner;
+        });
+        if(!original && section!="STEP_LINKS")
+            put(r,section=="WORK_STEPS"?"process":section=="ROUTE_STEPS"?"route":"from",owner);
+    }
     auto id=QString::number(doc.nextId(section));
     Form f(parent,titles.value(section));
     auto name=[&]{return f.line(r,"name","名称",true);};
@@ -435,6 +575,7 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
         f.line(r,"start","实际开始",false,"yyyy-MM-ddTHH:mm:ss");
         f.line(r,"finish","实际结束");
     };
+    std::optional<Record> accessBefore;
     Record access;
     access.at.section="RESOURCES";
     if(section=="TRADES"){
@@ -514,7 +655,20 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
             f.line(access,"capacity","新通道容量",false,"1");
             f.flag(access,"enabled","启用通道",true);
             f.flag(access,"is_workface","兼作作业面");
-        }else f.row("通道",new QLabel(value(r,"resource")+"（在施工资源中调整容量和启停）"));
+        }else{
+            for(const auto &row:source)if(row.at.section=="RESOURCES" && row.at.entity==value(r,"resource")){
+                accessBefore=row;
+                access=row;
+                f.row("关联通道",new QLabel(row.at.entity+" "+value(row,"name")));
+                f.line(access,"capacity","通道容量",false,"1");
+                f.flag(access,"enabled","启用通道",true);
+                f.line(access,"available_from","通道启用日期",false,"yyyy-MM-dd");
+                f.line(access,"available_until","通道停用日期",false,"yyyy-MM-dd");
+                f.reference(access,"activation","启用事件",source,{"EVENTS"});
+                f.reference(access,"deactivation","停用事件",source,{"EVENTS"});
+                break;
+            }
+        }
     }else if(section=="ROUTES"){
         name();notes();trade();
         ref("alternative","替代路线","ROUTES");
@@ -533,6 +687,7 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
                     last=std::max(last,step.sortOrder);
                 if(!position->isModified())position->setText(QString::number(qint64(last)+10));
             });
+            if(!owner.isEmpty())route->currentIndexChanged(route->currentIndex());
             QObject::connect(segment,&QComboBox::currentIndexChanged,&f,[=]{
                 if(!minutes->isModified())minutes->setText(QString::number(catalog.segments.value(segment->currentData().toInt()).travelMinutes));
             });
@@ -598,8 +753,8 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
         }
         QVector<Change> changes{{original,r}};
         if(!access.fields.isEmpty()){
-            put(access,"name",value(r,"name"),true);
-            changes.append(Change{{},access});
+            if(!accessBefore)put(access,"name",value(r,"name"),true);
+            changes.append(Change{accessBefore,access});
         }
         if(batch){*batch+=changes;return;}
         if(checked(parent,doc.applyChanges(rev,changes)) || rev!=doc.revision())break;

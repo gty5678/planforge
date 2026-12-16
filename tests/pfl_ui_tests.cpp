@@ -24,6 +24,7 @@ using pf::LagCalendar;
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QTabWidget>
+#include <QTabBar>
 #include <QTreeWidget>
 #include <QTableWidget>
 #include <QDialogButtonBox>
@@ -265,6 +266,160 @@ private slots:
         QCOMPARE(after->model.tasks[1].execution.status,pf::ExecutionStatus::Unknown);
         QCOMPARE(after->model.tasks[2].execution.status,pf::ExecutionStatus::Unknown);
     }
+    void catalogAndCalendar(){
+        QTemporaryDir dir;
+        auto path=dir.filePath("sample.pfl");
+        QVERIFY(QFile::copy(QString(EXAMPLES_DIR)+"native.pfl",path));
+        ProjectDocument doc;
+        QVERIFY(doc.open(path).isEmpty());
+        auto original=doc.bytes();
+        QTimer::singleShot(0,[]{
+            auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            form->findChild<QLineEdit *>("capacity")->setText("4");
+            form->findChild<QLineEdit *>("travel_minutes")->setText("25");
+            form->accept();
+        });
+        pf::ui::manage(nullptr,doc,"PATH_SEGMENTS","1");
+        QCOMPARE(doc.snapshot()->catalog.segments[1].travelMinutes,25);
+        QCOMPARE(doc.snapshot()->model.availableResources->first().capacity,4.0);
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),original);
+        auto click=[](QWidget *dialog,QString name){
+            for(auto *b:dialog->findChildren<QPushButton *>())if(b->text()==name){b->click();return;}
+            QFAIL("missing button");
+        };
+        QTimer::singleShot(0,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            auto *tree=dialog->findChild<QTreeWidget *>("catalogDetails");
+            auto *search=dialog->findChild<QLineEdit *>();
+            auto *tabs=dialog->findChild<QTabBar *>("detailTabs");
+            QTimer::singleShot(10000,dialog,&QDialog::reject);
+            QCOMPARE(tree->topLevelItemCount(),2);
+            search->setText("不存在");
+            QCOMPARE(tree->topLevelItemCount(),0);
+            search->clear();
+            tabs->setCurrentIndex(1);
+            QCOMPARE(tree->topLevelItemCount(),1);
+            tabs->setCurrentIndex(0);
+            tree->setCurrentItem(tree->topLevelItem(1));
+            QTimer::singleShot(0,[]{qobject_cast<QMessageBox *>(QApplication::activeModalWidget())->button(QMessageBox::Yes)->click();});
+            click(dialog,"上移");
+            QCOMPARE(tree->topLevelItem(0)->text(0),"2");
+            tabs->setCurrentIndex(3);
+            QCOMPARE(tree->topLevelItemCount(),3);
+            tree->setCurrentItem(tree->topLevelItem(1));
+            click(dialog,"定位任务");
+        });
+        QCOMPARE(pf::ui::catalogWorkspace(nullptr,doc,false,[](int,bool){}),"T2");
+        QVERIFY(doc.save().isEmpty());
+        ProjectDocument reopened;
+        QVERIFY(reopened.open(path).isEmpty());
+        QCOMPARE(reopened.snapshot()->catalog.steps[2].sortOrder,1);
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),original);
+        QTimer::singleShot(0,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QTimer::singleShot(10000,dialog,&QDialog::reject);
+            QTimer::singleShot(0,[&]{
+                auto *draft=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                auto *list=draft->findChild<QListWidget *>();
+                click(draft,"追加路段");
+                auto *ok=draft->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+                QVERIFY(!ok->isEnabled());
+                list->itemDoubleClicked(list->item(1));
+                QVERIFY(ok->isEnabled());
+                draft->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+            });
+            click(dialog,"路线草稿");
+            dialog->reject();
+        });
+        pf::ui::catalogWorkspace(nullptr,doc,true,[](int,bool){});
+        QCOMPARE(doc.snapshot()->catalog.routeSteps.size(),2);
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),original);
+        QTimer::singleShot(0,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            click(dialog,"夜间");
+            dialog->accept();
+        });
+        pf::ui::projectSettings(nullptr,doc);
+        QCOMPARE(doc.snapshot()->model.calendar.sessions.last().second,QTime(21,0));
+        QVERIFY(doc.save().isEmpty());
+        QVERIFY(reopened.open(path).isEmpty());
+        QCOMPARE(reopened.snapshot()->model.calendar.sessions,doc.snapshot()->model.calendar.sessions);
+        QVERIFY(pf::text::solve(*reopened.snapshot()).publishable());
+    }
+    void publicLibraryTransfer(){
+        QTemporaryDir dir;
+        ProjectDocument doc,library;
+        auto path=dir.filePath("project.pfl"),file=dir.filePath("library.pfl");
+        QVERIFY(QFile::copy(QString(EXAMPLES_DIR)+"native.pfl",path));
+        QVERIFY(doc.open(path).empty());
+        QVERIFY(library.create(file).empty());
+        auto original=doc.bytes();
+        auto click=[](QWidget *w,QString name){
+            for(auto *b:w->findChildren<QPushButton *>())if(b->text()==name){b->click();return;}
+            QFAIL("missing action");
+        };
+        auto choose=[]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            auto *list=dialog->findChild<QListWidget *>("processChoices");
+            QVERIFY(list && list->count());
+            list->item(0)->setCheckState(Qt::Checked);
+            auto folder=QString(UI_RENDER_DIRECTORY)+(qEnvironmentVariableIsSet("PF_TEST_HIDPI")?"/native-hidpi":"/native");
+            QDir().mkpath(folder);
+            QVERIFY(dialog->grab().save(folder+"/library.png"));
+            dialog->accept();
+        };
+        QTimer::singleShot(0,[&]{
+            auto *workspace=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QTimer::singleShot(0,[&]{
+                auto *picker=qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+                QVERIFY(picker);
+                connect(picker,&QDialog::accepted,this,[&]{
+                    QTimer::singleShot(0,[&]{
+                        auto *manager=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                        QTimer::singleShot(0,choose);
+                        click(manager,"选择工程工序复制到库");
+                        click(manager,"保存公共库");
+                        QCOMPARE(doc.bytes(),original);
+                        QTimer::singleShot(0,choose);
+                        click(manager,"选择库工序复制到当前工程");
+                        manager->accept();
+                    });
+                });
+                picker->selectFile(file);
+                QMetaObject::invokeMethod(picker,"accept",Qt::QueuedConnection);
+            });
+            click(workspace,"打开公共库");
+            workspace->accept();
+        });
+        pf::ui::catalogWorkspace(nullptr,doc,false,[](int,bool){});
+        QVERIFY(library.open(file).empty());
+        QCOMPARE(library.snapshot()->catalog.steps.size(),2);
+        QVERIFY(library.snapshot()->model.tasks.empty());
+        QCOMPARE(doc.snapshot()->catalog.steps.size(),4);
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),original);
+    }
+    void partialAnalysis(){
+        QTemporaryDir dir;
+        auto path=dir.filePath("blocked.pf");
+        QVERIFY(QFile::copy(QString(EXAMPLES_DIR)+"blocked.pf",path));
+        ProjectDocument doc;
+        QVERIFY(doc.open(path).empty());
+        auto input=*doc.snapshot();
+        auto result=pf::text::solve(input);
+        QVERIFY(!result.isComplete());
+        QTreeWidget tree;
+        pf::ui::populateAnalysis(&tree,input,result);
+        QVERIFY(tree.topLevelItem(0)->text(0).startsWith("部分方案"));
+        QVERIFY(tree.topLevelItem(1)->childCount()>0);
+        auto report=pf::text::report(input,result);
+        QCOMPARE(tree.topLevelItem(0)->child(0)->text(1),QString("%1 / %2").arg(report["summary"].toObject()["scheduled_leaf_count"].toInt())
+            .arg(report["summary"].toObject()["pending_leaf_count"].toInt()));
+        QVERIFY(!doc.dirty());
+    }
     void nativeGallery(){
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -293,6 +448,10 @@ private slots:
                 QTest::qWait(20);
                 QVERIFY(w->grab().save(folder+"/"+name+".png"));
             };
+            auto *analysis=window->findChild<QTreeWidget *>("scheduleAnalysis");
+            QVERIFY(analysis && analysis->topLevelItemCount()==4);
+            tabs->setCurrentWidget(analysis);
+            capture(window.get(),"analysis");
             QStringList pages{"tasks","gantt","network","network-single"};
             for(int i=0;i<pages.size();++i){
                 tabs->setCurrentIndex(i);
@@ -323,6 +482,25 @@ private slots:
             modal("项目设置","project");
             modal("项目日历","calendar");
             modal("工序库","templates");
+            modal("现场空间","site");
+            QTimer::singleShot(0,[&]{
+                auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QTimer::singleShot(10000,dialog,&QDialog::reject);
+                auto *archives=dialog->findChild<QTreeWidget *>("archives");
+                QVERIFY(archives);
+                for(auto *button:dialog->findChildren<QPushButton *>())if(button->text()=="归档当前"){
+                    button->click();button->click();
+                }
+                QCOMPARE(archives->topLevelItemCount(),2);
+                capture(dialog,"history");
+                archives->selectAll();
+                for(auto *button:dialog->findChildren<QPushButton *>())if(button->text()=="对比两次"){
+                    QTimer::singleShot(0,[]{QApplication::activeModalWidget()->close();});
+                    button->click();
+                }
+                dialog->reject();
+            });
+            trigger("历史浏览器");
             modal("施工资源","resources");
             modal("约束关系","relations");
             modal("通行路段","paths");
@@ -343,7 +521,7 @@ private slots:
                 auto *form=QApplication::activeModalWidget();
                 QCOMPARE(form->findChild<QDateTimeEdit *>("projectStart")->time(),QTime(8,0));
                 form->findChild<QLineEdit *>("name")->setText("施工 \"甲\"");
-                form->findChild<QLineEdit *>("crew_max_daily_hours")->setText("none");
+                form->findChild<QDoubleSpinBox *>("crew_max_daily_hours")->setValue(0);
                 form->findChild<QDateTimeEdit *>("projectStart")->setTime(QTime(8,30,25));
                 form->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
             });
@@ -557,6 +735,15 @@ private slots:
         QCOMPARE(published.count(),1);
         auto history=dir.filePath("history.json");
         pf::ui::archiveResult(history,doc.bytes(),decoded,path);
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,pf::ui::archiveResult(history,doc.bytes(),decoded,path));
+        auto archive=pf::ui::readArchive(history);
+        QCOMPARE(archive.result.inputDigest,decoded.inputDigest);
+        auto draft=doc;
+        QStringList preview;
+        QVERIFY(!draft.importBaseline("unrelated",archive.input,decoded,preview).empty());
+        QVERIFY(draft.importBaseline(draft.filePath(),archive.input,decoded,preview).empty());
+        QVERIFY(draft.undo());
+        QCOMPARE(draft.bytes(),doc.bytes());
         QTimer::singleShot(0,[]{
             auto *view=qobject_cast<QDialog *>(QApplication::activeModalWidget());
             QVERIFY(view);
@@ -858,6 +1045,43 @@ private slots:
             QCOMPARE(resource.dailyCapacity.value(QDate(2026,11,2)),2);
             QCOMPARE(resource.dailyCapacity.value(QDate(2026,12,1)),3);
         }
+        {
+            ProjectDocument doc;
+            QVERIFY(doc.open(path).isEmpty());
+            const auto before=doc.bytes();
+            const auto rev=doc.revision();
+            openCalendar(doc,[&](QDialog *dialog){
+                addDay(dialog,QDate(2026,11,2));
+                addDay(dialog,QDate(2026,12,1));
+                auto *mode=dialog->findChild<QComboBox *>("calendarMode");
+                mode->setCurrentIndex(mode->findData("working"));
+                dialog->findChild<QLineEdit *>("dailyCapacity")->setText("6");
+                dialog->findChild<QLineEdit *>("calendarNote")->setText("加班");
+                dialog->accept();
+            });
+            QCOMPARE(doc.revision(),rev+1);
+            const auto edited=doc.bytes();
+            QVERIFY(doc.undo());
+            QCOMPARE(doc.bytes(),before);
+            QVERIFY(doc.redo());
+            QCOMPARE(doc.bytes(),edited);
+            QVERIFY(doc.save().isEmpty());
+            QVERIFY(doc.open(path).isEmpty());
+            QCOMPARE(doc.bytes(),edited);
+            const auto input=doc.snapshot();
+            const auto &crew=input->model.availableResources->first();
+            for(auto day:{QDate(2026,11,2),QDate(2026,12,1)}){
+                QVERIFY(crew.availabilityExceptions.value(day));
+                QCOMPARE(crew.dailyCapacity.value(day),6);
+                QCOMPARE(input->catalog.exceptions.value({1,day}),QString("加班"));
+            }
+            QProcess cli;
+            cli.start(CLI_PATH,{"solve",path,"--json"});
+            QVERIFY(cli.waitForFinished());
+            QCOMPARE(cli.exitCode(),0);
+            const auto report=QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
+            QCOMPARE(businessResult(report),businessResult(pf::text::report(*input,pf::text::solve(*input))));
+        }
     }
     void projectCalendarHidesCapacityAndKeepsNotes(){
         QTemporaryDir dir;
@@ -919,6 +1143,46 @@ private slots:
         QVERIFY(doc.open(path).isEmpty());
         const auto original=doc.bytes();
         const auto rev=doc.revision();
+        {
+            std::unique_ptr<QMainWindow> window(pf::ui::createPflWindow(path));
+            QVERIFY(window);
+            auto trigger=[&](QString name){
+                for(auto *action:window->findChildren<QAction *>())if(action->text()==name){
+                    QVERIFY(action->isEnabled());
+                    action->trigger();
+                    return;
+                }
+                QFAIL("missing action");
+            };
+            QSignalSpy started(window.get(),SIGNAL(scheduleStarted()));
+            QSignalSpy finished(window.get(),SIGNAL(scheduleFinished()));
+            trigger("自动排程");
+            QTRY_COMPARE(finished.count(),1);
+            auto *tree=window->findChild<QTreeWidget *>("taskTree");
+            QVERIFY(tree);
+            for(int i=0;i<tree->topLevelItemCount();++i){
+                auto *row=tree->topLevelItem(i);
+                if(row->data(0,Qt::UserRole).toInt()==2)tree->setCurrentItem(row);
+            }
+            QVERIFY(tree->currentItem());
+            QCOMPARE(tree->currentItem()->data(0,Qt::UserRole).toInt(),2);
+            QTimer::singleShot(0,[]{
+                auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY(form);
+                for(auto *spin:form->findChildren<QSpinBox *>())spin->setValue(60);
+                form->accept();
+                QTimer::singleShot(0,[]{
+                    auto *preview=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                    QVERIFY(preview);
+                    preview->button(QMessageBox::Ok)->click();
+                });
+            });
+            trigger("按作业面拆分");
+            QTRY_COMPARE(finished.count(),2);
+            QTest::qWait(400);
+            QCOMPARE(started.count(),2);
+            QVERIFY(!doc.changedOnDisk());
+        }
         // Cancel preview leaves the document untouched.
         QTimer::singleShot(0,[]{
             auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
@@ -967,6 +1231,16 @@ private slots:
         QCOMPARE(doc.bytes(),original);
         QVERIFY(doc.redo());
         QCOMPARE(doc.snapshot()->model.dependencies.size(),2);
+        QVERIFY(doc.save().isEmpty());
+        QVERIFY(doc.open(path).isEmpty());
+        auto saved=doc.snapshot();
+        QCOMPARE(saved->model.dependencies.size(),2);
+        const auto result=pf::text::solve(*saved);
+        const auto &calendar=saved->model.calendar;
+        const auto finish=result.dates.value(1).finish;
+        QVERIFY(finish.isValid());
+        const auto minimum=calendar.addMilliseconds(finish,calendar.dailyMinutes()*60000LL);
+        for(int child:doc.taskDescendants(2))QVERIFY(result.dates.value(child).start>=minimum);
     }
     void processDeleteDialogKeepsOrDropsDerived(){
         QTemporaryDir dir;
