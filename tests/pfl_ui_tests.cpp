@@ -1,5 +1,7 @@
 #include <QDialog>
 #include <QSaveFile>
+#include <QStatusBar>
+#include <QSemaphore>
 #include <QFileDialog>
 #include "ui/pfl_window.h"
 #include "ui/pfl_window_p.h"
@@ -53,6 +55,269 @@ class PflUiTests:public QObject {
 private slots:
     void initTestCase(){
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    }
+    void sourceLocalHistory(){
+        QTemporaryDir dir;
+        ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("local.pfl")).empty());
+        QByteArray raw=QByteArray::fromHex("efbbbf")+"[FORMAT]\r\nversion=1\n[PROJECT]\r\nstart=2026-12-01T08:00\n# 中文😀\r\n# last\n";
+        QVERIFY(doc.replaceText(doc.revision(),raw).empty());
+        QVERIFY(doc.replaceText(doc.revision(),raw+"# project redo").empty());
+        QVERIFY(doc.undo());
+        auto rev=doc.revision();
+        pf::ui::SourceEditor page(doc);
+        page.sync();
+        auto e=page.findChild<QPlainTextEdit *>("pflSource");
+        int crossed=0;
+        page.history=[&](bool){++crossed;};
+        auto key=[&](QKeySequence::StandardKey action){
+            QTest::keySequence(e,QKeySequence(action));
+        };
+        page.show();
+        e->setFocus();
+        e->moveCursor(QTextCursor::End);
+        e->insertPlainText("# local");
+        key(QKeySequence::Undo);
+        QVERIFY(!page.dirty());
+        QVERIFY(page.localSession());
+        key(QKeySequence::Undo);
+        key(QKeySequence::Redo);
+        QVERIFY(e->toPlainText().endsWith("# local"));
+        QCOMPARE(crossed,0);
+        QCOMPARE(doc.revision(),rev);
+        QCOMPARE(doc.bytes(),raw);
+        auto cursor=e->textCursor();
+        cursor.movePosition(QTextCursor::Start);
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        cursor.deleteChar();
+        e->undo();
+        e->redo();
+        e->undo();
+        cursor=e->textCursor();
+        cursor.movePosition(QTextCursor::Start);
+        cursor.movePosition(QTextCursor::NextBlock,QTextCursor::KeepAnchor,3);
+        cursor.beginEditBlock();
+        cursor.insertText("bad\npaste\n");
+        cursor.endEditBlock();
+        e->undo();
+        QTRY_VERIFY(page.canApply());
+        QVERIFY(page.apply());
+        QCOMPARE(doc.bytes(),raw+"# local");
+        QCOMPARE(doc.revision(),rev+1);
+        QVERIFY(!page.localSession());
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),raw);
+        QVERIFY(doc.redo());
+        QCOMPARE(doc.bytes(),raw+"# local");
+    }
+    void sourceValidationAndExport(){
+        QTemporaryDir dir;
+        ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("base.pfl")).empty());
+        auto bytes=doc.bytes();
+        auto rev=doc.revision();
+        pf::ui::SourceEditor page(doc);
+        page.sync();
+        auto e=page.findChild<QPlainTextEdit *>("pflSource");
+        auto check=page.findChild<QPushButton *>("sourceValidate");
+        auto issues=page.findChild<QTreeWidget *>("sourceDiagnostics");
+        e->moveCursor(QTextCursor::End);
+        e->insertPlainText("?");
+        QVERIFY(!page.apply());
+        QTRY_VERIFY(issues->topLevelItemCount()>0);
+        QVERIFY(!page.apply());
+        auto out=dir.filePath("bad.draft.pfl");
+        QVERIFY(!page.exportTo(doc.filePath()));
+        QVERIFY(!page.exportTo(dir.filePath("missing/bad.pfl")));
+        QVERIFY(page.exportTo(out));
+        QVERIFY(!page.exportTo(out));
+        QFile f(out);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(),bytes+"?");
+        QCOMPARE(doc.revision(),rev);
+        QVERIFY(!doc.dirty());
+        QVERIFY(!doc.changedOnDisk());
+        QVERIFY(!doc.undo());
+        QVERIFY(doc.replaceText(rev,bytes+"# external").empty());
+        page.sync();
+        QVERIFY(!page.apply());
+        QVERIFY(page.exportTo(dir.filePath("conflict.pfl")));
+        page.sync(true);
+        QSemaphore started,release;
+        auto &pool=pf::ui::SourceEditor::validationPool();
+        pool.start([&]{started.release();release.tryAcquire(1,10000);});
+        QVERIFY(started.tryAcquire(1,3000));
+        for(int i=0;i<12;++i){
+            pf::ui::SourceEditor repair(doc);
+            repair.startRepair(out,bytes+"?");
+            if(i==0)QVERIFY(repair.exportTo(dir.filePath("repair.pfl")));
+        }
+        e->moveCursor(QTextCursor::End);
+        e->insertPlainText("\n?");
+        check->click();
+        e->undo();
+        e->insertPlainText(" latest");
+        check->click();
+        bool blocked=!page.canApply() && pool.activeThreadCount()==1;
+        release.release();
+        QVERIFY(blocked);
+        QTRY_VERIFY(page.canApply());
+        QVERIFY(page.apply());
+        QCOMPARE(doc.bytes(),bytes+"# external latest");
+    }
+    void sourceConversionAndReload(){
+        QTemporaryDir dir;
+        ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("conversion.pfl")).empty());
+        auto original=doc.bytes()+QStringLiteral("# a\u2029# b\r\n").toUtf8();
+        QVERIFY(doc.replaceText(doc.revision(),original).empty());
+        auto rev=doc.revision();
+        pf::ui::SourceEditor page(doc);
+        page.bind(1);
+        auto e=page.findChild<QPlainTextEdit *>("pflSource");
+        e->moveCursor(QTextCursor::End);
+        e->insertPlainText("# keep");
+        QTRY_VERIFY(page.canApply());
+        QTimer::singleShot(0,&page,[]{
+            if(auto box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))box->reject();
+        });
+        QVERIFY(!page.apply());
+        QVERIFY(page.dirty());
+        QCOMPARE(doc.revision(),rev);
+        QCOMPARE(doc.bytes(),original);
+        e->undo();
+        QVERIFY(page.localSession());
+        page.bind(2);
+        QVERIFY(!page.localSession());
+        QVERIFY(!e->document()->isRedoAvailable());
+        page.startRepair(dir.filePath("broken.pfl"),"broken");
+        int calls=0;
+        page.history=[&](bool){++calls;};
+        QTest::keySequence(e,QKeySequence(QKeySequence::Undo));
+        QCOMPARE(calls,0);
+        QCOMPARE(doc.bytes(),original);
+    }
+    void sourceInvalidActions(){
+        QTemporaryDir dir;
+        ProjectDocument original;
+        QVERIFY(original.create(dir.filePath("gates.pfl")).empty());
+        pf::ui::PflWindow w;
+        QVERIFY(w.load(original.filePath(),false));
+        w.show();
+        auto e=w.findChild<QPlainTextEdit *>("pflSource");
+        auto issues=w.findChild<QTreeWidget *>("sourceDiagnostics");
+        auto apply=w.findChild<QPushButton *>("sourceApply");
+        QSignalSpy started(&w,SIGNAL(scheduleStarted()));
+        e->moveCursor(QTextCursor::End);
+        e->insertPlainText("?");
+        auto draft=e->toPlainText();
+        QTRY_VERIFY(issues->topLevelItemCount()>0);
+        QVERIFY(!apply->isEnabled());
+        auto checkGuard=[]{
+            auto box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if(!box){
+                if(auto dialog=QApplication::activeModalWidget())dialog->close();
+                QFAIL("expected draft prompt");
+            }
+            box->reject();
+            for(auto b:box->buttons())if(b->text()=="应用并继续"){
+                QVERIFY(!b->isEnabled());
+                return;
+            }
+            QFAIL("missing apply action");
+        };
+        for(QString name:{"排程","项目设置","另存为","撤销","重做","打开","新建"}){
+            // File choosers precede the leave guard; exercise direct load below.
+            if(name=="打开" || name=="新建"){
+                QTimer::singleShot(0,&w,checkGuard);
+                QVERIFY(!w.load(original.filePath(),name=="新建"));
+            }else{
+                bool found=false;
+                for(auto a:w.findChildren<QAction *>())if(a->text()==name){
+                    QTimer::singleShot(0,&w,checkGuard);
+                    a->trigger();
+                    found=true;
+                    break;
+                }
+                QVERIFY(found);
+            }
+            QCOMPARE(e->toPlainText(),draft);
+        }
+        QTimer::singleShot(0,&w,checkGuard);
+        QVERIFY(!w.close());
+        QTest::keySequence(&w,QKeySequence(QKeySequence::Save));
+        QCOMPARE(started.count(),0);
+        QCOMPARE(e->toPlainText(),draft);
+        QVERIFY(!original.changedOnDisk());
+        QVERIFY(!w.windowTitle().contains('*'));
+    }
+    void sourceGuardAndPending(){
+        QTemporaryDir dir;
+        QFile f(dir.filePath("guard.pfl"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-01T08:00\n[TASKS]\nT1 name=\"old\" type=wait duration=2h calendar=elapsed\n");
+        f.close();
+        pf::ui::PflWindow w(FAKE_CLI,5000);
+        QVERIFY(w.load(f.fileName(),false));
+        auto action=[&](QString name){
+            for(auto a:w.findChildren<QAction *>())if(a->text()==name)return a;
+            return static_cast<QAction *>(nullptr);
+        };
+        auto e=w.findChild<QPlainTextEdit *>("pflSource");
+        auto tree=w.findChild<QTreeWidget *>("taskTree");
+        auto apply=w.findChild<QPushButton *>("sourceApply");
+        auto state=w.findChild<QLabel *>("scheduleState");
+        QSignalSpy started(&w,SIGNAL(scheduleStarted()));
+        QSignalSpy done(&w,SIGNAL(scheduleFinished()));
+        tree->setCurrentItem(tree->topLevelItem(0));
+        QVERIFY(e->find("old"));
+        e->insertPlainText("new");
+        action("应用并保存")->trigger();
+        QCOMPARE(tree->topLevelItem(0)->text(1),"old");
+        QTRY_VERIFY(apply->isEnabled());
+        auto accept=[]{
+            auto box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if(!box)return;
+            for(auto b:box->buttons())if(b->text()=="应用并继续"){b->click();return;}
+            box->reject();
+        };
+        QTimer::singleShot(0,&w,accept);
+        action("编辑任务")->trigger();
+        QCOMPARE(tree->topLevelItem(0)->text(1),"new");
+        QVERIFY(w.statusBar()->currentMessage().contains("原操作未执行"));
+        action("自动排程")->setChecked(true);
+        e->moveCursor(QTextCursor::End);
+        e->insertPlainText("?");
+        QTRY_VERIFY(state->text().contains("等待草稿"));
+        QCOMPARE(started.count(),0);
+        w.findChild<QPushButton *>("sourceDiscard")->click();
+        QTRY_COMPARE(done.count(),1);
+        QCOMPARE(started.count(),1);
+        e->moveCursor(QTextCursor::End);
+        e->insertPlainText("# latest");
+        QTRY_VERIFY(apply->isEnabled());
+        QTimer::singleShot(0,&w,accept);
+        action("排程")->trigger();
+        QTRY_COMPARE(done.count(),2);
+        QCOMPARE(started.count(),2);
+        action("自动排程")->setChecked(false);
+        QVERIFY(w.load(f.fileName(),false));
+        QCOMPARE(tree->topLevelItem(0)->text(1),"old");
+        QVERIFY(!e->document()->isRedoAvailable());
+        action("自动排程")->setChecked(true);
+        e->moveCursor(QTextCursor::End);
+        e->insertPlainText("?");
+        QTRY_VERIFY(state->text().contains("等待草稿"));
+        action("取消排程")->trigger();
+        e->undo();
+        QCOMPARE(started.count(),2);
+        action("自动排程")->setChecked(false);
+        action("自动排程")->setChecked(true);
+        e->insertPlainText("?");
+        QTRY_VERIFY(state->text().contains("等待草稿"));
+        e->undo();
+        QTRY_COMPARE(done.count(),3);
+        QCOMPARE(started.count(),3);
     }
     void sourceTransactions(){
         QTemporaryDir dir;
@@ -108,6 +373,7 @@ private slots:
         file.close();
         editor->moveCursor(QTextCursor::End);
         editor->insertPlainText(" local");
+        QTRY_VERIFY(apply->isEnabled());
         QVERIFY(file.open(QIODevice::Append));
         file.write(" disk");
         file.close();
@@ -164,6 +430,21 @@ private slots:
         };
         QSignalSpy done(&w,SIGNAL(scheduleFinished()));
         QSignalSpy started(&w,SIGNAL(scheduleStarted()));
+        QTimer answer;
+        bool kept=false;
+        connect(&answer,&QTimer::timeout,&w,[&]{
+            auto box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if(!box)return;
+            auto keep=box->findChild<QPushButton *>("keepLocal");
+            if(!keep){
+                auto message=box->text();
+                box->reject();
+                QFAIL(qPrintable(message));
+            }
+            kept=true;
+            keep->click();
+        });
+        answer.start(20);
         solve();
         QTRY_COMPARE(started.count(),1);
         QVERIFY(editor->find("stall"));
@@ -187,23 +468,39 @@ private slots:
         QTRY_VERIFY(editor->toPlainText().endsWith("# replacement"));
         editor->moveCursor(QTextCursor::End);
         editor->insertPlainText(" local");
-        QTimer answer;
-        bool kept=false;
-        connect(&answer,&QTimer::timeout,&w,[&]{
-            auto box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-            if(!box)return;
-            for(auto b:box->buttons())if(b->text()=="保留本地"){
-                kept=true;
-                b->click();
-                return;
-            }
-        });
-        answer.start(20);
         QVERIFY(f.open(QIODevice::Append));
         f.write(" other");
         f.close();
         QTRY_VERIFY(kept);
         QVERIFY(editor->toPlainText().endsWith("# replacement local"));
+    }
+    void sourceLargeValidation(){
+        QTemporaryDir dir;
+        for(int blocks:{1024,16383}){
+            ProjectDocument doc;
+            QVERIFY(doc.create(dir.filePath(QString::number(blocks)+".pfl")).empty());
+            auto content=doc.bytes()+QByteArray("#"+QByteArray(1022,'x')+"\n").repeated(blocks);
+            QVERIFY(doc.replaceText(doc.revision(),content).empty());
+            auto page=std::make_unique<pf::ui::SourceEditor>(doc);
+            QElapsedTimer timer;
+            timer.start();
+            page->sync();
+            auto load=timer.restart();
+            auto e=page->findChild<QPlainTextEdit *>("pflSource");
+            e->moveCursor(QTextCursor::End);
+            for(int i=0;i<30;++i)e->insertPlainText("#");
+            auto typing=timer.restart();
+            page->findChild<QPushButton *>("sourceValidate")->click();
+            QTRY_VERIFY_WITH_TIMEOUT(page->canApply(),15000);
+            QCOMPARE(doc.bytes(),content);
+            e->insertPlainText("x");
+            page->findChild<QPushButton *>("sourceValidate")->click();
+            timer.restart();
+            page.reset();
+            auto close=timer.restart();
+            QVERIFY(pf::ui::SourceEditor::validationPool().waitForDone(15000));
+            qInfo()<<"source bytes/load/30 inputs/close/drain ms"<<content.size()<<load<<typing<<close<<timer.elapsed();
+        }
     }
     void sourceLifetime(){
         QTemporaryDir dir;

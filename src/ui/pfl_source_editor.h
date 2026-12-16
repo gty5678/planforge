@@ -2,6 +2,7 @@
 #include "planforge/text/project_document.h"
 #include <QWidget>
 #include <QTimer>
+#include <QThreadPool>
 class QPlainTextEdit;
 class QTreeWidget;
 class QPushButton;
@@ -14,26 +15,52 @@ public:
     std::function<void()> changed,commit,discard;
     std::function<void(bool)> history;
     bool dirty() const {return state!=Clean;}
+    bool canApply() const;
     void sync(bool reset=false);
-    void startRepair(QString file,QByteArray original);
+    void bind(quint64 epoch);
+    void exportDraft();
+    bool exportTo(const QString &target);
+    static QThreadPool &validationPool();
+    bool localSession() const {return local || repairing;}
+    quint64 editGeneration() const {return serial;}
+    void startRepair(QString file,QByteArray original,quint64 session=0);
     bool apply();
 private:
     enum State {Clean,Pending,Valid,Invalid,Conflict} state=Clean;
     text::ProjectDocument &doc;
     QPlainTextEdit *editor;
     QTreeWidget *issues;
-    QPushButton *check,*submit,*resetButton;
+    QPushButton *check,*submit,*resetButton,*exportButton;
     QLabel *status;
     QTimer delay;
-    bool busy=false,queued=false,loading=false,repairing=false;
+    bool local=false,loading=false,repairing=false,converted=false;
+    quint64 epoch=0;
+    struct Ticket {
+        quint64 epoch,revision,serial;
+        QString path;
+        bool repair;
+        bool operator==(const Ticket &) const =default;
+    };
+    Ticket ticket() const {return {epoch,revision,serial,path,repairing};}
+    std::optional<Ticket> validated;
+    QByteArray checkedBytes;
+    struct LineMap {
+        struct Patch {int line; QByteArray before,after;};
+        QMap<int,Patch> patches;
+        int depth=0;
+        bool fresh=false,ok=true;
+        QByteArray styles;
+        void change(int steps,int line,int lost,int count);
+    } lines;
     quint64 revision=0,serial=0;
     QString path,shadow,originalText;
-    QByteArray base,endings,originalEndings;
+    QByteArray base;
     void load();
     void updateState(State next);
     void validate();
     void report(const QVector<text::Diagnostic> &errors);
-    QByteArray candidate() const;
+    std::optional<QByteArray> candidate() const;
+    bool confirmConversion(bool fallback=false);
     bool stale() const;
     bool eventFilter(QObject *,QEvent *) override;
 };

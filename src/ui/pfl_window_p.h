@@ -38,7 +38,20 @@ signals:
 private:
     text::ProjectDocument doc;
     SourceEditor *source=new SourceEditor(doc);
-    bool resolveDraft();
+    struct Context {
+        quint64 epoch,revision;
+        QString path;
+        bool operator==(const Context &) const =default;
+    };
+    quint64 epoch=0;
+    Context context() const {return {epoch,doc.revision(),path};}
+    enum class Guard {Cancel,Continue,Applied};
+    Guard guardDraft();
+    bool resolveDraft(bool targeted=false);
+    void bindProject();
+    void setPending(bool needed);
+    std::optional<Context> pending;
+    bool manualSolve=false,editing=false;
     bool applyDraft();
     void title();
     bool repairFile(const QString &file);
@@ -89,7 +102,7 @@ private:
     void resultDialog(bool save);
     void solve();
     void instantiateTemplate(int id,bool route);
-    void closeEvent(QCloseEvent *e) override {if(leave()){replan.stop();solver.cancel();e->accept();}else e->ignore();}
+    void closeEvent(QCloseEvent *e) override {if(leave()){setPending(false);source->sync(true);solver.cancel();e->accept();}else e->ignore();}
 public:
     explicit PflWindow(QString program={},int watchdogMs=-1);
     int checkEngine();

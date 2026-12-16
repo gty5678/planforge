@@ -115,10 +115,10 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
 }
 void PflWindow::resultDialog(bool save){
     if(path.isEmpty() || (save && !current))return;
-    auto rev=doc.revision();
+    auto before=context();
     auto target=save?QFileDialog::getSaveFileName(this,"保存结果",path+".result.json","JSON (*.json)"):
                      QFileDialog::getOpenFileName(this,"打开结果",path+".result.json","JSON (*.json)");
-    if(target.isEmpty() || rev!=doc.revision() || QFileInfo(target)==QFileInfo(path))return;
+    if(target.isEmpty() || before!=context() || QFileInfo(target)==QFileInfo(path))return;
     try{
         if(save){
             if(!current)return;
@@ -133,7 +133,7 @@ void PflWindow::resultDialog(bool save){
 }
 void PflWindow::solve(){request(std::nullopt);}
 void PflWindow::request(std::optional<ScheduleResult> existing,QString importPath){
-    replan.stop();
+    setPending(false);
     auto input=doc.snapshot();
     if(!input)return;
     cancelAction->setEnabled(true);

@@ -49,6 +49,8 @@ public:
     QVector<Diagnostic> open(const QString &path);
     QVector<Diagnostic> setDuration(int taskId,int minutes);
     QVector<Diagnostic> save();
+    ProjectDocument validationSnapshot() const;
+    static QVector<Diagnostic> writeNewFile(const QString &path,const QByteArray &bytes);
     QVector<Diagnostic> saveAs(const QString &path);
     bool changedOnDisk() const;
     const Document &records() const {return syntax_;}

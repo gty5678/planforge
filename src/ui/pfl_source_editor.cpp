@@ -7,11 +7,54 @@
 #include <QScrollBar>
 #include <QFontDatabase>
 #include <QTextBlock>
-#include <QThread>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QDir>
+#include <QFutureWatcher>
+#include <QPromise>
+#include <QElapsedTimer>
 #include <QCoreApplication>
 #include <QMessageBox>
 
 namespace pf::ui {
+// QTextDocument counts the underlying undo steps, including those in an edit
+// block. Only commands changing line separators need a reversible patch.
+void SourceEditor::LineMap::change(int steps,int line,int lost,int count){
+    if(line<0 || line>styles.size() || lost>styles.size()-line){ok=false;return;}
+    if(fresh)patches.erase(patches.upperBound(depth),patches.end());
+    auto patch=patches.constFind(qMax(depth,steps));
+    if(!fresh && steps!=depth && patch!=patches.cend()){
+        const bool undo=steps<depth;
+        const auto &before=undo?patch->after:patch->before;
+        const auto &after=undo?patch->before:patch->after;
+        if(line!=patch->line || lost!=before.size() || count!=after.size() ||
+           styles.mid(line,lost)!=before){ok=false;return;}
+        styles.replace(line,lost,after);
+    }else if(lost || count){
+        char adjacent=styles.isEmpty()?'L':styles.at(qMin<qsizetype>(line,styles.size()-1));
+        auto before=styles.mid(line,lost);
+        auto after=before.left(count)+QByteArray(qMax(0,count-lost),adjacent);
+        if(before!=after){
+            if(steps<=depth || !fresh){ok=false;return;}
+            patches.insert(steps,{line,before,after});
+            styles.replace(line,lost,after);
+        }
+    }
+    fresh=false;
+    depth=steps;
+}
+
+QThreadPool &SourceEditor::validationPool(){
+    // No queued jobs. Editors retain just their latest request until a slot opens.
+    static auto pool=[]{
+        auto p=new QThreadPool(QCoreApplication::instance());
+        p->setMaxThreadCount(1);
+        QObject::connect(QCoreApplication::instance(),&QCoreApplication::aboutToQuit,p,[p]{p->waitForDone();});
+        return p;
+    }();
+    return *pool;
+}
+
 SourceEditor::SourceEditor(text::ProjectDocument &document,QWidget *parent):QWidget(parent),doc(document){
     auto layout=new QVBoxLayout(this);
     auto bar=new QHBoxLayout;
@@ -26,6 +69,8 @@ SourceEditor::SourceEditor(text::ProjectDocument &document,QWidget *parent):QWid
     check=button("校验","sourceValidate");
     submit=button("应用修改","sourceApply");
     resetButton=button("放弃草稿","sourceDiscard");
+    exportButton=button("导出源码草稿…","sourceExport");
+    connect(exportButton,&QPushButton::clicked,this,&SourceEditor::exportDraft);
     status=new QLabel;
     status->setObjectName("sourceState");
     bar->addWidget(status,1);
@@ -58,30 +103,36 @@ SourceEditor::SourceEditor(text::ProjectDocument &document,QWidget *parent):QWid
     delay.setInterval(300);
     connect(&delay,&QTimer::timeout,this,&SourceEditor::validate);
     connect(check,&QPushButton::clicked,this,&SourceEditor::validate);
+    connect(editor->document(),&QTextDocument::undoCommandAdded,this,[this]{if(!loading)lines.fresh=true;});
     connect(editor->document(),&QTextDocument::contentsChange,this,[this](int pos,int removed,int added){
-        if(loading)return;
+        if(loading || (!removed && !added))return;
+        local=true;
+        ++serial;
+        validated.reset();
+        checkedBytes.clear();
+        delay.stop();
         auto document=editor->document();
         // QTextDocument includes a final synthetic paragraph separator.
         QTextCursor span(document);
         int last=document->characterCount()-1;
-        span.setPosition(qMin(pos,last));
+        if(pos<0 || pos>shadow.size() || last<0 || removed<0 || added<0 || pos>last){
+            lines.ok=false;
+            updateState(Conflict);
+            return;
+        }
+        span.setPosition(pos);
         int line=span.blockNumber();
-        span.setPosition(qMin(pos+added,last),QTextCursor::KeepAnchor);
+        span.setPosition(pos+qMin(added,last-pos),QTextCursor::KeepAnchor);
         auto inserted=span.selectedText().replace(QChar::ParagraphSeparator,'\n');
         auto count=inserted.count('\n');
         auto lost=QStringView(shadow).mid(pos,removed).count(u'\n');
-        char style=endings.isEmpty()?'L':endings.at(qMin<qsizetype>(line,endings.size()-1));
-        endings.replace(line,lost,endings.mid(line,qMin(count,lost))+QByteArray(qMax<qsizetype>(0,count-lost),style));
+        lines.change(document->availableUndoSteps(),line,int(lost),int(count));
         shadow.replace(pos,removed,inserted);
-        ++serial;
-        queued=false;
-        delay.stop();
         issues->clear();
         editor->setExtraSelections({});
-        if(shadow==originalText)endings=originalEndings;
-        if(stale())updateState(Conflict);
+        if(stale() || !lines.ok || state==Conflict)updateState(Conflict);
         else if(!repairing && shadow==originalText)updateState(Clean);
-        else {updateState(Pending);delay.start();}
+        else {updateState(Pending);delay.start(300);}
     });
     setEnabled(false);
 }
@@ -92,7 +143,10 @@ bool SourceEditor::eventFilter(QObject *obj,QEvent *event){
             event->accept();
             if(event->type()==QEvent::KeyPress){
                 bool undo=key->matches(QKeySequence::Undo);
-                if(dirty()){if(undo)editor->undo();else editor->redo();}
+                if(localSession()){
+                    if(undo && editor->document()->isUndoAvailable())editor->undo();
+                    if(!undo && editor->document()->isRedoAvailable())editor->redo();
+                }
                 else if(history)history(undo);
             }
             return true;
@@ -102,15 +156,20 @@ bool SourceEditor::eventFilter(QObject *obj,QEvent *event){
 }
 void SourceEditor::updateState(State next){
     state=next;
-    static const QStringList labels={"与工程同步","等待校验","校验通过，尚未应用","校验失败","工程已变化，请复制或放弃草稿"};
+    static const QStringList labels={"与工程同步","等待校验","校验通过，尚未应用","校验失败","工程或换行映射冲突，请导出或放弃草稿"};
     status->setText((repairing?QString("修复 · "):QString())+labels[state]);
-    submit->setEnabled(state==Valid);
+    submit->setEnabled(canApply());
     check->setEnabled(dirty() && state!=Conflict);
-    resetButton->setEnabled(dirty());
+    resetButton->setEnabled(dirty() || localSession());
+    exportButton->setEnabled(dirty());
     if(changed)changed();
 }
 bool SourceEditor::stale() const {
-    return !repairing && (revision!=doc.revision() || path!=doc.filePath());
+    return revision!=doc.revision() || (!repairing && path!=doc.filePath());
+}
+void SourceEditor::bind(quint64 next){
+    epoch=next;
+    sync(true);
 }
 void SourceEditor::sync(bool reset){
     if(!reset && dirty()){
@@ -123,7 +182,9 @@ void SourceEditor::sync(bool reset){
     base=doc.bytes();
     load();
 }
-void SourceEditor::startRepair(QString file,QByteArray original){
+void SourceEditor::startRepair(QString file,QByteArray original,quint64 session){
+    epoch=session;
+    revision=doc.revision();
     repairing=true;
     path=file;
     base=original;
@@ -133,17 +194,30 @@ void SourceEditor::startRepair(QString file,QByteArray original){
 void SourceEditor::load(){
     ++serial;
     delay.stop();
-    queued=false;
+    validated.reset();
+    checkedBytes.clear();
+    local=false;
     setEnabled(!path.isEmpty());
     loading=true;
     auto cursor=editor->textCursor();
     int start=cursor.anchor(),end=cursor.position(),scroll=editor->verticalScrollBar()->value();
-    endings.clear();
+    lines={};
     for(qsizetype i=base.indexOf('\n');i>=0;i=base.indexOf('\n',i+1))
-        endings.append(i && base[i-1]=='\r'?'C':'L');
-    originalEndings=endings;
-    editor->setPlainText(QString::fromUtf8(base));
+        lines.styles.append(i && base[i-1]=='\r'?'C':'L');
+    auto normalized=QString::fromUtf8(base).replace("\r\n","\n");
+    editor->setPlainText(normalized);
     shadow=originalText=editor->document()->toRawText().replace(QChar::ParagraphSeparator,'\n');
+    converted=normalized!=originalText;
+    if(converted){
+        auto originalStyles=lines.styles;
+        qsizetype line=0;
+        lines.styles.clear();
+        for(qsizetype i=0;i<normalized.size();++i){
+            auto c=normalized[i];
+            if(c=='\n')lines.styles.append(originalStyles.at(line++));
+            else if(c=='\r' || c==QChar::ParagraphSeparator)lines.styles.append('L');
+        }
+    }
     cursor=editor->textCursor();
     cursor.setPosition(qMin<int>(start,shadow.size()));
     cursor.setPosition(qMin<int>(end,shadow.size()),QTextCursor::KeepAnchor);
@@ -154,55 +228,119 @@ void SourceEditor::load(){
     loading=false;
     updateState(repairing?Pending:Clean);
 }
-QByteArray SourceEditor::candidate() const {
+std::optional<QByteArray> SourceEditor::candidate() const {
+    if(!lines.ok || !shadow.isValidUtf16() || lines.styles.size()!=shadow.count('\n') ||
+       shadow!=editor->document()->toRawText().replace(QChar::ParagraphSeparator,'\n'))return {};
+    if(shadow==originalText)return base;
     QByteArray bytes;
     if(base.startsWith("\xef\xbb\xbf"))bytes.append("\xef\xbb\xbf");
     qsizetype line=0;
     for(auto part:QStringView(shadow).tokenize(u'\n')){
-        if(line)bytes.append(line<=endings.size() && endings.at(line-1)=='C'?"\r\n":"\n");
+        if(line)bytes.append(lines.styles.at(line-1)=='C'?"\r\n":"\n");
         bytes.append(part.toUtf8());
         ++line;
     }
     return bytes;
 }
+
 void SourceEditor::validate(){
     delay.stop();
-    if(!dirty() || stale())return;
-    if(busy){queued=true;return;}
-    busy=true;
-    updateState(Pending);
-    auto errors=std::make_shared<QVector<text::Diagnostic>>();
-    auto worker=QThread::create([snapshot=repairing?text::ProjectDocument{}:doc,bytes=candidate(),rev=revision,file=path,repair=repairing,errors]{
-        *errors=repair?text::parse(bytes,file).diagnostics:snapshot.validateText(rev,bytes);
+    if(!dirty() || state==Conflict)return;
+    if(stale()){updateState(Conflict);return;}
+    if(state!=Pending)updateState(Pending);
+    auto &pool=validationPool();
+    if(pool.activeThreadCount()){delay.start(25);return;}
+
+    QElapsedTimer timer;
+    timer.start();
+    auto bytes=candidate();
+    if(!bytes){updateState(Conflict);return;}
+    auto buildMs=timer.elapsed();
+    auto id=ticket();
+    struct Result { QVector<text::Diagnostic> errors; qint64 parseMs; };
+    auto promise=std::make_shared<QPromise<Result>>();
+    auto watcher=new QFutureWatcher<Result>(this);
+    connect(watcher,&QFutureWatcher<Result>::finished,this,[this,id,bytes=*bytes,watcher,buildMs]{
+        watcher->deleteLater();
+        if(id!=ticket() || state!=Pending)return;
+        if(stale()){updateState(Conflict);return;}
+        QElapsedTimer ui;
+        ui.start();
+        auto result=watcher->result();
+        delay.stop();
+        validated=id;
+        checkedBytes=bytes;
+        report(result.errors);
+        if(qEnvironmentVariableIsSet("PF_SOURCE_TIMING"))
+            qInfo()<<"source bytes/build/parse/ui ms"<<bytes.size()<<buildMs<<result.parseMs<<ui.elapsed();
     });
-    worker->setParent(QCoreApplication::instance());
-    connect(worker,&QThread::finished,worker,&QObject::deleteLater);
-    connect(worker,&QThread::finished,this,[this,id=serial,errors]{
-        busy=false;
-        if(id==serial && !stale())report(*errors);
-        if(queued){queued=false;validate();}
-    });
-    worker->start();
+    watcher->setFuture(promise->future());
+    auto job=[snapshot=repairing?text::ProjectDocument{}:doc.validationSnapshot(),bytes=*bytes,id,promise]{
+        promise->start();
+        QElapsedTimer parse;
+        parse.start();
+        auto errors=id.repair?text::parse(bytes,id.path).diagnostics:snapshot.validateText(id.revision,bytes);
+        promise->addResult(Result{std::move(errors),parse.elapsed()});
+        promise->finish();
+    };
+    if(!pool.tryStart(std::move(job))){
+        delete watcher;
+        delay.start(25);
+    }
+}
+
+bool SourceEditor::canApply() const {
+    return state==Valid && validated==ticket() && !stale();
+}
+bool SourceEditor::confirmConversion(bool fallback){
+    if(!fallback && !converted)return true;
+    auto message=fallback?"换行映射异常。仅导出显示文本（UTF-8、LF，可能丢失 BOM 或替换异常字符）？":
+        "原文含裸 CR 或特殊段落分隔符。继续将转换为 LF，可能改变混合换行。确认继续？";
+    return QMessageBox::question(this,"特殊换行",message,QMessageBox::Yes|QMessageBox::Cancel,
+                                 QMessageBox::Cancel)==QMessageBox::Yes;
 }
 bool SourceEditor::apply(){
     if(!dirty())return true;
     if(stale()){updateState(Conflict);return false;}
-    ++serial;
-    delay.stop();
-    queued=false;
-    if(shadow!=editor->document()->toRawText().replace(QChar::ParagraphSeparator,'\n') || !shadow.isValidUtf16()){
-        updateState(Conflict);
+    if(!canApply()){
+        if(state==Pending && delay.isActive())validate();
         return false;
     }
-    auto bytes=candidate();
-    auto normalized=QString::fromUtf8(base).replace("\r\n","\n");
-    if(normalized!=originalText && QMessageBox::question(this,"特殊换行","编辑器会转换特殊换行符，确认应用？",
-        QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Yes)return false;
+    auto id=ticket();
+    auto bytes=checkedBytes;
+    if(!confirmConversion() || ticket()!=id || !canApply() || bytes!=checkedBytes)return false;
     auto errors=repairing?doc.repair(path,base,bytes):doc.replaceText(revision,bytes);
     if(!errors.empty()){report(errors);return false;}
     repairing=false;
     sync(true);
     return true;
+}
+void SourceEditor::exportDraft(){
+    auto id=ticket();
+    auto target=QFileDialog::getSaveFileName(this,"导出草稿（可能无效，仅限新文件）",
+        QFileInfo(path).completeBaseName()+".draft.pfl","PFL (*.pfl *.pf);;所有文件 (*)",nullptr,
+        QFileDialog::DontConfirmOverwrite);
+    if(target.isEmpty() || ticket()!=id)return;
+    if(!exportTo(target))QMessageBox::warning(this,"未导出","请选择可写的新文件，不能覆盖工程或已有文件。");
+    else QMessageBox::information(this,"已导出草稿","未应用或保存工程。草稿可能含错误。");
+}
+bool SourceEditor::exportTo(const QString &target){
+    if(!dirty() || target.isEmpty())return false;
+    QFileInfo out(target);
+    // Compare parent identity as well, including when the original was deleted.
+    auto sameTarget=[&](const QString &file){
+        if(file.isEmpty())return false;
+        QFileInfo original(file);
+        return out.absoluteDir().canonicalPath().compare(original.absoluteDir().canonicalPath(),Qt::CaseInsensitive)==0 &&
+               out.fileName().compare(original.fileName(),Qt::CaseInsensitive)==0;
+    };
+    if(out.exists() || out.isSymLink() || sameTarget(path) || sameTarget(doc.filePath()))return false;
+    auto id=ticket();
+    auto bytes=candidate();
+    if((!bytes || *bytes!=base) && !confirmConversion(!bytes))return false;
+    if(id!=ticket())return false;
+    if(!bytes)bytes=editor->document()->toRawText().replace(QChar::ParagraphSeparator,'\n').toUtf8();
+    return text::ProjectDocument::writeNewFile(target,*bytes).empty();
 }
 void SourceEditor::report(const QVector<text::Diagnostic> &errors){
     issues->clear();

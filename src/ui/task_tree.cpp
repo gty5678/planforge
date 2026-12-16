@@ -7,8 +7,9 @@ TaskTree::TaskTree(QWidget *parent):QTreeWidget(parent) {
     setDragEnabled(true);setAcceptDrops(true);setDropIndicatorShown(true);setDragDropMode(QAbstractItemView::InternalMove);setDefaultDropAction(Qt::MoveAction);setDragDropOverwriteMode(false);setSelectionMode(QAbstractItemView::SingleSelection);
 }
 std::optional<int> TaskTree::id(QTreeWidgetItem *item){return item?std::optional<int>(item->data(0,Qt::UserRole).toInt()):std::nullopt;}
-void TaskTree::startDrag(Qt::DropActions actions){dragged_=id(currentItem());QTreeWidget::startDrag(actions);dragged_.reset();}
+void TaskTree::startDrag(Qt::DropActions actions){dragGeneration=viewGeneration;dragged_=id(currentItem());QTreeWidget::startDrag(actions);dragged_.reset();}
 void TaskTree::dropEvent(QDropEvent *event) {
+    if(dragged_ && dragGeneration!=viewGeneration){event->ignore();return;}
     auto source=dragged_?dragged_:id(currentItem());if(!source){event->ignore();return;}
     auto *target=itemAt(event->position().toPoint());std::optional<int> parent,before;
     if(id(target)==source){event->ignore();return;}
@@ -32,7 +33,7 @@ void TaskTree::dropEvent(QDropEvent *event) {
     }
     event->acceptProposedAction();
     // Qt still owns the source drag item until dropEvent returns.
-    QTimer::singleShot(0,this,[this,source,parent,before]{if(moveRequested)moveRequested(*source,parent,before);});
+    QTimer::singleShot(0,this,[this,source,parent,before,view=viewGeneration]{if(view==viewGeneration && moveRequested)moveRequested(*source,parent,before);});
 }
 void TaskTree::mousePressEvent(QMouseEvent *event){if(event->button()==Qt::LeftButton && !itemAt(event->position().toPoint())){clearSelection();setCurrentItem(nullptr);}QTreeWidget::mousePressEvent(event);}
 void TaskTree::mouseMoveEvent(QMouseEvent *event)

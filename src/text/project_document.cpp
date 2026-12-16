@@ -58,6 +58,14 @@ QVector<Diagnostic> ProjectDocument::replaceText(quint64 expected,const QByteArr
     if(candidate.size()>maxBytes)return fileError(path_,"文件超过 16 MiB");
     return apply({0,bytes_,candidate});
 }
+ProjectDocument ProjectDocument::validationSnapshot() const {
+    ProjectDocument snapshot;
+    snapshot.path_=path_;
+    snapshot.bytes_=bytes_;
+    snapshot.input_=input_;
+    snapshot.revision_=revision_;
+    return snapshot;
+}
 QVector<Diagnostic> ProjectDocument::validateText(quint64 expected,const QByteArray &candidate) const {
     auto copy=*this;
     return copy.replaceText(expected,candidate);
@@ -986,14 +994,19 @@ bool ProjectDocument::changedOnDisk() const {
 }
 QVector<Diagnostic> ProjectDocument::saveAs(const QString &path){
     if(!input_)return fileError(path,"无有效工程");
+    auto errors=writeNewFile(path,bytes_);
+    if(!errors.empty())return errors;
+    path_=QFileInfo(path).canonicalFilePath();
+    saved_=bytes_;
+    return {};
+}
+QVector<Diagnostic> ProjectDocument::writeNewFile(const QString &path,const QByteArray &bytes){
     QTemporaryFile file(path+".XXXXXX");
-    if(!file.open() || file.write(bytes_)!=bytes_.size() || !file.flush())return fileError(path,file.errorString());
+    if(!file.open() || file.write(bytes)!=bytes.size() || !file.flush())return fileError(path,file.errorString());
     file.close();
     std::error_code error;
     std::filesystem::create_hard_link(QFileInfo(file.fileName()).filesystemFilePath(),QFileInfo(path).filesystemFilePath(),error);
     if(error)return fileError(path,"无法创建工程，请选择支持硬链接的新文件路径");
-    path_=QFileInfo(path).canonicalFilePath();
-    saved_=bytes_;
     return {};
 }
 QVector<Diagnostic> ProjectDocument::save(){
