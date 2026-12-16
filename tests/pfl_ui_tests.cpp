@@ -1,6 +1,7 @@
 #include <QDialog>
 #include <QFileDialog>
 #include "ui/pfl_window.h"
+#include "ui/pfl_window_p.h"
 #include "ui/pfl_history.h"
 #include "ui/pfl_forms.h"
 #include "planforge/text/project_document.h"
@@ -54,7 +55,7 @@ private slots:
         absent.submit(request("ok"),done);
         QCOMPARE(absent.state(),Client::State::Failed);
         Client client(FAKE_CLI,5000);
-        for(auto mode:{"missing","crash","source","protocol","garbage","mismatch"}){
+        for(auto mode:{"missing","crash","source","engine","input_sha256","result_schema_version","schedule_v1","protocol","garbage","mismatch"}){
             finished=0;
             client.submit(request(mode),done);
             QTRY_COMPARE(finished,1);
@@ -82,6 +83,47 @@ private slots:
         QTRY_COMPARE(client.state(),Client::State::Cancelled);
         QCOMPARE(client.pid(),0);
         QCOMPARE(finished,1);
+    }
+    void windowIsolation(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto fixture=[&](QString name){
+            QFile f(dir.filePath(name+".pfl"));
+            if(!f.open(QIODevice::WriteOnly))return QString();
+            f.write(("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-01T08:00\n[TASKS]\nT1 name=\""+name+"\" type=wait duration=2h calendar=elapsed\n").toUtf8());
+            return f.fileName();
+        };
+        auto slow=fixture("stall"),valid=fixture("正常"),broken=fixture("crash");
+        auto trigger=[](QMainWindow &w,QString name){
+            for(auto a:w.findChildren<QAction *>())if(a->text()==name){a->trigger();return;}
+            QFAIL("missing action");
+        };
+        pf::ui::PflWindow missing(dir.filePath("no-cli"));
+        QVERIFY(missing.load(valid,false));
+        trigger(missing,"重新排程");
+        QVERIFY(missing.findChild<QLabel *>("scheduleState")->toolTip().contains("planforge-cli"));
+        pf::ui::PflWindow w(FAKE_CLI,3000);
+        auto state=w.findChild<QLabel *>("scheduleState");
+        QSignalSpy done(&w,SIGNAL(scheduleFinished()));
+        QSignalSpy started(&w,SIGNAL(scheduleStarted()));
+        QVERIFY(w.load(slow,false));
+        trigger(w,"重新排程");
+        QTRY_COMPARE(started.count(),1);
+        QVERIFY(w.load(broken,false));
+        trigger(w,"重新排程");
+        QTRY_VERIFY(state->text().contains("失败"));
+        QCOMPARE(done.count(),0);
+        QVERIFY(w.load(valid,false));
+        trigger(w,"重新排程");
+        QTRY_COMPARE(done.count(),1);
+        QVERIFY(state->text().contains("完整"));
+        QVERIFY(w.load(slow,false));
+        trigger(w,"重新排程");
+        QTRY_COMPARE(started.count(),4);
+        w.close();
+        QTest::qWait(100);
+        QCOMPARE(done.count(),1);
     }
     void largeProjectDebounce(){
         QTemporaryDir dir;

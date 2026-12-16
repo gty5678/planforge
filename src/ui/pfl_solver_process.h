@@ -25,6 +25,7 @@ public:
     ~SolverProcess() override;
     void submit(Request request,Callback done);
     void cancel(State reason=State::Cancelled);
+    std::function<void()> solveStarted;
     State state() const {return phase;}
     qint64 pid() const {return child.processId();}
 private:

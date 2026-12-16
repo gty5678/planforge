@@ -83,7 +83,7 @@ private:
     void instantiateTemplate(int id,bool route);
     void closeEvent(QCloseEvent *e) override {if(leave()){replan.stop();solver.cancel();e->accept();}else e->ignore();}
 public:
-    PflWindow();
+    explicit PflWindow(QString program={},int watchdogMs=0);
     bool load(const QString &selected,bool create);
 };
 }

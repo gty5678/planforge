@@ -71,7 +71,8 @@ void PflWindow::instantiateTemplate(int id,bool route){
     if(prompt.exec()==QMessageBox::Ok)doc=std::move(draft);
 }
 
-PflWindow::PflWindow(){
+PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
+    solver.solveStarted=[this]{emit scheduleStarted();};
     setWindowIcon(applicationIcon());
     setStyleSheet(pythonApplicationStyle()+QStringLiteral(
         "QToolBar { background:#f4f6f8; border:none; spacing:5px; padding:4px; }"

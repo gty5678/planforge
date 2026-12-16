@@ -37,8 +37,12 @@ int main(int argc,char **argv){
     auto out=cli.readAllStandardOutput();
     if(raw.contains("garbage"))out.prepend("log");
     for(auto key:{"--result","--view"}){
-        auto field=key==QString("--result")?"source":"protocol";
-        if(!raw.contains(field))continue;
+        QString field;
+        if(QString(key)=="--result"){
+            for(auto name:{"source","engine","input_sha256","result_schema_version","schedule_v1"})
+                if(raw.contains(name))field=name;
+        }else if(raw.contains("protocol"))field="protocol";
+        if(field.isEmpty())continue;
         QFile file(args.at(args.indexOf(key)+1));
         if(!file.open(QIODevice::ReadWrite))return 3;
         auto obj=QJsonDocument::fromJson(file.readAll()).object();

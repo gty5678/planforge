@@ -98,6 +98,7 @@ void PflWindow::resultDialog(bool save){
     if(target.isEmpty() || rev!=doc.revision() || QFileInfo(target)==QFileInfo(path))return;
     try{
         if(save){
+            if(!current)return;
             QSaveFile file(target);
             auto bytes=text::resultFile(*current,path);
             if(!file.open(QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.commit())
@@ -133,6 +134,5 @@ void PflWindow::request(std::optional<ScheduleResult> existing){
             statusBar()->showMessage(error);
             state->setToolTip(error.toHtmlEscaped());
         });
-    if(!existing && solver.state()!=SolverProcess::State::Failed)emit scheduleStarted();
 }
 }

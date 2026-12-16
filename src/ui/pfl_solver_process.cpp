@@ -36,7 +36,10 @@ SolverProcess::SolverProcess(QString program,int watchdogMs,qint64 maxOutput)
     connect(&timer,&QTimer::timeout,this,[this]{abort("外部排程进程超时");});
     connect(&child,&QProcess::started,this,[this]{
         if(phase==State::Cancelling)child.kill();
-        else phase=State::Running;
+        else{
+            phase=State::Running;
+            if(active && !active->request.existing && solveStarted)solveStarted();
+        }
     });
     connect(&child,&QProcess::readyReadStandardOutput,this,&SolverProcess::drain);
     connect(&child,&QProcess::readyReadStandardError,this,&SolverProcess::drain);
