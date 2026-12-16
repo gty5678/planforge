@@ -3,9 +3,31 @@
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <stdexcept>
+#include <QFileInfo>
+#include <QFile>
 #include <QRegularExpression>
 
 namespace pf::text {
+QByteArray readBounded(const QString &path,qint64 limit,bool privateFile){
+    QFile file(path);
+    QFileInfo info(path);
+    if(!info.isFile() || (privateFile && info.isSymLink()) || !file.open(QIODevice::ReadOnly))
+        throw std::runtime_error("文件缺失或不可读");
+    const auto size=file.size();
+    if(size<0 || size>limit || size>=INT_MAX)throw std::invalid_argument("文件大小超过限制");
+    auto bytes=file.read(size+1);
+    if(file.error()!=QFile::NoError || bytes.size()!=size || file.size()!=size)
+        throw std::runtime_error("读取失败或文件大小已变化");
+    return bytes;
+}
+QByteArray decodeBounded(const QString &encoded,qint64 limit){
+    if(encoded.isEmpty() || encoded.size()%4 || encoded.size()/4*3-2>limit)
+        throw std::invalid_argument("Base64 长度异常或超限");
+    auto raw=encoded.toLatin1();
+    auto bytes=QByteArray::fromBase64(raw,QByteArray::AbortOnBase64DecodingErrors);
+    if(bytes.size()>limit || bytes.toBase64()!=raw)throw std::invalid_argument("Base64 无效或超限");
+    return bytes;
+}
 QString timestamp(QDateTime t){
     return t.toString(t.time().msec()?"yyyy-MM-dd'T'HH:mm:ss.zzz":t.time().second()?"yyyy-MM-dd'T'HH:mm:ss":"yyyy-MM-dd'T'HH:mm");
 }
@@ -49,6 +71,7 @@ QByteArray resultFile(const ScheduleResult &result,const QString &source){
     return QJsonDocument(envelope).toJson();
 }
 ScheduleResult readResult(const QByteArray &data,const Input &input,const QString &source){
+    if(data.size()>resultLimit)throw std::invalid_argument("结果文件超限");
     auto obj=QJsonDocument::fromJson(data).object();
     const auto digest=fingerprint(input);
     const bool modern=obj["result_schema_version"]==2;
@@ -59,7 +82,7 @@ ScheduleResult readResult(const QByteArray &data,const Input &input,const QStrin
     if((!modern && obj["result_schema_version"]!=1) || obj["engine"]!=(modern?"planforge":engine) ||
        source.isEmpty() || obj["source"]!=source || obj["input_sha256"]!=QString::fromLatin1(digest.toHex()))
         throw std::invalid_argument("结果版本、来源或求解输入不匹配");
-    auto bytes=QByteArray::fromBase64(obj["schedule_v1"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+    auto bytes=decodeBounded(obj["schedule_v1"].toString(),maxScheduleBytes);
     auto result=decodeSchedule(bytes);
     if(modern){
         auto metadata=obj.take("producer").toObject();
@@ -68,9 +91,8 @@ ScheduleResult readResult(const QByteArray &data,const Input &input,const QStrin
         if(result.producerBuild.size()!=64 || !build.match(result.producerBuild).hasMatch() || metadata!=producer(result))
             throw std::invalid_argument("求解来源或预算不匹配");
     }
-    if(!result.publishable() || result.legacy || result.stale || result.inputDigest!=digest) ||
-       obj["status"]!=(result.status==ScheduleStatus::Feasible?"feasible":"partial") || obj.size()!=6 ||
-       bytes.toBase64()!=obj["schedule_v1"].toString().toLatin1())
+    if(!result.publishable() || result.legacy || result.stale || result.inputDigest!=digest ||
+       obj["status"]!=(result.status==ScheduleStatus::Feasible?"feasible":"partial") || obj.size()!=6)
         throw std::invalid_argument("结果信封与载荷不符");
     return result;
 }

@@ -122,12 +122,9 @@ int run(QStringList args,bool machine){
         }
     }
     auto read=[](QString file,qint64 limit){
-        QFile f(file);
-        if(!f.open(QIODevice::ReadOnly))fail(3,f.errorString(),file);
-        auto bytes=f.read(std::min(limit,f.size())+1);
-        if(f.error()!=QFile::NoError)fail(3,f.errorString(),file);
-        if(bytes.size()>limit)fail(4,"文件过大",file);
-        return bytes;
+        try{return readBounded(file,limit);}
+        catch(const std::invalid_argument &e){fail(4,QString::fromUtf8(e.what()),file);}
+        catch(const std::exception &e){fail(3,QString::fromUtf8(e.what()),file);}
     };
     auto raw=viewPath.isEmpty()?QByteArray():read(path,maxBytes);
     auto input=[&]{
@@ -167,7 +164,7 @@ int run(QStringList args,bool machine){
         input.options.cancelRequested=&cancelled;
         auto source=QFileInfo(path).canonicalFilePath();
         QByteArray bytes;
-        if(command=="present")bytes=read(resultPath,512LL<<20);
+        if(command=="present")bytes=read(resultPath,resultLimit);
         auto result=command=="present"?readResult(bytes,input,source):solve(input);
         CriticalPathResult chain;
         doc=report(input,result,selected,&chain);

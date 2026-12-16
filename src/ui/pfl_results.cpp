@@ -104,10 +104,8 @@ void PflWindow::resultDialog(bool save){
             if(!file.open(QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.commit())
                 QMessageBox::warning(this,"保存失败",file.errorString());
         }else{
-            QFile file(target);
-            if(!file.open(QIODevice::ReadOnly)){QMessageBox::warning(this,"读取失败",file.errorString());return;}
             auto input=*doc.snapshot();
-            auto result=text::readResult(file.readAll(),input,path);
+            auto result=text::readResult(text::readBounded(target,text::resultLimit),input,path);
             request(result);
         }
     }catch(const std::exception &e){QMessageBox::warning(this,"结果文件",QString::fromUtf8(e.what()));}

@@ -351,6 +351,17 @@ T1   name="甲" trade="安装"  # 原文
         ++edit.options.maxIterations;
         QVERIFY_THROWS_EXCEPTION(std::invalid_argument,readResult(json,edit,"工程"));
     }
+    void boundedReads(){
+        QTemporaryFile file;
+        QVERIFY(file.open());
+        QCOMPARE(file.write("abcd"),4);
+        file.close();
+        QCOMPARE(readBounded(file.fileName(),4),"abcd");
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,readBounded(file.fileName(),3));
+        QCOMPARE(decodeBounded("YQ==",1),"a");
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,decodeBounded("YQ==",0));
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,decodeBounded("!!!!",3));
+    }
     void documentTransaction(){
         QTemporaryDir dir;
         const QString path=dir.filePath("工程.pfl");

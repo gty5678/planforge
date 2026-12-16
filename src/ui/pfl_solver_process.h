@@ -21,7 +21,7 @@ public:
         QByteArray digest;
     };
     using Callback=std::function<void(const Request &,const ScheduleResult &,const text::Presentation &,QString)>;
-    explicit SolverProcess(QString program={},int watchdogMs=-1,qint64 maxOutput=512LL<<20);
+    explicit SolverProcess(QString program={},int watchdogMs=-1,qint64 maxOutput=text::reportLimit);
     static int runtimeMinutes();
     ~SolverProcess() override;
     void submit(Request request,Callback done);

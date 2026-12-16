@@ -36,10 +36,8 @@ struct Archive {
     QByteArray raw;
 };
 inline Archive readArchive(QString file){
-    QFile input(file);
-    if(!input.open(QIODevice::ReadOnly))throw std::runtime_error(input.errorString().toStdString());
-    auto archive=QJsonDocument::fromJson(input.readAll()).object();
-    auto bytes=QByteArray::fromBase64(archive["pfl_base64"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+    auto archive=QJsonDocument::fromJson(text::readBounded(file,text::archiveLimit)).object();
+    auto bytes=text::decodeBounded(archive["pfl_base64"].toString(),text::maxBytes);
     auto envelope=archive["result"].toObject();
     auto source=envelope["source"].toString();
     auto parsed=text::parse(bytes,source);

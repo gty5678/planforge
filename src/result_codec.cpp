@@ -20,7 +20,37 @@ struct Writer {
 };
 struct Reader {
     QDataStream &stream;
-    template<typename T> void field(T &v){stream>>v;}
+    quint32 remaining=2000000;
+    quint32 count(){
+        quint32 n=0;
+        stream>>n;
+        if(stream.status()!=QDataStream::Ok || n>remaining || n>stream.device()->bytesAvailable())
+            throw std::invalid_argument("排程集合计数异常或超限");
+        remaining-=n;
+        return n;
+    }
+    template<typename T> void field(T &v){
+        if constexpr(requires {readRecord(*this,v);})readRecord(*this,v);
+        else stream>>v;
+    }
+    template<typename T> void field(QList<T> &values){
+        for(auto n=count();n;--n)field(values.emplaceBack());
+    }
+    void field(QSet<int> &values){
+        for(auto n=count();n;--n){
+            int key=0;
+            field(key);
+            values.insert(key);
+        }
+    }
+    template<typename T> void field(QMap<int,T> &values){
+        for(auto n=count();n;--n){
+            int key=0;
+            field(key);
+            if(values.contains(key))throw std::invalid_argument("排程键重复");
+            field(values[key]);
+        }
+    }
     template<typename T> void field(std::optional<T> &v){
         bool present=false;stream>>present;
         if(present)field(v.emplace());else v.reset();
@@ -30,7 +60,7 @@ struct Reader {
 }
 #define RECORD(Type, ...) \
     QDataStream &operator<<(QDataStream &s,const Type &v){Writer{s}(__VA_ARGS__);return s;} \
-    QDataStream &operator>>(QDataStream &s,Type &v){Reader{s}(__VA_ARGS__);return s;}
+    void readRecord(Reader &reader,Type &v){reader(__VA_ARGS__);}
 
 RECORD(Span,v.start,v.finish)
 RECORD(ActivityExecution,v.status,v.actualStart,v.actualFinish,v.resumeAt,v.remainingDurationMinutes,
@@ -59,6 +89,7 @@ QByteArray encodeSchedule(const ScheduleResult &result){
     return QCryptographicHash::hash(payload,QCryptographicHash::Sha256)+payload;
 }
 ScheduleResult decodeSchedule(const QByteArray &bytes){
+    if(bytes.size()>maxScheduleBytes)throw std::invalid_argument("排程载荷超限");
     auto payload=bytes.mid(32);
     if(bytes.left(32)!=QCryptographicHash::hash(payload,QCryptographicHash::Sha256))
         throw std::runtime_error("排程版本校验失败");
@@ -68,7 +99,7 @@ ScheduleResult decodeSchedule(const QByteArray &bytes){
     in>>format;
     if(format!=version)throw std::runtime_error("不支持的排程版本");
     ScheduleResult result;
-    in>>result;
+    Reader{in}.field(result);
     if(in.status()!=QDataStream::Ok || !in.atEnd() || result.status<ScheduleStatus::Feasible || result.status>ScheduleStatus::Cancelled)
         throw std::runtime_error("排程版本数据损坏");
     return result;

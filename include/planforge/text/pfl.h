@@ -6,6 +6,9 @@
 #include <QJsonObject>
 
 namespace pf::text {
+constexpr qint64 resultLimit=96LL<<20,archiveLimit=120LL<<20,viewLimit=32LL<<20,reportLimit=128LL<<20;
+QByteArray readBounded(const QString &path,qint64 limit,bool privateFile=false);
+QByteArray decodeBounded(const QString &encoded,qint64 limit);
 constexpr int maxBytes=16*1024*1024;
 struct Location {
     QString file,section,entity;

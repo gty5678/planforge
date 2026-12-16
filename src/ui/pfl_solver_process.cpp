@@ -15,15 +15,6 @@ void create(QString path,const QByteArray &bytes){
     if(!file.open(QIODevice::NewOnly|QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.flush())
         throw std::runtime_error(file.errorString().toStdString());
 }
-QByteArray read(QString path,qint64 limit){
-    QFile file(path);
-    if(!QFileInfo(path).isFile() || QFileInfo(path).isSymLink() ||
-       !file.open(QIODevice::ReadOnly) || file.size()>limit)
-        throw std::runtime_error("快照、结果或展示文件缺失、不可读或超限");
-    auto bytes=file.read(std::min(limit,file.size())+1);
-    if(file.error()!=QFile::NoError || bytes.size()>limit)throw std::runtime_error("文件读取失败或超限");
-    return bytes;
-}
 }
 int SolverProcess::runtimeMinutes(){
     bool ok=false;
@@ -117,6 +108,7 @@ void SolverProcess::abort(QString message){
 }
 void SolverProcess::drain(){
     auto out=child.readAllStandardOutput(),err=child.readAllStandardError();
+    if(!active || phase==State::Cancelling)return;
     if(output.size()+out.size()>limit || errors.size()+err.size()>(1<<20)){
         abort("CLI 输出超过限制");
         return;
@@ -149,14 +141,14 @@ void SolverProcess::finish(){
                     if(!issues.isEmpty())error+=" "+QString::fromUtf8(QJsonDocument(issues).toJson(QJsonDocument::Compact).left(2048));
                     error.replace(snapshot,r.project);
                 }else{
-                    auto bytes=read(resultPath,limit);
+                    auto bytes=text::readBounded(resultPath,std::min(limit,text::resultLimit),true);
                     result=text::readResult(bytes,r.input,snapshot);
                     if((!r.existing && result.producerBuild!=text::capabilities()["engine_build"].toString()) ||
                        (result.isComplete()?0:10)!=code || result.inputDigest!=r.digest ||
-                       text::sha256(read(snapshot,text::maxBytes))!=r.hash ||
+                       text::sha256(text::readBounded(snapshot,text::maxBytes,true))!=r.hash ||
                        (r.existing && bytes!=text::resultFile(*r.existing,snapshot)))
                         throw std::runtime_error("退出状态、结果或快照不匹配");
-                    view=text::verifyPresentation(r.input,result,r.hash,bytes,output,read(viewPath,limit));
+                    view=text::verifyPresentation(r.input,result,r.hash,bytes,output,text::readBounded(viewPath,std::min(limit,text::viewLimit),true));
                 }
             }catch(const std::exception &e){error=QString::fromUtf8(e.what());}
         }
@@ -166,6 +158,7 @@ void SolverProcess::finish(){
     if(pending)QTimer::singleShot(0,this,&SolverProcess::launch);
     if(discard!=State::Idle)return;
     if(!error.isEmpty())error=QString("请求 #%1 · CLI %2 · ").arg(r.id).arg(code)+error+" "+QString::fromUtf8(errors.left(512));
-    job.done(r,result,view,error);
+    if(!snapshot.isEmpty())error.replace(snapshot,r.project);
+    job.done(r,result,view,error.left(4096));
 }
 }
