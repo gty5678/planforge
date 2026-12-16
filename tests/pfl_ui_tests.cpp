@@ -93,6 +93,43 @@ private slots:
             ++finished;
             error=diagnostic;
         };
+        for(int mode=0;mode<3;++mode){
+            auto closing=std::make_unique<Client>(FAKE_CLI);
+            auto job=request("stall");
+            if(mode==2){
+                QFile large(QString(EXAMPLES_DIR)+"海润装修.pfl");
+                QVERIFY(large.open(QIODevice::ReadOnly));
+                job.bytes=large.readAll();
+                job.input=pf::text::parse(job.bytes,job.project).input.value();
+                job.importPath="missing-result";
+            }
+            closing->submit(job,done);
+            if(mode==1)QTRY_COMPARE(closing->state(),Client::State::Running);
+            if(mode==2)QCOMPARE(closing->state(),Client::State::Validating);
+            auto path=closing->temporaryPath();
+            QVERIFY(QFileInfo::exists(path));
+            QElapsedTimer timer;
+            timer.start();
+            closing.reset();
+            qInfo()<<"close us"<<mode<<timer.nsecsElapsed()/1000;
+            QVERIFY(!QFileInfo::exists(path));
+            QCoreApplication::processEvents();
+            QCOMPARE(finished,0);
+        }
+        {
+            Client race(FAKE_CLI);
+            race.submit(request("holdExit"),done);
+            QDir temp(race.temporaryPath());
+            QTRY_VERIFY(!temp.entryList({"*.ready"},QDir::Files).isEmpty());
+            QFile go(temp.filePath(temp.entryList({"*.ready"},QDir::Files).first().chopped(6)+".go"));
+            QVERIFY(go.open(QIODevice::NewOnly|QIODevice::WriteOnly));
+            go.close();
+            race.cancel();
+            QTRY_COMPARE(race.state(),Client::State::Cancelled);
+            QCOMPARE(race.pid(),0);
+            QCOMPARE(finished,0);
+            QVERIFY(!temp.exists());
+        }
         Client absent(QDir::tempPath()+"/missing-planforge-cli");
         absent.submit(request("ok"),done);
         QCOMPARE(absent.state(),Client::State::Failed);
@@ -117,6 +154,11 @@ private slots:
         client.cancel();
         QTRY_COMPARE(client.state(),Client::State::Cancelled);
         QVERIFY(!QFileInfo::exists(temp));
+        auto previousCount=finished;
+        client.submit(bad,done);
+        client.submit(request("latest"),done);
+        QTRY_COMPARE(client.state(),Client::State::Succeeded);
+        QCOMPARE(finished,previousCount+1);
         client.submit(bad,done);
         QTRY_COMPARE(client.state(),Client::State::Failed);
         Client limited(FAKE_CLI,3000,1024);
@@ -141,6 +183,34 @@ private slots:
         QTRY_COMPARE(client.state(),Client::State::Cancelled);
         QCOMPARE(client.pid(),0);
         QCOMPARE(finished,1);
+    }
+    void closeLargeImport(){
+        QTemporaryDir dir;
+        auto project=dir.filePath("large.pfl");
+        QVERIFY(QFile::copy(QString(EXAMPLES_DIR)+"海润装修.pfl",project));
+        ProjectDocument doc;
+        QVERIFY(doc.open(project).isEmpty());
+        auto result=dir.filePath("result.json");
+        QProcess cli;
+        cli.start(CLI_PATH,{"solve",project,"--result",result,"--json"});
+        QVERIFY(cli.waitForFinished(60000));
+        QCOMPARE(cli.exitCode(),0);
+        using Client=pf::ui::SolverProcess;
+        int callbacks=0;
+        for(int i=0;i<5;++i){
+            auto client=std::make_unique<Client>(FAKE_CLI);
+            client->submit({doc.filePath(),1,doc.revision(),doc.bytes(),*doc.snapshot(),{},result},
+                           [&](const auto &...){++callbacks;});
+            QCOMPARE(client->state(),Client::State::Validating);
+            auto path=client->temporaryPath();
+            QElapsedTimer timer;
+            timer.start();
+            client.reset();
+            qInfo()<<"large close us"<<timer.nsecsElapsed()/1000;
+            QVERIFY(!QFileInfo::exists(path));
+            QCoreApplication::processEvents();
+            QCOMPARE(callbacks,0);
+        }
     }
     void windowIsolation(){
         QTemporaryDir dir;

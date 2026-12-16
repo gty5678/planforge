@@ -55,11 +55,18 @@ SolverProcess::SolverProcess(QString program,int watchdogMs,qint64 maxOutput)
 SolverProcess::~SolverProcess(){
     child.disconnect(this);
     cancel();
+    // Reap the child before releasing its snapshot, including a pending start.
+    if(child.state()==QProcess::Starting)child.waitForStarted(1000);
+    if(child.state()!=QProcess::NotRunning){
+        child.kill();
+        child.waitForFinished(2000);
+    }
     if(worker)worker->wait();
 }
 void SolverProcess::cancel(State reason){
     pending.reset();
     if(!active)return;
+    if(worker)worker->requestInterruption();
     discard=reason;
     phase=State::Cancelling;
     timer.stop();
@@ -99,8 +106,10 @@ void SolverProcess::launch(){
         auto replay=std::make_shared<Replay>();
         worker.reset(QThread::create([r,snapshot=snapshot,replay]{
             try{
+                if(QThread::currentThread()->isInterruptionRequested())return;
                 replay->result=r.existing?*r.existing:
                     text::readResult(text::readBounded(r.importPath,text::resultLimit),r.input,r.project);
+                if(QThread::currentThread()->isInterruptionRequested())return;
                 replay->bytes=text::resultFile(replay->result,snapshot);
             }catch(const std::exception &e){replay->failure=QString::fromUtf8(e.what());}
             catch(...){replay->failure="导入校验异常";}
@@ -203,6 +212,7 @@ void SolverProcess::finish(){
                 if(!issues.isEmpty())checked->failure+=" "+QString::fromUtf8(QJsonDocument(issues).toJson(QJsonDocument::Compact).left(2048));
                 return;
             }
+            if(QThread::currentThread()->isInterruptionRequested())return;
             auto bytes=text::readBounded(resultPath,std::min(limit,text::resultLimit),true);
             auto &result=checked->result;
             result=text::readResult(bytes,r.input,snapshot);
@@ -211,6 +221,7 @@ void SolverProcess::finish(){
                text::sha256(text::readBounded(snapshot,text::maxBytes,true))!=r.hash ||
                (r.existing && bytes!=expected))
                 throw std::runtime_error("退出状态、结果或快照不匹配");
+            if(QThread::currentThread()->isInterruptionRequested())return;
             checked->view=text::verifyPresentation(r.input,result,r.hash,bytes,output,
                 text::readBounded(viewPath,std::min(limit,text::viewLimit),true));
         }catch(const std::exception &e){checked->failure=QString::fromUtf8(e.what());}

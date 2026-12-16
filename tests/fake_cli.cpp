@@ -58,6 +58,16 @@ int main(int argc,char **argv){
         file.seek(0);
         file.write(QJsonDocument(obj).toJson());
     }
+    if(raw.contains("holdExit")){
+        auto half=out.size()/2;
+        fwrite(out.constData(),1,half,stdout);
+        fflush(stdout);
+        out.remove(0,half);
+        QFile ready(input.fileName()+".ready");
+        if(!ready.open(QIODevice::NewOnly|QIODevice::WriteOnly))return 6;
+        ready.close();
+        for(int i=0;i<1000 && !QFile::exists(input.fileName()+".go");++i)QThread::msleep(10);
+    }
     fwrite(out.constData(),1,out.size(),stdout);
     return raw.contains("mismatch")?10:cli.exitCode();
 }
