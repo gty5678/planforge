@@ -75,7 +75,7 @@ private slots:
         auto sample=[&]{auto now=t.nsecsElapsed();gap=qMax(gap,now-last);last=now;};
         connect(&pulse,&QTimer::timeout,this,sample);
         pulse.start(1);
-        for(auto a:w->findChildren<QAction *>())if(a->text()=="重新排程")a->trigger();
+        for(auto a:w->findChildren<QAction *>())if(a->text()=="排程")a->trigger();
         if(done.empty())QVERIFY(done.wait(60000));
         sample();
         pulse.stop();
@@ -249,25 +249,25 @@ private slots:
         };
         pf::ui::PflWindow missing(dir.filePath("no-cli"));
         QVERIFY(missing.load(valid,false));
-        trigger(missing,"重新排程");
+        trigger(missing,"排程");
         QVERIFY(missing.findChild<QLabel *>("scheduleState")->toolTip().contains("planforge-cli"));
         pf::ui::PflWindow w(FAKE_CLI,3000);
         auto state=w.findChild<QLabel *>("scheduleState");
         QSignalSpy done(&w,SIGNAL(scheduleFinished()));
         QSignalSpy started(&w,SIGNAL(scheduleStarted()));
         QVERIFY(w.load(slow,false));
-        trigger(w,"重新排程");
+        trigger(w,"排程");
         QTRY_COMPARE(started.count(),1);
         QVERIFY(w.load(broken,false));
-        trigger(w,"重新排程");
+        trigger(w,"排程");
         QTRY_VERIFY(state->text().contains("失败"));
         QCOMPARE(done.count(),0);
         QVERIFY(w.load(valid,false));
-        trigger(w,"重新排程");
+        trigger(w,"排程");
         QTRY_COMPARE(done.count(),1);
         QVERIFY(state->text().contains("完整"));
         QVERIFY(w.load(slow,false));
-        trigger(w,"重新排程");
+        trigger(w,"排程");
         QTRY_COMPARE(started.count(),4);
         w.close();
         QTest::qWait(100);
@@ -676,7 +676,7 @@ private slots:
             auto *tabs=window->findChild<QTabWidget *>();
             auto *state=window->findChild<QLabel *>("scheduleState");
             QVERIFY(tree && tabs && state);
-            trigger("重新排程");
+            trigger("排程");
             QTRY_VERIFY_WITH_TIMEOUT(state->text().contains("方案"),10000);
             auto folder=QString(UI_RENDER_DIRECTORY)+(qEnvironmentVariableIsSet("PF_TEST_HIDPI")?"/native-hidpi":"/native");
             QVERIFY(QDir().mkpath(folder));
@@ -903,7 +903,7 @@ private slots:
         QVERIFY(resourceTree);
         {
             QSignalSpy done(window.get(),SIGNAL(scheduleFinished()));
-            trigger("重新排程");
+            trigger("排程");
             QTRY_COMPARE(done.count(),1);
             auto row=rows->topLevelItem(0);
             QCOMPARE(QDateTime::fromString(row->text(3),Qt::ISODate).secsTo(
@@ -940,7 +940,7 @@ private slots:
         QVERIFY(doc.setDuration(9,75).isEmpty());
         QVERIFY(doc.save().isEmpty());
         QTRY_COMPARE(rows->topLevelItem(0)->text(2),"75");
-        trigger("重新排程");
+        trigger("排程");
         QTRY_VERIFY(!rows->topLevelItem(0)->text(4).isEmpty());
         QCOMPARE(tabs->currentIndex(),0);
         auto *gantt=qobject_cast<GanttWidget *>(tabs->widget(1));
@@ -1025,9 +1025,9 @@ private slots:
         pf::ui::viewArchive(window.get(),history);
         QVERIFY(cache.remove());
         QVERIFY(!doc.changedOnDisk());
-        trigger("重新排程");
+        trigger("排程");
         trigger("取消排程");
-        trigger("重新排程");
+        trigger("排程");
         tabs->setCurrentIndex(0);
         QTRY_COMPARE(published.count(),2);
         QTRY_VERIFY(!rows->topLevelItem(0)->text(4).isEmpty());

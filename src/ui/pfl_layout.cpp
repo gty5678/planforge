@@ -251,13 +251,6 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         action->setIcon(actionIcon(icon));
         bar->addAction(action);
     };
-    projectBar->addWidget(new QLabel("项目工具"));
-    tool(projectBar,"projectSettings","settings");
-    tool(projectBar,"TRADES","palette");
-    tool(projectBar,"PROCESSES","templates");
-    tool(projectBar,"RESOURCES","resources");
-    tool(projectBar,"PATH_SEGMENTS","workface");
-    tool(projectBar,"projectCalendar","calendar");
     files->addAction("新建",this,[this]{choose(true);})->setShortcut(QKeySequence::New);
     files->addAction("打开",this,[this]{choose(false);})->setShortcut(QKeySequence::Open);
     auto *save=files->addAction("保存",this,[this]{
@@ -267,7 +260,6 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         }
     });
     save->setShortcut(QKeySequence::Save);
-    projectBar->addAction(save);
     files->addAction("另存为",this,[this]{saveCopy();})->setShortcut(QKeySequence::SaveAs);
     auto *menu=new QMenu(this);
     files->addAction("最近")->setMenu(menu);
@@ -370,7 +362,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     auto *stretch=new QWidget;
     stretch->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
     projectBar->addWidget(stretch);
-    auto *solveAction=projectBar->addAction(actionIcon("refresh","#ffffff"),"重新排程",this,[this]{solve();});
+    auto *solveAction=projectBar->addAction(actionIcon("refresh","#ffffff"),"排程",this,[this]{solve();});
     auto *button=qobject_cast<QToolButton *>(projectBar->widgetForAction(solveAction));
     button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     button->setObjectName("primary");
