@@ -362,9 +362,10 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     auto *stretch=new QWidget;
     stretch->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
     projectBar->addWidget(stretch);
-    auto *solveAction=projectBar->addAction(actionIcon("refresh","#ffffff"),"排程",this,[this]{solve();});
+    auto *solveAction=projectBar->addAction(actionIcon("hammer","#ffffff"),"排程",this,[this]{solve();});
     auto *button=qobject_cast<QToolButton *>(projectBar->widgetForAction(solveAction));
-    button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    button->setAccessibleName(solveAction->text());
     button->setObjectName("primary");
     projectBar->addWidget(finishCard);
     tool(taskBar,"DEPENDENCIES","relations");

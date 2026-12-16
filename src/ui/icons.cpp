@@ -18,6 +18,14 @@ QIcon actionIcon(const QString &name,const QString &color) {
     auto circle=[&](double x,double y,double r=4){p.drawEllipse(QPointF(x,y),r,r);};
     auto plus=[&](double x,double y,double s=6){line(x-s,y,x+s,y);line(x,y-s,x,y+s);};
     if(name=="refresh"){p.drawArc(QRectF(9,9,30,30),35*16,275*16);p.setBrush(QColor(color));p.drawPolygon(QPolygonF{QPointF(36,7),QPointF(41,16),QPointF(31,15)});}
+    else if(name=="hammer"){
+        p.translate(30,18);
+        p.rotate(45);
+        p.setBrush(QColor(color));
+        rect(-2.5,4,5,26);
+        p.drawPolygon(QPolygonF{{-14,4},{-9,-2},{-4,-5},{5,-5},{7,-3},{10,-3},
+                                {10,-5},{14,-5},{14,5},{10,5},{10,3},{7,3},{5,5},{-4,5},{-5,1}});
+    }
     else if(name=="task_add"){rect(8,8,25,32,3);line(14,17,27,17);line(14,24,25,24);plus(36,34,7);}
     else if(name=="subtask_add"){circle(11,12,3);line(11,15,11,34);line(11,23,23,23);line(11,34,23,34);plus(31,28,7);}
     else if(name=="split"){rect(6,13,36,22,3);line(18,14,18,34);line(30,14,30,34);}
