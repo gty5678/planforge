@@ -186,3 +186,56 @@ planforge-cli.exe solve D/input.pfl --json --result D/result.json --view D/view.
 | 合成 1000 项 | 1184.76/1352.90 | 1207.71/1228.90 | 7.10/11.24 | 7.21/7.81 |
 
 小工程有固定进程及文件开销。海润装修的报告生成和传输成本明显，合成千行项目主要耗时在 GUI 填充。首次采样发现按最大上限读取小文件增加内存，已改为按文件大小与上限较小者读取，表中为调整后数据。下一步可测量批量更新树控件和缩减重复 JSON 序列化的收益。
+
+## 2026-12-16 独立计算进程稳定化
+
+基线 89c49d8，Windows x64，MSVC 2022、Qt 6.12.0、Ninja Release，最终代码 93ef80c。保留 PFL v1、分析报告 v1、view v1 与原 schedule_v1 二进制顺序。另见 [协议](ENGINE_PROCESS_PROTOCOL.md)、[结果兼容性](RESULT_SCHEMA.md)、[同机十轮对照](PERFORMANCE.md)。
+
+|任务|状态与提交|实现和验证入口|
+|---|---|---|
+|P1-01|实现，f1d14db、7c268e2|pfl_solver_process.cpp、pfl_layout.cpp、pfl_results.cpp。processFailures、windowIsolation 覆盖缺失、故障、外部超时、无限运行取消、替换、切换和关闭。启动限时 15 秒，未稳定模拟 OS 启动超时和同毫秒竞争。|
+|P1-02|实现，12e0554|text/result.cpp、solve.cpp、protocol.cpp、pfl_analysis.h。text_tests、cli_tests、pfl_ui_tests 验证旧版、构建差异、篡改、部分方案、GUI 导出、重绑定和归档。|
+|P1-03|实现，34ca48b、8cfa848、663338e|result_codec.cpp、text/result.cpp、pfl_history.h。boundedReads、engine_tests、processFailures 覆盖限额、无效编码、截断、异常声明及输出洪泛。未做文件并发改写压力测试。|
+|P1-04|部分，378628b、93ef80c|CMakeLists.txt、build.yml、process_boundary.cmake、verify_deployment.cmake、pfl_window.cpp。Windows 验收结果见下。macOS 和 Linux 均为发布阻塞。|
+|P2-01|实现，ffa8f04、d60ec41、e6a74d0、663338e、7c268e2|pfl_solver_process.cpp、pfl_results.cpp、pfl_history.h、network_widget.cpp。单个后台校验任务和最新候选，历史摘要逐项读取。历史打开、比较、批准的单次归档重读仍同步。取消使回调失效，关闭会等待正在进行的单份解码完成。|
+|P2-02|实现，1fed3cd、7c268e2|cli/main.cpp、pfl_solver_process.cpp。presentation 比较精确输出字节、退出码和报告。已测重复编码收益，未改变传输格式。|
+|P2-03|实现，d565cc7|cli/main.cpp、scheduler.cpp、pfl_solver_process.cpp、pfl_layout.cpp。presentation 与 processFailures 覆盖真实/模拟事件、分片、噪声、超长和未知版本。计数按实际候选及验证回调发送，进度不触发发布。|
+
+### Windows 复核
+
+从 VS x64 开发环境运行，Qt bin、CMake、Ninja 在 PATH，指定 CMAKE_PREFIX_PATH。每行配置均执行 cmake --build 和 ctest --test-dir 对应目录，带 --output-on-failure。
+
+|目录|PLANFORGE_BUILD_GUI|PLANFORGE_BUILD_STORAGE|结果|
+|---|---|---|---|
+|build/stable-native|ON|OFF|10/10|
+|build/stable-cli|OFF|OFF|7/7|
+|build/stable-storage|ON|ON|14/14，另以 --repeat until-fail:3 重跑 pfl_ui_tests 三次通过|
+
+兼容构建首次编译时公共头仍在编辑，windowIsolation 曾在窗口析构时崩溃。固定源码重编后未复现，不能确认根因。没有删除或跳过测试。
+
+```powershell
+cmake -S . -B build/stable-native -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DPLANFORGE_BUILD_GUI=ON -DPLANFORGE_BUILD_STORAGE=OFF
+cmake --build build/stable-native --parallel
+ctest --test-dir build/stable-native --output-on-failure
+cmake --install build/stable-native --prefix build/stable-install
+cmake -DPLANFORGE_INSTALL_PREFIX=build/stable-install -P cmake/verify_deployment.cmake
+cmake --graphviz=build/stable.dot build/stable-native
+dumpbin /dependents build/stable-install/bin/planforge.exe
+```
+
+清理 PATH 和 Qt 开发环境变量后的 --version、--help、--check-engine 通过。自检使用临时中文空格工程，显示真实窗口、检查同目录程序、独立 PID、结果发布和目录清理。另复制到中文空格安装路径，移走 CLI、换用基线 CLI 均返回自检失败 6，恢复同包程序返回 0。未做 ACL 拒绝执行、只读安装目录实测。原生 GUI 链接行及 planforge_pfl_ui 依赖子图没有 planforge_core、planforge_text、QtSql、QtConcurrent。planforge 对 CLI 有构建顺序依赖，dumpbin 的直接 Qt 依赖为 Core、Gui、Widgets。
+
+macOS 与 Linux 仅更新 CI，尚无本轮真实运行结果。需复核 bundle 增量更新、otool、签名和权限，以及 Linux 的 ldd、RPATH 和插件。未交付签名、安装器或 AppImage。
+
+### 业务回放
+
+在相同临时副本上对照基线 CLI solve、当前 CLI solve 和当前 CLI present 读取基线 v1 结果。仅移除 search.elapsed_ms 后深比较整个报告和退出码，六组一致。非法输入在解析阶段退出。运行前后原件与临时副本 SHA-256 相同。solve 与 present 分支通过源码检查和候选事件测试复核，未插桩统计函数调用次数。
+
+|样本|退出码|SHA-256|
+|---|---|---|
+|native.pfl|0|b8f21483dd3b27d68ad9525c183015ae406bc398735bb92e90c65be1c213ccb1|
+|coverage.pf|10|1ebd4f0064cf8bd520bba9f8dde0bc29ab352fa0258dc762104b071f89d94de8|
+|blocked.pf|10|656161614012eceec8ebec00531440604cca4f7c05b27a70ab2903f2a155fd62|
+|海润装修.pfl|0|9b7b29b735868d883d58708b2530bcc77a35fd67d20058a9e9a0e2169fc335a6|
+|1000 项|0|dadf8147097cff6a3d413ed7226f96a0571fd32db1799be7ad1e624ad09fa504|
+|invalid.pf|4|377adbae83474409825e56c50195adf91a051c42f327ee5c7e0213c93f52b822|

@@ -1,10 +1,14 @@
 # CLI JSON 契约 v1
 
-结果信封继续使用 v1。可选 --view 把 stdout 报告、结果原始字节和 PFL 快照绑定到同一份[展示投影](ENGINE_PROCESS_PROTOCOL.md)。计算使用快照规范路径，导出由客户端核验后重新封装为真实工程来源。
+报告与展示协议仍为 v1。新求解写入 v2 结果信封。可选 --view 把 stdout 报告、结果原始字节和 PFL 快照绑定到同一份[展示投影](ENGINE_PROCESS_PROTOCOL.md)。计算使用快照规范路径，导出由客户端核验后重新封装为真实工程来源。
 
 ## 完整结果文件
 
-`solve FILE --result project.result.json` 对可发布的 feasible 或 partial 结果额外保存 JSON。result_schema_version 为 1，engine 为 planforge-0.1.0-pfl1，source 是来源工程规范路径，status 为引擎状态。schedule_v1 是 encodeSchedule 产物的标准 Base64，包含 SHA-256 校验、版本及完整 ScheduleResult。字段顺序见 src/result_codec.cpp。readResult 核对版本、来源、摘要、状态和载荷。常规 --output 仍是下文的分析报告。
+`solve FILE --result project.result.json` 对可发布的 feasible 或 partial 结果额外保存 JSON。新信封 result_schema_version 为 2，engine 为 planforge，source 是来源工程规范路径，status 为引擎状态。schedule_v1 是 encodeSchedule 产物的标准 Base64，包含 SHA-256 校验、版本及完整 ScheduleResult。字段顺序见 src/result_codec.cpp。readResult 核对版本、来源、摘要、状态和载荷。常规 --output 仍是下文的分析报告。
+
+新信封包含上述字段、input_sha256、producer、checksum。producer 包含 build（64 位小写十六进制源码摘要）、pfl_version（1）、max_candidates、repair_depth、horizon_days、timeout_ms、max_iterations。预算必须与载荷 search 相符。checksum 是删除该字段后 Qt 6.12 Compact JSON 的 SHA-256 小写十六进制。摘要可发现损坏，不能证明二进制身份或真实性。绑定新路径时仅变更 source 并重算 checksum。
+
+旧版严格六字段信封 result_schema_version=1、engine=planforge-0.1.0-pfl1，没有 producer 和 checksum。可读取、归档与重新展示，来源显示「未知（旧版）」，再导出保持 v1。旧客户端无法打开 v2。历史的 producer 不随 present 改变，展示构建来自当前已核验的 view.protocol.engine_build。当前 GUI 要求同包 CLI 协议完全相符。历史求解构建不同或未知不单独阻止查看和批准，当前结果仍须匹配工程路径、业务输入与合法状态，基准仍走 importBaseline 的来源、活动匹配和确认流程。
 
 input_sha256 为去除注释、工程名称、来源、编辑目录的规范 PFL（含展开关系与基准）加 maxCandidates、repairDepth、maxIterations、horizonDays、timeoutMs 的斜杠分隔十进制串的 SHA-256 小写十六进制。原文件字节用于保存冲突检查。删除结果后可直接从 PFL 重算。
 
