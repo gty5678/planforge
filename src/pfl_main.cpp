@@ -3,6 +3,10 @@
 #include <QCommandLineParser>
 int main(int argc,char **argv){
     QApplication app(argc,argv);
+#ifdef Q_OS_WIN
+    // Native QSettings needs a registry organization even without a company name.
+    app.setOrganizationName("Planforge");
+#endif
     app.setApplicationName("Planforge");
     QCommandLineParser parser;
     app.setApplicationVersion("0.1.0");

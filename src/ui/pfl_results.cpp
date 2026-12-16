@@ -118,7 +118,8 @@ void PflWindow::request(std::optional<ScheduleResult> existing){
     if(!input)return;
     cancelAction->setEnabled(true);
     state->setText(existing?"准备展示…":"排程中…");
-    if(!existing)emit scheduleStarted();
+    state->setToolTip({});
+    statusBar()->clearMessage();
     solver.submit({path,generation,doc.revision(),doc.bytes(),*input,existing},
         [this](const SolverProcess::Request &r,const ScheduleResult &result,const text::Presentation &view,QString error){
             if(generation!=r.generation || doc.revision()!=r.revision || path!=r.project ||
@@ -132,5 +133,6 @@ void PflWindow::request(std::optional<ScheduleResult> existing){
             statusBar()->showMessage(error);
             state->setToolTip(error.toHtmlEscaped());
         });
+    if(!existing && solver.state()!=SolverProcess::State::Failed)emit scheduleStarted();
 }
 }

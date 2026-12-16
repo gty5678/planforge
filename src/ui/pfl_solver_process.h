@@ -1,5 +1,7 @@
 #pragma once
 #include "planforge/text/protocol.h"
+#include <memory>
+#include <functional>
 #include <QProcess>
 #include <QTimer>
 #include <QTemporaryDir>

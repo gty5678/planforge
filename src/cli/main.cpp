@@ -7,6 +7,7 @@
 #include <QSaveFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <algorithm>
 #include <csignal>
 #include <cstdio>
 #ifdef Q_OS_WIN
@@ -52,7 +53,7 @@ int run(QStringList args,bool machine){
     if(machine && args.size()==2 && (args.contains("--help") || args.contains("--version")))args.removeOne("--json");
     if(args==QStringList{"--help"} || args==QStringList{"--version"}){
         QString message=args.first()=="--version"?"planforge-cli 0.1.0 (PFL v1)":
-            "planforge-cli --capabilities --json\nplanforge-cli present FILE --result FILE --view FILE --json\nplanforge-cli validate|solve FILE [--json] [solve: --result FILE] [--output FILE]\n"
+            "planforge-cli --capabilities --json\nplanforge-cli present FILE --result FILE --view FILE --json\nplanforge-cli validate|solve FILE [--json] [solve: --result FILE [--view FILE]] [--output FILE]\n"
             "planforge-cli compare BASELINE ALTERNATIVE [--json] [--output FILE]\n"
             "planforge-cli migrate-db PROJECT --output NEW_DIRECTORY [--dry-run] [--json]\n"
             "planforge-cli export-db PROJECT --output FILE [--json]\n"
@@ -123,7 +124,7 @@ int run(QStringList args,bool machine){
     auto read=[](QString file,qint64 limit){
         QFile f(file);
         if(!f.open(QIODevice::ReadOnly))fail(3,f.errorString(),file);
-        auto bytes=f.read(limit+1);
+        auto bytes=f.read(std::min(limit,f.size())+1);
         if(f.error()!=QFile::NoError)fail(3,f.errorString(),file);
         if(bytes.size()>limit)fail(4,"文件过大",file);
         return bytes;

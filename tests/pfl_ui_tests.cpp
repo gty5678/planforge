@@ -711,6 +711,16 @@ private slots:
         QCOMPARE(rows->topLevelItem(0)->text(1),"设备检查（东侧）");
         auto *resourceTree=window->findChild<QTreeWidget *>("resourceTree");
         QVERIFY(resourceTree);
+        {
+            QSignalSpy done(window.get(),SIGNAL(scheduleFinished()));
+            trigger("重新排程");
+            QTRY_COMPARE(done.count(),1);
+            auto row=rows->topLevelItem(0);
+            QCOMPARE(QDateTime::fromString(row->text(3),Qt::ISODate).secsTo(
+                QDateTime::fromString(row->text(4),Qt::ISODate)),93*60);
+            QVERIFY(window->windowTitle().contains('*'));
+            QVERIFY(!doc.changedOnDisk());
+        }
         auto equipment=resourceTree->findItems("E5",Qt::MatchExactly);
         QCOMPARE(equipment.size(),1);
         QTimer::singleShot(0,[]{
@@ -1238,13 +1248,13 @@ private slots:
             table->cellWidget(0,1)->setProperty("value",60);
             for(auto *spin:form->findChildren<QSpinBox *>())spin->setValue(60);
             form->accept();
-        });
-        QTimer::singleShot(10,[]{
-            auto *preview=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-            QVERIFY(preview);
-            QVERIFY(preview->detailedText().contains("新增的关系"));
-            QVERIFY(preview->detailedText().contains("移除或替换的原关系"));
-            preview->reject();
+            QTimer::singleShot(0,[]{
+                auto *preview=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                QVERIFY(preview);
+                QVERIFY(preview->detailedText().contains("新增的关系"));
+                QVERIFY(preview->detailedText().contains("移除或替换的原关系"));
+                preview->reject();
+            });
         });
         pf::ui::splitFaces(nullptr,doc,2);
         QCOMPARE(doc.bytes(),original);
@@ -1255,11 +1265,11 @@ private slots:
             QVERIFY(form);
             for(auto *spin:form->findChildren<QSpinBox *>())spin->setValue(60);
             form->accept();
-        });
-        QTimer::singleShot(10,[]{
-            auto *preview=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-            QVERIFY(preview);
-            preview->button(QMessageBox::Ok)->click();
+            QTimer::singleShot(0,[]{
+                auto *preview=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                QVERIFY(preview);
+                preview->button(QMessageBox::Ok)->click();
+            });
         });
         pf::ui::splitFaces(nullptr,doc,2);
         QCOMPARE(doc.revision(),rev+1);

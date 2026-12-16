@@ -3,6 +3,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QJsonArray>
+#include <utility>
 #include <stdexcept>
 
 namespace pf::ui {
@@ -17,7 +19,7 @@ QByteArray read(QString path,qint64 limit){
     if(!QFileInfo(path).isFile() || QFileInfo(path).isSymLink() ||
        !file.open(QIODevice::ReadOnly) || file.size()>limit)
         throw std::runtime_error("快照、结果或展示文件缺失、不可读或超限");
-    auto bytes=file.read(limit+1);
+    auto bytes=file.read(std::min(limit,file.size())+1);
     if(file.error()!=QFile::NoError || bytes.size()>limit)throw std::runtime_error("文件读取失败或超限");
     return bytes;
 }
@@ -127,7 +129,12 @@ void SolverProcess::finish(){
                 if(child.exitStatus()!=QProcess::NormalExit)throw std::runtime_error("CLI 异常退出");
                 if(code!=0 && code!=10){
                     auto doc=QJsonDocument::fromJson(output);
-                    error=doc.isObject()?QString::fromUtf8(doc.toJson(QJsonDocument::Compact).left(2048)):"CLI 未返回有效诊断";
+                    auto report=doc.object();
+                    auto status=report["status"].toString();
+                    auto issues=report["diagnostics"].toArray();
+                    if(issues.isEmpty())issues=report["violations"].toArray();
+                    error=status.isEmpty()?"CLI 未返回有效诊断":status+" "+report["termination_reason"].toString();
+                    if(!issues.isEmpty())error+=" "+QString::fromUtf8(QJsonDocument(issues).toJson(QJsonDocument::Compact).left(2048));
                     error.replace(snapshot,r.project);
                 }else{
                     auto bytes=read(resultPath,limit);

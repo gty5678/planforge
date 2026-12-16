@@ -29,6 +29,10 @@ Presentation verifyPresentation(const Input &input,const ScheduleResult &result,
             report["complete"]==result.isComplete() && report["publishable"]==true &&
             report["termination_reason"]==result.termination && report["tasks"].isArray() &&
             report["objectives"].isObject() && report["search"].isObject());
+    require(report["project"].toObject()["name"]==input.name &&
+            report["candidate_count"]==result.candidates && report["verified_count"]==result.verified);
+    for(auto key:{"pending_task_ids","violations","historical_conflicts","diagnostics","timeline","impossible"})
+        require(report[key].isArray());
     QMap<QString,int> ids;
     QMap<int,QString> names;
     for(const auto &task:input.model.tasks){
@@ -38,10 +42,32 @@ Presentation verifyPresentation(const Input &input,const ScheduleResult &result,
     auto remaining=names;
     for(auto row:report["tasks"].toArray()){
         int id=ids.value(row.toObject()["id"].toString());
-        require(remaining.contains(id) && row.toObject()["name"]==remaining.take(id));
+        auto task=row.toObject();
+        require(remaining.contains(id) && task["name"]==remaining.take(id) &&
+                task["pending"]==result.pending.contains(id) && task["pending_reason"]==result.pending.value(id) &&
+                task["reason"]==result.reasons.value(id) && task["kind"].isString());
+        for(auto key:{"conflicts","constraints","driving_constraints","productive_intervals","pending_roots","downstream"})
+            require(task[key].isArray());
+        for(auto key:{"conflicts","constraints","driving_constraints"}){
+            for(auto cause:task[key].toArray()){
+                auto evidence=cause.toObject();
+                require(evidence["task_id"]==task["id"] && evidence["blocking_tasks"].isArray());
+                for(auto blocker:evidence["blocking_tasks"].toArray())require(ids.contains(blocker.toString()));
+            }
+        }
     }
     require(remaining.isEmpty());
-    for(int id:result.dates.keys())require(names.contains(id));
+    auto known=[&](const auto &map){for(int id:map.keys())require(names.contains(id));};
+    known(result.dates);
+    known(result.crewAssignments);
+    known(result.productiveIntervals);
+    known(result.occupancy);
+    known(result.forecast);
+    known(result.actuals);
+    known(result.pending);
+    auto pending=result.pendingTaskIds;
+    for(auto id:report["pending_task_ids"].toArray())require(pending.remove(ids.value(id.toString())));
+    require(pending.isEmpty());
     for(int id:result.pendingTaskIds)require(names.contains(id));
     auto members=report["control_chain"].toObject()["task_ids"];
     require(members.isArray());

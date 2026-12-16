@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <QCoreApplication>
 #include <QFile>
 #include <QThread>
