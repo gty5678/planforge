@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <utility>
+#include <QSettings>
 #include <stdexcept>
 
 namespace pf::ui {
@@ -24,6 +25,11 @@ QByteArray read(QString path,qint64 limit){
     return bytes;
 }
 }
+int SolverProcess::runtimeMinutes(){
+    bool ok=false;
+    int value=QSettings().value("solver/runtimeMinutes",60).toInt(&ok);
+    return ok && value>=0 && value<=35791?value:60;
+}
 SolverProcess::SolverProcess(QString program,int watchdogMs,qint64 maxOutput)
     :executable(program),timeout(watchdogMs),limit(maxOutput){
     if(executable.isEmpty()){
@@ -33,10 +39,14 @@ SolverProcess::SolverProcess(QString program,int watchdogMs,qint64 maxOutput)
 #endif
     }
     timer.setSingleShot(true);
-    connect(&timer,&QTimer::timeout,this,[this]{abort("外部排程进程超时");});
+    timer.setTimerType(Qt::PreciseTimer);
+    connect(&timer,&QTimer::timeout,this,[this]{abort(phase==State::Starting?"CLI 启动超时":"外部进程运行超时");});
     connect(&child,&QProcess::started,this,[this]{
         if(phase==State::Cancelling)child.kill();
         else{
+            timer.stop();
+            const int ms=timeout<0?runtimeMinutes()*60000:timeout;
+            if(ms>0)timer.start(ms);
             phase=State::Running;
             if(active && !active->request.existing && solveStarted)solveStarted();
         }
@@ -45,7 +55,7 @@ SolverProcess::SolverProcess(QString program,int watchdogMs,qint64 maxOutput)
     connect(&child,&QProcess::readyReadStandardError,this,&SolverProcess::drain);
     connect(&child,&QProcess::errorOccurred,this,[this](QProcess::ProcessError code){
         if(code==QProcess::FailedToStart){
-            error="无法启动同包 planforge-cli，请检查安装、权限和依赖 "+child.errorString();
+            if(error.isEmpty())error="无法启动同包 planforge-cli，请检查安装、权限和依赖 "+child.errorString();
             finish();
         }else if(code!=QProcess::Crashed)abort(child.errorString());
     });
@@ -92,8 +102,7 @@ void SolverProcess::launch(){
             throw std::runtime_error("请恢复同包 planforge-cli 并检查执行权限");
         child.setProgram(executable);
         child.setArguments({r.existing?"present":"solve",snapshot,"--json","--result",resultPath,"--view",viewPath});
-        auto budget=300000LL+r.input.options.timeoutMs+100LL*r.input.model.tasks.size();
-        timer.start(timeout>0?timeout:int(std::min<qint64>(budget,INT_MAX)));
+        timer.start(15000);
         child.start(QIODevice::ReadOnly);
     }catch(const std::exception &e){
         error=QString::fromUtf8(e.what());

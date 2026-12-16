@@ -203,6 +203,12 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     group(site,{{"施工实绩","ACTUALS"},{"实际工作区间","ACTUAL_WORK"},{"资源需求","REQUIREMENTS"},
         {"实际占用","ACTUAL_OCCUPANCY"},{"材料库存","MATERIALS"},{"材料需求","MATERIAL_DEMANDS"},
         {"到货","DELIVERIES"},{"实际消耗","ACTUAL_CONSUMPTION"}});
+    settings->addAction("外部进程时限…",this,[this]{
+        bool accepted=false;
+        int minutes=QInputDialog::getInt(this,"应用偏好","排程与展示运行上限（分钟，0 不限制，下次启动生效）",
+            SolverProcess::runtimeMinutes(),0,35791,1,&accepted);
+        if(accepted)QSettings().setValue("solver/runtimeMinutes",minutes);
+    });
     auto *history=menuBar()->addMenu("结果历史");
     history->addAction("历史浏览器",this,[=,this]{run([&]{browseHistory(this,doc,path,current);});});
     auto *archive=history->addAction("归档当前快照",this,[this]{

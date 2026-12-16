@@ -96,7 +96,7 @@ private slots:
         Client absent(QDir::tempPath()+"/missing-planforge-cli");
         absent.submit(request("ok"),done);
         QCOMPARE(absent.state(),Client::State::Failed);
-        Client client(FAKE_CLI,5000);
+        Client client(FAKE_CLI,0);
         for(auto mode:{"missing","crash","source","engine","input_sha256","result_schema_version","schedule_v1","protocol","garbage","mismatch"}){
             finished=0;
             client.submit(request(mode),done);
@@ -121,6 +121,7 @@ private slots:
         QVERIFY2(error.isEmpty(),qPrintable(error));
         QCOMPARE(client.state(),Client::State::Succeeded);
         client.submit(request("stall"),done);
+        QTRY_VERIFY(client.pid()>0);
         client.cancel();
         QTRY_COMPARE(client.state(),Client::State::Cancelled);
         QCOMPARE(client.pid(),0);
