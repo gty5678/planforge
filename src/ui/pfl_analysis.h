@@ -2,10 +2,13 @@
 #include "planforge/text/protocol.h"
 #include <QJsonArray>
 #include <QTreeWidget>
+#include <QHeaderView>
 
 namespace pf::ui {
 inline void populateAnalysis(QTreeWidget *tree,const QJsonObject &report,const ScheduleResult &result){
     tree->clear();
+    tree->setUniformRowHeights(true);
+    tree->header()->setResizeContentsPrecision(100);
     tree->setColumnCount(8);
     tree->setHeaderLabels({"结果与依据","值 / 任务","来源","资源 / 材料","阻塞任务","需要 / 可用","开始","结束"});
     tree->setAlternatingRowColors(true);

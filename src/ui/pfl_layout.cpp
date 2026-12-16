@@ -1,6 +1,7 @@
 #include "pfl_window_p.h"
 #include "pfl_forms.h"
 #include "pfl_history.h"
+#include "pfl_charts.h"
 #include "appearance.h"
 #include "icons.h"
 #include <QMenuBar>
@@ -417,6 +418,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         auto file=QFileDialog::getSaveFileName(this,"导出图表","排程.png","PNG (*.png)");
         if(file.isEmpty() || !current || QFileInfo(file)==QFileInfo(path))return;
         try{
+            chartPages.ensure(tabs->currentWidget()==single || tabs->currentWidget()==network?tabs->currentWidget():gantt);
             if(tabs->currentWidget()==single)single->exportFullImage(file);
             else if(tabs->currentWidget()==network)network->exportFullImage(file);
             else gantt->exportFullImage(file);
@@ -431,7 +433,10 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     connect(resourcesView,&QTreeWidget::itemDoubleClicked,this,[=,this](QTreeWidgetItem *item){
         run([=,this]{manage(this,doc,"RESOURCES",item->text(0));});
     });
-    connect(tabs,&QTabWidget::currentChanged,this,[this,taskBar]{taskBar->setVisible(tabs->currentWidget()==rows);});
+    connect(tabs,&QTabWidget::currentChanged,this,[this,taskBar]{
+        chartPages.ensure(tabs->currentWidget());
+        taskBar->setVisible(tabs->currentWidget()==rows);
+    });
     for(auto *chart:QList<ChartView *>{gantt,network,single}){
         auto *controls=addToolBar(chart->objectName());
         controls->setMovable(false);

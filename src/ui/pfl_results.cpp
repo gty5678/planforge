@@ -1,6 +1,7 @@
 #include "pfl_analysis.h"
 #include "pfl_window_p.h"
 #include "pfl_charts.h"
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QSaveFile>
 #include <QStatusBar>
@@ -23,9 +24,17 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
         state->setText("排程失败 "+result.termination);
         return;
     }
+    QElapsedTimer clock;
+    const bool measure=qEnvironmentVariableIsSet("BENCH");
+    if(measure)clock.start();
+    auto mark=[&](const char *stage){
+        if(measure){qInfo()<<"STAGE"<<stage<<clock.nsecsElapsed()/1000;clock.restart();}
+    };
     auto prepared=prepareCharts(input,result,view.chain);
 
+    mark("prepare");
     if(result.inputDigest!=text::fingerprint(input))return;
+    mark("fingerprint");
     const bool crewSort=crewCalendar->isSortingEnabled(),timeSort=timeline->isSortingEnabled();
     crewCalendar->setSortingEnabled(false);
     timeline->setSortingEnabled(false);
@@ -53,6 +62,7 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
         }
     }
 
+    mark("tasks+crew");
     timeline->clear();
     for(const auto &e:result.timeline){
         QString quantity=e.quantity?QString::number(*e.quantity,'g',16)+" "+e.unit:QString();
@@ -84,11 +94,12 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
     auto scroll=rows->verticalScrollBar()->value();
     rows->sortItems(0,Qt::AscendingOrder);
     rows->verticalScrollBar()->setValue(scroll);
-    gantt->setPreparedData(prepared);
-    network->setPreparedData(prepared);
-    single->setPreparedData(prepared);
+    mark("timeline+sort");
+    chartPages.publish(std::move(prepared),gantt,network,single,tabs->currentWidget());
+    mark("visibleChart");
     for(auto *chart:QList<ChartView *>{gantt,network,single})chart->setEnabled(true);
     populateAnalysis(analysis,view.report,result);
+    mark("analysis");
     current=result;
     updateActions();
     auto finish=result.isComplete()?result.objectives.finish:result.objectives.subsetFinish;
@@ -141,6 +152,7 @@ void PflWindow::request(std::optional<ScheduleResult> existing,QString importPat
             state->setText(current?"本次失败 · 保留有效方案":"排程失败");
             statusBar()->showMessage(error);
             state->setToolTip(error.toHtmlEscaped());
+            emit scheduleFailed(error);
         });
 }
 }

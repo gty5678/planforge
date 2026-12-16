@@ -1,5 +1,6 @@
 #pragma once
 #include "pfl_window.h"
+#include "pfl_charts.h"
 #include "pfl_solver_process.h"
 #include "task_tree.h"
 #include "charts/gantt_widget.h"
@@ -32,6 +33,7 @@ class PflWindow final:public QMainWindow {
 signals:
     void scheduleStarted();
     void scheduleFinished();
+    void scheduleFailed(QString diagnostic);
 private:
     text::ProjectDocument doc;
     QString path;
@@ -57,6 +59,7 @@ private:
     SolverProcess solver;
     quint64 generation=0;
     void request(std::optional<ScheduleResult> existing,QString importPath={});
+    ChartPages chartPages;
     std::optional<ScheduleResult> current;
     QMap<int,TaskItem *> taskRows;
     TaskTree *rows=new TaskTree;

@@ -1,5 +1,6 @@
 #include "pfl_window_p.h"
 #include "task_dialog.h"
+#include <cstdio>
 #include <QCryptographicHash>
 #include <QFileDialog>
 #include <QScrollBar>
@@ -52,6 +53,7 @@ void PflWindow::refresh(){
     cancelAction->setEnabled(false);
     auto previous=std::move(current);
     current.reset();
+    chartPages.clear();
     analysis->clear();
     analysis->setColumnCount(1);
     analysis->setHeaderLabels({"未计算 · 请查看状态栏"});
@@ -401,8 +403,13 @@ int PflWindow::checkEngine(){
             QFileInfo(solver.programPath()).canonicalPath()==QCoreApplication::applicationDirPath() &&
             QFileInfo::exists(temp);
     });
+    connect(this,&PflWindow::scheduleFailed,this,[](const QString &error){
+        fprintf(stderr,"planforge-cli: %s\n",error.toUtf8().constData());
+        QApplication::exit(7);
+    });
     connect(this,&PflWindow::scheduleFinished,this,[&]{
-        QApplication::exit(started && current && current->isComplete() && !QFileInfo::exists(temp)?0:5);
+        bool original=file.open(QIODevice::ReadOnly) && file.readAll()==fixture;
+        QApplication::exit(original && started && current && current->isComplete() && !QFileInfo::exists(temp)?0:5);
     });
     QTimer::singleShot(0,this,&PflWindow::solve);
     QTimer::singleShot(15000,this,[]{QApplication::exit(6);});

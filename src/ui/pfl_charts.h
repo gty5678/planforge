@@ -22,6 +22,26 @@ inline ChartData prepareCharts(const text::Input &input,const ScheduleResult &re
     data.setPreparedProject(project,chain);
     return data;
 }
+// Each publication replaces all pending pages. The owning window clears them on revision changes.
+class ChartPages {
+    std::optional<ChartData> data;
+    QSet<QWidget *> pending;
+public:
+    void clear(){pending.clear();data.reset();}
+    void publish(ChartData prepared,GanttWidget *gantt,NetworkWidget *dual,NetworkWidget *single,QWidget *visible){
+        data=std::move(prepared);
+        pending={gantt,dual,single};
+        ensure(visible);
+    }
+    void ensure(QWidget *page){
+        if(!pending.contains(page))return;
+        if(auto *gantt=qobject_cast<GanttWidget *>(page))gantt->setPreparedData(*data);
+        else static_cast<NetworkWidget *>(page)->setPreparedData(*data);
+        pending.remove(page);
+        if(pending.isEmpty())data.reset();
+    }
+};
+
 // Preferences are scoped to the canonical project path and chart instance.
 inline std::function<void(QString)> chartControls(QToolBar *bar,ChartView *view){
     auto *g=qobject_cast<GanttWidget *>(view);

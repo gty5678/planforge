@@ -3,6 +3,9 @@
 #include "ui/pfl_window.h"
 #include "ui/pfl_window_p.h"
 #include "ui/pfl_history.h"
+#include "ui/pfl_analysis.h"
+#include <QSettings>
+#include <QJsonDocument>
 #include "ui/pfl_forms.h"
 #include "planforge/text/project_document.h"
 #include "charts/gantt_widget.h"
@@ -78,7 +81,24 @@ private slots:
         pulse.stop();
         auto elapsed=t.nsecsElapsed();
         auto image=w->grab();
-        qInfo()<<"MEASURE"<<name<<elapsed/1000<<(t.nsecsElapsed()-elapsed)/1000<<gap/1000<<peak();
+        auto grab=t.nsecsElapsed()-elapsed;
+        auto *dual=w->findChild<NetworkWidget *>("doubleArrow");
+        auto start=t.nsecsElapsed();
+        tab->setCurrentWidget(dual);
+        QApplication::processEvents();
+        auto switched=t.nsecsElapsed();
+        bool exported=false;
+        try{
+            dual->exportFullImage(dir.filePath("first.png"));
+            exported=true;
+        }catch(const std::invalid_argument &e){
+            auto reason=QString::fromUtf8(e.what());
+            QVERIFY2(reason.contains("没有可导出的活动") || reason.contains("尺寸过大"),e.what());
+            qInfo()<<"PNG unavailable"<<reason;
+        }
+        qInfo()<<"STAGE"<<"switch"<<(switched-start)/1000;
+        qInfo()<<"STAGE"<<"export"<<(exported?(t.nsecsElapsed()-switched)/1000:0);
+        qInfo()<<"MEASURE"<<name<<elapsed/1000<<grab/1000<<gap/1000<<peak();
     }
     void processFailures(){
         using Client=pf::ui::SolverProcess;
@@ -962,6 +982,21 @@ private slots:
         auto history=dir.filePath("history.json");
         pf::ui::archiveResult(history,doc.bytes(),decoded,path);
         QVERIFY_THROWS_EXCEPTION(std::runtime_error,pf::ui::archiveResult(history,doc.bytes(),decoded,path));
+        QFile invalid(dir.filePath("invalid.history.json"));
+        QVERIFY(invalid.open(QIODevice::WriteOnly));
+        invalid.write("{}");
+        invalid.close();
+        QVERIFY_THROWS_EXCEPTION(std::exception,pf::ui::readArchive(invalid.fileName()));
+        QVERIFY(invalid.resize(pf::text::archiveLimit+1));
+        QVERIFY_THROWS_EXCEPTION(std::exception,pf::ui::readArchive(invalid.fileName()));
+        for(int i=0;i<3;++i){
+            QTimer::singleShot(0,[]{
+                auto *view=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY(view);
+                view->reject();
+            });
+            pf::ui::viewArchive(window.get(),history);
+        }
         auto archive=pf::ui::readArchive(history);
         QCOMPARE(archive.result.inputDigest,decoded.inputDigest);
         QCOMPARE(archive.result.producerBuild,decoded.producerBuild);

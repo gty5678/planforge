@@ -14,14 +14,19 @@ try {
     [IO.File]::WriteAllText($large, ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
     $log = Join-Path $dir.FullName 'measure.txt'
     for ($i=1; $i -le $Rounds; $i++) {
-        foreach ($file in 'examples/native.pfl','examples/coverage.pf','examples/blocked.pf','examples/海润装修.pfl',$large) {
+        foreach ($file in 'examples/native.pfl','examples/coverage.pf','examples/blocked.pf','examples/03-crew-leveling.pfl','examples/海润装修.pfl',$large) {
             $env:BENCH = (Resolve-Path $file).Path
             $digest = (Get-FileHash $file).Hash
             & (Join-Path $Build 'pfl_ui_tests.exe') timing -o "$log,txt"
             if ($LASTEXITCODE -or $digest -ne (Get-FileHash $file).Hash) { throw "Measurement failed for $file" }
             $record = Get-Content $log | Select-String ' MEASURE '
+            $stages = @{}
+            foreach ($line in (Get-Content $log | Select-String ' STAGE ')) {
+                if ($line.Line -match ' STAGE (\S+) (\d+)$') { $stages[$Matches[1]] = [long]$Matches[2] }
+            }
             if ($record.Line -notmatch ' (\d+) (\d+) (\d+) (\d+)$') { throw 'Missing timing data' }
             [pscustomobject]@{
+                StagesUs = ConvertTo-Json $stages -Compress
                 Sample = Split-Path $file -Leaf
                 Round = $i
                 Hash = $digest
