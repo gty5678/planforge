@@ -2,9 +2,6 @@
 #include <QJsonArray>
 
 namespace pf::text {
-QString timestamp(QDateTime t){
-    return t.toString(t.time().msec()?"yyyy-MM-dd'T'HH:mm:ss.zzz":t.time().second()?"yyyy-MM-dd'T'HH:mm:ss":"yyyy-MM-dd'T'HH:mm");
-}
 namespace {
 using Object=QJsonObject;
 using Array=QJsonArray;
@@ -31,7 +28,7 @@ Status statusOf(ScheduleStatus status){
 }
 int exitCode(ScheduleStatus s){return statusOf(s).code;}
 
-Object report(const Input &input,const ScheduleResult &result,int only){
+Object report(const Input &input,const ScheduleResult &result,int only,CriticalPathResult *chainOut){
     const auto &m=input.model;
     QSet<int> parents;
     QMap<int,QString> ids,resources;
@@ -175,6 +172,7 @@ Object report(const Input &input,const ScheduleResult &result,int only){
         {"timeout_ms",info.timeoutMs},{"horizon_days",info.horizonDays},{"elapsed_ms",info.elapsedMs},
         {"finish_cost_ms",number(info.finishCostMs)},{"attempt_conflicts",attempts}};
     auto path=criticalPath(m.tasks,m.dependencies,result,m.calendar,input.options.crewMaxDailyHours);
+    if(chainOut)*chainOut=path;
     auto ordered=path.taskIds.values();std::sort(ordered.begin(),ordered.end());
     Object chain{{"method","binding_constraints"},{"float_calculated",false},{"task_ids",taskIds(ordered)}};
     if(input.options.requiredFinish.isValid())project["required_finish"]=input.options.requiredFinish.toString(Qt::ISODate);

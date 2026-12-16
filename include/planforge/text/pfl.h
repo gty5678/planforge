@@ -65,7 +65,7 @@ QByteArray fingerprint(Input input);
 ScheduleResult solve(const Input &input);
 QByteArray resultFile(const ScheduleResult &result,const QString &source);
 ScheduleResult readResult(const QByteArray &data,const Input &input,const QString &source);
-QJsonObject report(const Input &input,const ScheduleResult &result,int task=0);
+QJsonObject report(const Input &input,const ScheduleResult &result,int task=0,CriticalPathResult *chainOut=nullptr);
 QJsonObject compare(const Input &a,const Input &b);
 int exitCode(ScheduleStatus status);
 }

@@ -34,6 +34,20 @@ class CliTests:public QObject {
         return businessResult(doc.object());
     }
 private slots:
+    void presentation(){
+        QVERIFY(call({"--capabilities"})["engine_build"].toString().size()==64);
+        for(auto name:{"coverage","blocked"}){
+            int code=QString(name)=="blocked"?10:0;
+            auto src=save(path(QString(name)+" 测试.pfl"),bytes(sample(name)));
+            auto result=src+".json";
+            QStringList args{src,"--result",result,"--view"};
+            auto doc=call(QStringList{"solve"}+args+QStringList{src+".view"},code);
+            QCOMPARE(call(QStringList{"present"}+args+QStringList{src+".second"},code),doc);
+            QCOMPARE(bytes(src+".view"),bytes(src+".second"));
+            call({"solve",src,"--result",src},3);
+            call({"solve",src,"--result",result},3);
+        }
+    }
 #ifdef PLANFORGE_HAS_STORAGE
     void migrateProject(){
         const auto source=path("旧工程.db");

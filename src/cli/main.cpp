@@ -1,3 +1,4 @@
+#include "planforge/text/protocol.h"
 #include "snapshot.h"
 #include "planforge/text/pfl.h"
 #include <QCoreApplication>
@@ -47,10 +48,11 @@ void checkTarget(QString input,QString output){
 }
 int run(QStringList args,bool machine){
     args.removeFirst();
+    if(args==QStringList{"--capabilities","--json"}){print(json(capabilities()));return 0;}
     if(machine && args.size()==2 && (args.contains("--help") || args.contains("--version")))args.removeOne("--json");
     if(args==QStringList{"--help"} || args==QStringList{"--version"}){
         QString message=args.first()=="--version"?"planforge-cli 0.1.0 (PFL v1)":
-            "planforge-cli validate|solve FILE [--json] [solve: --result FILE] [--output FILE]\n"
+            "planforge-cli --capabilities --json\nplanforge-cli present FILE --result FILE --view FILE --json\nplanforge-cli validate|solve FILE [--json] [solve: --result FILE] [--output FILE]\n"
             "planforge-cli compare BASELINE ALTERNATIVE [--json] [--output FILE]\n"
             "planforge-cli migrate-db PROJECT --output NEW_DIRECTORY [--dry-run] [--json]\n"
             "planforge-cli export-db PROJECT --output FILE [--json]\n"
@@ -62,7 +64,7 @@ int run(QStringList args,bool machine){
     if(args.size()<2)fail(2,"请提供命令和输入文件，参见 --help");
     auto command=args.takeFirst();auto path=args.takeFirst();
     if(path.startsWith("--"))fail(2,"缺少输入文件");
-    QString task,output,alternative,resultPath;
+    QString task,output,alternative,resultPath,viewPath;
     if(command=="compare"){
         if(args.isEmpty() || args.first().startsWith("--"))fail(2,"缺少第二个方案");
         alternative=args.takeFirst();
@@ -73,16 +75,19 @@ int run(QStringList args,bool machine){
         if(key=="--json" && !jsonFlag)jsonFlag=true;
         else if(key=="--dry-run" && (command=="import-db" || command=="migrate-db") && !dry)dry=true;
         else if(key=="--output" && output.isNull() && !args.isEmpty() && !args.first().startsWith("--"))output=args.takeFirst();
-        else if(key=="--result" && command=="solve" && resultPath.isNull() && !args.isEmpty()){
-            resultPath=args.takeFirst();
-            if(resultPath.isEmpty())fail(2,"缺少结果路径");
-            checkTarget(path,resultPath);
+        else if((key=="--result" || key=="--view") && (command=="solve" || command=="present") &&
+                !args.isEmpty() && !args.first().startsWith("--")){
+            auto &target=key=="--result"?resultPath:viewPath;
+            if(!target.isNull())fail(2,"重复路径");
+            target=args.takeFirst();
+            if(target.isEmpty())fail(2,"路径为空");
+            checkTarget(path,target);
         }
         else if(key=="--task" && task.isNull() && !args.isEmpty() && !args.first().startsWith("--"))task=args.takeFirst();
         else fail(2,"未知、重复或缺值选项 "+key);
     }
     if((command=="explain")!=!task.isNull() || (!output.isNull() && output.isEmpty()) ||
-        !QStringList{"validate","solve","explain","format","export-db","import-db","migrate-db","compare"}.contains(command))fail(2,"命令或选项不匹配");
+        !QStringList{"validate","present","solve","explain","format","export-db","import-db","migrate-db","compare"}.contains(command))fail(2,"命令或选项不匹配");
     checkTarget(path,output);
     if(!resultPath.isEmpty())checkTarget(resultPath,output);
     if(command=="export-db" || command=="import-db" || command=="migrate-db"){
@@ -102,7 +107,34 @@ int run(QStringList args,bool machine){
         return 0;
 #endif
     }
-    auto input=load(path);
+    if(command=="present" && viewPath.isEmpty())fail(2,"present 需要 --view");
+    if(!viewPath.isEmpty()){
+        if(!jsonFlag || resultPath.isEmpty())fail(2,"--view 需要 --result 和 --json");
+        checkTarget(resultPath,viewPath);
+        checkTarget(viewPath,output);
+    }
+    if(command=="solve" || command=="present"){
+        for(const auto &target:{viewPath,command=="solve"?resultPath:QString(),output}){
+            if(target.isEmpty())continue;
+            QFileInfo info(target);
+            if(info.isSymLink() || info.exists())fail(3,"请使用新的输出文件",target);
+        }
+    }
+    auto read=[](QString file,qint64 limit){
+        QFile f(file);
+        if(!f.open(QIODevice::ReadOnly))fail(3,f.errorString(),file);
+        auto bytes=f.read(limit+1);
+        if(f.error()!=QFile::NoError)fail(3,f.errorString(),file);
+        if(bytes.size()>limit)fail(4,"文件过大",file);
+        return bytes;
+    };
+    auto raw=viewPath.isEmpty()?QByteArray():read(path,maxBytes);
+    auto input=[&]{
+        if(viewPath.isEmpty())return load(path);
+        auto parsed=parse(raw,path);
+        if(!parsed.input)throw Failure{4,parsed.diagnostics};
+        return std::move(*parsed.input);
+    }();
     QJsonObject doc{{"result_schema_version",1},{"input_format_version",1},{"status","valid"},{"diagnostics",QJsonArray{}}};
     int code=0;
     if(command=="compare"){
@@ -132,9 +164,30 @@ int run(QStringList args,bool machine){
             if(!selected)fail(4,"任务不存在 "+task,path);
         }
         input.options.cancelRequested=&cancelled;
-        auto result=solve(input);
-        if(!resultPath.isEmpty() && result.publishable())writeFile(resultPath,resultFile(result,QFileInfo(path).canonicalFilePath()));
-        doc=report(input,result,selected);code=exitCode(result.status);
+        auto source=QFileInfo(path).canonicalFilePath();
+        QByteArray bytes;
+        if(command=="present")bytes=read(resultPath,512LL<<20);
+        auto result=command=="present"?readResult(bytes,input,source):solve(input);
+        CriticalPathResult chain;
+        doc=report(input,result,selected,&chain);
+        code=exitCode(result.status);
+        if(!resultPath.isEmpty() && result.publishable()){
+            if(command=="solve"){
+                bytes=resultFile(result,source);
+                writeFile(resultPath,bytes);
+            }
+            if(!viewPath.isEmpty()){
+                QJsonArray process,driving;
+                for(auto [a,b]:chain.processLinks)process.append(QJsonArray{a,b});
+                for(auto [a,b,kind]:chain.drivingLinks)driving.append(QJsonArray{a,b,kind});
+                QJsonObject view{{"protocol",capabilities()},{"snapshot_sha256",sha256(raw)},
+                    {"input_sha256",QString::fromLatin1(result.inputDigest.toHex())},
+                    {"result_sha256",sha256(bytes)},{"report_sha256",sha256(json(doc))},
+                    {"process",process},{"driving",driving}};
+                view["checksum"]=sha256(QJsonDocument(view).toJson(QJsonDocument::Compact));
+                writeFile(viewPath,json(view));
+            }
+        }
     }
     writeFile(output,json(doc));
     if(machine && !output.isEmpty())print(json(doc));
