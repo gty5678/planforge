@@ -24,4 +24,3 @@ void ChartData::setProject(const ChartProject &value) {
     }
     critical=pf::criticalPath(value.tasks,value.dependencies,value.schedule,calendar,limit);
 }
-

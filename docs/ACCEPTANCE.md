@@ -120,3 +120,69 @@ examples 下 construction、minimal 返回 0，blocked、coverage 返回 10，in
 
 macOS/Linux 暂无可用机器，三平台 CI 未实际执行。干净 Windows 系统的运行库安装与启动、平台签名/正式安装包、更多复杂业务项目的全部原生管理操作尚未验收。5000 活动尚未进行原生交互检查。当前结果不应宣称三平台正式认证或直接替换原业务库。
 
+## 2026-12-16 独立进程验收
+
+Windows 11 x64，MSVC 2022、Qt 6.12.0、Ninja Release。基线 2cbc845，协议 20af053，进程、展示和链接拆分 fff931e，协议校验与 Windows 偏好 09a2788，启动信号和窗口回归 b784487。详见[进程协议](ENGINE_PROCESS_PROTOCOL.md)。
+
+| 构建目录 | GUI / STORAGE | CTest |
+|---|---|---|
+| build/native-parity | ON / OFF | 10/10 |
+| build/cli-parity | OFF / OFF | 7/7 |
+| build/legacy-parity | ON / ON | 14/14 |
+| build/native-parity，QT_SCALE_FACTOR=1.5 | 离屏 pfl_ui_tests 和 chart_tests | 2/2 |
+
+以下命令对前三个已配置的目录分别执行。开发环境设置 QT_QPA_PLATFORM=offscreen，字体目录为 C:/Windows/Fonts。
+
+~~~powershell
+foreach ($variant in 'native','cli','legacy') {
+    $dir = "build/$variant-parity"
+    cmake --build $dir -j 5
+    ctest --test-dir $dir --output-on-failure --timeout 120
+}
+cmake --install build/native-parity --prefix build/isopack
+cmake -S . -B build/native-parity --graphviz=build/after.dot
+~~~
+
+首次全量发现 coverage.pf 应为 partial，修正了新增用例的预期。兼容版一次拆分预览测试因 10 ms 定时器提前触发而超时，已改在表单确认后排队检查预览，原断言保留。新增 processFailures、windowIsolation 覆盖故障进程、超时、异常退出、输出超限、来源和协议损坏、连续提交、切换、关闭与恢复。nativeEditing 在保存前核验 93 分钟工期、脏标志和磁盘未变。largeProjectDebounce 的编辑、撤销、重做合并为一次启动，crewBatch 保留一次初始求解和一次批量提交后的重排。
+
+在临时安装目录内以系统目录为唯一 PATH，移除 Qt 插件环境变量，使用海润装修临时副本和自动排程偏好启动 GUI。Windows 进程记录显示 GUI PID 12028，子进程 PID 20476，程序为 build/isopack/bin/planforge-cli.exe。命令如下，D 代表本次临时目录 %TEMP%/Planforge-SglOJP/Planforge-KjaIeh。
+
+~~~text
+planforge-cli.exe solve D/input.pfl --json --result D/result.json --view D/view.json
+~~~
+
+观察到独立输入、903175 字节结果和展示文件，随后目录消失，GUI 仍运行并可正常退出。默认安装树未发现 QtSql 或 qsqlite，Ninja 原生链接行无 planforge_core、planforge_text、legacy 图表库或 QtConcurrent。CLI 是构建依赖。Windows 原生设置使用 Software/Planforge/Planforge，避免无组织名造成的 AccessError。
+
+同机编译 2cbc845，逐一比较 native.pfl、coverage.pf、blocked.pf、海润装修.pfl。四份新旧 solve 报告去除 search.elapsed_ms 后一致。对四份旧版结果执行新版 present 也一致。分别为完整、部分、部分、完整。GUI 对直接 CLI 的对照见 nativeEditing。macOS、Linux 本轮未运行。未进行人工逐项交互验收，也未覆盖全部长路径与平台特有信号组合。
+
+### 性能采样
+
+同机临时副本，旧版 2cbc845 和本轮进程实现分别加入临时计时点，交替启动新测试进程，每个样本每版 10 次。海润装修用原文字节副本，合成样本取 minimal.pf 头部加 1000 个独立的 2 小时 elapsed 等待活动。窗口 1200×800，离屏显示。未清空系统文件缓存。下表为 P50/P95，最近秩第 5、10 项。耗时单位 ms，内存为各进程峰值工作集 MiB，两个峰值未必同时出现。端到端从触发重算到 scheduleFinished，不含打开窗口及后续抓图。采样用于观察量级，不设 CI 阈值。
+
+| 样本 | 旧版端到端 | 新版端到端 | 旧 GUI MiB | 新 GUI MiB | CLI MiB |
+|---|---|---|---|---|---|
+| native.pfl | 5.91/7.04 | 39.61/59.12 | 53.75/53.87 | 53.76/53.93 | 11.46/11.51 |
+| coverage.pf | 6.75/8.64 | 43.45/45.61 | 53.55/53.68 | 53.60/53.71 | 11.75/11.76 |
+| blocked.pf | 5.72/7.83 | 39.42/65.32 | 53.20/53.35 | 53.31/53.38 | 11.33/11.39 |
+| 海润装修.pfl | 208.67/260.75 | 483.37/515.43 | 79.71/80.08 | 84.25/84.49 | 38.19/38.33 |
+| 合成 1000 项 | 1270.83/1440.80 | 1493.37/1549.92 | 70.82/71.17 | 75.07/75.35 | 24.45/24.63 |
+
+启动只计 start 至 started，快照计文件写入和刷新。解析包括输入读取，求解包括业务指纹，输出包括报告、v1 编码、投影和写入。校验计退出后读回和解码，界面填充包括三图数据和分析树，绘制为随后抓取窗口。进程加载、退出、事件循环和部分身份检查未单独拆计，各列分位数不可直接相加。
+
+| 样本 | 启动 | 快照 | 解析 | 求解 | 输出 | 校验 |
+|---|---|---|---|---|---|---|
+| native.pfl | 3.86/21.46 | 0.26/0.32 | 0.82/1.10 | 0.24/0.32 | 6.87/7.16 | 0.82/1.31 |
+| coverage.pf | 3.71/4.04 | 0.25/0.37 | 1.08/1.51 | 0.75/1.04 | 7.68/10.97 | 1.44/1.74 |
+| blocked.pf | 3.79/4.26 | 0.24/0.34 | 0.76/0.95 | 0.20/0.29 | 6.81/31.85 | 0.76/1.42 |
+| 海润装修.pfl | 3.89/4.21 | 0.30/0.41 | 27.96/32.01 | 78.33/82.91 | 170.28/192.72 | 83.15/84.78 |
+| 合成 1000 项 | 3.86/4.02 | 0.25/0.32 | 12.32/16.11 | 84.04/113.10 | 87.87/93.17 | 48.84/69.70 |
+
+| 样本 | 旧版填充 | 新版填充 | 旧版绘制 | 新版绘制 |
+|---|---|---|---|---|
+| native.pfl | 2.22/2.72 | 1.98/2.34 | 7.00/7.72 | 7.01/8.12 |
+| coverage.pf | 2.82/3.98 | 2.58/3.73 | 7.04/8.85 | 7.13/8.13 |
+| blocked.pf | 1.99/2.51 | 2.34/2.91 | 6.18/6.75 | 6.59/7.81 |
+| 海润装修.pfl | 128.26/179.64 | 60.85/70.66 | 9.91/13.91 | 9.92/10.63 |
+| 合成 1000 项 | 1184.76/1352.90 | 1207.71/1228.90 | 7.10/11.24 | 7.21/7.81 |
+
+小工程有固定进程及文件开销。海润装修的报告生成和传输成本明显，合成千行项目主要耗时在 GUI 填充。首次采样发现按最大上限读取小文件增加内存，已改为按文件大小与上限较小者读取，表中为调整后数据。下一步可测量批量更新树控件和缩减重复 JSON 序列化的收益。

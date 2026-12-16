@@ -1,4 +1,6 @@
 <div align="center">
+
+原生桌面版从同目录启动 planforge-cli，未保存的修改通过私有快照参与排程。请一起安装两份程序。缺少 CLI 时仍可编辑，普通计算不会保存工程。参见[进程协议与命令示例](docs/ENGINE_PROCESS_PROTOCOL.md)。
   <h1>Planforge · 工程计划横道图</h1>
   <p>基于 C++20、Qt 6.12.0 和 PFL 的单机施工进度计划软件。</p>
   <p>

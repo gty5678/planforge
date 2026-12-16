@@ -1,5 +1,7 @@
 # 排程引擎 P1
 
+原生 GUI 通过独立 CLI 完成求解与控制链分析。编辑校验和规范写出共享模型库，legacy 保留原入口。详见[进程与链接边界](ENGINE_PROCESS_PROTOCOL.md)。
+
 ## 构建与复现
 
 CMake 3.24+、Ninja、C++20 和 Qt 6.12.0。纯文本构建只需 QtCore 和编译工具，测试另需 QtTest。Qt 已在搜索路径上时，可直接运行以下命令。

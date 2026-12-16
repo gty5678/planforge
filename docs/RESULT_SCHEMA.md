@@ -1,5 +1,7 @@
 # CLI JSON 契约 v1
 
+结果信封继续使用 v1。可选 --view 把 stdout 报告、结果原始字节和 PFL 快照绑定到同一份[展示投影](ENGINE_PROCESS_PROTOCOL.md)。计算使用快照规范路径，导出由客户端核验后重新封装为真实工程来源。
+
 ## 完整结果文件
 
 `solve FILE --result project.result.json` 对可发布的 feasible 或 partial 结果额外保存 JSON。result_schema_version 为 1，engine 为 planforge-0.1.0-pfl1，source 是来源工程规范路径，status 为引擎状态。schedule_v1 是 encodeSchedule 产物的标准 Base64，包含 SHA-256 校验、版本及完整 ScheduleResult。字段顺序见 src/result_codec.cpp。readResult 核对版本、来源、摘要、状态和载荷。常规 --output 仍是下文的分析报告。
