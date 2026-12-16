@@ -14,6 +14,7 @@ constexpr int maxBytes=16*1024*1024;
 struct Location {
     QString file,section,entity;
     int line=1,column=1,length=0;
+    bool global=false; // UI hint only, keep the v1 diagnostic JSON unchanged.
 };
 struct Diagnostic {
     Location at;

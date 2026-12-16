@@ -28,7 +28,7 @@ QMap<int,QSet<QPair<int,int>>> routeGaps(const Catalog &catalog){
 }
 }
 QVector<Diagnostic> ProjectDocument::fileError(const QString &path,const QString &message){
-    return {{{path,{},{}}, "PFL700",message}};
+    return {{{path,{},{},1,1,0,true}, "PFL700",message}};
 }
 QVector<Diagnostic> ProjectDocument::accept(QByteArray candidate,const QString &path,bool validateEdits){
     Document syntax;
@@ -51,6 +51,26 @@ QVector<Diagnostic> ProjectDocument::accept(QByteArray candidate,const QString &
     syntax_=std::move(syntax);
     bytes_=std::move(candidate);
     ++revision_;
+    return {};
+}
+QVector<Diagnostic> ProjectDocument::replaceText(quint64 expected,const QByteArray &candidate){
+    if(!input_ || expected!=revision_)return fileError(path_,"工程未打开或版本已变化");
+    if(candidate.size()>maxBytes)return fileError(path_,"文件超过 16 MiB");
+    return apply({0,bytes_,candidate});
+}
+QVector<Diagnostic> ProjectDocument::validateText(quint64 expected,const QByteArray &candidate) const {
+    auto copy=*this;
+    return copy.replaceText(expected,candidate);
+}
+QVector<Diagnostic> ProjectDocument::repair(const QString &path,const QByteArray &original,const QByteArray &candidate){
+    ProjectDocument fresh;
+    fresh.path_=path;
+    fresh.saved_=original;
+    fresh.revision_=revision_;
+    auto errors=fresh.accept(candidate,path);
+    if(!errors.isEmpty())return errors;
+    if(fresh.changedOnDisk())return fileError(path,"磁盘文件已变化，请复制修复内容后重新打开");
+    *this=std::move(fresh);
     return {};
 }
 QVector<Diagnostic> ProjectDocument::open(const QString &path){

@@ -25,6 +25,7 @@ namespace pf::ui {
 void PflWindow::instantiateTemplate(int id,bool route){
     auto input=doc.snapshot();
     if(!input)return;
+    auto revision=doc.revision();
     auto initial=route?input->catalog.routes[id].name:input->catalog.processes[id].name;
     QDialog options(this);
     options.setWindowTitle("实例参数");
@@ -70,7 +71,7 @@ void PflWindow::instantiateTemplate(int id,bool route){
         summary<<QString("%1 → %2  %3").arg(d.predecessor).arg(d.successor).arg(d.sourceType);
     QMessageBox prompt(QMessageBox::Question,"实例预览",QString("确认创建 %1？").arg(name),QMessageBox::Ok|QMessageBox::Cancel,this);
     prompt.setDetailedText(summary.join("\n"));
-    if(prompt.exec()==QMessageBox::Ok)doc=std::move(draft);
+    if(prompt.exec()==QMessageBox::Ok && revision==doc.revision())doc=std::move(draft);
 }
 
 PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
@@ -157,6 +158,12 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     });
     tabs->addTab(timePage,"现场时间线与冲突");
     tabs->addTab(analysis,"排程分析");
+    tabs->addTab(source,"PFL 源码");
+    source->history=[this](bool undo){
+        if(undo?doc.undo():doc.redo())refresh();
+    };
+    source->commit=[this]{applyDraft();};
+    source->discard=[this]{source->sync(true);};
     analysis->setObjectName("scheduleAnalysis");
     connect(analysis,&QTreeWidget::itemActivated,this,[this](QTreeWidgetItem *item,int column){
         auto resource=item->data(3,Qt::UserRole).toString();
@@ -171,6 +178,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     });
     auto *files=menuBar()->addMenu("文件");
     auto run=[this](auto action){
+        if(!resolveDraft())return;
         auto rev=doc.revision();
         if(!doc.snapshot())return;
         action();
@@ -202,7 +210,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         {"空间前提","SPACE_CONDITIONS"},{"完成效果","SPACE_EFFECTS"}});
     auto *site=menuBar()->addMenu("现场");
     auto *production=site->addAction("选中任务的生产率",this,[=,this]{
-        if(auto *item=rows->currentItem())run([=,this]{taskSite(this,doc,item->data(0,Qt::UserRole).toInt());});
+        run([this]{if(auto item=rows->currentItem())taskSite(this,doc,item->data(0,Qt::UserRole).toInt());});
     });
     production->setEnabled(false);
     connect(rows,&QTreeWidget::currentItemChanged,this,[production](QTreeWidgetItem *item){
@@ -220,6 +228,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     auto *history=menuBar()->addMenu("结果历史");
     history->addAction("历史浏览器",this,[=,this]{run([&]{browseHistory(this,doc,path,current);});});
     auto *archive=history->addAction("归档当前快照",this,[this]{
+        if(!resolveDraft())return;
         auto rev=doc.revision();
         if(!current)return;
         auto file=QFileDialog::getSaveFileName(this,"归档当前快照",path+".history.json","JSON (*.json)");
@@ -254,12 +263,16 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     files->addAction("新建",this,[this]{choose(true);})->setShortcut(QKeySequence::New);
     files->addAction("打开",this,[this]{choose(false);})->setShortcut(QKeySequence::Open);
     auto *save=files->addAction("保存",this,[this]{
-        if(!path.isEmpty() && ok(doc.save())){
+        if(!path.isEmpty() && applyDraft() && ok(doc.save())){
             watch();
-            setWindowTitle(QFileInfo(path).fileName()+" — Planforge");
+            title();
         }
     });
     save->setShortcut(QKeySequence::Save);
+    source->changed=[this,save]{
+        title();
+        save->setText(source->dirty()?"应用并保存":"保存");
+    };
     files->addAction("另存为",this,[this]{saveCopy();})->setShortcut(QKeySequence::SaveAs);
     auto *menu=new QMenu(this);
     files->addAction("最近")->setMenu(menu);
@@ -270,8 +283,8 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     });
     finishCard->setObjectName("projectFinish");
 
-    projectBar->addAction("撤销",this,[this]{if(doc.undo())refresh();})->setShortcut(QKeySequence::Undo);
-    projectBar->addAction("重做",this,[this]{if(doc.redo())refresh();})->setShortcut(QKeySequence::Redo);
+    projectBar->addAction("撤销",this,[this]{if(resolveDraft() && doc.undo())refresh();})->setShortcut(QKeySequence::Undo);
+    projectBar->addAction("重做",this,[this]{if(resolveDraft() && doc.redo())refresh();})->setShortcut(QKeySequence::Redo);
     addToolBarBreak();
     auto *taskBar=addToolBar("任务");
     taskBar->setMovable(false);
@@ -309,7 +322,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         if(auto *item=rows->currentItem())editTask(0,item->data(0,Qt::UserRole).toInt());
     });
     auto *remove=bar->addAction(actionIcon("delete"),"删除子树",this,[this]{
-        if(!rows->currentItem())return;
+        if(!resolveDraft() || !rows->currentItem())return;
         auto rev=doc.revision();
         auto recordsToRemove=doc.subtreeRecords(rows->currentItem()->data(0,Qt::UserRole).toInt());
         QVector<text::ProjectDocument::Change> changes;
@@ -327,6 +340,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     child->setEnabled(false);
     remove->setEnabled(false);
     rows->moveRequested=[this](int id,auto parent,auto before){
+        if(!resolveDraft())return;
         auto rev=doc.revision();
         if(ok(doc.moveTask(id,parent,before)) && doc.revision()!=rev)refresh();
     };
@@ -349,7 +363,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     replan.setInterval(300);
     connect(&replan,&QTimer::timeout,this,[this]{
         if(QApplication::activeModalWidget()){replan.start();return;}
-        solve();
+        if(!source->dirty())solve();
     });
     connect(automatic,&QAction::toggled,this,[this](bool on){
         if(!path.isEmpty())QSettings().setValue(preferenceKey()+"autoPlan",on);
@@ -358,11 +372,11 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     cancelAction=projectBar->addAction("取消排程",this,[this]{solver.cancel();replan.stop();cancelAction->setEnabled(false);state->setText(current?"已取消 · 保留有效方案":"已取消");});
     connect(cancelAction,&QAction::changed,busy,[this,busy]{busy->setVisible(cancelAction->isEnabled());});
     cancelAction->setEnabled(false);
-    approveAction=projectBar->addAction("设为基准",this,[this]{if(current && ok(doc.approve(*current)))refresh();});
+    approveAction=projectBar->addAction("设为基准",this,[this]{if(resolveDraft() && current && ok(doc.approve(*current)))refresh();});
     auto *stretch=new QWidget;
     stretch->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
     projectBar->addWidget(stretch);
-    auto *solveAction=projectBar->addAction(actionIcon("hammer","#ffffff"),"排程",this,[this]{solve();});
+    auto *solveAction=projectBar->addAction(actionIcon("hammer","#ffffff"),"排程",this,[this]{if(resolveDraft())solve();});
     auto *button=qobject_cast<QToolButton *>(projectBar->widgetForAction(solveAction));
     button->setToolButtonStyle(Qt::ToolButtonIconOnly);
     button->setAccessibleName(solveAction->text());
@@ -371,10 +385,10 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     tool(taskBar,"DEPENDENCIES","relations");
     tool(taskBar,"constraints","overview");
     auto *split=bar->addAction(actionIcon("split"),"按作业面拆分",this,[=,this]{
-        if(auto *item=rows->currentItem())run([=,this]{splitFaces(this,doc,item->data(0,Qt::UserRole).toInt());});
+        run([this]{if(auto item=rows->currentItem())splitFaces(this,doc,item->data(0,Qt::UserRole).toInt());});
     });
     auto *flow=bar->addAction("作业面流水",this,[=,this]{
-        if(auto *item=rows->currentItem())run([=,this]{flowFaces(this,doc,item->data(0,Qt::UserRole).toInt());});
+        run([this]{if(auto item=rows->currentItem())flowFaces(this,doc,item->data(0,Qt::UserRole).toInt());});
     });
     split->setEnabled(false);
     flow->setEnabled(false);
@@ -383,6 +397,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         flow->setEnabled(item && item->childCount());
     });
     bar->addAction(actionIcon("template_add"),"应用模板",this,[=,this]{
+        if(!resolveDraft())return;
         auto input=doc.snapshot();
         if(!input)return;
         QMap<QString,QPair<int,bool>> choices;
@@ -396,18 +411,20 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     });
     files->addAction("新增记录",this,[this]{editRecord(-1);});
     files->addAction("删除记录",this,[this]{
+        if(!resolveDraft())return;
+        auto rev=doc.revision();
         auto index=records->indexOfTopLevelItem(records->currentItem());
         if(tabs->currentWidget()==records && index>=0 &&
             QMessageBox::question(this,"删除记录","确认删除当前记录？")==QMessageBox::Yes &&
-            ok(doc.removeRecord(index)))refresh();
+            rev==doc.revision() && ok(doc.removeRecord(index)))refresh();
     });
     connect(records,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item){
         editRecord(records->indexOfTopLevelItem(item));
     });
-    saveResult=files->addAction("保存结果",this,[this]{resultDialog(true);});
-    files->addAction("打开结果",this,[this]{resultDialog(false);});
+    saveResult=files->addAction("保存结果",this,[this]{if(resolveDraft())resultDialog(true);});
+    files->addAction("打开结果",this,[this]{if(resolveDraft())resultDialog(false);});
     exportAction=projectBar->addAction(actionIcon("export"),"导出 PNG",this,[this]{
-        if(!current)return;
+        if(!resolveDraft() || !current)return;
         auto file=QFileDialog::getSaveFileName(this,"导出图表","排程.png","PNG (*.png)");
         if(file.isEmpty() || !current || QFileInfo(file)==QFileInfo(path))return;
         try{
@@ -424,7 +441,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         }
     });
     connect(resourcesView,&QTreeWidget::itemDoubleClicked,this,[=,this](QTreeWidgetItem *item){
-        run([=,this]{manage(this,doc,"RESOURCES",item->text(0));});
+        run([this,key=item->text(0)]{manage(this,doc,"RESOURCES",key);});
     });
     connect(tabs,&QTabWidget::currentChanged,this,[this,taskBar]{
         chartPages.ensure(tabs->currentWidget());

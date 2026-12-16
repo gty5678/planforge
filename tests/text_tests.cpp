@@ -66,6 +66,51 @@ void sameInput(const Input &a,const Input &b){
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void repairConflict(){
+        QTemporaryDir dir;
+        ProjectDocument d;
+        QVERIFY(d.create(dir.filePath("before.pfl")).isEmpty());
+        auto rev=d.revision();
+        auto original=d.bytes();
+        QFile disk(dir.filePath("broken.pfl"));
+        QVERIFY(disk.open(QIODevice::WriteOnly));
+        disk.write("external");
+        disk.close();
+        QVERIFY(!d.repair(disk.fileName(),"broken",header).empty());
+        QCOMPARE(d.revision(),rev);
+        QCOMPARE(d.bytes(),original);
+        QVERIFY(!d.dirty());
+        QVERIFY(!d.repair(disk.fileName(),"external","?").empty());
+        QVERIFY(d.repair(disk.fileName(),"external",header).empty());
+        QVERIFY(d.dirty());
+        QVERIFY(!d.undo());
+        QVERIFY(disk.open(QIODevice::ReadOnly));
+        QCOMPARE(disk.readAll(),"external");
+    }
+    void replaceSource(){
+        QTemporaryDir dir;
+        ProjectDocument d;
+        QVERIFY(d.create(dir.filePath("source.pfl")).isEmpty());
+        auto rev=d.revision();
+        auto original=d.bytes();
+        QByteArray next=header+"# 中文😀";
+        QVERIFY(d.validateText(rev,next).isEmpty());
+        QVERIFY(!d.dirty());
+        QVERIFY(d.replaceText(rev,original).isEmpty());
+        QVERIFY(!d.undo());
+        QVERIFY(d.replaceText(rev,next).isEmpty());
+        QVERIFY(!d.replaceText(rev,original).isEmpty());
+        for(auto bad:{header+"[",header+char(0),header+char(-1),header+"[DEPENDENCIES]\nT1 -> T2\n"}){
+            QVERIFY(!d.validateText(rev+1,bad).isEmpty());
+            QVERIFY(!d.replaceText(rev+1,bad).isEmpty());
+            QCOMPARE(d.bytes(),next);
+            QCOMPARE(d.revision(),rev+1);
+        }
+        QVERIFY(d.undo());
+        QCOMPARE(d.bytes(),original);
+        QVERIFY(d.redo());
+        QCOMPARE(d.bytes(),next);
+    }
     void historyIdentity(){
         Activity a;
         a.id=7;
@@ -294,6 +339,10 @@ T1   name="甲" trade="安装"  # 原文
         auto raw=f.readAll();
         ProjectDocument doc;
         QVERIFY(doc.open(f.fileName()).isEmpty());
+        auto gap=raw+"\n[ROUTE_STEPS]\n2 route=1 segment=1 sort_order=2 duration_minutes=10\n";
+        QVERIFY(parse(gap,f.fileName()).input);
+        QVERIFY(!doc.validateText(doc.revision(),gap).isEmpty());
+        QVERIFY(!doc.replaceText(doc.revision(),gap).isEmpty());
         Record back;
         for(const auto &r:doc.records())if(r.at.section=="ROUTE_STEPS")back=r;
         back.fields["@id"].value="2";

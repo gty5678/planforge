@@ -1,5 +1,6 @@
 #pragma once
 #include "pfl_window.h"
+#include "pfl_source_editor.h"
 #include "pfl_charts.h"
 #include "pfl_solver_process.h"
 #include "task_tree.h"
@@ -36,6 +37,11 @@ signals:
     void scheduleFailed(QString diagnostic);
 private:
     text::ProjectDocument doc;
+    SourceEditor *source=new SourceEditor(doc);
+    bool resolveDraft();
+    bool applyDraft();
+    void title();
+    bool repairFile(const QString &file);
     QString path;
     QFileSystemWatcher watcher;
     QTimer debounce,replan;

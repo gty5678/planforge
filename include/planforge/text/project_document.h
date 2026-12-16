@@ -11,6 +11,9 @@ TaskMatch matchTask(const Activity *before,const Activity *after);
 
 class ProjectDocument {
 public:
+    QVector<Diagnostic> replaceText(quint64 expected,const QByteArray &candidate);
+    QVector<Diagnostic> validateText(quint64 expected,const QByteArray &candidate) const;
+    QVector<Diagnostic> repair(const QString &path,const QByteArray &original,const QByteArray &candidate);
     struct Change {
         std::optional<Record> before, after;
     };

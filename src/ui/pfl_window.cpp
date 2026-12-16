@@ -37,12 +37,36 @@ bool PflWindow::ok(const QVector<text::Diagnostic> &errors){
     QMessageBox::warning(this,"工程诊断",QString("%1 (%2,%3)\n%4").arg(d.at.file).arg(d.at.line).arg(d.at.column).arg(d.message));
     return false;
 }
+void PflWindow::title(){
+    setWindowTitle(QFileInfo(path).fileName()+(doc.dirty()?" * 未保存":"")+
+        (source->dirty()?" · 源码未应用（视图为有效版本）":"")+" — Planforge");
+}
+bool PflWindow::applyDraft(){
+    auto rev=doc.revision();
+    if(!source->apply()){tabs->setCurrentWidget(source);return false;}
+    if(doc.revision()!=rev)refresh();
+    return true;
+}
+bool PflWindow::resolveDraft(){
+    if(!source->dirty())return true;
+    QMessageBox box(QMessageBox::Question,"源码未应用","继续前如何处理源码草稿？",QMessageBox::Cancel,this);
+    auto apply=box.addButton("应用并继续",QMessageBox::AcceptRole);
+    auto discard=box.addButton("放弃并继续",QMessageBox::DestructiveRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if(box.clickedButton()==apply)return applyDraft();
+    if(box.clickedButton()!=discard)return false;
+    source->sync(true);
+    return true;
+}
 bool PflWindow::leave(){
+    if(!resolveDraft())return false;
     if(!doc.dirty())return true;
     auto choice=QMessageBox::question(this,"未保存的修改","保存当前工程？",QMessageBox::Save|QMessageBox::Discard|QMessageBox::Cancel);
     return choice==QMessageBox::Discard || (choice==QMessageBox::Save && ok(doc.save()));
 }
 void PflWindow::refresh(){
+    source->sync();
     ++generation;
     solver.cancel(SolverProcess::State::Stale);
     replan.stop();
@@ -85,7 +109,7 @@ void PflWindow::refresh(){
     taskRows.clear();
     rows->clear();
 
-    setWindowTitle(QFileInfo(path).fileName()+(doc.dirty()?" *":"")+" — Planforge");
+    title();
     const auto input=doc.snapshot();
     if(!input)return;
     QMap<int,Resource> pool;
@@ -175,6 +199,7 @@ void PflWindow::choose(bool create){
     if(!selected.isEmpty() && leave())load(selected,create);
 }
 void PflWindow::editTask(int id,std::optional<int> parentId){
+    if(!resolveDraft())return;
     const auto input=doc.snapshot();
     if(!input)return;
     TaskDialog::Options options;
@@ -230,7 +255,8 @@ void PflWindow::editTask(int id,std::optional<int> parentId){
     }
 }
 void PflWindow::editRecord(int index){
-    if(path.isEmpty())return;
+    auto before=doc.revision();
+    if(!resolveDraft() || (index>=0 && before!=doc.revision()) || path.isEmpty())return;
     auto revision=doc.revision();
     text::Record record;
     if(index>=0)record=doc.records().at(index);
@@ -294,19 +320,25 @@ void PflWindow::externalChange(){
     if(!watcher.files().contains(path) && QFileInfo::exists(path))watcher.addPath(path);
     if(!doc.changedOnDisk())return;
     if(QApplication::activeModalWidget()){debounce.start();return;}
-    if(!doc.dirty()){load(path,false);return;}
+    if(!doc.dirty() && !source->dirty()){
+        auto errors=doc.open(path);
+        if(!errors.empty()){statusBar()->showMessage("磁盘错误，保留有效版本 · "+errors.first().message);return;}
+        watch();refresh();return;
+    }
     QMessageBox prompt(QMessageBox::Warning,"磁盘文件已修改","本地修改尚未保存。",QMessageBox::NoButton,this);
     auto *keep=prompt.addButton("保留本地",QMessageBox::RejectRole);
     auto *reload=prompt.addButton("放弃本地并重新加载",QMessageBox::DestructiveRole);
     auto *copy=prompt.addButton("另存副本",QMessageBox::ActionRole);
     prompt.setDefaultButton(keep);
     prompt.exec();
-    if(prompt.clickedButton()==reload)load(path,false);
+    if(prompt.clickedButton()==reload){
+        if(ok(doc.open(path))){source->sync(true);watch();refresh();}
+    }
     else if(prompt.clickedButton()==copy)saveCopy();
     else statusBar()->showMessage("磁盘版本已变化，本地编辑尚未保存");
 }
 void PflWindow::saveCopy(){
-    if(path.isEmpty())return;
+    if(path.isEmpty() || !resolveDraft())return;
     auto target=QFileDialog::getSaveFileName(this,"另存为新文件","副本.pfl","PFL (*.pfl *.pf)");
     if(target.isEmpty())return;
     if(QFileInfo(target).suffix().isEmpty())target+=".pfl";
@@ -327,12 +359,39 @@ bool PflWindow::load(const QString &selected,bool create){
         QMessageBox::warning(this,"工程文件","请使用 .pfl 或 .pf 文件名");
         return false;
     }
-    if(!ok(create?doc.create(selected):doc.open(selected))){
+    if(!resolveDraft())return false;
+    auto errors=create?doc.create(selected):doc.open(selected);
+    if(!errors.empty() && (create || !repairFile(selected))){
+        if(create)ok(errors);
         statusBar()->showMessage("加载失败，当前显示上次有效版本");
         return false;
     }
     path=QFileInfo(selected).canonicalFilePath();
     watch();refresh();return true;
+}
+bool PflWindow::repairFile(const QString &file){
+    QFile disk(file);
+    if(!disk.open(QIODevice::ReadOnly)){QMessageBox::warning(this,"打开失败",disk.errorString());return false;}
+    auto original=disk.read(text::maxBytes+1);
+    if(disk.error()!=QFile::NoError || original.size()>text::maxBytes || !original.isValidUtf8() || original.contains(char(0))){
+        QMessageBox::warning(this,"无法修复","读取失败、超过 16 MiB、非法 UTF-8 或含 NUL");
+        return false;
+    }
+    disk.close();
+    QDialog dialog(this);
+    dialog.setWindowTitle("打开源码修复 · "+file);
+    dialog.resize(960,660);
+    QVBoxLayout layout(&dialog);
+    layout.addWidget(new QLabel("仅编辑此文件。应用后切换工程，另行保存才会写入磁盘。可复制草稿。"));
+    SourceEditor repair(doc);
+    layout.addWidget(&repair);
+    repair.startRepair(QFileInfo(file).canonicalFilePath(),original);
+    repair.commit=[&]{if(repair.apply())dialog.accept();};
+    repair.discard=[&]{dialog.reject();};
+    do {
+        if(dialog.exec()==QDialog::Accepted)return true;
+    }while(QMessageBox::question(this,"取消修复","放弃修复草稿？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes);
+    return false;
 }
 QMainWindow *createPflWindow(const QString &path){
     auto window=std::make_unique<PflWindow>();

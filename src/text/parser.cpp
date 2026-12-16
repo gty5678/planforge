@@ -82,7 +82,7 @@ const QMap<QString,QStringList> &sectionArguments(){return positions;}
 
 ParseResult parse(QByteArray bytes,QString file,Document *syntax){
     ParseResult out;
-    Location root{file,{},{}};
+    Location root{file,{},{},1,1,0,true};
     auto &errors=out.diagnostics;
     if(bytes.size()>maxBytes || !bytes.isValidUtf8() || bytes.contains('\0')){
         errors.append({root,"PFL700","文件超限、非法 UTF-8 或含 NUL"});return out;
@@ -91,7 +91,7 @@ ParseResult parse(QByteArray bytes,QString file,Document *syntax){
     Document rows,sourceRows;
     QStringList comments;
     QMap<QString,Record> settings;
-    Location at=root;
+    Location at{file,{},{}};
     bool first=true;
     at.line=0;
     int count=0;
