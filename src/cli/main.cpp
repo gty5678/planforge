@@ -134,6 +134,11 @@ int run(QStringList args,bool machine){
         return std::move(*parsed.input);
     }();
     QJsonObject doc{{"result_schema_version",1},{"input_format_version",1},{"status","valid"},{"diagnostics",QJsonArray{}}};
+    QByteArray encoded;
+    auto reportBytes=[&]() -> const QByteArray &{
+        if(encoded.isNull())encoded=json(doc);
+        return encoded;
+    };
     int code=0;
     if(command=="compare"){
         checkTarget(alternative,output);
@@ -180,15 +185,15 @@ int run(QStringList args,bool machine){
                 for(auto [a,b,kind]:chain.drivingLinks)driving.append(QJsonArray{a,b,kind});
                 QJsonObject view{{"protocol",capabilities()},{"snapshot_sha256",sha256(raw)},
                     {"input_sha256",QString::fromLatin1(result.inputDigest.toHex())},
-                    {"result_sha256",sha256(bytes)},{"report_sha256",sha256(json(doc))},
+                    {"result_sha256",sha256(bytes)},{"report_sha256",sha256(reportBytes())},
                     {"process",process},{"driving",driving}};
                 view["checksum"]=sha256(QJsonDocument(view).toJson(QJsonDocument::Compact));
                 writeFile(viewPath,json(view));
             }
         }
     }
-    writeFile(output,json(doc));
-    if(machine && !output.isEmpty())print(json(doc));
+    writeFile(output,reportBytes());
+    if(machine && !output.isEmpty())print(reportBytes());
     return code;
 }
 }
