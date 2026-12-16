@@ -4,12 +4,13 @@
 #include <functional>
 #include <QProcess>
 #include <QTimer>
+#include <QThread>
 #include <QTemporaryDir>
 
 namespace pf::ui {
 class SolverProcess : public QObject {
 public:
-    enum class State { Idle, Starting, Running, Cancelling, Cancelled, Stale, Failed, Succeeded, Partial };
+    enum class State { Idle, Starting, Running, Validating, Cancelling, Cancelled, Stale, Failed, Succeeded, Partial };
     struct Request {
         QString project;
         quint64 generation,revision;
@@ -49,6 +50,13 @@ private:
     void launch();
     void drain();
     void abort(QString message);
+    struct Validation {
+        ScheduleResult result;
+        text::Presentation view;
+        QString failure;
+    };
+    std::unique_ptr<QThread> worker;
     void finish();
+    void complete(const Validation &checked,int code);
 };
 }

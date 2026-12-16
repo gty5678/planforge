@@ -55,6 +55,7 @@ SolverProcess::SolverProcess(QString program,int watchdogMs,qint64 maxOutput)
 SolverProcess::~SolverProcess(){
     child.disconnect(this);
     cancel();
+    if(worker)worker->wait();
 }
 void SolverProcess::cancel(State reason){
     pending.reset();
@@ -137,49 +138,63 @@ void SolverProcess::drain(){
     }
 }
 void SolverProcess::finish(){
-    if(!active)return;
+    if(!active || worker)return;
     timer.stop();
     if(child.isOpen())drain();
     if(!line.startsWith("PF_PROGRESS "))errors+=line.left(512);
+    int code=child.exitCode();
+    if(discard!=State::Idle || !error.isEmpty()){
+        complete({},code);
+        return;
+    }
+    phase=State::Validating;
+    auto checked=std::make_shared<Validation>();
+    const auto id=active->request.id;
+    worker.reset(QThread::create([checked,r=active->request,snapshot=snapshot,resultPath=resultPath,
+                                  viewPath=viewPath,limit=limit,output=std::move(output),
+                                  normal=child.exitStatus()==QProcess::NormalExit,code]{
+        try{
+            if(!normal)throw std::runtime_error("CLI 异常退出");
+            if(code!=0 && code!=10){
+                auto report=QJsonDocument::fromJson(output).object();
+                auto status=report["status"].toString();
+                auto issues=report["diagnostics"].toArray();
+                if(issues.isEmpty())issues=report["violations"].toArray();
+                checked->failure=status.isEmpty()?"CLI 未返回有效诊断":status+" "+report["termination_reason"].toString();
+                if(!issues.isEmpty())checked->failure+=" "+QString::fromUtf8(QJsonDocument(issues).toJson(QJsonDocument::Compact).left(2048));
+                return;
+            }
+            auto bytes=text::readBounded(resultPath,std::min(limit,text::resultLimit),true);
+            auto &result=checked->result;
+            result=text::readResult(bytes,r.input,snapshot);
+            if((!r.existing && result.producerBuild!=text::capabilities()["engine_build"].toString()) ||
+               (result.isComplete()?0:10)!=code || result.inputDigest!=r.digest ||
+               text::sha256(text::readBounded(snapshot,text::maxBytes,true))!=r.hash ||
+               (r.existing && bytes!=text::resultFile(*r.existing,snapshot)))
+                throw std::runtime_error("退出状态、结果或快照不匹配");
+            checked->view=text::verifyPresentation(r.input,result,r.hash,bytes,output,
+                text::readBounded(viewPath,std::min(limit,text::viewLimit),true));
+        }catch(const std::exception &e){checked->failure=QString::fromUtf8(e.what());}
+        catch(...){checked->failure="结果校验异常";}
+    }));
+    connect(worker.get(),&QThread::finished,this,[this,checked,id,code]{
+        worker->wait();
+        worker.reset();
+        if(active && active->request.id==id)complete(*checked,code);
+    },Qt::QueuedConnection);
+    worker->start();
+}
+void SolverProcess::complete(const Validation &checked,int code){
     auto job=std::move(*active);
     active.reset();
     const auto &r=job.request;
-    ScheduleResult result;
-    text::Presentation view;
-    int code=child.exitCode();
-    if(discard!=State::Idle)phase=discard;
-    else{
-        if(error.isEmpty()){
-            try{
-                if(child.exitStatus()!=QProcess::NormalExit)throw std::runtime_error("CLI 异常退出");
-                if(code!=0 && code!=10){
-                    auto doc=QJsonDocument::fromJson(output);
-                    auto report=doc.object();
-                    auto status=report["status"].toString();
-                    auto issues=report["diagnostics"].toArray();
-                    if(issues.isEmpty())issues=report["violations"].toArray();
-                    error=status.isEmpty()?"CLI 未返回有效诊断":status+" "+report["termination_reason"].toString();
-                    if(!issues.isEmpty())error+=" "+QString::fromUtf8(QJsonDocument(issues).toJson(QJsonDocument::Compact).left(2048));
-                    error.replace(snapshot,r.project);
-                }else{
-                    auto bytes=text::readBounded(resultPath,std::min(limit,text::resultLimit),true);
-                    result=text::readResult(bytes,r.input,snapshot);
-                    if((!r.existing && result.producerBuild!=text::capabilities()["engine_build"].toString()) ||
-                       (result.isComplete()?0:10)!=code || result.inputDigest!=r.digest ||
-                       text::sha256(text::readBounded(snapshot,text::maxBytes,true))!=r.hash ||
-                       (r.existing && bytes!=text::resultFile(*r.existing,snapshot)))
-                        throw std::runtime_error("退出状态、结果或快照不匹配");
-                    view=text::verifyPresentation(r.input,result,r.hash,bytes,output,text::readBounded(viewPath,std::min(limit,text::viewLimit),true));
-                }
-            }catch(const std::exception &e){error=QString::fromUtf8(e.what());}
-        }
-        phase=!error.isEmpty()?State::Failed:code==0?State::Succeeded:State::Partial;
-    }
+    if(error.isEmpty())error=checked.failure;
+    phase=discard!=State::Idle?discard:!error.isEmpty()?State::Failed:code==0?State::Succeeded:State::Partial;
     directory.reset();
     if(pending)QTimer::singleShot(0,this,&SolverProcess::launch);
     if(discard!=State::Idle)return;
     if(!error.isEmpty())error=QString("请求 #%1 · CLI %2 · ").arg(r.id).arg(code)+error+" "+QString::fromUtf8(errors.left(512));
     if(!snapshot.isEmpty())error.replace(snapshot,r.project);
-    job.done(r,result,view,error.left(4096));
+    job.done(r,checked.result,checked.view,error.left(4096));
 }
 }
