@@ -151,7 +151,8 @@ void SolverProcess::finish(){
                 }else{
                     auto bytes=read(resultPath,limit);
                     result=text::readResult(bytes,r.input,snapshot);
-                    if((result.isComplete()?0:10)!=code || result.inputDigest!=r.digest ||
+                    if((!r.existing && result.producerBuild!=text::capabilities()["engine_build"].toString()) ||
+                       (result.isComplete()?0:10)!=code || result.inputDigest!=r.digest ||
                        text::sha256(read(snapshot,text::maxBytes))!=r.hash ||
                        (r.existing && bytes!=text::resultFile(*r.existing,snapshot)))
                         throw std::runtime_error("退出状态、结果或快照不匹配");

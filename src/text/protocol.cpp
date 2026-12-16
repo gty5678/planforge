@@ -8,7 +8,7 @@ QString sha256(const QByteArray &bytes){
     return QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
 }
 QJsonObject capabilities(){
-    return {{"pfl_version",1},{"result_schema_version",1},{"view_schema_version",1},
+    return {{"result_envelopes",QJsonArray{1,2}},{"pfl_version",1},{"result_schema_version",1},{"view_schema_version",1},
             {"engine_build",ENGINE_BUILD},{"features",QJsonArray{"solve","present","view"}}};
 }
 Presentation verifyPresentation(const Input &input,const ScheduleResult &result,const QString &snapshotHash,

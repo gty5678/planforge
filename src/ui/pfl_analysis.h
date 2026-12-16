@@ -1,5 +1,5 @@
 #pragma once
-#include "planforge/text/pfl.h"
+#include "planforge/text/protocol.h"
 #include <QJsonArray>
 #include <QTreeWidget>
 
@@ -19,6 +19,8 @@ inline void populateAnalysis(QTreeWidget *tree,const QJsonObject &report,const S
     for(auto [key,title]:labels.asKeyValueRange())new QTreeWidgetItem(head,{title,fmt(metrics[key])});
     new QTreeWidgetItem(head,{"候选 / 已验证",QString("%1 / %2").arg(result.candidates).arg(result.verified),result.termination});
     new QTreeWidgetItem(head,{"选中候选",fmt(report["search"].toObject()["selected_candidate"]),result.search.fallbackReason});
+    new QTreeWidgetItem(head,{"求解构建",result.producerBuild.isEmpty()?"未知（旧版）":result.producerBuild});
+    new QTreeWidgetItem(head,{"展示构建",text::capabilities()["engine_build"].toString()});
     head->setExpanded(true);
     auto *pending=new QTreeWidgetItem(tree,{"待排原因","每项按主因计一次"});
     auto *chain=new QTreeWidgetItem(tree,{"控制链 · 绑定约束","未计算 CPM 时差"});

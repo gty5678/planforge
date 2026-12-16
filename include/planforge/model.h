@@ -240,6 +240,7 @@ struct ScheduleResult {
     QMap<int,QVector<int>> pendingRoots,downstream;
     QMap<int,int> remainingMinutes;
     QByteArray inputDigest;
+    QString producerBuild; // Result envelope only. Empty for legacy v1.
     bool legacy=false,stale=false;
 
     ScheduleStatus status=ScheduleStatus::Feasible;

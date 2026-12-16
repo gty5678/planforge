@@ -333,6 +333,16 @@ T1   name="甲" trade="安装"  # 原文
         auto json=resultFile(result,"工程");
         auto restored=readResult(json,i,"工程");
         QCOMPARE(restored.dates,result.dates);
+        QCOMPARE(restored.producerBuild.size(),64);
+        auto other=result;
+        other.producerBuild=QString(64,'a');
+        QCOMPARE(readResult(resultFile(other,"移动"),i,"移动").producerBuild,other.producerBuild);
+        auto damaged=json;
+        damaged.replace(result.producerBuild.toUtf8(),other.producerBuild.toUtf8());
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,readResult(damaged,i,"工程"));
+        other.producerBuild.clear();
+        auto old=resultFile(other,"工程");
+        QVERIFY(readResult(old,i,"工程").producerBuild.isEmpty());
         QCOMPARE(restored.inputDigest,result.inputDigest);
         QVERIFY_THROWS_EXCEPTION(std::invalid_argument,readResult(json.left(30),i,"工程"));
         auto edit=i;
