@@ -47,8 +47,6 @@ static QByteArray render(const Input &input,bool decisions){
     setting("crew_max_daily_hours",o.crewMaxDailyHours?n(*o.crewMaxDailyHours):"none");
     setting("crew_max_consecutive_days",QString::number(o.crewMaxConsecutiveDays));
     setting("pool",m.availableResources?"explicit":"inferred");
-    if(!decisions && !input.sourceDb.isEmpty())setting("source_db",quote(input.sourceDb));
-    if(!decisions && input.sourceRun)setting("source_run",QString::number(input.sourceRun));
     const auto &catalog=input.catalog;
     auto label=[](const auto &v){return QString::number(v.id)+" name="+quote(v.name)+" notes="+quote(v.notes);};
     auto order=[](int i){return " sort_order="+QString::number(i);};

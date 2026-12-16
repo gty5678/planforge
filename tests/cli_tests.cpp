@@ -1,8 +1,4 @@
 #include "report_test.h"
-#ifdef PLANFORGE_HAS_STORAGE
-#include "planforge/application.h"
-#include <QSqlError>
-#endif
 #include "planforge/text/pfl.h"
 #include <QtTest>
 #include <QProcess>
@@ -62,43 +58,6 @@ private slots:
             call({"solve",src,"--result",result},3);
         }
     }
-#ifdef PLANFORGE_HAS_STORAGE
-    void migrateProject(){
-        const auto source=path("旧工程.db");
-        Database db(source);
-        auto process=db.addProcessTemplate({0,"准备"});
-        WorkTemplateStep step;
-        step.templateId=process;
-        step.name="开工";
-        step.type=ActivityType::Inspection;
-        auto first=db.addWorkTemplateStep(step);
-        step.name="检查";
-        auto second=db.addWorkTemplateStep(step);
-        db.addWorkTemplateStepDependency(process,{first,second});
-        db.createWorkTemplateInstance(process,"现场");
-        PathSegment edge;
-        edge.name="通道";
-        edge.fromNodeId=db.addPathNode({0,"入口"});
-        edge.toNodeId=db.addPathNode({0,"出口"});
-        auto segment=db.addPathSegment(edge);
-        auto route=db.addRouteTemplate({0,"运输"});
-        db.addRouteTemplateStep({0,route,segment,10});
-        SchedulingService(db).recalculate();
-        auto original=bytes(source);
-        auto target=path("迁移");
-        QStringList args{"migrate-db",source,"--output",target};
-        QCOMPARE(call(args+QStringList{"--dry-run"})["status"].toString(),"dry_run");
-        QVERIFY(!QFileInfo::exists(target));
-        QVERIFY(call(args)["schedule_equal"].toBool());
-        QCOMPARE(bytes(source),original);
-        auto parsed=parse(bytes(target+"/project.pfl"));
-        QVERIFY(parsed.input);
-        QCOMPARE(parsed.input->catalog.segments.size(),1);
-        QCOMPARE(parsed.input->model.dependencies.first().sourceType,"work_template");
-        QVERIFY(!QJsonDocument::fromJson(bytes(target+"/legacy.json")).object()["schedule_runs"].toArray().isEmpty());
-        call(args,5);
-    }
-#endif
     void engineRegressions(){
         auto engine=[](QString name){return QString(EXAMPLES_DIR)+"../tests/fixtures/engine/"+name+".pf";};
         const QMap<QString,QPair<QString,QString>> starts{
@@ -130,12 +89,6 @@ private slots:
         QCOMPARE(pending["tasks"].toArray().first().toObject()["pending_roots"].toArray(),QJsonArray{"EV2"});
         QCOMPARE(pending["termination_reason"].toString(),"unresolved");
         QCOMPARE(pending["tasks"].toArray().last().toObject()["conflicts"].toArray().first().toObject()["code"].toString(),"EVENT_PENDING");
-#ifdef PLANFORGE_HAS_STORAGE
-        auto source=engine("quantity"),db=path("demand.db"),back=path("recovered.pf");
-        call({"import-db",source,"--output",db});call({"export-db",db,"--output",back});
-        QCOMPARE(call({"solve",source}),call({"solve",back}));
-        QCOMPARE(Database(db).tasks().first().execution.actualDemand.value(1),1.5);
-#endif
     }
     void commands(){
         auto src=sample("construction");auto original=bytes(src);
@@ -218,100 +171,10 @@ private slots:
         QVERIFY(categories.contains("EVENTS") && categories.contains("SPACE_STATE") && categories.contains("ACTUAL_CONSUMPTION"));
         QCOMPARE(bytes(src),original);
     }
-#ifdef PLANFORGE_HAS_STORAGE
-    void database(){
-        auto src=sample("construction"),dbpath=path("new.planforge"),out=path("back.pf");
-        call({"import-db",src,"--output",dbpath,"--dry-run"});
-        QVERIFY(!QFileInfo::exists(dbpath));
-        call({"import-db",src,"--output",dbpath});
-        auto original=bytes(dbpath);
-        call({"export-db",dbpath,"--output",dbpath+"-wal"},3);
-        call({"import-db",src,"--output",dbpath},5);
-        call({"export-db",dbpath,"--output",out});
-        QCOMPARE(bytes(dbpath),original);QCOMPARE(call({"solve",src}),call({"solve",out}));
-        Database db(dbpath);QVERIFY(!db.currentScheduleRunId());
-        auto saved=SchedulingService(db).recalculate();
-        auto parsed=parse(bytes(src));QVERIFY(parsed.input);
-        auto cli=call({"solve",src});
-        QCOMPARE(businessResult(report(*parsed.input,saved.result)),cli);
-        const auto loaded=Database(dbpath).loadSchedule();
-        QVERIFY(!loaded.stale && !loaded.legacy);
-        QCOMPARE(businessResult(report(*parsed.input,loaded)),cli);
-        QCOMPARE(loaded.search.elapsedMs,saved.result.search.elapsedMs);
-        original=bytes(dbpath);
-        call({"export-db",dbpath,"--output",out});
-        QCOMPARE(bytes(dbpath),original);
-        auto history=parse(bytes(out));QVERIFY(history.input);
-        QCOMPARE(history.input->sourceRun,saved.runId);
-        QVERIFY(history.input->model.tasks.first().previousDates.has_value());
-        auto rejected=path("rejected.db");
-        call({"import-db",out,"--output",rejected},5);
-        auto duplicate=save(path("dup.pf"),bytes(src).replace("砌筑二班","砌筑一班"));
-        call({"import-db",duplicate,"--output",rejected},5);
-        call({"import-db",sample("invalid"),"--output",rejected},4);
-        QVERIFY(!QFileInfo::exists(rejected));
+    void rejectRemovedCommands(){
+        for(auto verb:{"import-db","export-db","migrate-db"})
+            QVERIFY(call({verb,"unknown"},2)["diagnostics"].toArray().first().toObject()["message"].toString().contains("命令或选项不匹配"));
     }
-    void migrationAndTemplates(){
-        auto file=path("old.db"),out=path("expanded.pf");
-        Database db(file);
-        int a=db.addProcessTemplate({0,"甲"}),b=db.addProcessTemplate({0,"乙"});
-        db.addProcessTemplateDependency({a,b,0.5,LagCalendar::Workday,"handover"});
-        Activity parent;parent.name="分区";
-        Activity child;child.parentId=db.addTask(parent);
-        child.name="甲";child.processTemplateId=a;
-        int id=db.addTask(child);
-        child.name="乙";child.processTemplateId=b;
-        db.addTask(child);
-        db.session([&](DatabaseSession &s){
-            s.execute("DELETE FROM dependencies");
-            s.execute("ALTER TABLE tasks ADD COLUMN calculated_start TEXT");
-            s.execute("ALTER TABLE tasks ADD COLUMN calculated_finish TEXT");
-            s.execute("UPDATE tasks SET calculated_start='2026-09-07T08:00',calculated_finish='2026-09-07T17:00' WHERE id=?",{id});
-        });
-        auto original=bytes(file);
-        call({"export-db",file,"--output",out});
-        QCOMPARE(bytes(file),original);
-        QVERIFY(db.dependencies().isEmpty());
-        call({"migrate-db",file,"--output",path("process-native")});
-        auto project=parse(bytes(path("process-native/project.pfl")));
-        QVERIFY(project.input);
-        QCOMPARE(project.input->model.dependencies.first().templateRelationId.value(),1);
-        QCOMPARE(bytes(file),original);
-        auto parsed=parse(bytes(out));QVERIFY(parsed.input);
-        const auto &m=parsed.input->model;
-        QCOMPARE(m.dependencies.size(),1);
-        QCOMPARE(m.dependencies.first().sourceType,"process_template");
-        QCOMPARE(m.dependencies.first().lagDays,0.5);
-        QVERIFY(m.tasks[1].previousDates);
-        QCOMPARE(m.tasks[1].execution.status,ExecutionStatus::Unknown);
-    }
-    void wal(){
-        auto file=path("wal.db"),out=path("wal.pf");
-        Database db(file);
-        auto connection=QSqlDatabase::addDatabase("QSQLITE","writer");
-        connection.setDatabaseName(file);QVERIFY(connection.open());
-        {
-            QSqlQuery q(connection);
-            QVERIFY(q.exec("PRAGMA journal_mode=WAL"));q.finish();
-            QVERIFY(q.exec("UPDATE schedule_settings SET plan_name='WAL'"));
-            auto original=bytes(file);auto log=bytes(file+"-wal");QVERIFY(!log.isEmpty());
-            call({"export-db",file,"--output",out});
-            call({"migrate-db",file,"--output",path("wal-native")});
-            auto migrated=parse(bytes(path("wal-native/project.pfl")));
-            QVERIFY(migrated.input);
-            QCOMPARE(migrated.input->name,"WAL");
-            QCOMPARE(bytes(file),original);QCOMPARE(bytes(file+"-wal"),log);
-            auto input=parse(bytes(out));QVERIFY(input.input);
-            QCOMPARE(input.input->name,"WAL");
-        }
-        connection.close();connection={};QSqlDatabase::removeDatabase("writer");
-    }
-#else
-    void storageDisabled(){
-        for(auto verb:{"import-db","export-db"})
-            QVERIFY(call({verb,"unknown"},2)["diagnostics"].toArray().first().toObject()["message"].toString().contains("PLANFORGE_BUILD_STORAGE=OFF"));
-    }
-#endif
 };
 QTEST_GUILESS_MAIN(CliTests)
 #include "cli_tests.moc"

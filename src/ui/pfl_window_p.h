@@ -74,7 +74,6 @@ private:
     bool leave();
     void refresh();
     void watch();
-    bool migrate(const QString &source);
     void choose(bool create);
     void editTask(int id=0,std::optional<int> parentId={});
     void editRecord(int index);

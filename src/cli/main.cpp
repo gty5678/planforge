@@ -56,9 +56,6 @@ int run(QStringList args,bool machine){
         QString message=args.first()=="--version"?"planforge-cli 0.1.0 (PFL v1)":
             "planforge-cli --capabilities --json\nplanforge-cli present FILE --result FILE --view FILE --json [--progress]\nplanforge-cli validate|solve FILE [--json] [solve: --result FILE [--view FILE] [--progress]] [--output FILE]\n"
             "planforge-cli compare BASELINE ALTERNATIVE [--json] [--output FILE]\n"
-            "planforge-cli migrate-db PROJECT --output NEW_DIRECTORY [--dry-run] [--json]\n"
-            "planforge-cli export-db PROJECT --output FILE [--json]\n"
-            "planforge-cli import-db FILE --output NEW_PROJECT [--dry-run] [--json]\n"
             "planforge-cli format FILE [--output FILE] [--json]\n"
             "planforge-cli explain FILE --task T1|EV1 [--json] [--output FILE]";
         print(machine?json({{"message",message}}):message.toUtf8()+"\n");return 0;
@@ -71,12 +68,11 @@ int run(QStringList args,bool machine){
         if(args.isEmpty() || args.first().startsWith("--"))fail(2,"缺少第二个方案");
         alternative=args.takeFirst();
     }
-    bool jsonFlag=false,dry=false,progress=false;
+    bool jsonFlag=false,progress=false;
     while(!args.isEmpty()){
         auto key=args.takeFirst();
         if(key=="--progress" && !progress && (command=="solve" || command=="present"))progress=true;
         else if(key=="--json" && !jsonFlag)jsonFlag=true;
-        else if(key=="--dry-run" && (command=="import-db" || command=="migrate-db") && !dry)dry=true;
         else if(key=="--output" && output.isNull() && !args.isEmpty() && !args.first().startsWith("--"))output=args.takeFirst();
         else if((key=="--result" || key=="--view") && (command=="solve" || command=="present") &&
                 !args.isEmpty() && !args.first().startsWith("--")){
@@ -90,26 +86,9 @@ int run(QStringList args,bool machine){
         else fail(2,"未知、重复或缺值选项 "+key);
     }
     if((command=="explain")!=!task.isNull() || (!output.isNull() && output.isEmpty()) ||
-        !QStringList{"validate","present","solve","explain","format","export-db","import-db","migrate-db","compare"}.contains(command))fail(2,"命令或选项不匹配");
+        !QStringList{"validate","present","solve","explain","format","compare"}.contains(command))fail(2,"命令或选项不匹配");
     checkTarget(path,output);
     if(!resultPath.isEmpty())checkTarget(resultPath,output);
-    if(command=="export-db" || command=="import-db" || command=="migrate-db"){
-#ifndef PLANFORGE_HAS_STORAGE
-        fail(2,"此构建未启用 SQLite 工程存储 (PLANFORGE_BUILD_STORAGE=OFF)");
-#else
-        if(output.isEmpty())fail(2,"数据库命令需要 --output");
-        try{
-            if(command=="migrate-db")print(json(snapshot::migrateFile(path,output,dry)));
-            else if(command=="export-db"){
-                if(!QFileInfo(path).isFile())fail(3,"源文件不存在",path);
-                for(auto suffix:{"-wal","-shm","-journal"})checkTarget(path+suffix,output);
-                writeFile(output,snapshot::exportFile(path));
-                print(json({{"result_schema_version",1},{"status","exported"},{"warning","只含求解输入，未备份编辑来源或历史版本"}}));
-            }else print(json(snapshot::importFile(load(path),output,dry)));
-        }catch(const std::exception &e){fail(5,QString::fromUtf8(e.what()),path);}
-        return 0;
-#endif
-    }
     if(command=="present" && viewPath.isEmpty())fail(2,"present 需要 --view");
     if(!viewPath.isEmpty()){
         if(!jsonFlag || resultPath.isEmpty())fail(2,"--view 需要 --result 和 --json");

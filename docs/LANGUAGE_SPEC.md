@@ -10,12 +10,12 @@ UTF-8，可有首 BOM，LF 或 CRLF。最多 16 MiB、每行 65536 个 UTF-16 �
 
 ## 字段映射和测试矩阵
 
-下表每行开头为分区及位置参数。! 必填，? 缺省为空，其他等号为缺省值。未特别说明的字段影响计算或校验，* 为展示、追溯或编辑信息。枚举对应同名领域 token。测试见 text_tests（解析、领域、往返）和 cli_tests（状态、数据库、比较）。
+下表每行开头为分区及位置参数。! 必填，? 缺省为空，其他等号为缺省值。未特别说明的字段影响计算或校验，* 为展示、追溯或编辑信息。枚举对应同名领域 token。测试见 text_tests（解析、领域、往返）和 cli_tests（状态、比较）。
 
 |分区及位置|字段、类型和语义|
 |---|---|
 |FORMAT|version=1 必填|
-|PROJECT|name=""*，start! 时刻，data_date? 日期，required_finish? 日期，objective=stable/earliest/continuity，resource_leveling=delay/allow_overload，crew_max_daily_hours=8 (0,24] 或 none 对应 nullopt，crew_max_consecutive_days=0 非负整数，pool=explicit 或 inferred（空池与 nullopt），source_db? 字符串*，source_run? 整数*|
+|PROJECT|name=""*，start! 时刻，data_date? 日期，required_finish? 日期，objective=stable/earliest/continuity，resource_leveling=delay/allow_overload，crew_max_daily_hours=8 (0,24] 或 none 对应 nullopt，crew_max_consecutive_days=0 非负整数，pool=explicit 或 inferred（空池与 nullopt）|
 |CALENDAR|workdays=Mon,Tue,Wed,Thu,Fri 或追加 ,Sat,Sun，sessions=08:00-12:00,13:00-17:00 有序不重叠，ignore_noise=false。当前周历不能单开每周六，示例用指定日期补班|
 |CALENDAR_EXCEPTIONS 日期|working! 布尔|
 |RESOURCES ID|name! 字符串，type! crew/equipment/workface/access/inspector/resource，capacity=1 非负，班组 crew_demand=1 正数，enabled=true，skills=[]，available_from? available_until? 日期，activation? deactivation? EV，is_workface=false，notes=""*|
@@ -36,9 +36,7 @@ UTF-8，可有首 BOM，LF 或 CRLF。最多 16 MiB、每行 65536 个 UTF-16 �
 
 父子深度最多 128，priority 最小为 -2147483647。汇总由 parent 推导，禁止作为关系端点、填报实绩或生产率。工程量按单共享班组计算，人工剩余优先，零余量不生成完工。合法缺货、等待释放、暂停缺复工时间保留待排语义。不得用历史偏好填充实绩。记录次序在实际区间、空间和库存账本中保留。
 
-数据库导出展开两类模板 FS，按项目设置合并加班与例外。仅快照，不备份模板/关联行号、路径拓扑及 pathSegmentId、UI 配置、要求完工日、颜色、历史版本或旧进场备忘。assignedCrew 是历史显示投影，releaseAt 是求解中间值，取消指针是运行控制，均不入文件。分段后汇总任务保留的资源绑定可通过 REQUIREMENTS 往返，只有末级活动占用容量。
-
-GUI 导入预览确认后，可把已展开的生成关系转为独立手工 FS，保留端点、间隔、日历和类别。含 PREVIOUS_PLAN 的新工程将这些输入单独存入 imported_plan_preferences，首次发布后由正式排程结果接替。旧工程首次打开时自动补齐实际占用量列。CLI 的 import-db 仍采用严格导入策略，详见 [AI 操作步骤](AI_WORKFLOW.md)。
+assignedCrew 是历史显示投影，releaseAt 是求解中间值，取消指针是运行控制，均不入文件。分段后汇总任务保留的资源绑定可通过 REQUIREMENTS 往返，只有末级活动占用容量。
 
 错误按文件、行列（从 1 开始，UTF-16）、长度、分区、实体和中文消息报告。PFL100 词法/结构/未知字段，PFL200 重复，PFL300 引用，PFL400 类型/范围，PFL500 领域，PFL600 存储，PFL700 I/O 或编码，PFL800 参数，PFL900 运行错误。错误不产生可执行输入。
 
@@ -48,12 +46,12 @@ GUI 导入预览确认后，可把已展开的生成关系转为独立手工 FS�
 - [综合样本](../examples/coverage.pf) 覆盖暂停、完工、取消、手工剩余、区间、资源开放与关闭、阶段和释放、保护、到货、历史区间及连续工作上限。阶段分钟必须为正，能否装入实际排得的跨度由引擎检查。任务独立班组不使用共享池。固定需求不指定班组。inferred 要求声明的每项资源均被任务绑定，explicit 可为空。工种按集合排序。空间允许作业面或通道。开工实绩、材料出入库、盘点及空间确认受基准日首班时刻约束。晚于基准时刻的已发生事件依引擎保留并报告历史冲突。
 - 时间和数量边界详见 [现场语义](SITE_SCHEDULING.md)。project 的工时默认值取 GUI 项目设置 8 小时，none 对应直接调用 ScheduleOptions 的空值。生产率、数量须为正，效率 (0,1]，剩余分钟向上取整。期初可为负，保留历史异常。日历时段限整分钟。实绩工作和占用必须落在实际跨度内。阶段、日历及模板来源以外的作者信息不参与求解。
 - 规范输出按整数 ID、FS 端点排序；保留 sort_order 和有业务顺序的账本，允许重复分区。编码后超过同样的行长、记录或文件限制会拒绝输出。每次最多收集约 100 个错误。validate 的 PFL501（待发生）、PFL502（暂停待复工）为 warning。文件格式新增不兼容含义须提升版本。
-- 数据库存储覆盖和流程见 [AI 操作步骤](AI_WORKFLOW.md)，输出与退出码见 [结果契约](RESULT_SCHEMA.md)。
+- 命令行流程见 [AI 操作步骤](AI_WORKFLOW.md)，输出与退出码见 [结果契约](RESULT_SCHEMA.md)。
 
 ## 排程引擎 P0 的输入边界
 
 - 显式池由 RESOURCES 唯一定义容量、技能、启停事件、有效日期和日历。活动按资源 ID 绑定数量和占用参数。同一活动重复引用、缺失 ID、非正或非有限需求、无效释放引用均为输入错误。历史实际数量由 ACTUAL_OCCUPANCY 的 demand 指定，和预测需求分别计量。旧版不支持新字段时，非单位数量不可无损降级。
-- C++ 调用可用 Activity.requirements 和 ResourceRequirement 引用 availableResources。ResourceDefinition 保存全局属性，Resource 仍可用于数据库、显示及旧的 Activity.resources 联合行。旧调用使用显式池时联合行的全局属性须与池一致，使用推导池时同 ID 的各行必须一致。修改定义时推荐只修改池，用 ID 需求避免维护副本。使用旧 Resource 位置聚合初始化的调用方应改为按字段赋值。normalize 返回解析后的副本，调用者原模型保持不变。
+- C++ 调用可用 Activity.requirements 和 ResourceRequirement 引用 availableResources。ResourceDefinition 保存全局属性，Resource 仍可用于显示及旧的 Activity.resources 联合行。旧调用使用显式池时联合行的全局属性须与池一致，使用推导池时同 ID 的各行必须一致。修改定义时推荐只修改池，用 ID 需求避免维护副本。使用旧 Resource 位置聚合初始化的调用方应改为按字段赋值。normalize 返回解析后的副本，调用者原模型保持不变。
 - 通行资源的施工折减只改变本任务的占用量。正常通行、折减和封闭分别使用 0、traffic_reduction 和资源容量。物流按声明需求。共享班组按工种自动选择，固定需求不能直接指定班组。独立班组不使用共享池。要求班组的连续自然任务须能装入不中断的可用班次，否则待排。
 - FS 来自 DEPENDENCIES 和两类模板规则。事件启停和有效期按实际占用区间检查。尾段自完工时刻向前量取自然分钟，遇冲突时先换算新的完工下界，再用工作日历反推起点。until_release 允许引用下游事件。空间与供货从账本判断，条件暂缺时可在新日期产生后重试。辅助排序和重试不会导出为 FS。
 

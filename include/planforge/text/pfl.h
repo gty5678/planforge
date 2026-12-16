@@ -47,8 +47,7 @@ struct Catalog {
 struct Input {
     ScheduleModel model;
     ScheduleOptions options;
-    QString name,sourceDb;
-    int sourceRun=0;
+    QString name;
     QMap<int,Location> locations;
     Catalog catalog;
     QStringList comments;

@@ -37,7 +37,7 @@ bool sameRows(const Rows &a,const Rows &b,Project fields){
 void sameInput(const Input &a,const Input &b){
     auto settings=[](const Input &v){
         auto &c=v.model.calendar;auto &o=v.options;
-        return std::tie(v.name,v.sourceDb,v.sourceRun,v.model.projectStart,c.sessions,c.exceptions,c.weekendWorking,
+        return std::tie(v.name,v.model.projectStart,c.sessions,c.exceptions,c.weekendWorking,
             c.ignoreNoiseRestrictions,o.optimizationGoal,o.statusDate,o.crewMaxDailyHours,o.crewMaxConsecutiveDays,o.resourceLevelingMode);
     };
     QVERIFY(settings(a)==settings(b));

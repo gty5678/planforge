@@ -1,5 +1,7 @@
 # 本机迁移验收清单
 
+> 本文保留历史版本的对照和测试记录。当前版本只支持 PFL 工程，构建和使用方法见 [README](../README.md)。
+
 ## 2026-12-16 原生 GUI 增强回归
 
 Windows 11 x64，MSVC 2022、Qt 6.12.0、Ninja Release。使用临时工程和离屏 Qt，中文字体目录由 QT_QPA_FONTDIR 指定。构建目录沿用已有的 native-parity、cli-parity 和 legacy-parity。

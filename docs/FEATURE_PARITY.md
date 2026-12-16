@@ -1,5 +1,7 @@
 # 功能迁移收尾核对
 
+> 本文保留历史版本的对照和测试记录。当前版本只支持 PFL 工程，构建和使用方法见 [README](../README.md)。
+
 2026-11-04 的再次功能核查与修正见 [PARITY_AUDIT.md](PARITY_AUDIT.md)。下表的覆盖映射不代表所有操作已完全等价；本轮确实发现并修正了关系保护和模板层级等此前未覆盖的 UI 行为。
 
 依据原 MM README 的产品范围及 MIGRATION.md 七个阶段核对。以下为 Windows 本地证据，不代表 macOS/Linux 已通过；测试名称指源码中的实际 QtTest 用例，排程样本编号见 SCHEDULER_PARITY.md，数据库逐项断言见 DATABASE_PARITY.md。

@@ -51,7 +51,7 @@ struct ResourceRequirement {
     int phaseMinutes=0;
     std::optional<int> releaseEventId;
 };
-// Legacy joined row for database/UI reads and resolved engine inputs.
+// Joined row for display and resolved engine inputs.
 struct Resource : ResourceDefinition {
     double demand=1;
     OccupancyMode occupancy=OccupancyMode::FullActivitySpan;

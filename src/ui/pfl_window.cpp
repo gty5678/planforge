@@ -15,10 +15,6 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <QSettings>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QProcess>
-#include <QProgressDialog>
 
 namespace pf::ui {
 QString PflWindow::preferenceKey() const {
@@ -171,51 +167,10 @@ void PflWindow::watch(){
     recent.prepend(path);
     settings.setValue("recentPfl",recent.mid(0,10));
 }
-bool PflWindow::migrate(const QString &source){
-    auto tool=QFileDialog::getOpenFileName(this,"选择启用了旧库支持的 planforge-cli",QCoreApplication::applicationDirPath(),
-                                          "Planforge CLI (planforge-cli planforge-cli.exe)");
-    if(tool.isEmpty())return false;
-    auto target=QFileDialog::getSaveFileName(this,"指定新的迁移目录",QFileInfo(source).absolutePath()+"/PFL");
-    if(target.isEmpty())return false;
-    QStringList args{"migrate-db",source,"--output",target,"--json"};
-    auto run=[&](bool dry){
-        QProcess process;
-        process.start(tool,dry?args+QStringList{"--dry-run"}:args);
-        if(!process.waitForStarted()){
-            QMessageBox::warning(this,"迁移失败",process.errorString());
-            return QJsonObject{};
-        }
-        QProgressDialog progress("正在校验旧工程…",{},0,0,this);
-        progress.setWindowModality(Qt::WindowModal);
-        progress.setCancelButton(nullptr);
-        progress.setMinimumDuration(0);
-        QEventLoop loop;
-        connect(&process,&QProcess::finished,&loop,&QEventLoop::quit);
-        if(process.state()!=QProcess::NotRunning)loop.exec();
-        auto report=QJsonDocument::fromJson(process.readAllStandardOutput()).object();
-        if(process.exitStatus()!=QProcess::NormalExit || process.exitCode()!=0 ||
-           report["status"].toString()!=(dry?"dry_run":"migrated")){
-            auto diagnostics=report["diagnostics"].toArray();
-            auto message=diagnostics.isEmpty()?QString("请检查所选迁移工具"):diagnostics.first().toObject()["message"].toString();
-            QMessageBox::warning(this,"迁移失败",message);
-            return QJsonObject{};
-        }
-        return report;
-    };
-    auto preview=run(true);
-    if(preview.isEmpty())return false;
-    auto detail=QString("任务 %1，资源 %2，关系 %3。\n%4\n继续迁移到 %5？")
-        .arg(preview["tasks"].toInt()).arg(preview["resources"].toInt()).arg(preview["dependencies"].toInt())
-        .arg(preview["warning"].toString(),target);
-    if(QMessageBox::question(this,"旧工程迁移",detail,QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)
-        return false;
-    if(run(false).isEmpty())return false;
-    return load(QDir(target).filePath("project.pfl"),false);
-}
 void PflWindow::choose(bool create){
     const QString filter="PFL 工程 (*.pfl *.pf)";
     auto selected=create?QFileDialog::getSaveFileName(this,"新建工程","工程.pfl",filter):
-                         QFileDialog::getOpenFileName(this,"打开工程",{},filter+";;迁移旧工程 (*.planforge *.db)");
+                         QFileDialog::getOpenFileName(this,"打开工程",{},filter);
     if(create && !selected.isEmpty() && QFileInfo(selected).suffix().isEmpty())selected+=".pfl";
     if(!selected.isEmpty() && leave())load(selected,create);
 }
@@ -223,7 +178,6 @@ void PflWindow::editTask(int id,std::optional<int> parentId){
     const auto input=doc.snapshot();
     if(!input)return;
     TaskDialog::Options options;
-    options.native=true;
     options.dayStart=input->model.calendar.sessions.first().first;
     options.trades=input->catalog.trades.values();
     options.processes=input->catalog.processes.values();
@@ -369,9 +323,8 @@ void PflWindow::saveCopy(){
 }
 bool PflWindow::load(const QString &selected,bool create){
     const auto suffix=QFileInfo(selected).suffix().toLower();
-    if(!create && (suffix=="planforge" || suffix=="db"))return migrate(selected);
-    if(create && suffix!="pfl" && suffix!="pf"){
-        QMessageBox::warning(this,"新建工程","请使用 .pfl 或 .pf 文件名");
+    if(suffix!="pfl" && suffix!="pf"){
+        QMessageBox::warning(this,"工程文件","请使用 .pfl 或 .pf 文件名");
         return false;
     }
     if(!ok(create?doc.create(selected):doc.open(selected))){

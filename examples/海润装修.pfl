@@ -10,8 +10,6 @@ resource_leveling=delay
 crew_max_daily_hours=8
 crew_max_consecutive_days=0
 pool=explicit
-source_db="schedule.db"
-source_run=138
 
 [CALENDAR]
 workdays=Mon,Tue,Wed,Thu,Fri,Sat,Sun sessions=08:00-12:00,13:00-17:00 ignore_noise=false

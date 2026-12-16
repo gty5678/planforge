@@ -117,8 +117,6 @@ const QString resourceKinds="C|E|S|R";
 void project(Reader &r,Input &input){
     auto &m=input.model;auto &o=input.options;
     input.name=r.get("name","",true,true);
-    input.sourceDb=r.get("source_db","",true,true);
-    if(r.has("source_run"))input.sourceRun=r.integer("source_run");
     m.projectStart=r.time("start");
     o.optimizationGoal=optimizationGoal(r.get("objective","stable"));
     o.resourceLevelingMode=resourceLevelingMode(r.get("resource_leveling","delay"));

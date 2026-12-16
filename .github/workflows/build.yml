@@ -64,7 +64,7 @@ jobs:
         run: ctest --preset ${{ matrix.preset }}
       - name: Build and test standalone CLI
         run: |
-          cmake --preset ${{ matrix.preset }} -B build/standalone -DPLANFORGE_BUILD_GUI=OFF -DPLANFORGE_BUILD_STORAGE=OFF
+          cmake --preset ${{ matrix.preset }} -B build/standalone -DPLANFORGE_BUILD_GUI=OFF
           cmake --build build/standalone --parallel 3
           ctest --test-dir build/standalone --output-on-failure
       - name: Verify incremental bundle
@@ -104,13 +104,10 @@ jobs:
         with:
           version: '6.12.0'
           cache: true
-      - run: cmake --preset linux -B build/headless -DPLANFORGE_BUILD_GUI=OFF -DPLANFORGE_BUILD_STORAGE=OFF
+      - run: cmake --preset linux -B build/headless -DPLANFORGE_BUILD_GUI=OFF
       - run: cmake --build build/headless --parallel 3
       - run: ctest --test-dir build/headless --output-on-failure
       - run: build/headless/planforge_engine_benchmark
-      - run: cmake --preset linux -B build/legacy -DPLANFORGE_BUILD_GUI=ON -DPLANFORGE_BUILD_STORAGE=ON
-      - run: cmake --build build/legacy --parallel 3
-      - run: ctest --test-dir build/legacy --output-on-failure
       - uses: actions/upload-artifact@v4
         if: always()
         with:

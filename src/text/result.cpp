@@ -63,8 +63,6 @@ constexpr auto engine="planforge-0.1.0-pfl1";
 QByteArray fingerprint(Input input){
     input.catalog={};
     input.comments.clear();
-    input.sourceDb.clear();
-    input.sourceRun=0;
     input.name.clear();
     const auto &o=input.options;
     auto budget=QString("%1/%2/%3/%4/%5").arg(o.maxCandidates).arg(o.repairDepth)
