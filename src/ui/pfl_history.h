@@ -1,5 +1,6 @@
 #pragma once
 #include "pfl_analysis.h"
+#include "pfl_solver_process.h"
 #include "pfl_charts.h"
 #include <QDialog>
 #include <QFile>
@@ -32,6 +33,7 @@ struct Archive {
     QString source;
     text::Input input;
     ScheduleResult result;
+    QByteArray raw;
 };
 inline Archive readArchive(QString file){
     QFile input(file);
@@ -43,11 +45,10 @@ inline Archive readArchive(QString file){
     auto parsed=text::parse(bytes,source);
     if(!parsed.input || source.isEmpty())throw std::invalid_argument("归档缺少有效工程快照");
     auto result=text::readResult(QJsonDocument(envelope).toJson(),*parsed.input,source);
-    return {source,*parsed.input,result};
+    return {source,*parsed.input,result,bytes};
 }
 inline void viewArchive(QWidget *parent,QString file){
-    auto [source,snapshot,result]=readArchive(file);
-    auto prepared=prepareCharts(snapshot,result);
+    auto [source,snapshot,result,raw]=readArchive(file);
     QDialog dialog(parent);
     dialog.setWindowTitle("只读历史 · "+snapshot.name);
     auto *layout=new QVBoxLayout(&dialog);
@@ -59,14 +60,22 @@ inline void viewArchive(QWidget *parent,QString file){
     auto *gantt=new GanttWidget;
     auto *dual=new NetworkWidget;
     auto *single=new NetworkWidget(nullptr,NetworkWidget::Style::SingleNode);
-    gantt->setPreparedData(prepared);
-    dual->setPreparedData(prepared);
-    single->setPreparedData(prepared);
     tabs->addTab(gantt,"横道图");
     tabs->addTab(dual,"双代号");
     tabs->addTab(single,"单代号");
     auto *analysis=new QTreeWidget;
-    populateAnalysis(analysis,snapshot,result);
+    SolverProcess presenter;
+    tabs->setEnabled(false);
+    presenter.submit({source,0,0,raw,snapshot,result},
+        [&](const auto &,const ScheduleResult &validated,const text::Presentation &view,QString error){
+            if(!error.isEmpty()){info->setText(error);return;}
+            auto prepared=prepareCharts(snapshot,validated,view.chain);
+            gantt->setPreparedData(prepared);
+            dual->setPreparedData(prepared);
+            single->setPreparedData(prepared);
+            populateAnalysis(analysis,view.report,validated);
+            tabs->setEnabled(true);
+        });
     tabs->addTab(analysis,"只读分析");
     dialog.resize(1150,730);
     dialog.exec();

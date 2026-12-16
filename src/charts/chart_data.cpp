@@ -1,11 +1,10 @@
 #include "chart_data.h"
-#include "planforge/resource_allocation.h"
 #include <algorithm>
 #include <functional>
 #include <stdexcept>
 #include <utility>
 
-void ChartData::setProject(const ChartProject &value) {
+void ChartData::indexProject(const ChartProject &value) {
     project=value;calendar=value.effectiveCalendar?*value.effectiveCalendar:value.settings.calendar(value.calendarExceptions);tasks.clear();children_.clear();trades_.clear();descendantCounts_.clear();productiveIntervals.clear();
     for(const auto &task:value.tasks){tasks[task.id]=task;children_[task.parentId].append(task.id);}
     QSet<int> visiting;
@@ -17,22 +16,20 @@ void ChartData::setProject(const ChartProject &value) {
     };
     for(const auto &task:value.tasks)collect(task.id);
     orderChildren();
-    auto limit=value.effectiveCalendar?value.dailyLimit:std::optional<double>(value.settings.crewMaxDailyHours);
-    auto crewCalendar=limit?calendar.limitedDailyHours(std::min(*limit,calendar.dailyMinutes()/60.0)):calendar;QMap<int,pf::Resource> crews;
-    if(value.schedule.termination.isEmpty())for(const auto &task:value.tasks)if(task.assignedCrew)crews[task.assignedCrew->id]=*task.assignedCrew;
-    for(const auto &crew:crews)for(const auto &interval:pf::crewPlannedWorkIntervals(value.tasks,value.schedule,crew,crewCalendar,value.settings.crewMaxConsecutiveDays))productiveIntervals[interval.taskId].append(interval.dates);
-    for(const auto &task:value.tasks) {
-        if(!value.schedule.dates.contains(task.id))continue;auto span=value.schedule.dates[task.id];
-        if(value.effectiveCalendar && task.execution.status==pf::ExecutionStatus::Completed &&
-           !task.execution.actualWorkIntervals.isEmpty())productiveIntervals[task.id]=task.execution.actualWorkIntervals;
-        else if(value.schedule.actuals.value(task.id).status==pf::ExecutionStatus::Completed)productiveIntervals[task.id]={span};
-        else if(children_.contains(task.id) || span.start==span.finish)productiveIntervals[task.id]={span};
-        else if(value.schedule.productiveIntervals.contains(task.id))productiveIntervals[task.id]=value.schedule.productiveIntervals[task.id];
-        else if(!value.schedule.termination.isEmpty())productiveIntervals[task.id]={span};
-        else if(!pf::usesWorkCalendar(task,calendar))productiveIntervals[task.id]={span};
-        else if(productiveIntervals.value(task.id).isEmpty())productiveIntervals[task.id]=pf::resourceCalendar(calendar,pf::taskResources(task)).intervals(span.start,span.finish);
+}
+
+void ChartData::setPreparedProject(const ChartProject &value,const pf::CriticalPathResult &chain){
+    indexProject(value);
+    critical=chain;
+    productiveIntervals=value.schedule.productiveIntervals;
+    for(const auto &task:value.tasks){
+        int id=task.id;
+        if(!value.schedule.dates.contains(id))continue;
+        if(task.execution.status==pf::ExecutionStatus::Completed)
+            productiveIntervals[id]=task.execution.actualWorkIntervals;
+        else if(children_.contains(id) || task.type==pf::ActivityType::Milestone)
+            productiveIntervals[id]={value.schedule.dates[id]};
     }
-    critical=pf::criticalPath(value.tasks,value.dependencies,value.schedule,calendar,limit);
 }
 
 void ChartData::orderChildren() {

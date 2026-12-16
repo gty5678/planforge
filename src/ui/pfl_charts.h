@@ -8,18 +8,18 @@
 #include <QSettings>
 
 namespace pf::ui {
-inline ChartData prepareCharts(const text::Input &input,const ScheduleResult &result){
+inline ChartData prepareCharts(const text::Input &input,const ScheduleResult &result,const CriticalPathResult &chain){
     ChartProject project;
     project.schedule=result;
     for(const auto &trade:input.catalog.trades)project.tradeColors[trade.name]=trade.color;
-    project.tasks=SchedulingEngine::normalize(input.model,input.options).tasks;
+    project.tasks=input.model.tasks;
     project.dependencies=input.model.dependencies;
     project.effectiveCalendar=input.model.calendar;
     project.dailyLimit=input.options.crewMaxDailyHours;
     project.settings.projectStart=input.model.projectStart.date();
     project.settings.crewMaxConsecutiveDays=input.options.crewMaxConsecutiveDays;
     ChartData data;
-    data.setProject(project);
+    data.setPreparedProject(project,chain);
     return data;
 }
 // Preferences are scoped to the canonical project path and chart instance.

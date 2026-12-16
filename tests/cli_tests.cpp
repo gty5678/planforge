@@ -36,8 +36,8 @@ class CliTests:public QObject {
 private slots:
     void presentation(){
         QVERIFY(call({"--capabilities"})["engine_build"].toString().size()==64);
-        for(auto name:{"coverage","blocked"}){
-            int code=QString(name)=="blocked"?10:0;
+        for(auto name:{"minimal","coverage","blocked"}){
+            int code=QString(name)=="minimal"?0:10;
             auto src=save(path(QString(name)+" 测试.pfl"),bytes(sample(name)));
             auto result=src+".json";
             QStringList args{src,"--result",result,"--view"};

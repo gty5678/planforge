@@ -46,7 +46,8 @@ bool PflWindow::leave(){
     return choice==QMessageBox::Discard || (choice==QMessageBox::Save && ok(doc.save()));
 }
 void PflWindow::refresh(){
-    if(cancel)cancel->store(true);
+    ++generation;
+    solver.cancel(SolverProcess::State::Stale);
     replan.stop();
     cancelAction->setEnabled(false);
     auto previous=std::move(current);
@@ -145,10 +146,6 @@ void PflWindow::refresh(){
         legend<<"<span style='color:"+QColor(trade.color).name()+"'>■</span> "+trade.name.toHtmlEscaped();
     tradeLegend->setText(legend.join("　"));
     tradeLegend->setToolTip(legend.join("<br>"));
-    if(previous && same && previous->inputDigest==text::fingerprint(*input)){
-        publish(*input,*previous);
-        return;
-    }
     if(previous && same){
         gantt->setPreparedData({});
         network->setPreparedData({});
@@ -158,7 +155,8 @@ void PflWindow::refresh(){
     state->setText(previous && same?"结果已过期":"未排程");
     for(auto *chart:QList<ChartView *>{gantt,network,single})chart->setEnabled(false);
     statusBar()->showMessage("双击任务或事件编辑设置。排程结果待更新");
-    if(automatic->isChecked())replan.start();
+    if(previous && same && previous->inputDigest==text::fingerprint(*input))request(previous);
+    else if(automatic->isChecked())replan.start();
 }
 void PflWindow::watch(){
     if(!watcher.files().isEmpty())watcher.removePaths(watcher.files());

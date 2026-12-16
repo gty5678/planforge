@@ -37,6 +37,52 @@ private slots:
     void initTestCase(){
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     }
+    void processFailures(){
+        using Client=pf::ui::SolverProcess;
+        auto request=[](QString mode){
+            auto bytes=QString("\ufeff[FORMAT]\r\nversion=1\r\n[PROJECT]\r\nstart=2026-12-01T08:00\r\n[TASKS]\r\nT1 name=\"测试 %1\" type=wait duration=2h calendar=elapsed\r\n").arg(mode).toUtf8();
+            auto parsed=pf::text::parse(bytes,"fixture.pfl");
+            return Client::Request{"fixture.pfl",1,1,bytes,parsed.input.value(),{}};
+        };
+        QString error;
+        int finished=0;
+        auto done=[&](const auto &,const auto &,const auto &,QString diagnostic){
+            ++finished;
+            error=diagnostic;
+        };
+        Client absent(QDir::tempPath()+"/missing-planforge-cli");
+        absent.submit(request("ok"),done);
+        QCOMPARE(absent.state(),Client::State::Failed);
+        Client client(FAKE_CLI,5000);
+        for(auto mode:{"missing","crash","source","protocol","garbage","mismatch"}){
+            finished=0;
+            client.submit(request(mode),done);
+            QTRY_COMPARE(finished,1);
+            QVERIFY2(!error.isEmpty(),mode);
+            QCOMPARE(client.state(),Client::State::Failed);
+        }
+        Client limited(FAKE_CLI,3000,1024);
+        limited.submit(request("flood"),done);
+        QTRY_COMPARE(limited.state(),Client::State::Failed);
+        QVERIFY(error.contains("超过限制"));
+        Client watchdog(FAKE_CLI,150);
+        watchdog.submit(request("stall"),done);
+        QTRY_COMPARE(watchdog.state(),Client::State::Failed);
+        QVERIFY(error.contains("超时"));
+        finished=0;
+        client.submit(request("stall"),done);
+        QTRY_VERIFY(client.pid()>0);
+        client.submit(request("stall"),done);
+        client.submit(request("latest"),done);
+        QTRY_COMPARE(finished,1);
+        QVERIFY2(error.isEmpty(),qPrintable(error));
+        QCOMPARE(client.state(),Client::State::Succeeded);
+        client.submit(request("stall"),done);
+        client.cancel();
+        QTRY_COMPARE(client.state(),Client::State::Cancelled);
+        QCOMPARE(client.pid(),0);
+        QCOMPARE(finished,1);
+    }
     void largeProjectDebounce(){
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -412,7 +458,7 @@ private slots:
         auto result=pf::text::solve(input);
         QVERIFY(!result.isComplete());
         QTreeWidget tree;
-        pf::ui::populateAnalysis(&tree,input,result);
+        pf::ui::populateAnalysis(&tree,pf::text::report(input,result),result);
         QVERIFY(tree.topLevelItem(0)->text(0).startsWith("部分方案"));
         QVERIFY(tree.topLevelItem(1)->childCount()>0);
         auto report=pf::text::report(input,result);
@@ -732,7 +778,7 @@ private slots:
         QSignalSpy published(window.get(),SIGNAL(scheduleFinished()));
         choose(resultPath);
         trigger("打开结果");
-        QCOMPARE(published.count(),1);
+        QTRY_COMPARE(published.count(),1);
         auto history=dir.filePath("history.json");
         pf::ui::archiveResult(history,doc.bytes(),decoded,path);
         QVERIFY_THROWS_EXCEPTION(std::runtime_error,pf::ui::archiveResult(history,doc.bytes(),decoded,path));
@@ -748,6 +794,7 @@ private slots:
             auto *view=qobject_cast<QDialog *>(QApplication::activeModalWidget());
             QVERIFY(view);
             QCOMPARE(view->findChildren<NetworkWidget *>().size(),2);
+            QTRY_VERIFY(view->findChild<QTabWidget *>()->isEnabled());
             view->reject();
         });
         pf::ui::viewArchive(window.get(),history);

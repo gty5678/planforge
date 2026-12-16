@@ -4,12 +4,11 @@
 #include <QTreeWidget>
 
 namespace pf::ui {
-inline void populateAnalysis(QTreeWidget *tree,const text::Input &input,const ScheduleResult &result){
+inline void populateAnalysis(QTreeWidget *tree,const QJsonObject &report,const ScheduleResult &result){
     tree->clear();
     tree->setColumnCount(8);
     tree->setHeaderLabels({"结果与依据","值 / 任务","来源","资源 / 材料","阻塞任务","需要 / 可用","开始","结束"});
     tree->setAlternatingRowColors(true);
-    const auto report=text::report(input,result);
     auto fmt=[](QJsonValue v){return v.isNull() || v.isUndefined()?QString("不适用"):v.toVariant().toString();};
     auto metrics=report["objectives"].toObject();
     bool full=result.isComplete();

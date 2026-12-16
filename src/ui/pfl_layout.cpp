@@ -348,7 +348,7 @@ PflWindow::PflWindow(){
         if(!path.isEmpty())QSettings().setValue(preferenceKey()+"autoPlan",on);
         if(on && !current)replan.start();else replan.stop();
     });
-    cancelAction=projectBar->addAction("取消排程",this,[this]{if(cancel)cancel->store(true);replan.stop();cancelAction->setEnabled(false);state->setText(current?"已取消 · 保留有效方案":"已取消");});
+    cancelAction=projectBar->addAction("取消排程",this,[this]{solver.cancel();replan.stop();cancelAction->setEnabled(false);state->setText(current?"已取消 · 保留有效方案":"已取消");});
     cancelAction->setEnabled(false);
     approveAction=projectBar->addAction("设为基准",this,[this]{if(current && ok(doc.approve(*current)))refresh();});
     auto *stretch=new QWidget;

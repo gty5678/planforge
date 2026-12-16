@@ -11,7 +11,6 @@
 
 namespace {const QColor criticalColor("#D32F2F");}
 GanttWidget::GanttWidget(QWidget *parent):ChartView(LabelWidth,5,96,2,parent){dates_={QDate::currentDate().addDays(-1),QDate::currentDate().addDays(15)};}
-void GanttWidget::setData(const ChartProject &project){ChartData prepared;prepared.setProject(project);setPreparedData(prepared);}
 void GanttWidget::setPreparedData(const ChartData &prepared){data_=prepared;QSet<int> valid;for(const auto &task:prepared.project.tasks)valid.insert(task.id);collapsed_.intersect(valid);expanded_.intersect(valid);rebuildRows();}
 bool GanttWidget::collapsed(const ChartRow &row) const{return collapsed_.contains(row.id) || (maxDepth_ && row.depth>=*maxDepth_ && !expanded_.contains(row.id));}
 void GanttWidget::rebuildRows() {

@@ -1,0 +1,46 @@
+#pragma once
+#include "planforge/text/protocol.h"
+#include <QProcess>
+#include <QTimer>
+#include <QTemporaryDir>
+
+namespace pf::ui {
+class SolverProcess : public QObject {
+public:
+    enum class State { Idle, Starting, Running, Cancelling, Cancelled, Stale, Failed, Succeeded, Partial };
+    struct Request {
+        QString project;
+        quint64 generation,revision;
+        QByteArray bytes;
+        text::Input input;
+        std::optional<ScheduleResult> existing;
+        quint64 id=0;
+        QString hash;
+        QByteArray digest;
+    };
+    using Callback=std::function<void(const Request &,const ScheduleResult &,const text::Presentation &,QString)>;
+    explicit SolverProcess(QString program={},int watchdogMs=0,qint64 maxOutput=512LL<<20);
+    ~SolverProcess() override;
+    void submit(Request request,Callback done);
+    void cancel(State reason=State::Cancelled);
+    State state() const {return phase;}
+    qint64 pid() const {return child.processId();}
+private:
+    struct Job {Request request; Callback done;};
+    QString executable;
+    int timeout;
+    qint64 limit;
+    State phase=State::Idle,discard=State::Idle;
+    quint64 sequence=0;
+    std::optional<Job> pending,active;
+    std::unique_ptr<QTemporaryDir> directory;
+    QString snapshot,resultPath,viewPath,error;
+    QByteArray output,errors;
+    QProcess child;
+    QTimer timer;
+    void launch();
+    void drain();
+    void abort(QString message);
+    void finish();
+};
+}

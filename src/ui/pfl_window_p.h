@@ -1,5 +1,6 @@
 #pragma once
 #include "pfl_window.h"
+#include "pfl_solver_process.h"
 #include "task_tree.h"
 #include "charts/gantt_widget.h"
 #include "charts/network_widget.h"
@@ -53,7 +54,9 @@ private:
     QCheckBox *filterCrew=new QCheckBox("只显示所选日期");
     QTreeWidget *records=new QTreeWidget;
     QAction *automatic=nullptr,*cancelAction=nullptr;
-    std::shared_ptr<std::atomic_bool> cancel;
+    SolverProcess solver;
+    quint64 generation=0;
+    void request(std::optional<ScheduleResult> existing);
     std::optional<ScheduleResult> current;
     QMap<int,TaskItem *> taskRows;
     TaskTree *rows=new TaskTree;
@@ -74,13 +77,12 @@ private:
     void editRecord(int index);
     void externalChange();
     void saveCopy();
-    void publish(const text::Input &input,const ScheduleResult &result);
+    void publish(const text::Input &input,const ScheduleResult &result,const text::Presentation &view);
     void resultDialog(bool save);
     void solve();
     void instantiateTemplate(int id,bool route);
-    void closeEvent(QCloseEvent *e) override {if(leave())e->accept();else e->ignore();}
+    void closeEvent(QCloseEvent *e) override {if(leave()){replan.stop();solver.cancel();e->accept();}else e->ignore();}
 public:
-    ~PflWindow() override {if(cancel)cancel->store(true);}
     PflWindow();
     bool load(const QString &selected,bool create);
 };

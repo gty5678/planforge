@@ -3,11 +3,9 @@
 #include "pfl_charts.h"
 #include <QFileDialog>
 #include <QSaveFile>
-#include <QFutureWatcher>
 #include <QStatusBar>
 #include <QScrollBar>
 #include <QMessageBox>
-#include <QtConcurrentRun>
 
 namespace pf::ui {
 void PflWindow::filterIntervals(){
@@ -19,12 +17,12 @@ void PflWindow::filterIntervals(){
         row->setHidden(filterCrew->isChecked() && (from.date()>day || to.addMSecs(-1).date()<day));
     }
 }
-void PflWindow::publish(const text::Input &input,const ScheduleResult &result){
+void PflWindow::publish(const text::Input &input,const ScheduleResult &result,const text::Presentation &view){
     if(!result.publishable()){
         state->setText("排程失败 "+result.termination);
         return;
     }
-    auto prepared=prepareCharts(input,result);
+    auto prepared=prepareCharts(input,result,view.chain);
 
     if(result.inputDigest!=text::fingerprint(input))return;
     crewCalendar->clear();
@@ -35,6 +33,8 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result){
         item->setText(3,text::timestamp(span.start));
         item->setText(4,text::timestamp(span.finish));
         item->setText(5,result.pending.value(a.id,result.reasons.value(a.id)));
+        if(a.execution.status==ExecutionStatus::Completed && a.execution.actualWorkIntervals.isEmpty())
+            item->setText(5,item->text(5)+" 实际工作区间未记录");
         if(a.execution.actualCrewId)for(const auto &part:a.execution.actualWorkIntervals)
             new QTreeWidgetItem(crewCalendar,{"C"+QString::number(*a.execution.actualCrewId),a.name,text::timestamp(part.start),text::timestamp(part.finish),"实际"});
         if(result.crewAssignments.contains(a.id)){
@@ -77,7 +77,7 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result){
     network->setPreparedData(prepared);
     single->setPreparedData(prepared);
     for(auto *chart:QList<ChartView *>{gantt,network,single})chart->setEnabled(true);
-    populateAnalysis(analysis,input,result);
+    populateAnalysis(analysis,view.report,result);
     current=result;
     updateActions();
     auto finish=result.isComplete()?result.objectives.finish:result.objectives.subsetFinish;
@@ -107,36 +107,30 @@ void PflWindow::resultDialog(bool save){
             if(!file.open(QIODevice::ReadOnly)){QMessageBox::warning(this,"读取失败",file.errorString());return;}
             auto input=*doc.snapshot();
             auto result=text::readResult(file.readAll(),input,path);
-            if(cancel)cancel->store(true);
-            replan.stop();
-            cancelAction->setEnabled(false);
-            publish(input,result);
+            request(result);
         }
     }catch(const std::exception &e){QMessageBox::warning(this,"结果文件",QString::fromUtf8(e.what()));}
 }
-void PflWindow::solve(){
+void PflWindow::solve(){request(std::nullopt);}
+void PflWindow::request(std::optional<ScheduleResult> existing){
     replan.stop();
     auto input=doc.snapshot();
     if(!input)return;
-    auto revision=doc.revision();
-    if(cancel)cancel->store(true);
-    cancel=std::make_shared<std::atomic_bool>(false);
-    auto token=cancel;
-    auto *worker=new QFutureWatcher<ScheduleResult>(this);
-    connect(worker,&QFutureWatcherBase::finished,this,[this,worker,revision,input,token]{
-        worker->deleteLater();
-        if(doc.revision()!=revision || token->load())return;
-        cancelAction->setEnabled(false);
-        try{
-            publish(*input,worker->result());
-        }catch(const std::exception &e){state->setText("排程失败");QMessageBox::warning(this,"排程失败",QString::fromUtf8(e.what()));}
-    });
     cancelAction->setEnabled(true);
-    state->setText("排程中…");
-    emit scheduleStarted();
-    worker->setFuture(QtConcurrent::run([input,token]() mutable {
-        input->options.cancelRequested=token.get();
-        return text::solve(*input);
-    }));
+    state->setText(existing?"准备展示…":"排程中…");
+    if(!existing)emit scheduleStarted();
+    solver.submit({path,generation,doc.revision(),doc.bytes(),*input,existing},
+        [this](const SolverProcess::Request &r,const ScheduleResult &result,const text::Presentation &view,QString error){
+            if(generation!=r.generation || doc.revision()!=r.revision || path!=r.project ||
+               text::sha256(doc.bytes())!=r.hash || text::fingerprint(*doc.snapshot())!=r.digest)return;
+            cancelAction->setEnabled(false);
+            if(error.isEmpty()){
+                try{publish(r.input,result,view);return;}
+                catch(const std::exception &e){error=QString::fromUtf8(e.what());}
+            }
+            state->setText(current?"本次失败 · 保留有效方案":"排程失败");
+            statusBar()->showMessage(error);
+            state->setToolTip(error.toHtmlEscaped());
+        });
 }
 }

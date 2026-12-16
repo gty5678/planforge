@@ -17,9 +17,6 @@ void arrow(QPainter &p,QPointF start,QPointF end,QColor color,double width,bool 
 }
 }
 NetworkWidget::NetworkWidget(QWidget *parent,Style style):ChartView(LeftMargin,12,160,4,parent),style_(style){dates_={QDate::currentDate().addDays(-1),QDate::currentDate().addDays(15)};}
-void NetworkWidget::setData(const ChartProject &project) {
-    ChartData prepared;prepared.setProject(project);setPreparedData(prepared);
-}
 void NetworkWidget::setPreparedData(const ChartData &prepared) {
     data_=prepared;
     rebuildNetwork();
