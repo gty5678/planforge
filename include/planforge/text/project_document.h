@@ -2,6 +2,13 @@
 #include "planforge/text/pfl.h"
 
 namespace pf::text {
+struct TaskMatch {
+    enum Kind { Same, Changed, Uncertain, Removed, Added } kind;
+    QString reason;
+    bool compatible() const {return kind==Same || kind==Changed;}
+};
+TaskMatch matchTask(const Activity *before,const Activity *after);
+
 class ProjectDocument {
 public:
     struct Change {
@@ -62,6 +69,7 @@ public:
     std::optional<Input> snapshot() const { return input_; }
 
 private:
+    static QVector<Diagnostic> fileError(const QString &path,const QString &message);
     QVector<Diagnostic> writeBaseline(const Input &baseline);
     struct Edit {
         qsizetype offset;

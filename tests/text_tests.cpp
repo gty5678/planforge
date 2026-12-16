@@ -66,6 +66,29 @@ void sameInput(const Input &a,const Input &b){
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void historyIdentity(){
+        Activity a;
+        a.id=7;
+        a.name="旧任务";
+        QCOMPARE(matchTask(&a,nullptr).kind,TaskMatch::Removed);
+        QCOMPARE(matchTask(nullptr,&a).kind,TaskMatch::Added);
+        QCOMPARE(matchTask(&a,&a).kind,TaskMatch::Same);
+        auto b=a;
+        ++b.durationMinutes;
+        QCOMPARE(matchTask(&a,&b).kind,TaskMatch::Changed);
+        for(auto field:{&Activity::parentId,&Activity::processTemplateId,&Activity::workTemplateStepId,
+                        &Activity::templateInstanceId,&Activity::routeTemplateId}){
+            b=a;
+            b.*field=2;
+            QVERIFY(!matchTask(&a,&b).compatible());
+        }
+        b=a;
+        b.trade="木工";
+        QVERIFY(!matchTask(&a,&b).compatible());
+        b=a;
+        b.name="新任务";
+        QVERIFY(!matchTask(&a,&b).compatible());
+    }
     void selectedLibraryAndMappedHistory(){
         QTemporaryDir dir;
         auto file=[&](QString name,QByteArray body){
@@ -119,12 +142,25 @@ private slots:
         QVERIFY(target.setDuration(1,120).empty());
         auto edited=target.bytes();
         QStringList preview;
+        auto revision=target.revision();
+        auto invalid=result;
+        invalid.crewAssignments[1]=9876;
+        QVERIFY(!target.importBaseline(target.filePath(),previous,invalid,preview).empty());
+        QVERIFY(preview.join("").contains("班组"));
+        invalid=result;
+        invalid.productiveIntervals[1]={{result.dates[1].finish,result.dates[1].start}};
+        QVERIFY(!target.importBaseline(target.filePath(),previous,invalid,preview).empty());
+        QCOMPARE(target.revision(),revision);
         QVERIFY(target.importBaseline(target.filePath(),previous,result,preview).empty());
         QVERIFY(preview.size()>1);
         QCOMPARE(target.snapshot()->model.tasks.first().durationMinutes,120);
         QVERIFY(target.snapshot()->model.tasks.first().previousDates.has_value());
         QVERIFY(target.undo());
         QCOMPARE(target.bytes(),edited);
+        QVERIFY(target.redo());
+        QVERIFY(target.save().empty());
+        QVERIFY(target.open(project).empty());
+        QVERIFY(target.snapshot()->model.tasks.first().previousDates.has_value());
     }
     void compoundChanges(){
         QTemporaryDir dir;

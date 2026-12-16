@@ -201,7 +201,7 @@ foreach(file IN LISTS model_sources core_sources protocol_sources internal_heade
   string(SHA256 protocol_digest "${protocol_digest}${hash}")
 endforeach()
 add_library(planforge_document src/text/protocol.cpp src/text/result.cpp src/cli/files.cpp src/text/catalog.cpp
-  src/text/document_catalog.cpp src/text/project_document.cpp src/text/parser.cpp src/text/conversion.cpp src/text/writer.cpp)
+  src/text/document_baseline.cpp src/text/document_catalog.cpp src/text/project_document.cpp src/text/parser.cpp src/text/conversion.cpp src/text/writer.cpp)
 target_link_libraries(planforge_document PUBLIC planforge_model)
 add_library(planforge_text src/text/solve.cpp src/text/report.cpp src/text/compare.cpp)
 set_source_files_properties(src/text/protocol.cpp PROPERTIES COMPILE_DEFINITIONS "ENGINE_BUILD=\"${protocol_digest}\"")
