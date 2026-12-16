@@ -84,6 +84,7 @@ private:
     void closeEvent(QCloseEvent *e) override {if(leave()){replan.stop();solver.cancel();e->accept();}else e->ignore();}
 public:
     explicit PflWindow(QString program={},int watchdogMs=-1);
+    int checkEngine();
     bool load(const QString &selected,bool create);
 };
 }

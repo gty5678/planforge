@@ -40,7 +40,7 @@ foreach(plugin IN ITEMS "${platform_plugin}")
 endforeach()
 
 # Do not allow the development kit's environment to hide missing deployed libraries.
-foreach(option IN ITEMS --version --help)
+foreach(option IN ITEMS --version --help --check-engine)
   execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env
       --unset=QT_PLUGIN_PATH --unset=QT_QPA_PLATFORM_PLUGIN_PATH --unset=QTDIR

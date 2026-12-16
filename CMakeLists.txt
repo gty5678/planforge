@@ -225,6 +225,8 @@ target_link_libraries(planforge-cli PRIVATE ${cli_backend})
 if(TARGET planforge)
   add_dependencies(planforge planforge-cli)
   if(APPLE)
+    # Ninja must relink and refresh the bundle even on a CLI-only edit.
+    set_property(TARGET planforge APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:planforge-cli>")
     add_custom_command(TARGET planforge POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "$<TARGET_FILE:planforge-cli>" "$<TARGET_FILE_DIR:planforge>")
   endif()

@@ -384,6 +384,30 @@ QMainWindow *createPflWindow(const QString &path){
     if(!path.isEmpty() && !window->load(path,false))return nullptr;
     return window.release();
 }
+int PflWindow::checkEngine(){
+    QTemporaryDir root;
+    if(!root.isValid())return 2;
+    QFile file(root.filePath("安装 检查.pfl"));
+    const QByteArray fixture="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-01T08:00\n[TASKS]\nT1 name=\"check\" type=wait duration=2h calendar=elapsed\n";
+    if(!file.open(QIODevice::NewOnly|QIODevice::WriteOnly) || file.write(fixture)!=fixture.size())return 3;
+    file.close();
+    if(!load(file.fileName(),false))return 4;
+    show();
+    QString temp;
+    bool started=false;
+    connect(this,&PflWindow::scheduleStarted,this,[&]{
+        temp=solver.temporaryPath();
+        started=solver.pid()>0 && solver.pid()!=QCoreApplication::applicationPid() &&
+            QFileInfo(solver.programPath()).canonicalPath()==QCoreApplication::applicationDirPath() &&
+            QFileInfo::exists(temp);
+    });
+    connect(this,&PflWindow::scheduleFinished,this,[&]{
+        QApplication::exit(started && current && current->isComplete() && !QFileInfo::exists(temp)?0:5);
+    });
+    QTimer::singleShot(0,this,&PflWindow::solve);
+    QTimer::singleShot(15000,this,[]{QApplication::exit(6);});
+    return QApplication::exec();
+}
 int runPflWindow(const QString &path){
     std::unique_ptr<QMainWindow> window(createPflWindow(path));
     if(!window)return 1;

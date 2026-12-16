@@ -28,6 +28,8 @@ public:
     void cancel(State reason=State::Cancelled);
     std::function<void()> solveStarted;
     State state() const {return phase;}
+    QString temporaryPath() const {return directory?directory->path():QString();}
+    QString programPath() const {return child.program();}
     qint64 pid() const {return child.processId();}
 private:
     struct Job {Request request; Callback done;};

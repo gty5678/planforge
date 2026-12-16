@@ -39,6 +39,17 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }} --parallel 3
       - name: Test
         run: ctest --preset ${{ matrix.preset }}
+      - name: Build and test standalone CLI
+        run: |
+          cmake --preset ${{ matrix.preset }} -B build/standalone -DPLANFORGE_BUILD_GUI=OFF -DPLANFORGE_BUILD_STORAGE=OFF
+          cmake --build build/standalone --parallel 3
+          ctest --test-dir build/standalone --output-on-failure
+      - name: Verify incremental bundle
+        if: runner.os == 'macOS'
+        run: |
+          echo '// incremental check' >> src/cli/main.cpp
+          cmake --build build/macos --target planforge
+          cmp build/macos/planforge-cli build/macos/planforge.app/Contents/MacOS/planforge-cli
       - name: Deploy
         run: cmake --install build/${{ matrix.preset }} --prefix out
       - name: Validate deployed application
