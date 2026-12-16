@@ -32,11 +32,53 @@ using pf::LagCalendar;
 #include <QPushButton>
 #include <QtTest>
 
+#ifdef Q_OS_WIN
+#include <QElapsedTimer>
+#include <windows.h>
+#include <psapi.h>
+static qint64 peak(){
+    PROCESS_MEMORY_COUNTERS m{};
+    GetProcessMemoryInfo(GetCurrentProcess(),&m,sizeof(m));
+    return m.PeakWorkingSetSize/1024;
+}
+#else
+static qint64 peak(){return 0;}
+#endif
 class PflUiTests:public QObject {
     Q_OBJECT
 private slots:
     void initTestCase(){
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    }
+    void timing(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto name=qEnvironmentVariable("BENCH");
+        if(name.isEmpty())return;
+        auto path=dir.filePath(QFileInfo(name).fileName());
+        QVERIFY(QFile::copy(name,path));
+        std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(path));
+        QVERIFY(w);
+        w->resize(1200,800);
+        w->show();
+        QApplication::processEvents();
+        auto tab=w->findChild<QTabWidget *>();
+        tab->setCurrentWidget(w->findChild<GanttWidget *>());
+        QSignalSpy done(w.get(),SIGNAL(scheduleFinished()));
+        QElapsedTimer t;t.start();
+        QTimer pulse;
+        qint64 last=0,gap=0;
+        auto sample=[&]{auto now=t.nsecsElapsed();gap=qMax(gap,now-last);last=now;};
+        connect(&pulse,&QTimer::timeout,this,sample);
+        pulse.start(1);
+        for(auto a:w->findChildren<QAction *>())if(a->text()=="重新排程")a->trigger();
+        if(done.empty())QVERIFY(done.wait(60000));
+        sample();
+        pulse.stop();
+        auto elapsed=t.nsecsElapsed();
+        auto image=w->grab();
+        qInfo()<<"MEASURE"<<name<<elapsed/1000<<(t.nsecsElapsed()-elapsed)/1000<<gap/1000<<peak();
     }
     void processFailures(){
         using Client=pf::ui::SolverProcess;
