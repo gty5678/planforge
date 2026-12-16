@@ -1,0 +1,86 @@
+[
+  {
+    "name": "native.pfl",
+    "codes": [
+      0,
+      0,
+      0
+    ],
+    "unchanged": true,
+    "source": true,
+    "build": true,
+    "digest": true,
+    "snapshot": true,
+    "report": true,
+    "view": true
+  },
+  {
+    "name": "coverage.pf",
+    "codes": [
+      0,
+      10,
+      10
+    ],
+    "unchanged": true,
+    "source": true,
+    "build": true,
+    "digest": true,
+    "snapshot": true,
+    "report": true,
+    "view": true
+  },
+  {
+    "name": "blocked.pf",
+    "codes": [
+      0,
+      10,
+      10
+    ],
+    "unchanged": true,
+    "source": true,
+    "build": true,
+    "digest": true,
+    "snapshot": true,
+    "report": true,
+    "view": true
+  },
+  {
+    "name": "海润装修.pfl",
+    "codes": [
+      0,
+      0,
+      0
+    ],
+    "unchanged": true,
+    "source": true,
+    "build": true,
+    "digest": true,
+    "snapshot": true,
+    "report": true,
+    "view": true
+  },
+  {
+    "name": "large.pfl",
+    "codes": [
+      0,
+      0,
+      0
+    ],
+    "unchanged": true,
+    "source": true,
+    "build": true,
+    "digest": true,
+    "snapshot": true,
+    "report": true,
+    "view": true
+  },
+  {
+    "name": "bad.pfl",
+    "codes": [
+      4,
+      4,
+      4
+    ],
+    "unchanged": true
+  }
+]

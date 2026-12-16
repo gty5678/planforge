@@ -239,3 +239,57 @@ macOS 与 Linux 仅更新 CI，尚无本轮真实运行结果。需复核 bundle
 |海润装修.pfl|0|9b7b29b735868d883d58708b2530bcc77a35fd67d20058a9e9a0e2169fc335a6|
 |1000 项|0|dadf8147097cff6a3d413ed7226f96a0571fd32db1799be7ad1e624ad09fa504|
 |invalid.pf|4|377adbae83474409825e56c50195adf91a051c42f327ee5c7e0213c93f52b822|
+
+## 2026-12-16 发布准备复核
+
+代码版本 dead63ffdab3d34229665bf4efd9dba2b9453924，起点 23589d0，分支 codex/pfl-native-document。Windows 11 x64、VS 2022 17.14.39、Qt 6.12.0、Ninja Release。**发布门槛尚未达到**。以下结论仅覆盖本地测试。未签名、未公证，未做干净系统或真实交互验收。
+
+| 任务 | 状态 | 提交与证据 |
+|---|---|---|
+| P1-01 | 部分完成，阻塞发布 | dead63f、11bd1ae。工作流、MSVC 安装脚本、部署检查及窗口失败信号。Windows 安装树通过，三平台同提交 CI 待跑。 |
+| P1-02 | 部分完成 | 2699da9、11bd1ae。SolverProcess、fake_cli、pfl_ui_tests。30 轮通过，历史析构崩溃未复现，未定位根因。 |
+| P1-03 | 已实施，部分场景待验 | 84b0381、11bd1ae。document_baseline、project_document、pfl_history、text_tests。共享匹配分类，冲突跳过并保留原基准，日期、区间、班组和汇总资格另查。已测改名、父级、模板、工种、工期、失效班组、非法区间、撤销重做、保存重开、v1 移动读取。部分方案跨版本批准及确认中替换归档未做端到端验证。 |
+| P1-04 | 完成 | 894a958。pfl_calendar、pfl_forms、CMakeLists、pfl_ui_tests。原实现 A/B 都列 4 天，修复后分别为 2/3 天。重叠日期、项目隔离、跨月修改、B 的出勤容量备注、撤销重做、重开及 CLI 校验通过。 |
+| P2-01 | 部分完成 | 11bd1ae。pfl_history.cpp 扫描线程只发送摘要，主线程核对代次。只读打开、对比、批准预读在后台进行，最多两份对比记录。打开仅调用 present。批准确认后复核 revision、路径及完整归档哈希。测试含损坏、超限、旧版、移动、快速关闭。重命名、删除前读取及最后哈希仍同步。归档被替换、刷新竞争、长时间内存和历史操作耗时尚未完整测量。 |
+| P2-02 | 部分完成 | 11bd1ae。pfl_charts、pfl_analysis、窗口布局、结果、历史、计时脚本。每次发布替换待加载数据，刷新时清空，切页及导出前确保初始化。[实测与限制](PERFORMANCE.md#发布准备阶段的十轮对照)。 |
+| P2-03 | 完成选定拆分 | 894a958、84b0381、11bd1ae。ProjectDocument 从 1070 行左右缩至 1000 行，批准和导入移至 document_baseline.cpp，原字节编辑、校验和事务仍由 writeBaseline/apply 统一完成。pfl_forms 从 833 行降至 443 行，独立资源日历。历史头从约 240 行收至 17 行，窗口布局不再间接编译整套历史交互。任务拆分和关系编辑继续共用现有内部记录操作，未再加转发层。 |
+| P2-04 | 评估完成，迁移未放行 | dead63f 所在版本。保留兼容路径，见下文。 |
+
+### 回归和安装复现
+
+在 VS x64 开发终端将 Qt bin 加入 PATH，设置 QT_QPA_PLATFORM=offscreen、QT_QPA_FONTDIR=C:/Windows/Fonts。三个已有构建目录依次为 stable-native（ON/OFF）、stable-cli（OFF/OFF）、stable-storage（ON/ON）。对每个目录执行下列命令。
+
+```powershell
+cmake --build build/stable-native -j 8
+ctest --test-dir build/stable-native --timeout 120 --output-on-failure
+cmake --install build/stable-native --prefix build/rr-deploy
+cmake -DPLANFORGE_INSTALL_PREFIX=build/rr-deploy -DPLANFORGE_CHECK_FAILURES=ON -P cmake/verify_deployment.cmake
+```
+
+[CTest 日志](verification/2026-12-16/ctest.txt) 分别为 10/10、7/7、14/14。首次兼容验证与链接重叠，旧测试程序锁定导致 LNK1104，终止该次测试后重新链接、串行重跑通过。Ninja process_boundary 通过，未验证其他生成器的链接检查。QT_SCALE_FACTOR=1.5 下单独运行 pfl_ui_tests 和 chart_tests，各 20 项通过（含初始化和清理）。
+
+安装树自检清理开发 PATH 后，版本、帮助、正常求解均通过，含 qwindows 和 vc_redist.x64.exe，无 qsqlite。中文空格临时安装副本缺 CLI 返回 7，替换为 where.exe 返回 7，恢复返回 0。自检核对原件、独立 PID、目录清理。未验证 ACL 禁执行及只读安装目录。
+
+[协议记录](verification/2026-12-16/protocol.json) 按 validate、solve、present 排列。native、海润装修和千项等待任务为 0/0/0，coverage、blocked 为 0/10/10，非法文本为 4/4/4。临时副本 SHA-256 不变。有效结果来源、producer.build、输入指纹与 view 快照哈希符合预期，solve/present 报告和 view 一致。
+
+### 远端证据
+
+[基线 Actions 49751706480](https://github.com/gty5678/planforge/actions/runs/49751706480) 的 Linux 桌面成功。Windows 作业 153264454406 在 aqtinstall 报 Failed to locate XML data for Qt version '6.12.0'，未进入编译。原 qt6_6120/qt6_6120/Updates.xml 实测 404，编译器专用目录 qt6_6120_msvc2022_64 的 XML 包含 win64_msvc2022_64。Windows 固定 aqtinstall 3.3.0，进程内调整其目录后缀，最多重试一次，不复用旧缓存。该适配依赖私有方法，升级时需复核。本机 pip 拉取元数据时 TLS EOF，未验证整套下载。macOS 注解为 macos-14-arm64-us-default is not supported，改用 macos-15。Headless 作业 153264454598 的兼容 chart_tests 在 longNetworkActivityKeepsItsNameWhenZoomedOut 比较两张中文图时失败，补齐 CJK 字体，原断言保留。修复效果、Linux ldd、macOS otool、增量 bundle、RPATH 均待新 CI 确认。
+
+### 生命周期与历史身份
+
+固定原生测试程序重复运行 pfl_ui_tests processFailures windowIsolation 30 次，每轮 4 passed、0 failed。覆盖启动及运行关闭、分片后临近退出取消、导入校验中替换请求、最新候选、工程切换及故障恢复。析构断开回调、回收子进程、请求线程协作中断后等待退出，临时目录保留至线程结束。后续增加的 closeLargeImport 使用海润装修有效结果，150% DPI 下进入 Validating 后立即析构 5 次，耗时 1.050–1.374 ms。无法证明每次均已进入解码，单次 Qt 解析仍不可中断，无严格最坏等待上界。未运行 ASan/UBSan。
+
+PFL v1 只能核对可见字段。同编号、同属性重建仍无法区分，跨版本确认默认取消。若批准永久身份设计，建议新版本可选稳定 ID，旧文件只在显式升级时生成，复制或实例化生成新 ID，移动和撤销重做保持 ID，模板实例与步骤分开标识。格式化保留标识，指纹按版本定义，禁止旧档自动猜配。本次未改变语法。
+
+### SQLite 保留评估
+
+| 模块 | 依赖与处置 |
+|---|---|
+| planforge-legacy / planforge_ui | 依赖 application、旧图表适配器、Concurrent、snapshot。若单独打包迁移工具，可先从分发包排除旧窗口，保留源码和 UI 测试。 |
+| planforge_snapshot → application → storage | 支撑 migrate-db、export-db、import-db 及 SQLite，依赖 QtSql/QSQLITE。仅移除窗口不会消除迁移工具的 SQL 依赖。 |
+| planforge_model、document、charts | 原生共享实现，必须保留。legacy_charts 同时用于图表测试和基准。PFL 和 v1/v2 结果读取独立于旧库。 |
+
+兼容 cli_tests 构造库完成 dry-run、实际迁移、旧历史旁档、源字节不变、已有目标拒写及导入导出。另对 data 下两个本机库执行 migrate-db --output build/rr-migration-check --dry-run --json。命令以只读连接通过 VACUUM INTO 建立临时副本。construction.db 缺少工程设置，schedule.db 迁移前后排程不一致，两者均以 PFL600、退出码 5 拒绝，源 SHA-256 不变。未导出用户库内容。缺少可确认匿名且成功的真实库，尚未定位排程差异。
+
+迁移器核对往返文本、输入指纹及排程编码，仅将搜索 elapsedMs 归零。任务、FS、资源班组、日历、实绩、现场、工序模板、路线及当前基准需要保真，失效外键、非 FS、读回或排程不一致应拒绝。当前参考计划进入 PREVIOUS_PLAN，旧历史、到货备忘、原表字段旁存 legacy.json，缺原始输入的运行不能复现。不能只保存 project.pfl 后丢弃原库。建议先保留兼容包，解决真实库差异后再单独分发迁移工具，最后经批准退休旧 GUI。本次删除兼容模块 0 个、兼容代码 0 行。

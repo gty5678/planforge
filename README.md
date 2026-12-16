@@ -144,7 +144,7 @@ cmake --preset msvc-release
 cmake --build --preset msvc-release
 ctest --preset msvc-release
 cmake --install build/msvc-release --prefix dist/windows-x64
-cmake "-DPLANFORGE_INSTALL_PREFIX=$PWD/dist/windows-x64" -P cmake/verify_deployment.cmake
+cmake "-DPLANFORGE_INSTALL_PREFIX=$PWD/dist/windows-x64" -DPLANFORGE_CHECK_FAILURES=ON -P cmake/verify_deployment.cmake
 Compress-Archive -Path dist/windows-x64 -DestinationPath dist/planforge-windows-x64.zip -Force
 Get-FileHash dist/planforge-windows-x64.zip -Algorithm SHA256
 ```
@@ -203,7 +203,7 @@ Windows 与 macOS 统一使用 Qt Fusion 控件样式、固定浅色调色板、
 
 ## 分层
 
-原生窗口 planforge_pfl_ui 与 planforge-cli 共用 planforge_text 的文档、模板编译、结果编解码和求解入口。planforge_core 只依赖 QtCore。启用 PLANFORGE_BUILD_STORAGE 后额外构建 planforge_storage、planforge_application、planforge_snapshot，供旧库命令及兼容测试使用。同时启用 GUI 时，原数据库窗口位于单独的 planforge-legacy 可执行文件。
+原生窗口 planforge_pfl_ui 与 planforge-cli 共用 planforge_document 的文档和协议实现。窗口通过同包 CLI 求解和生成业务报告，不链接 planforge_text 或 planforge_core。planforge_core 只依赖 QtCore。启用 PLANFORGE_BUILD_STORAGE 后额外构建 planforge_storage、planforge_application、planforge_snapshot，供旧库命令及兼容测试使用。同时启用 GUI 时，原数据库窗口位于单独的 planforge-legacy 可执行文件。
 
 `planforge_charts` 将图表准备、交互和绘图独立于窗口编排，预览与导出共用绘制代码。`chart_tests` 覆盖冻结栏、缩放锚点、预计工作时段、关键资源/事件驱动映射，以及 PNG 像素、完整尺寸和失败原子性。
 
