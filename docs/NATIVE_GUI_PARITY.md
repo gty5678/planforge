@@ -4,7 +4,32 @@
 
 原生窗口、结果导入和历史只读窗口均使用[独立进程协议](ENGINE_PROCESS_PROTOCOL.md)。三图共享已验证的日期和控制链，缺少实绩区间时注明未记录。分析页读取 CLI 报告，批准基准仍须显式操作。
 
-本轮入口调整及 macOS 测试见 [GUI P0 报告](GUI_P0_REPORT.md)。以下为历史验收记录。
+本轮入口调整及 macOS 测试见 [GUI P0 报告](GUI_P0_REPORT.md)。对象级业务编辑（GUI P1）见下节及 [GUI P1 报告](GUI_P1_REPORT.md)。以下为历史验收记录。
+
+## 2026-12-17 对象级业务编辑（GUI P1）
+
+| 编号 | 操作与合同 | 验证与边界 |
+|---|---|---|
+| P1-01 分类任务属性 | 双击任务或右键进入 `TaskDialog` 的 8 个分类页：基本、工期与生产率、班组与资源、作业面与空间、前后置、材料需求、施工实绩、排程结果。显示当前任务名称与编号；修改跨分类合并为一次 `ProjectDocument` 事务与一次撤销；取消、校验失败不修改工程。 | `p1TaskCategories` 验证六类修改一次撤销、注释保留、窗格名称与 ID、实际工作区间增删及 CLI validate。资源占用参数仅写被修改资源行。新增任务附属记录在 `p1NewTaskCrossCategoryTransaction` 验证单事务、临时 ID 重映射与非法引用保持原字节。 |
+| P1-02 活动类型适配 | 施工/物流显示工期、生产率、班组与资源；等待/养护按自然连续时间，不显示班组生产率，允许工日 480 / 自然日 1440 单位，单位切换不改变分钟；验收保留工期与检查资源；事件隐藏可编辑工期与不适用资源字段；汇总保留子项汇总与批量工种，不显示普通叶节点排程输入。自然日仅自然连续/等待模式可用。 | `p1TypeAdaptationAndResources` 验证养护 7 自然日=10080 分钟、7/21/168/10080 单位往返、事件隐藏工期、类型转换失败（带资源转事件）原文不变、取消不改变字节、占用参数保真。 |
+| P1-03 任务依赖 | 任务属性“前后置关系”列出前置/后继，可按名称/编号筛选，新增前置/后继、编辑间隔/日历/类别、删除；显式记录可编辑，工序/步骤继承派生边只读并可定位来源规则。全局仍保留全部约束、一对多/多对一与作业面串联。 | `p1TaskCategories` 新增前置；`p1DerivedDependencyReadOnly` 验证步骤继承只读且可定位 `STEP_LINKS`；`processDeleteDialogKeepsOrDropsDerived` 继续覆盖规则删除。 |
+| P1-04 工序库入口 | 工序步骤、步骤关系、工序衔接菜单统一定位 `catalogWorkspace` 的对应子页并保留子页选中；搜索、属性、标准生产率、步骤、步骤关系、衔接、实例、PFL 复制、公共库与生成任务复用原组件。 | `catalogAndCalendar`、`publicLibraryTransfer` 继续通过；工作区页签保持筛选与选择。 |
+| P1-05 空间与路径 | 现场空间工作区按真实 `servesAsWorkface()`/通道语义过滤空间资源并新增路径节点、空间状态、空间前提、完成效果页签；作业面与资源复用同一 `RESOURCES` 编辑器和 ID；新增资源日历、空间状态、关联任务入口；路线草稿与步骤表联动保留。 | `p1SpatialFilterAndDerived` 验证班组/非空间设备不进入空间列表，`is_workface` 通道出现；`catalogAndCalendar` 验证路线预览、日历与撤销。 |
+| P1-06 现场对象入口 | 任务属性“施工实绩”直接维护状态、实际起止、完成量、剩余工期、实际班组、工作区间表与实际占用；材料管理器提供“到货记录”“需求与实耗”，计划到货记录编辑复用原状态机，不重复增加库存；作业面页“空间状态”按资源筛选；批量新增、全工程台账与时间线/冲突保留。 | `p1TaskCategories`、`p1NewTaskCrossCategoryTransaction` 覆盖任务实绩/区间与撤销；`nativeBusinessForms` 覆盖批量实绩、资源需求；未合并为单一“现场”Dock 窗口。 |
+| P1-07 输入控件 | 业务表单时刻字段使用带可选“记录”勾选的 `QDateTimeEdit`（民用时钟 date/time 分量）；任务工期/占用参数使用数值控件并动态启用阶段/释放字段；自然日与工日区分；材料单位默认继承材料定义；工种颜色提供预览；实际工作区间为可增删表格；错误提示定位到分类页与字段。 | `p01TaskScope`、`nativeBusinessForms`、`p1TaskCategories`、`p1TypeAdaptationAndResources` 覆盖空值、精度、单位与校验。工种技能仍保留英文逗号文本框，未改为多选控件。 |
+
+### 验证命令
+
+```sh
+cmake --build --preset macos
+ctest --preset macos --output-on-failure
+QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=2 build/macos/pfl_ui_tests p1TaskCategories p1TypeAdaptationAndResources p1NewTaskCrossCategoryTransaction p1DerivedDependencyReadOnly p1SpatialFilterAndDerived
+cmake --preset macos -B build/gui-p1-cli -DPLANFORGE_BUILD_GUI=OFF
+cmake --build build/gui-p1-cli
+ctest --test-dir build/gui-p1-cli --output-on-failure
+```
+
+macOS 27.2.1 arm64 / Qt 6.12.0 / Apple Clang 17 / Ninja Release：桌面 CTest 10/10（`pfl_ui_tests` 60 passed，含 `process_boundary`），无 GUI CTest 7/7，2 倍缩放 5 项新测试通过。未在 Windows/Linux 本地运行，未人工检查物理高 DPI 屏幕。
 
 分支 `codex/pfl-native-document`，起点 `f264a3d`。旧窗口参照 `f37811b`。本次 Windows 回归通过，完整界面等价验收仍待完成。右栏列出尚未交付或未验证的行为。
 
