@@ -183,6 +183,43 @@ private slots:
         QDir().mkpath(QStringLiteral(UI_RENDER_DIRECTORY));auto ganttPath=QStringLiteral(UI_RENDER_DIRECTORY)+"/gantt-full.png",networkPath=QStringLiteral(UI_RENDER_DIRECTORY)+"/network-full.png";gantt.exportFullImage(ganttPath);network.exportFullImage(networkPath);QImage gi(ganttPath),ni(networkPath);QCOMPARE(gi.size(),gantt.fullContentSize());QCOMPARE(ni.size(),network.fullContentSize());QVERIFY(gi.width()>gantt.viewport()->width());QVERIFY(gi.height()>gantt.viewport()->height());
         gantt.setCollapsed(1,true);QTemporaryDir dir;auto collapsed=dir.filePath("collapsed.png");gantt.exportFullImage(collapsed);QImage ci(collapsed);QCOMPARE(ci.height(),GanttWidget::HeaderHeight+GanttWidget::RowHeight);QVERIFY(ci.width()>gantt.viewport()->width());
     }
+    void hitTestingRejectsChromeAndAmbiguousNodes() {
+        auto p=project(3);
+        GanttWidget gantt;gantt.resize(900,360);gantt.setData(p);gantt.show();QTest::qWait(20);
+        gantt.horizontalScrollBar()->setValue(0);gantt.verticalScrollBar()->setValue(0);
+        int row=gantt.rowIndex(3);QVERIFY(row>=0);
+        QCOMPARE(gantt.hitTaskAt(QPoint(GanttWidget::LabelWidth+10,4)),0);
+        QCOMPARE(gantt.hitTaskAt(QPoint(GanttWidget::LabelWidth+10,GanttWidget::HeaderHeight+row*GanttWidget::RowHeight+8)),3);
+        QCOMPARE(gantt.hitTaskAt(QPoint(GanttWidget::LabelWidth+10,GanttWidget::HeaderHeight+gantt.visibleRows().size()*GanttWidget::RowHeight+4)),0);
+        gantt.setCollapsed(1,true);
+        QVERIFY(gantt.rowIndex(3)<0);
+        QVERIFY(gantt.revealTask(3));
+        QVERIFY(gantt.rowIndex(3)>=0);
+
+        // At the minimum zoom, two milestones on the same lane separated by the
+        // lane clearance have overlapping hit bodies. The hit test must not guess.
+        auto touching=project(2);
+        touching.dependencies.clear();
+        for(int id:{2,3}){auto &task=touching.tasks[id-1];task.type=pf::ActivityType::Milestone;task.durationMinutes=0;}
+        auto first=pf::civil(QDate(2026,11,2),QTime(8,0)),second=pf::civil(QDate(2026,11,3),QTime(14,0));
+        touching.schedule.dates[2]={first,first};
+        touching.schedule.dates[3]={second,second};
+        touching.schedule.dates[1]={first,second};
+        NetworkWidget network;network.setDayWidth(12);network.setData(touching);
+        const auto nodes=network.nodeGeometry();
+        QVERIFY(nodes.contains(2) && nodes.contains(3));
+        QCOMPARE(network.hitTaskAt(QPoint(10,10)),0);
+        bool ambiguous=false;
+        QRectF overlap=nodes[2].body.adjusted(-5,-6,5,6).intersected(nodes[3].body.adjusted(-5,-6,5,6));
+        QVERIFY(!overlap.isEmpty());
+        QCOMPARE(network.hitTaskAt(overlap.center().toPoint(),&ambiguous),0);
+        QVERIFY(ambiguous);
+        network.revealTask(3);
+        auto all=network.nodeGeometry();
+        QVERIFY(all.contains(2) && all.contains(3));
+        const QPointF inside=nodes[2].body.center();
+        QCOMPARE(network.hitTaskAt(inside.toPoint()),2);
+    }
     void resourceAndOpeningDriversSurviveDisplayMapping() {
         auto p=project();p.tasks.removeFirst();for(auto &task:p.tasks)task.parentId.reset();p.schedule.dates.remove(1);p.dependencies.clear();ChartData prepared;prepared.setProject(p);prepared.critical.taskIds={2,3,4};prepared.critical.processLinks.clear();prepared.critical.drivingLinks={{2,3,"resource"},{3,4,"activation"}};NetworkWidget network;network.setPreparedData(prepared);QCOMPARE(network.links().size(),2);QCOMPARE(network.links()[0].driverLabel,QStringLiteral("资源驱动"));QCOMPARE(network.links()[1].driverLabel,QStringLiteral("开放事件"));for(const auto &link:network.links())QVERIFY(link.critical);
         auto collapsed=project();prepared.setProject(collapsed);prepared.critical.taskIds={2,3,4};prepared.critical.drivingLinks={{2,3,"resource"}};network.setPreparedData(prepared);QCOMPARE(network.networkData().tasks.size(),3);QCOMPARE(network.links().size(),2);QVERIFY(network.criticalTaskIds().contains(2));
