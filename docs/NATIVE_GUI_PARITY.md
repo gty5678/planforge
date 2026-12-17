@@ -4,6 +4,8 @@
 
 原生窗口、结果导入和历史只读窗口均使用[独立进程协议](ENGINE_PROCESS_PROTOCOL.md)。三图共享已验证的日期和控制链，缺少实绩区间时注明未记录。分析页读取 CLI 报告，批准基准仍须显式操作。
 
+本轮入口调整及 macOS 测试见 [GUI P0 报告](GUI_P0_REPORT.md)。以下为历史验收记录。
+
 分支 `codex/pfl-native-document`，起点 `f264a3d`。旧窗口参照 `f37811b`。本次 Windows 回归通过，完整界面等价验收仍待完成。右栏列出尚未交付或未验证的行为。
 
 ## 源码辅助操作
@@ -14,10 +16,10 @@
 
 “PFL 源码”与“工程记录”并存。源码草稿独立校验，应用后与业务表单共享 ProjectDocument 历史和 CLI 快照。窗口标题标识未应用和未保存状态。应用草稿时会取消已失效的选中目标操作，自动排程会在草稿处理后恢复仍有效的待排请求。非法草稿可单独导出。详见[源码编辑、外部冲突与修复](PFL_SOURCE_EDITOR.md)。
 
-- 用“文件”打开或新建 PFL。任务和资源可双击，项目设置、工序模板、路径与空间、现场操作由菜单进入。管理器内每次“确定”提交到内存，取消当前表单不提交。关闭管理器保留先前确认的修改，并合并刷新。每次确认可独立撤销，只有保存才覆盖工程。
+- 用“文件”打开或新建 PFL。任务和资源可双击，工序模板、路径与空间和现场操作集中在“业务管理”。管理器内每次“确定”提交到内存，取消当前表单不提交。关闭管理器保留先前确认的修改，并合并刷新。每次确认可独立撤销，只有保存才覆盖工程。
 - 多记录修改用当前版本和实体键匹配。重复且无法区分的现场记录拒绝更新。改字段只替换字段值，删除整行内容时保留行尾注释。撤销保存修改前后的字节，超大工程仍需评估内存占用。外部冲突以磁盘字节检查为准。
-- “项目设置”按起止时间编辑班次，仍写入如 `08:00-12:00,13:00-17:00` 的字符串。每日工时上限调到最小值显示“无限制”，保存为 `none`。日期用 `2026-10-01`，现场时刻用 `2026-10-01T08:15:30`。日历逐日或按范围加入批量日期，再分别设置出勤、容量与备注的“保持不变 / 设置 / 恢复默认（或清空）”意图；未加入日期时提交为空操作。容量控件只对资源日历显示；只改备注需要目标日期已有例外记录，否则拒绝并列出日期。
-- 自动排程、任务展开深度按规范路径分开记忆。另存后采用目标路径偏好。图表层级、缩放、控制链和里程碑偏好按工程路径和图种分别记忆。历史归档内嵌 PFL 快照和结果，可在移动归档后只读查看。普通结果文件严格匹配当前规范路径、引擎、输入指纹。另存后需重新导出普通结果。仅显式“设为基准”或历史浏览器的“批准为基准”写入 PREVIOUS_PLAN。
+- “项目日历”按起止时间编辑班次，仍写入如 `08:00-12:00,13:00-17:00` 的字符串。“排程设置”中每日工时上限调到最小值显示“无限制”，保存为 `none`。日期用 `2026-10-01`，现场时刻用 `2026-10-01T08:15:30`。日历逐日或按范围加入批量日期，再分别设置出勤、容量与备注的“保持不变 / 设置 / 恢复默认（或清空）”意图；未加入日期时不修改例外，常规班次仍可单独提交。容量控件只对资源日历显示；只改备注需要目标日期已有例外记录，否则拒绝并列出日期。
+- 自动排程、任务展开深度按规范路径分开记忆。另存后采用目标路径偏好。图表层级、缩放、控制链和里程碑偏好按工程路径和图种分别记忆。历史归档内嵌 PFL 快照和结果，可在移动归档后只读查看。普通结果文件严格匹配当前规范路径、引擎、输入指纹。另存后需重新导出普通结果。仅显式“将当前排程设为计划基线”或历史浏览器的“设为计划基线”写入 PREVIOUS_PLAN。
 - 旧加班开关已展开成班次和例外。原始开关、旧偏好、旧备忘和缺少输入快照的排程历史仅可查迁移归档。原生程序不读取旧库，不用 SQLite，也不复制旧版自动保存行为。
 
 ## 2026-12-16 GUI 增强清单
@@ -27,11 +29,11 @@
 | 项目 | 操作与合同 | 验证及边界 |
 |---|---|---|
 | P1-01 工序库 | 从工序模板进入，搜索编号、名称或工种，切换步骤、FS 规则、工序衔接和实例。属性与实例创建复用原表单。选中多条可预览删除，排序一次提交，双击实例定位任务。 | catalogAndCalendar、processDeleteDialogKeepsOrDropsDerived。实例属性按原合同复制，删除继续提供保留施工逻辑的选项。 |
-| P1-02 现场空间 | 路径与空间 → 现场空间。四页共享工程记录。通道容量和日历来自资源。蓝线为所选路线，橙线为所选步骤。草稿支持追加、移除、拖动排序和双击反向，副本校验后统一提交。 | catalogAndCalendar、nativeBusinessForms。节点按编号环形排列，复杂网络可能重叠，可查有序表。单步工期和需求在步骤表编辑。 |
+| P1-02 现场空间 | 业务管理 → 路径与空间 → 现场空间。四页共享工程记录。通道容量和日历来自资源。蓝线为所选路线，橙线为所选步骤。草稿支持追加、移除、拖动排序和双击反向，副本校验后统一提交。 | catalogAndCalendar、nativeBusinessForms。节点按编号环形排列，复杂网络可能重叠，可查有序表。单步工期和需求在步骤表编辑。 |
 | P1-03 工作制度 | 班次表按时间排序、汇总并检查重叠。午间、夜间快捷键加入可调整的时段。跨月范围可只加入周末，须选择出勤意图才会写入日期例外。双击已修改日期定位。 | catalogAndCalendar、nativeGallery、calendarIndependentFields。保留工作日或全周模型，禁止跨午夜班次。 |
 | P1-04 排程分析 | 用共享 report 显示完整或部分完工、目标、候选、待排主因和冲突。控制链取引擎证据，无 CPM 时差。双击任务行或资源列定位，历史分析只读。 | partialAnalysis、nativeGallery、nativeEditing。按引擎末级计数，另列活动、事件和汇总数量。 |
-| P1-05 结果历史 | 结果历史 → 历史浏览器，扫描工程路径追加 .results 的目录。重命名改变文件名。归档保留原信封和内存快照，拒绝覆盖。旧归档或移动后的归档用“查看只读归档”。 | nativeGallery、nativeEditing、selectedLibraryAndMappedHistory。比较要求相同源路径，编号、名称、类型、父级冲突不作日期匹配。输入一致时用 approve，输入变化后按活动属性、模板、班组和区间筛选，跳过汇总与不兼容项，预览确认后仅写基准。PFL v1 无永久活动标识，同路径同属性的编号重用无法完全识别。 |
-| P1-06 公共库 | 工序库 → 新建或打开公共库。默认 AppDataLocation/libraries，也可选其他目录。独立 PFL 可编辑、保存、另存副本。双向复制预览跨工序依赖，可取消勾选跳过外部衔接。重映射编号，保留目标工种颜色。 | publicLibraryTransfer、selectedLibraryAndMappedHistory。导入后无外部依赖。缺少必需工程设置的旧数据库不支持直接打开，须先迁移为合法 PFL。 |
+| P1-05 结果历史 | 排程 → 历史浏览器，扫描工程路径追加 .results 的目录。重命名改变文件名。归档保留原信封和内存快照，拒绝覆盖。旧归档或移动后的归档用“查看只读归档”。 | nativeGallery、nativeEditing、selectedLibraryAndMappedHistory。比较要求相同源路径，编号、名称、类型、父级冲突不作日期匹配。输入一致时用 approve，输入变化后按活动属性、模板、班组和区间筛选，跳过汇总与不兼容项，预览确认后仅写基准。PFL v1 无永久活动标识，同路径同属性的编号重用无法完全识别。 |
+| P1-06 公共库 | 工具 → 公共工序库 → 新建或打开公共库。默认 AppDataLocation/libraries，也可选其他目录。独立 PFL 可编辑、保存、另存副本。双向复制预览跨工序依赖，可取消勾选跳过外部衔接。重映射编号，保留目标工种颜色。 | publicLibraryTransfer、selectedLibraryAndMappedHistory。导入后无外部依赖。缺少必需工程设置的旧数据库不支持直接打开，须先迁移为合法 PFL。 |
 
 ## 原功能、入口、字段和验证
 
@@ -40,19 +42,19 @@
 P0-01 | ProjectDocument.applyChanges、changeTrade、moveTask、subtreeRecords | 记录和原字节 | compoundChanges、taskLifecycle、documentTransaction | 原子提交。外部引用可能由终态解析拒绝，未提供全部引用替换向导
 P0-02 | 工程工具、任务工具、完工卡、工程记录 | 视图内存 | nativeEditing、nativeGallery | 保持任务选择、折叠和当前页。资源选择按编号恢复，高级记录行未跨刷新定位
 P0-03 | TaskDialog、TaskTree、pfl_forms | 共享 Widgets 和原生表单 | nativeBusinessForms、nativeEventForm | 保留旧库适配器。复杂管理器使用独立原生表单，布局有差异
-P0-04 | 重新排程、自动排程、取消排程 | solve、fingerprint、ChartData | nativeEditing、nativeGallery | 同指纹可复用当前结果，largeProjectDebounce、crewBatch 验证自动请求合并
-P1-01 | 项目 → 项目设置、项目日历 | PROJECT、CALENDAR、CALENDAR_EXCEPTIONS | nativeGallery | 测开工精确时间、none、跨月例外和撤销。无旧加班开关
-P1-02 | 项目 → 工种与颜色 | TRADES、trade、skills | compoundChanges、nativeBusinessForms | 颜色、排序、改名和引用保护。没有拖动排序
+P0-04 | 计算排程、自动排程、取消排程 | solve、fingerprint、ChartData | nativeEditing、nativeGallery | 同指纹可复用当前结果，largeProjectDebounce、crewBatch 验证自动请求合并
+P1-01 | 项目 → 项目基本信息、项目日历，排程 → 排程设置 | PROJECT、CALENDAR、CALENDAR_EXCEPTIONS | nativeGallery | 测开工精确时间、none、跨月例外和撤销。无旧加班开关
+P1-02 | 项目 → 工种管理 | TRADES、trade、skills | compoundChanges、nativeBusinessForms | 颜色、排序、改名和引用保护。没有拖动排序
 P1-03 | 施工资源 → 资源日历 | RESOURCES、RESOURCE_AVAILABILITY、RESOURCE_CAPACITY | crewBatch、calendarIndependentFields、projectCalendarHidesCapacityAndKeepsNotes | 出勤、容量、备注独立 Keep/Set/Clear；跨月日期混合修改互不覆盖，清空/恢复不串改其他字段；项目日历隐藏容量；非法容量、缺例外备注拒绝且可纠正再提交；一次原子提交与一次重排。每日容量遵守正整数契约
-P1-04 | 新增任务、子项、拖放、删除子树 | TASKS、EVENTS、REQUIREMENTS、parent、sort_order、manual_order | nativeEditing、nativeEventForm、taskLifecycle | 删除列出分区计数，禁止无效引用。排程后使用图表层级与顺序，手工拖放写入顺序字段
-P1-05 | 项目 → 约束关系、约束总览 | DEPENDENCIES、PROCESS_LINKS、STEP_LINKS | nativeBusinessForms、nativeProject | 显式关系支持批量。生成关系在总览按规则定位。作业面串联支持拖动排序，部分总览项只供查看
+P1-04 | 新增同级任务、新增子任务、拖放、删除任务及其子任务 | TASKS、EVENTS、REQUIREMENTS、parent、sort_order、manual_order | nativeEditing、nativeEventForm、taskLifecycle | 删除列出分区计数，禁止无效引用。排程后使用图表层级与顺序，手工拖放写入顺序字段
+P1-05 | 业务管理 → 任务依赖关系、全部排程约束 | DEPENDENCIES、PROCESS_LINKS、STEP_LINKS | nativeBusinessForms、nativeProject | 显式关系支持批量。生成关系在总览按规则定位。作业面串联支持拖动排序，部分总览项只供查看
 P1-06 | 按作业面拆分、作业面流水 | TASKS、REQUIREMENTS、DEPENDENCIES | taskLifecycle、workfaceCommands、splitWholeConstraints、splitEventAndRejections、splitSupplementConflict、splitPreviewAndUndo | 默认整体继承：原任务每条显式 FS 入边传播到所有子任务、出边从所有子任务接回原后继，保留间隔/日历/类别，来源为显式 manual。补建时有非流水外部关系须显式选择复制共同关系或仅新增作业面，参数冲突时拒绝复制。拆分前 GUI 预览新增/移除边与受影响任务。拒绝实绩、基准、模板/路线、非固定工期和父级作业面绑定；同一文档事务、一次撤销。不提供首尾继承模式
-P1-07 | 工序模板、应用模板 | PROCESSES、WORK_STEPS、PROCESS_LINKS、STEP_LINKS、process、instance、step | nativeProject、nativeGallery、detachProcessKeepsEffectiveEdges、processDeleteDialogKeepsOrDropsDerived | 可复制其他 PFL 工序库、查询实例、指定父级及最早开始、创建单项或分步实例。删除工序默认“解除继承，保留施工逻辑”：预演解除引用与规则删除后，将即将消失的有效 FS 固化为显式 manual 边，保留仍有规则支撑的边与显式覆盖且不重复；语义冲突时拒绝默认模式。可选“同时删除派生约束”破坏性模式并二次确认，列出将消失的边与受影响任务。没有独立公共库服务
-P1-08 | 路径与空间、应用模板 | PATH_NODES、PATH_SEGMENTS、RESOURCES、ROUTES、ROUTE_STEPS | compoundChanges、nativeBusinessForms、nativeProject | 通道与路段同时创建，路线预览用文档副本编译。阻止新增断点或从不连通路线生成物流。已有断点可打开修复。删除路线保留已有任务和显式关系
-P1-09 | 现场 → 施工实绩、实际工作区间、选中任务的工期与工作量…（打开统一任务编辑对话框） | ACTUALS、ACTUAL_WORK、TASKS、PROCESSES | nativeBusinessForms、taskWorkloadEditing、editTaskProduction | 可批量新增多任务实绩和工作区间；任务编辑对话框直接设置工期模式（固定/工程量驱动/物理时间）、工程量、单位、单位/班组小时、效率与班组占用，实时预览预计工期，并可显式同步至所属工序标准。既有实绩逐条编辑
+P1-07 | 工序模板、从工序或路线生成任务 | PROCESSES、WORK_STEPS、PROCESS_LINKS、STEP_LINKS、process、instance、step | nativeProject、nativeGallery、detachProcessKeepsEffectiveEdges、processDeleteDialogKeepsOrDropsDerived | 可复制其他 PFL 工序库、查询实例、指定父级及最早开始、创建单项或分步实例。删除工序默认“解除继承，保留施工逻辑”：预演解除引用与规则删除后，将即将消失的有效 FS 固化为显式 manual 边，保留仍有规则支撑的边与显式覆盖且不重复；语义冲突时拒绝默认模式。可选“同时删除派生约束”破坏性模式并二次确认，列出将消失的边与受影响任务。没有独立公共库服务
+P1-08 | 路径与空间、从工序或路线生成任务 | PATH_NODES、PATH_SEGMENTS、RESOURCES、ROUTES、ROUTE_STEPS | compoundChanges、nativeBusinessForms、nativeProject | 通道与路段同时创建，路线预览用文档副本编译。阻止新增断点或从不连通路线生成物流。已有断点可打开修复。删除路线保留已有任务和显式关系
+P1-09 | 业务管理 → 现场 → 施工实绩、实际工作区间、工期与生产率（打开统一任务编辑对话框） | ACTUALS、ACTUAL_WORK、TASKS、PROCESSES | nativeBusinessForms、taskWorkloadEditing、editTaskProduction | 可批量新增多任务实绩和工作区间；任务编辑对话框直接设置工期模式（固定/工程量驱动/物理时间）、工程量、单位、单位/班组小时、效率与班组占用，实时预览预计工期，并可显式同步至所属工序标准。既有实绩逐条编辑
 P1-10 | 现场、路径与空间、现场时间线与冲突 | REQUIREMENTS、ACTUAL_OCCUPANCY、SPACE_STATE、SPACE_CONDITIONS、SPACE_EFFECTS、MATERIALS、DELIVERIES、MATERIAL_DEMANDS、ACTUAL_CONSUMPTION | nativeBusinessForms、roundtrip | 分数需求和首段已测试。支持跨类别批量新增，材料定义单独维护。未覆盖全部库存边界
 P1-11 | 横道图、双代号、单代号、班组工作区间 | ScheduleResult、WorkCalendar | nativeGallery、chart_tests | 图种独立控制。实际工作来自实绩，排程区间单独标识。横道图有工种图例。旧历史无精确区间时不推算
-P2-01 | 文件 → 保存结果、打开结果，结果历史 → 归档、查看 | resultFile/readResult、独立 history.json | nativeEditing、history | 归档只读，旧库历史不重放
+P2-01 | 排程 → 保存结果、打开结果、归档、查看 | resultFile/readResult、独立 history.json | nativeEditing、history | 归档只读，旧库历史不重放
 P2-02 | 任务层级、自动排程、图表控制、最近、启动时默认打开上次工程 | QSettings（recentPfl / lastPfl） | nativeGallery 部分 | 旧偏好不自动导入。验证不同网络图缩放独立、重开恢复。不带参数启动打开上次工程，显式路径优先；上次文件缺失回退到下一条存在的最近工程，无法解析时空白启动并提示
 P2-03 | 下表及 ACCEPTANCE.md | 测试临时副本 | Windows Release | 150% 离屏复测通过。macOS/Linux、人工高 DPI、小窗口和全量性能未验收
 
@@ -82,7 +84,7 @@ siteFormsSaveAndCancelWithoutPublishing | nativeBusinessForms、nativeGallery | 
 taskDragRequiresLeftButton_data | ui_tests 原用例 | 共享 TaskTree，未重复模拟鼠标
 taskDragRequiresLeftButton | ui_tests 原用例 | 共享 TaskTree，未重复模拟鼠标
 bothNetworkTabsKeepIndependentControlsAndShareHistory | nativeGallery、nativeEditing | 双图缩放独立、归档含两图，未逐项测筛选
-taskDialogEditsIndependentCrew | nativeEditing | 共享表单，验证独立班组与分钟工期
+taskDialogEditsIndependentCrew | nativeEditing | 共享表单，验证“不参与共享班组调度”与分钟工期
 fractionalMinuteInputUsesPythonTiesToEven | ui_tests 原用例 | 沿用 TaskDialog 的舍入实现
 routeGeneratedRelationRemainsEditable | nativeProject | 验证路线实例，未模拟编辑 route_template 显式关系
 transportNameDefaultsToRouteAndBlankCancels | — | 默认使用路线名，未自动操作名称弹窗
@@ -104,7 +106,7 @@ workfaceFlowSkipsDuplicatesAndBlocksConflictingSaves | taskLifecycle、workfaceC
 splitDialogCreatesOnlyCheckedWorkfacesAndAddsSequenceFromRelations | taskLifecycle、workfaceCommands | 16 面拆分、补面、串联、双面流水、防环。未覆盖 16 面流水 UI
 manyToOneAddsSelectedPredecessorsAndSkipsCycles | nativeBusinessForms | 与一对多共用图遍历，逆向勾选未单测
 pythonMainWindowLayoutAndControlsArePreserved | nativeGallery | 离屏截图。业务管理器和菜单布局有差异
-taskDurationUnitsPreserveMinutesAndOriginalFormControls | nativeEditing | 共享表单，验证独立班组与分钟工期
+taskDurationUnitsPreserveMinutesAndOriginalFormControls | nativeEditing | 共享表单，验证“不参与共享班组调度”与分钟工期
 templateSelectorAndInheritedInstancePageFollowTheSelectedTemplate | nativeProject | 实例查询按工序、步骤、路线打开，未自动操作筛选
 originalProjectSettingsControlsKeepTheirValues | nativeGallery | 验证有效设置和开工时刻，旧制度开关只留归档
 relationEditorAddsAndEditsInline | nativeBusinessForms | 批量新增后重开，单条编辑使用弹窗
