@@ -148,6 +148,11 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     rows->setColumnCount(taskColumnDefs().size());
     rows->setTreePosition(1);
     rows->header()->setSortIndicatorShown(false);
+    rows->header()->setSectionsClickable(true);
+    connect(rows->header(),&QHeaderView::sectionClicked,this,[this](int column){
+        rows->sortItems(column,rows->header()->sortIndicatorOrder());
+        rows->header()->setSortIndicatorShown(true);
+    });
     rows->setExpandsOnDoubleClick(false);
     crewCalendar->setHeaderLabels({"班组","任务","开始","结束","来源"});
     crewCalendar->setSortingEnabled(true);
@@ -681,9 +686,12 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     locateSingle->setObjectName("locateSingle");
 
     help->addAction("快速入门",this,[this]{
+        const auto defaults=defaultTaskColumns();
+        QStringList names;
+        for(const auto &key:defaults.order)if(defaults.visible.contains(key))names<<taskColumnByKey(key)->title;
         QMessageBox::information(this,"PFL 工程",
             "先打开或新建工程。主窗口八个工作区：任务、进度图（横道图/双代号/单代号内部切换）、资源（班组/设备/资源日历/工作区间）、工序库、空间与路径、现场、分析（含只读结果历史）和 PFL 源码；高级工程记录在“工具 → 高级工程记录”。\n\n"
-            "任务表默认显示任务名称、工种、工期、开始、完成、状态六列，可在“列设置…”调整顺序、宽度或恢复默认。工期按工日（480 分钟）/自然日（1440 分钟）/小时/分钟显示；工程量模式读取领域公式，汇总、未记录和未计算不推断。\n\n"
+            "任务表默认显示"+names.join("、")+"。点击表头排序，编号按事件、任务分组后按数字排序。列设置可显示计划顺序，恢复默认会重置顺序、可见性和宽度。工期按工日（480 分钟）/自然日（1440 分钟）/小时/分钟显示；工程量模式读取领域公式，汇总、未记录和未计算不推断。\n\n"
             "任务属性按分类页签组织：“应用”提交到内存并保持窗口，“应用并关闭”成功后关闭，“取消”丢弃未应用修改，只有“保存”写盘；跨分类修改为一次事务、一次撤销。列表管理器逐项提交，关闭前提示已保留修改或未提交草稿。\n\n"
             "图表中双击唯一命中的任务打开属性；右键可定位任务树、打开属性、查看前后置、排程原因、关联资源或定位 PFL 源码；重叠节点不猜测。任务树右键可定位三种图表并保留缩放。“视图 → 定位对象…”（Ctrl+Shift+L）按类型和编号/名称统一定位对象。\n\n"
             "日期示例 2026-10-01，时刻示例 2026-10-01T08:30:15。");
@@ -700,6 +708,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     source->navigate=[this](const text::Record &r){
         if(editing)return;
         NavigationTarget target;
+        target.recordKey=navigationKey(r);
         target.kind="record";target.section=r.at.section;target.line=r.at.line;target.id=r.at.entity;
         if(r.at.section=="TASKS" || r.at.section=="EVENTS"){
             target.kind=r.at.section=="EVENTS"?"event":"task";
@@ -710,13 +719,6 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             target.kind="material";target.id=r.at.entity;
         }else if(r.at.section=="PROCESSES"){
             target.kind="process";target.id=r.at.entity;target.subpage="processes";
-        }else if(r.at.section=="WORK_STEPS" || r.at.section=="STEP_LINKS" || r.at.section=="PROCESS_LINKS"){
-            target.kind="record";target.section=r.at.section;
-        }else if(r.at.section=="DEPENDENCIES"){
-            target.kind="record";target.section=r.at.section;target.id=r.fields.value("@id").value;
-        }else if(r.at.section=="PATH_NODES" || r.at.section=="PATH_SEGMENTS" || r.at.section=="ROUTES" || r.at.section=="ROUTE_STEPS" ||
-                 r.at.section=="SPACE_STATE" || r.at.section=="SPACE_CONDITIONS" || r.at.section=="SPACE_EFFECTS"){
-            target.kind="record";target.section=r.at.section;
         }
         if(!navigateTo(target))statusBar()->showMessage("尚未应用、记录或引用端点缺失、改名或不唯一",5000);
     };

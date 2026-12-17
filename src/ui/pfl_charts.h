@@ -59,6 +59,8 @@ inline std::function<void(QString)> chartControls(QToolBar *bar,ChartView *view)
         if(!prefix().isEmpty())QSettings().setValue(prefix()+"levels",v);
     };
     QObject::connect(depth,&QSpinBox::valueChanged,view,levels);
+    if(g)QObject::connect(g,&GanttWidget::levelsCleared,depth,[depth]{depth->setValue(0);});
+    if(n)QObject::connect(n,&NetworkWidget::visibleLevelsChanged,depth,&QSpinBox::setValue);
     bar->addAction("重新应用当前层级",view,[=]{levels(depth->value());});
     bar->addAction("展开",view,[=]{depth->setValue(0);if(g)g->expandAll();});
     bar->addAction("收起",view,[=]{depth->setValue(1);if(g)g->collapseAll();});

@@ -31,7 +31,8 @@ const QVector<TaskColumnDef> &taskColumnDefs(){
         {14,"spaces",QStringLiteral("作业面/通行"),false},
         {15,"resources",QStringLiteral("占用资源"),false},
         {16,"actualDuration",QStringLiteral("实际历时"),false},
-        {17,"remaining",QStringLiteral("预计剩余"),false}
+        {17,"remaining",QStringLiteral("预计剩余"),false},
+        {18,"plan",QStringLiteral("计划顺序"),false}
     };
     return defs;
 }
@@ -43,6 +44,7 @@ TaskColumnConfig defaultTaskColumns(){
     TaskColumnConfig config;
     for(const auto &def:taskColumnDefs()){
         config.order<<def.key;
+        config.widths[def.key]=def.key=="name"?240:120;
         if(def.defaultVisible)config.visible.insert(def.key);
     }
     config.visible.insert("name");
@@ -112,13 +114,15 @@ void persistTaskColumns(QTreeWidget *tree,const QString &preferenceKey){
     if(!tree || tree->columnCount()!=taskColumnDefs().size())return;
     auto *header=tree->header();
     TaskColumnConfig config;
+    config.widths=loadTaskColumns(preferenceKey).widths;
     for(int visual=0;visual<header->count();++visual){
         int logical=header->logicalIndex(visual);
         if(logical<0 || logical>=taskColumnDefs().size())continue;
         const auto &def=taskColumnDefs()[logical];
         config.order<<def.key;
+        config.widths[def.key]=def.key=="name"?240:120;
         if(!header->isSectionHidden(logical) || def.key=="name")config.visible.insert(def.key);
-        config.widths[def.key]=tree->columnWidth(logical);
+        if(!header->isSectionHidden(logical))config.widths[def.key]=tree->columnWidth(logical);
     }
     config.visible.insert("name");
     saveTaskColumns(preferenceKey,config);
@@ -148,6 +152,7 @@ bool configureTaskColumns(QWidget *parent,QTreeWidget *tree,const QString &prefe
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Ok)->setText("应用列设置");
     buttons->button(QDialogButtonBox::Cancel)->setText("取消");
+    bool resetWidths=false;
     auto *restore=buttons->addButton("恢复默认",QDialogButtonBox::ResetRole);
     restore->setObjectName("restoreDefaultColumns");
     auto *up=buttons->addButton("上移",QDialogButtonBox::ActionRole);
@@ -166,6 +171,8 @@ bool configureTaskColumns(QWidget *parent,QTreeWidget *tree,const QString &prefe
     QObject::connect(down,&QPushButton::clicked,&dialog,[&]{move(1);});
     QObject::connect(restore,&QPushButton::clicked,&dialog,[&]{
         auto defs=defaultTaskColumns();
+        resetWidths=true;
+        hint->setText("应用后将恢复默认列顺序、可见性和宽度。");
         list->clear();
         for(const auto &key:defs.order){
             auto *def=taskColumnByKey(key);
@@ -187,7 +194,9 @@ bool configureTaskColumns(QWidget *parent,QTreeWidget *tree,const QString &prefe
             if(item->checkState()==Qt::Checked || key=="name")next.visible.insert(key);
         }
         // Persist current column widths together with visibility and order.
-        if(tree)for(const auto &def:taskColumnDefs())if(def.logical<tree->columnCount())next.widths[def.key]=tree->columnWidth(def.logical);
+        next.widths=resetWidths?defaultTaskColumns().widths:current.widths;
+        if(tree && !resetWidths)for(const auto &def:taskColumnDefs())
+            if(!tree->isColumnHidden(def.logical))next.widths[def.key]=tree->columnWidth(def.logical);
         next.visible.insert("name");
         saveTaskColumns(preferenceKey,next);
         dialog.accept();

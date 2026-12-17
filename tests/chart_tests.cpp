@@ -57,6 +57,11 @@ private slots:
             const auto path=output.filePath("summary.png");
             widget.exportFullImage(path);
             QCOMPARE(QImage(path).size(),widget.fullContentSize());
+            QSignalSpy changes(&widget,&NetworkWidget::visibleLevelsChanged);
+            QVERIFY(widget.revealTask(5));
+            QCOMPARE(changes.count(),1);
+            QCOMPARE(widget.visibleLevels(),0);
+            QVERIFY(widget.nodeGeometry().contains(5));
             widget.setVisibleLevels(2);
             QCOMPARE(widget.nodeGeometry().keys(),(QList<int>{2,3,4,5}));
             widget.setVisibleLevels(0);
@@ -183,13 +188,38 @@ private slots:
         QDir().mkpath(QStringLiteral(UI_RENDER_DIRECTORY));auto ganttPath=QStringLiteral(UI_RENDER_DIRECTORY)+"/gantt-full.png",networkPath=QStringLiteral(UI_RENDER_DIRECTORY)+"/network-full.png";gantt.exportFullImage(ganttPath);network.exportFullImage(networkPath);QImage gi(ganttPath),ni(networkPath);QCOMPARE(gi.size(),gantt.fullContentSize());QCOMPARE(ni.size(),network.fullContentSize());QVERIFY(gi.width()>gantt.viewport()->width());QVERIFY(gi.height()>gantt.viewport()->height());
         gantt.setCollapsed(1,true);QTemporaryDir dir;auto collapsed=dir.filePath("collapsed.png");gantt.exportFullImage(collapsed);QImage ci(collapsed);QCOMPARE(ci.height(),GanttWidget::HeaderHeight+GanttWidget::RowHeight);QVERIFY(ci.width()>gantt.viewport()->width());
     }
+    void ganttSplitBarHitGeometry(){
+        auto p=project(15);
+        ChartData data;data.setProject(p);
+        const auto start=p.schedule.dates[8].start;
+        data.productiveIntervals[8]={{start,start.addSecs(7200)},{start.addSecs(18000),start.addSecs(28800)}};
+        GanttWidget g;g.resize(560,240);g.setPreparedData(data);g.show();QTest::qWait(20);
+        for(int zoom:{64,92}){
+            g.setDayWidth(zoom);
+            const auto bars=g.barRects(8);QCOMPARE(bars.size(),2);
+            g.horizontalScrollBar()->setValue(int(bars.first().x())-GanttWidget::LabelWidth-40);
+            g.verticalScrollBar()->setValue(130);
+            const QPoint offset(g.horizontalScrollBar()->value(),g.verticalScrollBar()->value());
+            QVERIFY(offset.x()>0 && offset.y()>0);
+            const auto a=bars.first().translated(-offset),b=bars.last().translated(-offset);
+            const int y=a.center().toPoint().y();
+            QCOMPARE(g.hitTaskAt(a.center().toPoint()),8);
+            QCOMPARE(g.hitTaskAt(b.center().toPoint()),8);
+            QCOMPARE(g.hitTaskAt({32,y}),8);
+            for(int x:{int(a.left())-3,int((a.right()+b.left())/2),int(b.right())+3})
+                QCOMPARE(g.hitTaskAt({x,y}),0);
+            QCOMPARE(g.hitTaskAt({int(a.center().x()),int(a.bottom())+3}),0);
+            QCOMPARE(g.hitTaskAt({-1,y}),0);
+        }
+    }
     void hitTestingRejectsChromeAndAmbiguousNodes() {
         auto p=project(3);
         GanttWidget gantt;gantt.resize(900,360);gantt.setData(p);gantt.show();QTest::qWait(20);
         gantt.horizontalScrollBar()->setValue(0);gantt.verticalScrollBar()->setValue(0);
         int row=gantt.rowIndex(3);QVERIFY(row>=0);
         QCOMPARE(gantt.hitTaskAt(QPoint(GanttWidget::LabelWidth+10,4)),0);
-        QCOMPARE(gantt.hitTaskAt(QPoint(GanttWidget::LabelWidth+10,GanttWidget::HeaderHeight+row*GanttWidget::RowHeight+8)),3);
+        QVERIFY(!gantt.barRects(3).isEmpty());
+        QCOMPARE(gantt.hitTaskAt(gantt.barRects(3).first().center().toPoint()),3);
         QCOMPARE(gantt.hitTaskAt(QPoint(GanttWidget::LabelWidth+10,GanttWidget::HeaderHeight+gantt.visibleRows().size()*GanttWidget::RowHeight+4)),0);
         gantt.setCollapsed(1,true);
         QVERIFY(gantt.rowIndex(3)<0);

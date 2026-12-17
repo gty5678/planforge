@@ -83,25 +83,44 @@ void GanttWidget::paintEvent(QPaintEvent *) {
     p.fillRect(QRect(0,0,LabelWidth,HeaderHeight),QColor("#EAF0F4"));p.setPen(QColor("#263238"));auto f=font();f.setBold(true);p.setFont(f);p.drawText(QRect(12,0,LabelWidth-20,HeaderHeight),Qt::AlignVCenter,"任务");p.setPen(QColor("#B9C5CC"));p.drawLine(LabelWidth,0,LabelWidth,viewport()->height());p.drawLine(0,HeaderHeight,viewport()->width(),HeaderHeight);
 }
 void GanttWidget::exportFullImage(const QString &path) const {if(rows_.isEmpty())throw std::invalid_argument("当前没有可导出的任务");exportChartPng(path,fullContentSize(),[this](QPainter &p,QRect clip){paintFull(p,clip);});}
-void GanttWidget::mousePressEvent(QMouseEvent *event){if(event->button()==Qt::LeftButton && event->position().x()<LabelWidth && event->position().y()>=HeaderHeight){int row=int((event->position().y()+verticalScrollBar()->value()-HeaderHeight)/RowHeight);if(row>=0 && row<rows_.size() && rows_[row].summary){setCollapsed(rows_[row].id,!collapsed(rows_[row]));event->accept();return;}}ChartView::mousePressEvent(event);}
-void GanttWidget::mouseMoveEvent(QMouseEvent *event){int index=int((event->position().y()+verticalScrollBar()->value()-HeaderHeight)/RowHeight);if(event->position().y()>=HeaderHeight && index>=0 && index<rows_.size()){int id=rows_[index].id;auto span=data_.project.schedule.dates.value(id);setToolTip(data_.tasks[id].displayName(rows_[index].summary)+"\n开始："+span.start.toString("yyyy-MM-dd HH:mm")+"\n完成："+span.finish.toString("yyyy-MM-dd HH:mm")+"\n"+data_.project.schedule.reasons.value(id));}ChartView::mouseMoveEvent(event);}
+void GanttWidget::mousePressEvent(QMouseEvent *event){if(event->button()==Qt::LeftButton && hitTaskAt(event->position().toPoint()) && event->position().x()<LabelWidth && event->position().y()>=HeaderHeight){int row=int((event->position().y()+verticalScrollBar()->value()-HeaderHeight)/RowHeight);if(row>=0 && row<rows_.size() && rows_[row].summary){setCollapsed(rows_[row].id,!collapsed(rows_[row]));event->accept();return;}}ChartView::mousePressEvent(event);}
+void GanttWidget::mouseMoveEvent(QMouseEvent *event){
+    const int id=hitTaskAt(event->position().toPoint());
+    if(id){
+        auto span=data_.project.schedule.dates.value(id);
+        setToolTip(data_.tasks[id].displayName(rows_[rowIndex(id)].summary)+"\n开始："+span.start.toString("yyyy-MM-dd HH:mm")+"\n完成："+span.finish.toString("yyyy-MM-dd HH:mm")+"\n"+data_.project.schedule.reasons.value(id));
+    }else setToolTip({});
+    ChartView::mouseMoveEvent(event);
+}
 
 int GanttWidget::rowIndex(int id) const{
     for(int i=0;i<rows_.size();++i)if(rows_[i].id==id)return i;
     return -1;
 }
 int GanttWidget::hitTaskAt(const QPoint &viewportPosition) const{
-    if(viewportPosition.y()<HeaderHeight)return 0;
-    int x=viewportPosition.x()+horizontalScrollBar()->value();
-    int y=viewportPosition.y()+verticalScrollBar()->value();
-    if(x<0 || x>fullContentSize().width() || y<HeaderHeight)return 0;
-    int index=(y-HeaderHeight)/RowHeight;
-    if(index<0 || index>=rows_.size())return 0;
-    return rows_[index].id;
+    if(!viewport()->rect().contains(viewportPosition) || viewportPosition.y()<HeaderHeight)return 0;
+    const int y=viewportPosition.y()+verticalScrollBar()->value();
+    const int index=(y-HeaderHeight)/RowHeight;
+    if(index>=rows_.size())return 0;
+    // Rows are disjoint. Even overlapping minimum-width spans belong to the same ID.
+    const int id=rows_[index].id;
+    if(viewportPosition.x()<LabelWidth)return id;
+    const QPoint point(viewportPosition.x()+horizontalScrollBar()->value(),y);
+    for(const auto &bar:bars_.value(id)){
+        if(!bar.contains(point))continue;
+        QPainterPath shape;
+        shape.addRoundedRect(bar,3,3);
+        if(shape.contains(point))return id;
+    }
+    return 0;
 }
 bool GanttWidget::revealTask(int id){
     if(!data_.tasks.contains(id))return false;
     if(!showMilestones_ && data_.tasks[id].type==pf::ActivityType::Milestone && !data_.childIds(id).size())return false;
+    if(maxDepth_ && rowIndex(id)<0){
+        setMaxDepth(std::nullopt);
+        emit levelsCleared();
+    }
     collapsed_.remove(id);
     expanded_.insert(id);
     int current=id;

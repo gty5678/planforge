@@ -26,6 +26,9 @@ public:
     QMap<int,QPair<int,int>> eventNumbers() const{return eventNumbers_;}
     int hitTaskAt(const QPoint &viewportPosition,bool *ambiguous=nullptr) const;
     bool revealTask(int id);
+    int visibleLevels() const{return visibleLevels_;}
+signals:
+    void visibleLevelsChanged(int levels);
 protected:
     void paintEvent(QPaintEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;

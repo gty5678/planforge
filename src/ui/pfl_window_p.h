@@ -8,6 +8,7 @@
 #include "charts/gantt_widget.h"
 #include "charts/network_widget.h"
 #include "planforge/text/project_document.h"
+#include <tuple>
 #include <QCalendarWidget>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -27,13 +28,21 @@ namespace pf::ui {
 class TaskItem final:public QTreeWidgetItem {
 public:
     using QTreeWidgetItem::QTreeWidgetItem;
+    static constexpr int PlanColumn=18;
     int chartOrder=0;
     bool operator<(const QTreeWidgetItem &other) const override {
         auto *task=dynamic_cast<const TaskItem *>(&other);
         if(!task)return QTreeWidgetItem::operator<(other);
         auto *tree=treeWidget();
         const int column=tree?tree->sortColumn():-1;
-        if(column<=0)return chartOrder<task->chartOrder;
+        if(column==PlanColumn)return chartOrder<task->chartOrder;
+        if(column==0){
+            const auto key=[](const TaskItem *row){
+                const auto id=row->data(0,Qt::UserRole);
+                return std::tuple(!id.isValid(),row->data(0,Qt::UserRole+1).toInt(),id.toInt(),row->chartOrder,row->text(1));
+            };
+            return key(this)<key(task);
+        }
         const auto a=data(column,Qt::UserRole+1),b=task->data(column,Qt::UserRole+1);
         if(a.isValid() && b.isValid()){
             if(a.typeId()==QMetaType::Double && b.typeId()==QMetaType::Double)return a.toDouble()<b.toDouble();
@@ -52,12 +61,16 @@ signals:
     void scheduleFinished();
     void scheduleFailed(QString diagnostic);
 public:
+    static inline const QString ActualsPage=QStringLiteral("actuals");
+    enum RecordRole {RecordId=Qt::UserRole,RecordLine,RecordSection,RecordKey};
+    static QStringList navigationKey(const text::Record &row);
     struct NavigationTarget {
         QString kind;      // task, event, resource, material, process, space, rule, record
         QString id;        // typed stable identifier (T1, EV2, C1, M1, ...)
         QString subpage;   // optional destination subpage
         QString section;   // optional record section for raw records/rules
-        int line=0;        // optional record identity
+        int line=0;        // current-document fallback
+        QStringList recordKey; // positional arguments and interval/time for repeated entries
         bool readOnly=false;
         QString sourceTag; // history/archive context; never edits the current project
     };

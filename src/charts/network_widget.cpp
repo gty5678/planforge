@@ -25,6 +25,7 @@ void NetworkWidget::setPreparedData(const ChartData &prepared) {
 void NetworkWidget::setVisibleLevels(int levels) {
     if (visibleLevels_==levels) return;
     visibleLevels_=levels;
+    emit visibleLevelsChanged(levels);
     if (!data_.project.tasks.isEmpty()) rebuildNetwork();
 }
 void NetworkWidget::rebuildNetwork() {
@@ -228,8 +229,7 @@ bool NetworkWidget::revealTask(int id){
     // The network projects summaries and leaf tasks only. Switch to all levels
     // when the current level filter hides the requested activity.
     if(!nodes_.contains(id) && visibleLevels_>0){
-        visibleLevels_=0;
-        rebuildNetwork();
+        setVisibleLevels(0);
     }
     return nodes_.contains(id);
 }

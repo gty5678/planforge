@@ -11,7 +11,7 @@
 #include <QMessageBox>
 
 namespace pf::ui {
-void populateAnalysisPanels(QTreeWidget *chain,QTreeWidget *bottleneck,const QJsonObject &report,const ScheduleResult &result);
+
 void PflWindow::filterIntervals(){
     auto day=crewMonth->selectedDate();
     for(int i=0;i<crewCalendar->topLevelItemCount();++i){
@@ -117,10 +117,12 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
     }
     filterIntervals();
     int order=0;
-    for(const auto &row:prepared.rows())if(auto *task=taskRows.value(row.id))
+    for(const auto &row:prepared.rows())if(auto *task=taskRows.value(row.id)){
         task->chartOrder=++order;
+        task->setText(TaskItem::PlanColumn,QString::number(order));
+    }
     auto scroll=rows->verticalScrollBar()->value();
-    rows->sortItems(0,Qt::AscendingOrder);
+    rows->sortItems(TaskItem::PlanColumn,Qt::AscendingOrder);
     rows->verticalScrollBar()->setValue(scroll);
     mark("timeline+sort");
     chartPages.publish(std::move(prepared),gantt,network,single,currentPageContent());

@@ -11,7 +11,6 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QHeaderView>
-#include <QInputDialog>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
@@ -30,6 +29,17 @@
 namespace pf::ui {
 using namespace forms;
 namespace {
+enum ConflictColumn {TaskColumn=1,ResourceColumn,SpaceColumn,MaterialColumn};
+enum ConflictRole {TargetKind=Qt::UserRole,TargetId};
+void linkCell(QTreeWidgetItem *row,int column,const QString &kind,const QString &id){
+    if(id.isEmpty())return;
+    row->setData(column,TargetKind,kind);
+    row->setData(column,TargetId,id);
+    row->setToolTip(column,"双击定位 "+id);
+    auto font=row->font(column);
+    font.setUnderline(true);
+    row->setFont(column,font);
+}
 QString recordKey(const text::Record &r){
     return r.at.entity.isEmpty()?value(r,"@id"):r.at.entity;
 }
@@ -257,7 +267,7 @@ QWidget *PflWindow::buildResourcesWorkspace(){
     resourceCalendarPage=new QWidget;
     resourceCalendarPage->setObjectName("resourceCalendarPage");
     auto *calLayout=new QVBoxLayout(resourceCalendarPage);
-    calLayout->addWidget(new QLabel("资源日历总览：显示资源每日出勤、容量与备注；可在“班组/设备”页选择资源后打开日历编辑器。"));
+    calLayout->addWidget(new QLabel("资源日历总览：显示资源每日出勤、容量与备注；请选择下方资源后编辑其日历。"));
     resourceCalendarSummary=new QTreeWidget;
     resourceCalendarSummary->setObjectName("resourceCalendarSummary");
     resourceCalendarSummary->setRootIsDecorated(false);
@@ -268,25 +278,13 @@ QWidget *PflWindow::buildResourcesWorkspace(){
     openCalendar->setObjectName("openResourceCalendar");
     calLayout->addWidget(openCalendar);
     connect(openCalendar,&QPushButton::clicked,this,[this]{
-        QString id;
-        if(auto *item=resourcesView->currentItem())id=item->text(0);
-        if(id.isEmpty()){
-            bool ok=false;
-            auto input=doc.snapshot();
-            QStringList choices;
-            QMap<QString,QString> labels;
-            if(input){
-                QMap<int,Resource> pool;
-                if(input->model.availableResources)for(const auto &r:*input->model.availableResources)pool[r.id]=r;
-                for(const auto &t:input->model.tasks)for(const auto &r:t.resources)pool[r.id]=r;
-                for(const auto &r:pool){labels[text::resourceId(r)]=text::resourceId(r)+" "+r.name;choices<<text::resourceId(r);}
-            }
-            if(choices.isEmpty())return;
-            auto chosen=QInputDialog::getItem(this,"资源日历","资源",[&]{QStringList l;for(auto k:choices)l<<labels.value(k);return l;}(),0,false,&ok);
-            if(!ok || chosen.isEmpty())return;
-            for(auto [k,label]:labels.asKeyValueRange())if(label==chosen){id=k;break;}
+        const auto selected=resourceCalendarSummary->selectedItems();
+        if(selected.isEmpty()){
+            statusBar()->showMessage("请先在日历总览选择资源",5000);
+            return;
         }
-        if(id.isEmpty())return;
+        const auto id=selected.first()->data(0,Qt::UserRole).toString();
+        if(id.isEmpty() || !resolveDraft(true))return;
         auto rev=doc.revision();
         calendarEditor(this,doc,id);
         if(doc.revision()!=rev)refresh();
@@ -622,7 +620,7 @@ QWidget *PflWindow::buildSiteWorkspace(){
         for(const auto &r:doc.records())if(r.at.section=="MATERIALS" && r.at.entity==item->text(0)){
             auto target=materialUsageDialog(this,doc,r);
             if(!target.isEmpty()){
-                NavigationTarget t;t.kind="task";t.id=target;t.subpage="actuals";
+                NavigationTarget t;t.kind="task";t.id=target;t.subpage=ActualsPage;
                 navigateTo(t);
             }
             return;
@@ -734,16 +732,14 @@ QWidget *PflWindow::buildAnalysisWorkspace(){
     bottleneckTree=new QTreeWidget;
     bottleneckTree->setObjectName("resourceBottlenecks");
     bottleneckTree->setRootIsDecorated(false);bottleneckTree->setAlternatingRowColors(true);
-    bottleneckTree->setHeaderLabels({"类型","任务/资源","对象","需求 / 可用","窗口","说明"});
+    bottleneckTree->setHeaderLabels({"类型","任务/事件","资源","空间","材料","需求 / 可用","窗口","说明"});
     bottleneckLayout->addWidget(bottleneckTree,1);
-    connect(bottleneckTree,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item,int){
+    connect(bottleneckTree,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item,int column){
         if(!item)return;
         NavigationTarget t;
-        auto kind=item->data(0,Qt::UserRole).toString();
-        auto obj=item->data(1,Qt::UserRole).toString();
-        auto task=item->data(2,Qt::UserRole).toString();
-        if(kind=="task" && !task.isEmpty()){t.kind=task.startsWith("EV")?"event":"task";t.id=task;navigateTo(t);return;}
-        if(kind=="resource" && !obj.isEmpty()){t.kind=obj.startsWith("M")?"material":"resource";t.id=obj;navigateTo(t);}
+        t.kind=item->data(column,TargetKind).toString();
+        t.id=item->data(column,TargetId).toString();
+        if(!t.id.isEmpty())navigateTo(t);
     });
     analysisTabs->addTab(analysisBottleneckPage,"资源瓶颈");
     analysisComparePage=new QWidget;
@@ -871,22 +867,30 @@ void PflWindow::refreshWorkspaceViews(){
     auto input=doc.snapshot();
     // Resource calendar overview
     if(resourceCalendarSummary){
+        const auto selected=resourceCalendarSummary->selectedItems();
+        const auto previous=selected.isEmpty()?QString():selected.first()->data(0,Qt::UserRole).toString();
         resourceCalendarSummary->clear();
         if(input){
             QMap<int,Resource> pool;
             if(input->model.availableResources)for(const auto &r:*input->model.availableResources)pool[r.id]=r;
-            for(const auto &t:input->model.tasks)for(const auto &r:t.resources)pool[r.id]=r;
-            for(auto r:pool){
+            else for(const auto &t:input->model.tasks)for(const auto &r:t.resources)pool[r.id]=r;
+            for(const auto &r:pool){
+                auto addDay=[&](const QStringList &cells){
+                    auto *row=new QTreeWidgetItem(resourceCalendarSummary,cells);
+                    row->setData(0,Qt::UserRole,text::resourceId(r));
+                    if(previous==text::resourceId(r) && !resourceCalendarSummary->currentItem())
+                        resourceCalendarSummary->setCurrentItem(row);
+                };
                 if(r.availabilityExceptions.isEmpty() && r.dailyCapacity.isEmpty()){
-                    new QTreeWidgetItem(resourceCalendarSummary,{text::resourceId(r),r.name,"默认规则","按项目日历",QString::number(r.capacity,'g',16),r.notes});
+                    addDay({text::resourceId(r),r.name,"默认规则","按项目日历",QString::number(r.capacity,'g',16),r.notes});
                     continue;
                 }
                 for(auto [day,available]:r.availabilityExceptions.asKeyValueRange())
-                    new QTreeWidgetItem(resourceCalendarSummary,{text::resourceId(r),r.name,day.toString(Qt::ISODate),available?"上班":"休息",
+                    addDay({text::resourceId(r),r.name,day.toString(Qt::ISODate),available?"上班":"休息",
                         QString::number(r.dailyCapacity.value(day,r.capacity),'g',16),r.notes});
                 for(auto [day,capacity]:r.dailyCapacity.asKeyValueRange())
                     if(!r.availabilityExceptions.contains(day))
-                        new QTreeWidgetItem(resourceCalendarSummary,{text::resourceId(r),r.name,day.toString(Qt::ISODate),"未设置",QString::number(capacity),r.notes});
+                        addDay({text::resourceId(r),r.name,day.toString(Qt::ISODate),"未设置",QString::number(capacity),r.notes});
             }
         }
         for(int c=0;c<5;++c)resourceCalendarSummary->resizeColumnToContents(c);
@@ -972,15 +976,29 @@ void PflWindow::openAdvancedRecords(){
                before==context() && ok(doc.removeRecord(index)))refresh();
         });
         Q_UNUSED(removeButton);
+        addButton("定位 PFL 源码",[this]{
+            auto *item=records->currentItem();
+            if(!item)return;
+            const int line=item->data(0,RecordLine).toInt();
+            for(const auto &r:doc.records())if(r.at.line==line && navigationKey(r)==item->data(0,RecordKey).toStringList()){
+                source->sync();
+                if(!source->locateRecord(r))break;
+                recordsWindow->hide();
+                navigate("source","editor");
+                return;
+            }
+            statusBar()->showMessage("记录已变化，无法定位源码",5000);
+        })->setObjectName("advancedLocateSource");
         bar->addStretch();
         layout->addLayout(bar);
         records->setParent(recordsWindow);
+        records->setHeaderLabels({"区段","记录字段"});
+        records->setColumnWidth(0,200);
         records->setRootIsDecorated(false);
         records->setAlternatingRowColors(true);
         layout->addWidget(records,1);
         recordsWindow->resize(900,560);
     }
-    refresh();
     recordsWindow->show();
     recordsWindow->raise();
     recordsWindow->activateWindow();
@@ -1017,24 +1035,23 @@ void populateAnalysisPanels(QTreeWidget *chain,QTreeWidget *bottleneck,const QJs
     }
     if(bottleneck){
         bottleneck->clear();
-        QMap<QString,QString> kindByTask;
+
         for(auto v:report["tasks"].toArray()){
             auto task=v.toObject();
             auto id=task["id"].toString(),name=task["name"].toString();
             for(auto cv:task["conflicts"].toArray()){
                 auto c=cv.toObject();
                 auto required=c["required"];auto available=c["available"];
-                QStringList obj;
                 auto res=c["resource_id"].toString();auto space=c["space_id"].toString();auto mat=c["material_id"].toString();
-                if(!res.isEmpty())obj<<res;if(!space.isEmpty())obj<<space;if(!mat.isEmpty())obj<<mat;
                 auto window=c["window"].toObject();
-                auto *row=new QTreeWidgetItem(bottleneck,{"资源/空间/材料",id+" "+name,obj.join(" / "),
+                auto *row=new QTreeWidgetItem(bottleneck,{"资源/空间/材料",id+" "+name,res,space,mat,
                     (required.isNull()?QString("—"):required.toVariant().toString())+" / "+(available.isNull()?QString("—"):available.toVariant().toString()),
                     window["start"].toString()+" → "+window["finish"].toString(),
                     c["code"].toString()+(c["blocking_tasks"].toArray().isEmpty()?QString():QStringLiteral("，阻塞 ")+QString::number(c["blocking_tasks"].toArray().size()))});
-                row->setData(0,Qt::UserRole,mat.isEmpty()?"resource":"material");
-                row->setData(1,Qt::UserRole,res.isEmpty()?space:res.isEmpty()?mat:res);
-                row->setData(2,Qt::UserRole,id);
+                linkCell(row,TaskColumn,id.startsWith("EV")?"event":"task",id);
+                linkCell(row,ResourceColumn,"resource",res);
+                linkCell(row,SpaceColumn,"space",space);
+                linkCell(row,MaterialColumn,"material",mat);
             }
         }
         for(auto v:report["resource_usage"].toArray()){
@@ -1043,15 +1060,14 @@ void populateAnalysisPanels(QTreeWidget *chain,QTreeWidget *bottleneck,const QJs
             if(util.isNull())continue;
             auto value=util.toDouble();
             if(value<=1.0)continue;
-            auto *row=new QTreeWidgetItem(bottleneck,{"资源瓶颈","资源用量",u["resource_id"].toString(),
+            auto *row=new QTreeWidgetItem(bottleneck,{"资源瓶颈","资源用量",u["resource_id"].toString(),"","",
                 QString::number(value,'g',6)+"（>1）",u["window"].toObject()["start"].toString()+" → "+u["window"].toObject()["finish"].toString(),
                 u["binding_count"].toVariant().toString()+" 项绑定约束"});
-            row->setData(0,Qt::UserRole,"resource");
-            row->setData(1,Qt::UserRole,u["resource_id"].toString());
+            linkCell(row,ResourceColumn,"resource",u["resource_id"].toString());
         }
         if(bottleneck->topLevelItemCount()==0)
-            new QTreeWidgetItem(bottleneck,{"提示","本次结果未报告资源/材料/空间瓶颈","—","—","—",result.isComplete()?"完整方案":"部分方案"});
-        for(int c=0;c<5;++c)bottleneck->resizeColumnToContents(c);
+            new QTreeWidgetItem(bottleneck,{"提示","本次结果未报告资源/材料/空间瓶颈","","","—","—","—",result.isComplete()?"完整方案":"部分方案"});
+        for(int c=0;c<bottleneck->columnCount()-1;++c)bottleneck->resizeColumnToContents(c);
     }
 }
 

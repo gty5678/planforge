@@ -5,6 +5,7 @@
 #include <QHeaderView>
 
 namespace pf::ui {
+void populateAnalysisPanels(QTreeWidget *chain,QTreeWidget *bottleneck,const QJsonObject &report,const ScheduleResult &result);
 inline void populateAnalysis(QTreeWidget *tree,const QJsonObject &report,const ScheduleResult &result){
     tree->clear();
     tree->setUniformRowHeights(true);

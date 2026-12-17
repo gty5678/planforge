@@ -25,6 +25,7 @@ public:
     int hitTaskAt(const QPoint &viewportPosition) const;
     bool revealTask(int id);
 signals:
+    void levelsCleared();
     void hierarchyChanged();
 protected:
     void paintEvent(QPaintEvent *event) override;

@@ -163,7 +163,11 @@ void PflWindow::refresh(){
     for(const auto &r:doc.records()){
         QStringList values;
         for(auto [key,f]:r.fields.asKeyValueRange())values<<key+"="+f.value;
-        new QTreeWidgetItem(records,{r.at.section,values.join("  ")});
+        auto *item=new QTreeWidgetItem(records,{r.at.section,values.join("  ")});
+        item->setData(0,RecordId,r.at.entity);
+        item->setData(0,RecordLine,r.at.line);
+        item->setData(0,RecordSection,r.at.section);
+        item->setData(0,RecordKey,navigationKey(r));
     }
     taskRows.clear();
     rows->clear();
@@ -187,9 +191,12 @@ void PflWindow::refresh(){
         QStringList cells;
         for(int i=0;i<taskColumnDefs().size();++i)cells<<QString();
         auto *item=new TaskItem(cells);
+        item->chartOrder=taskRows.size()+1;
+        item->setText(TaskItem::PlanColumn,QString::number(item->chartOrder));
         item->setText(0,text::activityId(a));
         item->setText(1,a.name);
         item->setData(0,Qt::UserRole,a.id);
+        item->setData(0,Qt::UserRole+1,a.type==ActivityType::Milestone?0:1);
         QString detail;
         item->setText(2,formatTaskDuration(a,nullptr,summary,&detail));
         item->setToolTip(1,detail);item->setToolTip(2,detail);

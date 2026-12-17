@@ -103,6 +103,15 @@ QVector<EntityChoice> collectEntities(const text::Input &input,const text::Proje
         out.append({"material",r.at.entity,value(r,"name"),"MATERIALS",QString("单位 %1 · 期初 %2").arg(value(r,"unit"),value(r,"opening"))});
     for(const auto &r:doc.records())if(r.at.section=="PROCESSES")
         out.append({"process",r.at.entity,value(r,"name"),"PROCESSES",QString("工种 %1 · 生产率 %2 %3/班组小时").arg(value(r,"trade"),value(r,"productivity"),value(r,"unit"))});
+    for(const auto &r:doc.records()){
+        const auto section=r.at.section;
+        if(section=="PATH_NODES" || section=="PATH_SEGMENTS" || section=="ROUTES"){
+            const auto detail=section=="PATH_NODES"?value(r,"type"):section=="ROUTES"?value(r,"trade"):
+                value(r,"from")+" → "+value(r,"to")+" · "+value(r,"resource");
+            const QString label=section=="PATH_NODES"?"路径节点":section=="PATH_SEGMENTS"?"路段":"路线";
+            out.append({"space",r.at.entity,value(r,"name"),section,label+" · "+detail});
+        }
+    }
     return out;
 }
 QString kindLabel(const QString &kind){
@@ -134,16 +143,17 @@ bool entitySelectorDialog(QWidget *parent,const text::ProjectDocument &doc,Navig
     auto *list=new QTreeWidget;list->setObjectName("entityList");
     list->setRootIsDecorated(false);list->setAlternatingRowColors(true);
     list->setHeaderLabels({"类型","编号","名称","说明"});
+    list->setColumnWidth(3,240);
     layout->addWidget(list,1);
     QVector<EntityChoice> shown;
     auto rebuild=[&]{
         shown.clear();list->clear();
         for(const auto &e:entities){
             if(kind->currentData().toString()!="" && kind->currentData().toString()!=e.kind)continue;
-            auto text=e.kind+" "+e.id+" "+e.name+" "+e.detail;
+            auto text=e.section+" "+e.kind+" "+e.id+" "+e.name+" "+e.detail;
             if(!text.contains(search->text().trimmed(),Qt::CaseInsensitive))continue;
             shown.append(e);
-            auto *item=new QTreeWidgetItem(list,{kindLabel(e.kind),e.id,e.name,e.detail});
+            new QTreeWidgetItem(list,{kindLabel(e.kind),e.id,e.name,e.detail});
         }
     };
     QObject::connect(kind,&QComboBox::currentIndexChanged,&dialog,rebuild);
@@ -167,6 +177,17 @@ bool entitySelectorDialog(QWidget *parent,const text::ProjectDocument &doc,Navig
     dialog.resize(620,460);
     return dialog.exec()==QDialog::Accepted && !target.id.isEmpty();
 }
+}
+
+QStringList PflWindow::navigationKey(const text::Record &row){
+    QStringList key{row.at.section};
+    for(const auto &field:text::sectionArguments().value(row.at.section))
+        key<<row.fields.value(field).value;
+    if(row.at.section=="ACTUAL_WORK" || row.at.section=="ACTUAL_OCCUPANCY")
+        key<<value(row,"start")<<value(row,"finish");
+    if(row.at.section=="ACTUAL_CONSUMPTION" || row.at.section=="DELIVERIES")
+        key<<value(row,"time")<<value(row,"source");
+    return key;
 }
 
 bool PflWindow::openEntitySelector(){
@@ -197,11 +218,21 @@ bool PflWindow::navigateTo(const NavigationTarget &target,QString *outsideReason
     auto input=doc.snapshot();
     if(!input)return fail("当前工程无效，无法定位");
     QString kind=target.kind,id=target.id;
+    if(!target.subpage.isEmpty()){
+        const bool supported=((kind=="task" || kind=="event") &&
+            QStringList{"properties",ActualsPage,"gantt","dual","single"}.contains(target.subpage))
+            || (kind=="resource" && target.subpage=="calendar")
+            || (kind=="process" && target.subpage=="processes")
+            || (kind=="space" && QStringList{"workfaces","nodes","segments","routes","states","conditions","effects"}.contains(target.subpage));
+        if(!supported)return fail("不支持的定位子页："+target.subpage);
+    }
+    if(!target.recordKey.isEmpty() && target.recordKey.first()!=target.section)
+        return fail("记录类型与定位目标不匹配");
     if(kind=="record" || kind=="rule"){
-        if(target.line>0){
+        if(target.line>0 && ((id.isEmpty() && target.recordKey.isEmpty()) || target.section=="DEPENDENCIES" || target.section.startsWith("SPACE_"))){
             const text::Record *found=nullptr;
             for(const auto &r:doc.records())if(r.at.line==target.line && (target.section.isEmpty()||r.at.section==target.section)){found=&r;break;}
-            if(!found)return fail("记录已删除或工程已变化，无法定位");
+            if(!found || (!id.isEmpty() && id!=recordKey(*found)))return fail("记录已删除或工程已变化，无法定位");
             id=recordKey(*found);
             if(target.section=="DEPENDENCIES"){
                 const auto predecessor=value(*found,"@id");
@@ -234,6 +265,7 @@ bool PflWindow::navigateTo(const NavigationTarget &target,QString *outsideReason
         for(int parent:ancestorsOf(doc,num))if(auto *p=taskRows.value(parent))p->setExpanded(true);
         item->setExpanded(true);
         rows->setCurrentItem(item);rows->scrollToItem(item);
+        if(target.subpage==ActualsPage){editTask(num,{},ActualsPage);return true;}
         if(target.subpage=="properties"){editTask(num);return true;}
         if(target.subpage=="gantt"||target.subpage=="dual"||target.subpage=="single")return locateTaskInChart(num,target.subpage);
         return true;
@@ -318,7 +350,7 @@ bool PflWindow::navigateTo(const NavigationTarget &target,QString *outsideReason
             auto pool=resourcePool(*input);
             const Resource *res=nullptr;
             for(const auto &r:pool)if(resourceKeyFor(r)==id){res=&r;break;}
-            if(!res)return fail("作业面或通道不存在或已删除："+id);
+            if(!res || !(res->servesAsWorkface() || res->type==ResourceType::Access))return fail("作业面或通道不存在或已删除："+id);
             navigate("space","workfaces");
             QString reason;
             if(!selectTreeRecord(spaceResourceView,resourceKeyFor(*res),target.line,&reason))return fail(reason);
@@ -327,7 +359,9 @@ bool PflWindow::navigateTo(const NavigationTarget &target,QString *outsideReason
         static const QHash<QString,QString> subMap{{"RESOURCES","workfaces"},{"PATH_NODES","nodes"},{"PATH_SEGMENTS","segments"},
             {"ROUTES","routes"},{"SPACE_STATE","states"},{"SPACE_CONDITIONS","conditions"},{"SPACE_EFFECTS","effects"}};
         if(!subMap.contains(section))return fail("对象不属于空间与路径工作区");
-        if(target.line>0){
+        const bool pathEntity=section=="PATH_NODES" || section=="PATH_SEGMENTS" || section=="ROUTES";
+        if(pathEntity && !findRecord(doc,section,id))return fail("路径对象不存在："+id);
+        if(!pathEntity && target.line>0){
             const auto *rec=findRecord(doc,section,{},target.line);
             if(!rec)return fail("空间记录已删除或工程已变化");
         }
@@ -336,34 +370,32 @@ bool PflWindow::navigateTo(const NavigationTarget &target,QString *outsideReason
             section=="ROUTES"?spaceRouteView:section=="SPACE_STATE"?spaceStateView:
             section=="SPACE_CONDITIONS"?spaceConditionView:spaceEffectView;
         QString reason;
-        if(!selectTreeRecord(view,id,target.line,&reason)){
+        if(!selectTreeRecord(view,id,pathEntity?0:target.line,&reason)){
             // Still allow selecting the first row when no specific id was supplied.
             if(id.isEmpty() && view && view->topLevelItemCount()){view->setCurrentItem(view->topLevelItem(0));return true;}
             return fail(reason);
         }
         return true;
     }
-    if(target.section=="ACTUALS" || target.section=="MATERIAL_DEMANDS" || target.section=="DELIVERIES" ||
-       target.section=="ACTUAL_CONSUMPTION" || target.section=="ACTUAL_WORK" || target.section=="REQUIREMENTS" || target.section=="ACTUAL_OCCUPANCY"){
-        const auto *rec=findRecord(doc,target.section,id,target.line);
-        if(!rec)return fail("现场记录不存在或已删除："+id);
-        openAdvancedRecords();
-        QString reason;
-        if(!selectTreeRecord(records,id,target.line,&reason))return fail(reason);
-        return true;
+    // Advanced records use a section-qualified key. A task ID alone is not
+    // unique for resource requirements, intervals or consumption records.
+    if(kind!="record" || target.section.isEmpty())return fail("不支持的记录类型");
+    QList<QTreeWidgetItem *> matches;
+    for(int i=0;i<records->topLevelItemCount();++i){
+        auto *row=records->topLevelItem(i);
+        if(row->data(0,RecordSection)!=target.section)continue;
+        if(!id.isEmpty() && row->data(0,RecordId)!=id)continue;
+        if(!target.recordKey.isEmpty() && row->data(0,RecordKey).toStringList()!=target.recordKey)continue;
+        matches<<row;
     }
-    // Raw advanced records: verify record identity before selecting.
-    if(target.line>0){
-        bool exists=false;
-        for(const auto &r:doc.records())if(r.at.line==target.line && (target.section.isEmpty()||r.at.section==target.section)){exists=true;break;}
-        if(!exists)return fail("记录已删除或工程已变化");
-    }
+    // Only use a current source line for records without a unique key.
+    const bool partialKey=target.recordKey.isEmpty() && target.section!="ACTUALS";
+    if(matches.size()>1 || (id.isEmpty() && target.recordKey.isEmpty()) || (partialKey && target.line>0))
+        matches.removeIf([&](auto *row){return row->data(0,RecordLine).toInt()!=target.line;});
+    if(matches.size()!=1)return fail("记录不存在或无法唯一定位："+id);
     openAdvancedRecords();
-    if(target.line<=0 && !id.isEmpty()){
-        bool exists=false;
-        for(const auto &r:doc.records())if((target.section.isEmpty()||r.at.section==target.section) && recordKey(r)==id){exists=true;break;}
-        if(!exists)return fail("记录不存在或已删除："+id);
-    }
+    records->setCurrentItem(matches.first());
+    records->scrollToItem(matches.first());
     return true;
 }
 

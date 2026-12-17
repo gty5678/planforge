@@ -144,7 +144,7 @@ void forms::calendarDialog(QWidget *parent,ProjectDocument &doc,QString resource
     summary->setAlignment(Qt::AlignTop|Qt::AlignLeft);
     layout->addWidget(summary);
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Ok)->setText("确定");
+    buttons->button(QDialogButtonBox::Ok)->setText(project?QStringLiteral("确定"):QStringLiteral("应用到 ")+resource);
     buttons->button(QDialogButtonBox::Cancel)->setText("取消");
     outer->addWidget(buttons);
 
