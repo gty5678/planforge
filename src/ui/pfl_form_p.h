@@ -119,7 +119,7 @@ public:
             if(box->isChecked()!=initial)put(r,key,box->isChecked()?"true":"false");
         });
     }
-    void reference(Record &r,QString key,QString label,const Document &source,QStringList sections){
+    QComboBox *reference(Record &r,QString key,QString label,const Document &source,QStringList sections){
         auto *box=new QComboBox;
         box->setObjectName(key);
         box->setEditable(true);
@@ -135,6 +135,7 @@ public:
             if(i>=0)put(r,key,box->itemData(i).toString());
             else put(r,key,box->currentText());
         });
+        return box;
     }
     void readFields(){for(auto &f:collect)f();}
     bool submit(){
@@ -164,7 +165,7 @@ inline bool confirmDisable(QWidget *parent,const ProjectDocument &doc,const QStr
         resourceReferences(doc,id).join("\n"),QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Yes;
 }
 void removeTemplate(QDialog &,ProjectDocument &,const Record &);
-void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr,QString owner={});
+void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr,QString owner={},bool incoming=false);
 void batchSite(QWidget *,ProjectDocument &,QString);
 void batchLinks(QWidget *,ProjectDocument &,bool);
 void sequenceDialog(QWidget *,ProjectDocument &);

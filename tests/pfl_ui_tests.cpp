@@ -194,6 +194,111 @@ private slots:
         pool->setCurrentItem(pool->topLevelItem(0));
         QVERIFY(!toggle->isEnabled() && !add->isEnabled());
     }
+    void p01TaskScope(){
+        QTemporaryDir dir;
+        QFile f(dir.filePath("scope.pfl"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\ndata_date=2026-11-03\n"
+                "[TASKS]\nT2 name=\"前\"\nT5 name=\"本任务\"\nT6 name=\"后\"\n[EVENTS]\nEV7 name=\"移交\"\n"
+                "[MATERIALS]\nM1 name=\"板\" unit=件 opening=5 opening_at=2026-11-02T08:00\n"
+                "[ACTUALS]\nT6 status=not_started # untouched\n[MATERIAL_DEMANDS]\nT6 M1 quantity=1 unit=件\n");
+        f.close();
+        ProjectDocument doc;
+        QVERIFY(doc.open(f.fileName()).empty());
+        auto operate=[&](QString section,QString label,int index,std::function<void(QDialog *)> fill,QString key="T5"){
+            QTimer::singleShot(0,[&]{
+                auto *manager=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                auto *tree=manager->findChild<QTreeWidget *>();
+                if(index>=0)tree->setCurrentItem(tree->topLevelItem(index));
+                for(auto *b:manager->findChildren<QPushButton *>())if(b->text()==label){
+                    QTimer::singleShot(0,manager,[&]{fill(qobject_cast<QDialog *>(QApplication::activeModalWidget()));});
+                    b->click();
+                    manager->reject();
+                    return;
+                }
+                manager->reject();
+                QFAIL("scope command missing");
+            });
+            pf::ui::manage(nullptr,doc,section,{},0,{},key);
+        };
+        for(QString section:{"ACTUALS","MATERIAL_DEMANDS"}){
+            auto before=doc.bytes();
+            for(bool modify:{false,true}){
+                operate(section,modify?"编辑":"新增",modify?0:-1,[&](QDialog *form){
+                    auto *task=form->findChild<QComboBox *>("@id");
+                    QVERIFY(!task->isEnabled() && task->currentText().contains("本任务"));
+                    if(section=="ACTUALS"){
+                        auto *status=form->findChild<QComboBox *>("status");
+                        status->setCurrentIndex(status->findData(modify?"cancelled":"not_started"));
+                    }else{
+                        auto *material=form->findChild<QComboBox *>("@material");
+                        material->setCurrentIndex(material->findData("M1"));
+                        form->findChild<QLineEdit *>("quantity")->setText(modify?"3":"2");
+                        form->findChild<QLineEdit *>("unit")->setText("件");
+                    }
+                    form->accept();
+                });
+                QVERIFY(doc.bytes().contains("T6 status=not_started # untouched"));
+                QVERIFY(doc.bytes().contains("T6 M1 quantity=1 unit=件"));
+                QVERIFY(doc.bytes().contains(section=="ACTUALS"?(modify?"T5 status=cancelled":"T5 status=not_started"):
+                            (modify?"T5 M1 quantity=3":"T5 M1 quantity=2")));
+            }
+            operate(section,"删除",0,[](QDialog *d){qobject_cast<QMessageBox *>(d)->button(QMessageBox::Yes)->click();});
+            QVERIFY(!doc.bytes().contains("T5 status=") && !doc.bytes().contains("T5 M1"));
+            QVERIFY(doc.undo() && doc.undo() && doc.undo());
+            QCOMPARE(doc.bytes(),before);
+        }
+        operate("ACTUALS","编辑",0,[](QDialog *d){
+            auto *task=d->findChild<QComboBox *>("@id");
+            d->reject();
+            QVERIFY(task->isEnabled() && task->currentData()=="T6");
+        },{});
+        auto edge=[&](bool incoming,QString peer,int index=-1,bool invalid=false){
+            operate("DEPENDENCIES",index>=0?"编辑":incoming?"添加前置任务":"添加后置任务",index,[&](QDialog *d){
+                auto *fixed=d->findChild<QComboBox *>(incoming?"@to":"@id");
+                auto *other=d->findChild<QComboBox *>(incoming?"@id":"@to");
+                QVERIFY(!fixed->isEnabled() && fixed->currentData()=="T5");
+                QVERIFY(other->isEnabled() && !other->isEditable() && other->findData("T5")==-1);
+                other->setCurrentIndex(other->findData(peer));
+                if(invalid)QTimer::singleShot(0,[d]{
+                    QApplication::activeModalWidget()->close();
+                    QTimer::singleShot(0,d,&QDialog::reject);
+                });
+                d->accept();
+            });
+        };
+        auto unchanged=doc.bytes();
+        operate("ACTUALS","新增",-1,[](QDialog *d){
+            auto *task=d->findChild<QComboBox *>("@id");
+            task->setCurrentIndex(task->findData("T6"));
+            QTimer::singleShot(0,[]{QApplication::activeModalWidget()->close();});
+            d->accept();
+        });
+        QCOMPARE(doc.bytes(),unchanged);
+        edge(true,"T2");
+        QVERIFY(doc.bytes().contains("T2 -> T5"));
+        edge(false,"T6");
+        auto both=doc.bytes();
+        QVERIFY(both.contains("T5 -> T6"));
+        QVERIFY(doc.undo() && !doc.bytes().contains("T5 -> T6"));
+        QVERIFY(doc.redo());
+        QCOMPARE(doc.bytes(),both);
+        edge(false,"T99",-1,true);
+        QCOMPARE(doc.bytes(),both);
+        edge(false,"T2",-1,true);
+        QCOMPARE(doc.bytes(),both);
+        edge(true,"EV7",0);
+        QVERIFY(doc.bytes().contains("EV7 -> T5"));
+        QVERIFY(doc.undo());
+        edge(false,"EV7",1);
+        QVERIFY(doc.bytes().contains("T5 -> EV7"));
+        QVERIFY(doc.undo());
+        QVERIFY(doc.save().empty());
+        ProjectDocument reopened;
+        QVERIFY(reopened.open(f.fileName()).empty());
+        QCOMPARE(reopened.bytes(),both);
+        QCOMPARE(reopened.snapshot()->model.dependencies.size(),2);
+    }
     void p0Commands(){
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);

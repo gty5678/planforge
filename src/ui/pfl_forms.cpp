@@ -189,13 +189,13 @@ void projectSettings(QWidget *parent,ProjectDocument &doc,SettingsPage page){
     }
 }
 namespace forms {
-void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::optional<Record> original,QVector<Change> *batch,QString owner){
+void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::optional<Record> original,QVector<Change> *batch,QString owner,bool incoming){
     auto rev=doc.revision();
     auto source=doc.records();
     auto r=original.value_or(Record{});
     r.at.section=section;
     if(!owner.isEmpty() && (section=="ACTUALS" || section=="DEPENDENCIES" || section=="MATERIAL_DEMANDS")){
-        put(r,"@id",owner);
+        if(!original)put(r,section=="DEPENDENCIES" && incoming?"@to":"@id",owner);
     }else if(!owner.isEmpty()){
         if(section=="STEP_LINKS")source.removeIf([&](const Record &step){
             return step.at.section=="WORK_STEPS" && value(step,"process")!=owner;
@@ -210,6 +210,26 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
     auto order=[&]{f.line(r,"sort_order","排序");};
     auto trade=[&]{f.line(r,"trade","默认工种",true,"杂工");};
     auto ref=[&](QString field,QString label,QString type){f.reference(r,field,label,source,{type});};
+    QString locked;
+    if(!owner.isEmpty() && (section=="ACTUALS" || section=="MATERIAL_DEMANDS" || section=="DEPENDENCIES")){
+        locked=section=="DEPENDENCIES" && value(r,"@to")==owner?"@to":"@id";
+        if(value(r,locked)!=owner)return;
+    }
+    auto taskReference=[&](QString key,QString label){
+        auto *box=f.reference(r,key,label,source,section=="DEPENDENCIES"?QStringList{"TASKS","EVENTS"}:QStringList{"TASKS"});
+        if(locked.isEmpty())return;
+        box->setEditable(false);
+        if(key==locked){
+            box->setEnabled(false);
+            return;
+        }
+        QSet<QString> summaries;
+        for(const auto &row:source)if(row.at.section=="TASKS")summaries.insert(value(row,"parent"));
+        for(int i=box->count()-1;i>0;--i){
+            auto endpoint=box->itemData(i).toString();
+            if(endpoint==owner || summaries.contains(endpoint))box->removeItem(i);
+        }
+    };
     auto link=[&]{
         f.line(r,"lag_days","间隔天数",false,"0");
         f.choice(r,"calendar","间隔日历",{"calendar_day","workday"},"calendar_day");
@@ -261,8 +281,8 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
         ref("deactivation","停用事件","EVENTS");
         notes();
     }else if(section=="DEPENDENCIES"){
-        f.reference(r,"@id","前置",source,{"TASKS","EVENTS"});
-        f.reference(r,"@to","后继",source,{"TASKS","EVENTS"});
+        taskReference("@id","前置");
+        taskReference("@to","后继");
         put(r,"@arrow","->");
         link();
     }else if(section=="PROCESSES" || section=="WORK_STEPS"){
@@ -355,7 +375,7 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
             f.choice(r,key,displayValue(key),{"","true","false"});
         f.row("",new QLabel("每条规则只选一项属性。"));
     }else{
-        if(section!="DELIVERIES")ref("@id","施工任务","TASKS");
+        if(section!="DELIVERIES")taskReference("@id","施工任务");
         if(section=="ACTUALS"){
             if(!original)put(r,"status","not_started");
             f.choice(r,"status","执行状态",{"unknown","not_started","in_progress","suspended","completed","cancelled"});
@@ -387,6 +407,10 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
         }
     }
     while(f.submit()){
+        if(!locked.isEmpty() && (value(r,locked)!=owner || rev!=doc.revision())){
+            QMessageBox::warning(parent,"任务范围已变化","未提交，请重新选择任务。");
+            return;
+        }
         if(!original){
             if(section=="RESOURCES"){
                 auto type=value(r,"type");

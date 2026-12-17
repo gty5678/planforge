@@ -179,7 +179,7 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
     layout->addWidget(list);
     auto *actions=new QHBoxLayout;
     layout->addLayout(actions);
-    if(section=="DEPENDENCIES")list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    if(section=="DEPENDENCIES" && taskKey.isEmpty())list->setSelectionMode(QAbstractItemView::ExtendedSelection);
     Document entries;
     quint64 rev=0;
     auto reload=[&]{
@@ -259,10 +259,10 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
         }
         if(section=="DEPENDENCIES"){
             auto input=doc.snapshot();
-            QMap<int,QString> tasks;
-            for(const auto &a:input->model.tasks)tasks[a.id]=names.value(activityId(a));
+            QMap<int,QString> tasks,keys;
+            for(const auto &a:input->model.tasks){keys[a.id]=activityId(a);tasks[a.id]=names.value(keys[a.id]);}
             for(const auto &d:input->model.dependencies)if((d.templateRelationId || d.workTemplateStepRelationId) &&
-                (taskKey.isEmpty() || taskKey=="T"+QString::number(d.predecessor) || taskKey=="T"+QString::number(d.successor)))
+                (taskKey.isEmpty() || taskKey==keys[d.predecessor] || taskKey==keys[d.successor]))
                 append({tasks[d.predecessor],tasks[d.successor],d.templateRelationId?"工序继承":"步骤继承",
                         displayValue(d.category),QString::number(d.lagDays),displayValue(token(d.calendar))},nullptr);
         }
@@ -289,7 +289,10 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
         });
         return b;
     };
-    button("新增",[&](int){editBusiness(&dialog,doc,section,{},nullptr,taskKey);});
+    if(section=="DEPENDENCIES" && !taskKey.isEmpty()){
+        button("添加前置任务",[&](int){editBusiness(&dialog,doc,section,{},nullptr,taskKey,true);});
+        button("添加后置任务",[&](int){editBusiness(&dialog,doc,section,{},nullptr,taskKey);});
+    }else button("新增",[&](int){editBusiness(&dialog,doc,section,{},nullptr,taskKey);});
     if(taskKey.isEmpty() && (section.startsWith("ACTUAL") || section.startsWith("SPACE_") ||
        section=="MATERIAL_DEMANDS" || section=="DELIVERIES" || section=="REQUIREMENTS"))
         button("批量新增",[&](int){batchSite(&dialog,doc,section);});
@@ -303,7 +306,7 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
         button("实例查询",[&](int i){
             if(i>=0)showInstances(&dialog,doc,section=="PROCESSES"?"process":section=="ROUTES"?"route":"step",entries[i].at.entity);
         });
-    auto *edit=button("编辑",[&](int i){if(i>=0 && list->selectedItems().size()==1)editBusiness(&dialog,doc,section,entries[i]);});
+    auto *edit=button("编辑",[&](int i){if(i>=0 && list->selectedItems().size()==1)editBusiness(&dialog,doc,section,entries[i],nullptr,taskKey);});
     QObject::connect(list,&QTreeWidget::itemDoubleClicked,edit,&QPushButton::click);
     if(section=="RESOURCES")button("资源日历",[&](int i){if(i>=0)calendarEditor(&dialog,doc,entries[i].at.entity);});
     button("删除",[&](int i){
@@ -316,6 +319,8 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
             return;
         }
         auto r=entries[i];
+        if(!taskKey.isEmpty() && value(r,"@id")!=taskKey &&
+           (section!="DEPENDENCIES" || value(r,"@to")!=taskKey))return;
         if(section=="ROUTES" || section=="PROCESSES"){removeTemplate(dialog,doc,r);return;}
         const auto refs=section=="RESOURCES"?resourceReferences(doc,r.at.entity):QStringList{};
         if(!refs.empty()){QMessageBox::information(&dialog,"请先处理资源引用",refs.join("\n"));return;}
