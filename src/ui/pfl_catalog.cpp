@@ -10,6 +10,31 @@
 
 namespace pf::ui {
 using namespace forms;
+static QString resourceLinks(const ProjectDocument &doc,const QString &resource){
+    const auto input=doc.snapshot();
+    if(!input)return "项目尚未通过解析和校验，无法查询关联任务。";
+    QMap<QString,QStringList> links;
+    auto add=[&](const QString &id,const QString &kind){
+        if(!links[id].contains(kind))links[id]<<kind;
+    };
+    for(const auto &r:doc.records()){
+        const auto id=value(r,"@id");
+        if(r.at.section=="ACTUALS" && value(r,"crew")==resource)add(id,"实际班组");
+        if(value(r,"@resource")!=resource)continue;
+        if(r.at.section=="REQUIREMENTS")add(id,"资源需求");
+        else if(r.at.section=="ACTUAL_OCCUPANCY")add(id,"实际占用");
+        else if(r.at.section=="SPACE_CONDITIONS")add(id,"空间前提");
+        else if(r.at.section=="SPACE_EFFECTS")add(id,"完成效果");
+    }
+    QStringList rows;
+    for(const auto &task:input->model.tasks){
+        const auto id=text::activityId(task);
+        for(const auto &binding:task.resources)
+            if(text::resourceId(binding)==resource)add(id,"直接绑定");
+        if(links.contains(id))rows<<id+"  "+task.name+"  ·  "+links.value(id).join("、");
+    }
+    return rows.isEmpty()?QString("没有关联任务或事件"):rows.join("\n");
+}
 static void transfer(QWidget *parent,ProjectDocument &doc,const ProjectDocument &source){
     auto rev=doc.revision();
     QDialog dialog(parent);
@@ -339,18 +364,7 @@ QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::fun
             button(actions,"关联任务",[&,table]{
                 if(!table->currentItem())return;
                 auto resource=table->currentItem()->text(0);
-                QStringList names;
-                if(auto input=doc.snapshot()){
-                    for(const auto &a:input->model.tasks){
-                        bool found=false;
-                        for(const auto &q:a.requirements)found|=q.resourceId==resource.mid(1).toInt();
-                        for(const auto &r:a.resources)found|=text::resourceId(r)==resource;
-                        if(found)names<<text::activityId(a)+"  "+a.name;
-                    }
-                }
-                for(const auto &r:doc.records())if(r.at.section.startsWith("ACTUAL") &&
-                    (value(r,"crew")==resource || value(r,"@resource")==resource))names<<value(r,"@id")+"  "+r.at.section;
-                QMessageBox::information(&dialog,resource+" · 关联任务",names.isEmpty()?"没有直接关联任务":names.join("\n"));
+                QMessageBox::information(&dialog,resource+" · 关联任务",resourceLinks(doc,resource));
             });
         }
         actions->addStretch();

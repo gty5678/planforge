@@ -4004,6 +4004,40 @@ private slots:
             pf::ui::forms::editBusiness(nullptr,doc,section,{});
         }
     }
+    void p111ResourceLinks(){
+        QTemporaryDir dir;
+        ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("links.pfl")).empty());
+        QByteArray source="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+            "[RESOURCES]\nS1 type=workface name=\"现场\"\nS2 type=workface name=\"二区\"\n"
+            "[TASKS]\nT1 name=\"甲\"\n[EVENTS]\nEV2 name=\"移交\"\n[REQUIREMENTS]\nT1 S1 demand=1\n"
+            "[ACTUALS]\nT1 status=in_progress start=2026-11-02T08:00\n"
+            "[ACTUAL_OCCUPANCY]\nT1 S1 start=2026-11-02T08:00 finish=2026-11-02T09:00\n"
+            "[SPACE_CONDITIONS]\nT1 S1 closed=false\n[SPACE_EFFECTS]\nEV2 S1 accessible=true\n";
+        auto errors=doc.replaceText(doc.revision(),source);
+        if(!errors.empty())QFAIL(qPrintable(errors.first().message));
+        QStringList results;
+        QTimer::singleShot(0,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            auto *table=dialog->findChild<QTreeWidget *>("catalogPage_RESOURCES");
+            for(QString id:{"S1","S2"}){
+                table->setCurrentItem(table->findItems(id,Qt::MatchExactly).value(0));
+                for(auto *b:dialog->findChildren<QPushButton *>())if(b->text()=="关联任务"){
+                    QTimer::singleShot(0,[&]{
+                        auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                        results<<box->text();box->accept();
+                    });
+                    b->click();
+                }
+            }
+            dialog->reject();
+        });
+        pf::ui::catalogWorkspace(nullptr,doc,true,[](int,bool){});
+        QCOMPARE(results.size(),2);
+        QCOMPARE(results.first().count("T1"),1);
+        for(auto key:{"资源需求","实际占用","空间前提","EV2","完成效果"})QVERIFY(results.first().contains(key));
+        QVERIFY(results.last().contains("没有"));
+    }
     void p11SpatialStateDisplay(){
         QTemporaryDir dir;
         ProjectDocument doc;
