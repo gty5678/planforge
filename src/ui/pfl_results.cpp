@@ -95,7 +95,7 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
     rows->sortItems(0,Qt::AscendingOrder);
     rows->verticalScrollBar()->setValue(scroll);
     mark("timeline+sort");
-    chartPages.publish(std::move(prepared),gantt,network,single,tabs->currentWidget());
+    chartPages.publish(std::move(prepared),gantt,network,single,currentPageContent());
     mark("visibleChart");
     for(auto *chart:QList<ChartView *>{gantt,network,single})chart->setEnabled(true);
     populateAnalysis(analysis,view.report,result);

@@ -11,12 +11,14 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTimer>
+#include <QToolBar>
 
 namespace pf::ui {
 class TaskItem final:public QTreeWidgetItem {
@@ -85,6 +87,10 @@ private:
     GanttWidget *gantt=new GanttWidget;
     NetworkWidget *network=new NetworkWidget;
     QTabWidget *tabs=new QTabWidget;
+    QHash<QWidget *,QWidget *> contentPages,pageContents;
+    QWidget *addPage(QWidget *content,QToolBar *bar);
+    void showPage(QWidget *content);
+    QWidget *currentPageContent() const;
     QString preferenceKey() const;
     void applyDepth();
     void updateActions();

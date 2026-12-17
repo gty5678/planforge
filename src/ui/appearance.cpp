@@ -13,8 +13,8 @@ QString pythonApplicationStyle() {
 QMainWindow, QWidget { background: #f4f6f8; color: #263238; font-size: 14px; }
 QLabel#Title { font-size: 22px; font-weight: 700; color: #17324d; }
 QLabel#projectFinish { background: #17324d; color: white; border-radius: 7px; padding: 5px 14px; font-size: 15px; font-weight: 700; }
-QLineEdit, QDateEdit, QDateTimeEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit { background: white; border: 1px solid #cbd6dd; border-radius: 5px; padding: 7px; }
-QPushButton { background: white; border: 1px solid #c5d0d8; border-radius: 5px; padding: 8px 13px; }
+QLineEdit, QDateEdit, QDateTimeEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit { background: white; border: 1px solid #cbd6dd; border-radius: 5px; padding: 5px 6px; }
+QPushButton { background: white; border: 1px solid #c5d0d8; border-radius: 5px; padding: 4px 9px; font-size: 13px; }
 QPushButton:hover { background: #edf3f7; }
 QPushButton:disabled { background: #eceff1; color: #9aa5ab; border-color: #d8dee2; }
 QPushButton#PrimaryButton, QPushButton[primary="true"] { background: #2374ab; color: white; border-color: #2374ab; }

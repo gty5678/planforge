@@ -60,7 +60,7 @@ class PflUiTests:public QObject {
 private slots:
     void offlineHelp(){
         QVERIFY(QFile::exists(":/pfl/docs/LANGUAGE_SPEC.md"));
-        for(auto file:{"minimal.pf","02-dependencies.pfl","03-crew-leveling.pfl","04-site-constraints.pfl","construction.pf","native.pfl","coverage.pf"}){
+        for(auto file:{"minimal.pf","02-dependencies.pfl","03-crew-leveling.pfl","04-site-constraints.pfl","05-concrete-pour.pfl","construction.pf","native.pfl","coverage.pf"}){
             QFile f(":/pfl/examples/"+QString(file));
             QVERIFY(f.open(QIODevice::ReadOnly));
             QVERIFY(pf::text::parse(f.readAll(),file).input);
@@ -446,7 +446,7 @@ private slots:
             if(manager)QVERIFY(selected);
             else{
                 auto tree=w.findChild<QTreeWidget *>(s=="TASKS"?"taskTree":"resourceTree");
-                QCOMPARE(tabs->currentWidget(),tree);
+                QVERIFY(tabs->currentWidget()==tree || tabs->currentWidget()->isAncestorOf(tree));
                 QVERIFY(tree->currentItem());
                 QCOMPARE(tree->currentItem()->text(0),r.at.entity);
                 for(auto a:tree->actions())if(a->objectName()=="locateSource")a->trigger();
@@ -1268,7 +1268,7 @@ private slots:
         w->show();
         QApplication::processEvents();
         auto tab=w->findChild<QTabWidget *>();
-        tab->setCurrentWidget(w->findChild<GanttWidget *>());
+        tab->setCurrentWidget(w->findChild<GanttWidget *>()->parentWidget());
         QSignalSpy done(w.get(),SIGNAL(scheduleFinished()));
         QElapsedTimer t;t.start();
         QTimer pulse;
@@ -1285,7 +1285,7 @@ private slots:
         auto grab=t.nsecsElapsed()-elapsed;
         auto *dual=w->findChild<NetworkWidget *>("doubleArrow");
         auto start=t.nsecsElapsed();
-        tab->setCurrentWidget(dual);
+        tab->setCurrentWidget(dual->parentWidget());
         QApplication::processEvents();
         auto switched=t.nsecsElapsed();
         bool exported=false;
@@ -1964,7 +1964,7 @@ private slots:
             QCOMPARE(tree->currentItem()->text(0),"T3");
             QVERIFY(tree->topLevelItem(0)->isExpanded());
             search->clear();
-            tabs->setCurrentWidget(single);
+            tabs->setCurrentWidget(single->parentWidget());
             QVERIFY(!window->windowTitle().contains('*'));
             tree->topLevelItem(0)->setExpanded(false);
             QTimer::singleShot(0,[]{
@@ -1976,7 +1976,7 @@ private slots:
                 form->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
             });
             trigger("项目设置");
-            QCOMPARE(tabs->currentWidget(),single);
+            QCOMPARE(tabs->currentWidget(),single->parentWidget());
             QVERIFY(!tree->topLevelItem(0)->isExpanded());
             QVERIFY(!single->isEnabled());
             trigger("保存");
@@ -2081,7 +2081,7 @@ private slots:
         QVERIFY(window);
         window->show();
         auto *tabs=window->findChild<QTabWidget *>();
-        auto *rows=qobject_cast<QTreeWidget *>(tabs->widget(0));
+        auto *rows=window->findChild<QTreeWidget *>("taskTree");
         QCOMPARE(rows->topLevelItemCount(),1);
         auto trigger=[&](QString name){
             for(auto *action:window->findChildren<QAction *>())if(action->text()==name){
@@ -2158,7 +2158,7 @@ private slots:
         trigger("排程");
         QTRY_VERIFY(!rows->topLevelItem(0)->text(4).isEmpty());
         QCOMPARE(tabs->currentIndex(),0);
-        auto *gantt=qobject_cast<GanttWidget *>(tabs->widget(1));
+        auto *gantt=window->findChild<GanttWidget *>("gantt");
         QVERIFY(gantt);
         auto expected=pf::text::solve(*doc.snapshot());
         QVERIFY(expected.dates.contains(9));

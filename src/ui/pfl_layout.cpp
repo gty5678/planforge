@@ -78,15 +78,32 @@ void PflWindow::instantiateTemplate(int id,bool route){
     if(prompt.exec()==QMessageBox::Ok && original==context())acceptPreview(this,doc,std::move(draft));
 }
 
+QWidget *PflWindow::addPage(QWidget *content,QToolBar *bar){
+    auto *page=new QWidget;
+    auto *layout=new QVBoxLayout(page);
+    layout->setContentsMargins(0,0,0,0);
+    layout->setSpacing(0);
+    layout->addWidget(bar);
+    layout->addWidget(content,1);
+    pageContents.insert(page,content);
+    contentPages.insert(content,page);
+    return page;
+}
+
+void PflWindow::showPage(QWidget *content){tabs->setCurrentWidget(contentPages.value(content,content));}
+
+QWidget *PflWindow::currentPageContent() const{return pageContents.value(tabs->currentWidget(),tabs->currentWidget());}
+
 PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     solver.solveStarted=[this]{emit scheduleStarted();};
     setWindowIcon(applicationIcon());
     setStyleSheet(pythonApplicationStyle()+QStringLiteral(
-        "QToolBar { background:#f4f6f8; border:none; spacing:5px; padding:4px; }"
-        "QToolButton { background:white; border:1px solid #c5d0d8; border-radius:5px; padding:7px; }"
+        "QToolBar { background:#f4f6f8; border:none; spacing:3px; padding:2px; }"
+        "QToolButton { background:white; border:1px solid #c5d0d8; border-radius:4px; padding:3px 6px; font-size:13px; }"
         "QToolButton:hover { background:#e2eff9; } QToolButton:checked { background:#cce5f7; }"
         "QToolButton:disabled { background:#eceff1; color:#9aa5ab; }"
-        "QToolButton#primary { background:#2374ab; color:white; }"
+        "QToolButton#primary { background:#2374ab; color:white; padding:4px 10px; font-weight:600; }"
+        "QToolBar QLineEdit, QToolBar QSpinBox { font-size:13px; padding:3px 5px; }"
         "QTreeWidget::item { min-height:26px; }"));
     setContentsMargins(12,6,12,8);
     tabs->setObjectName("contentTabs");
@@ -119,14 +136,26 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     crewCalendar->setHeaderLabels({"班组","任务","开始","结束","来源"});
     crewCalendar->setSortingEnabled(true);
     for(int column:{1,2,3})crewCalendar->setColumnWidth(column,190);
-    tabs->addTab(rows,"任务");
-    tabs->addTab(gantt,"横道图");
-    tabs->addTab(network,"双代号时标网络图");
-    tabs->addTab(single,"单代号时标网络图");
-    tabs->addTab(resourcesView,"施工资源");
     gantt->setObjectName("gantt");
     network->setObjectName("doubleArrow");
     single->setObjectName("singleNode");
+    auto *taskBar=new QToolBar("任务",this);
+    taskBar->setObjectName("taskBar");
+    taskBar->setMovable(false);
+    taskBar->setIconSize(QSize(16,16));
+    QHash<ChartView *,QToolBar *> chartBars;
+    for(auto *chart:QList<ChartView *>{gantt,network,single}){
+        auto *controls=new QToolBar(chart->objectName(),this);
+        controls->setObjectName(chart->objectName()+"Controls");
+        controls->setMovable(false);
+        controls->setIconSize(QSize(16,16));
+        chartBars.insert(chart,controls);
+    }
+    tabs->addTab(addPage(rows,taskBar),"任务");
+    tabs->addTab(addPage(gantt,chartBars.value(gantt)),"横道图");
+    tabs->addTab(addPage(network,chartBars.value(network)),"双代号时标网络图");
+    tabs->addTab(addPage(single,chartBars.value(single)),"单代号时标网络图");
+    tabs->addTab(resourcesView,"施工资源");
     records->setHeaderLabels({"分区","字段"});
     records->setColumnWidth(0,220);
     tabs->addTab(records,"工程记录");
@@ -169,7 +198,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     auto showSource=[this](text::Record r){
         source->sync();
         if(!source->locateRecord(r)){statusBar()->showMessage("尚未应用或无法唯一定位",5000);return;}
-        tabs->setCurrentWidget(source);
+        showPage(source);
     };
     source->navigate=[this,showSource](const text::Record &r){
         if(editing)return;
@@ -178,19 +207,19 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             auto item=taskRows.value(id.mid(s=="EVENTS"?2:1).toInt());
             if(!item)return;
             for(auto p=item->parent();p;p=p->parent())p->setExpanded(true);
-            tabs->setCurrentWidget(rows);rows->setCurrentItem(item);rows->scrollToItem(item);
+            showPage(rows);rows->setCurrentItem(item);rows->scrollToItem(item);
         }else if(s=="RESOURCES"){
             for(int i=0;i<resourcesView->topLevelItemCount();++i){
                 auto item=resourcesView->topLevelItem(i);
                 if(item->data(0,Qt::UserRole).toString()!=id)continue;
-                tabs->setCurrentWidget(resourcesView);resourcesView->setCurrentItem(item);resourcesView->scrollToItem(item);return;
+                showPage(resourcesView);resourcesView->setCurrentItem(item);resourcesView->scrollToItem(item);return;
             }
             statusBar()->showMessage("推导资源池中没有独立条目",5000);
         }else if(s=="PROCESSES" || s=="DEPENDENCIES"){
             QScopedValueRollback lock(editing,true);
             manage(this,doc,s,{},r.at.line,showSource);
         }else{
-            tabs->setCurrentWidget(records);
+            showPage(records);
             for(int i=0;i<doc.records().size();++i)if(doc.records()[i].at.line==r.at.line)records->setCurrentItem(records->topLevelItem(i));
         }
     };
@@ -239,7 +268,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
                 QMenu menu(this);
                 auto action=menu.addAction("定位 PFL 源码");
                 if(menu.exec(chart->viewport()->mapToGlobal(p))==action){
-                    if(source->locate(destination))tabs->setCurrentWidget(source);
+                    if(source->locate(destination))showPage(source);
                     else statusBar()->showMessage("工程已改变或无法唯一定位",5000);
                 }
                 return;
@@ -254,11 +283,11 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         auto resource=item->data(3,Qt::UserRole).toString();
         if(column==3 && !resource.isEmpty()){
             auto found=resourcesView->findItems(resource,Qt::MatchExactly);
-            if(!found.empty()){tabs->setCurrentWidget(resourcesView);resourcesView->setCurrentItem(found.first());return;}
+            if(!found.empty()){showPage(resourcesView);resourcesView->setCurrentItem(found.first());return;}
         }
         auto key=item->data(0,Qt::UserRole).toString();
         for(auto *task:taskRows)if(task->text(0)==key){
-            tabs->setCurrentWidget(rows);rows->setCurrentItem(task);rows->scrollToItem(task);return;
+            showPage(rows);rows->setCurrentItem(task);rows->scrollToItem(task);return;
         }
     });
     auto *files=menuBar()->addMenu("文件");
@@ -279,7 +308,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
                 QString target;
                 run([&]{target=catalogWorkspace(this,doc,key=="SITE",[this](int id,bool route){instantiateTemplate(id,route);},showSource);});
                 if(!target.isEmpty())for(auto *item:taskRows)if(item->text(0)==target){
-                    tabs->setCurrentWidget(rows);
+                    showPage(rows);
                     rows->setCurrentItem(item);
                     rows->scrollToItem(item);
                     break;
@@ -342,6 +371,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     })->setShortcut(QKeySequence::HelpContents);
     auto *projectBar=addToolBar("工程");
     projectBar->setMovable(false);
+    projectBar->setIconSize(QSize(16,16));
     auto tool=[this](QToolBar *bar,QString key,QString icon){
         auto *action=findChild<QAction *>(key);
         action->setIcon(actionIcon(icon));
@@ -379,9 +409,6 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     };
     projectBar->addAction("撤销",this,[projectHistory]{projectHistory(true);})->setShortcut(QKeySequence::Undo);
     projectBar->addAction("重做",this,[projectHistory]{projectHistory(false);})->setShortcut(QKeySequence::Redo);
-    addToolBarBreak();
-    auto *taskBar=addToolBar("任务");
-    taskBar->setMovable(false);
     auto *bar=taskBar;
     depth->setRange(0,100);
     depth->setObjectName("taskDepth");
@@ -389,7 +416,6 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     depth->setPrefix("层级 ");
     bar->addWidget(depth);
     connect(depth,&QSpinBox::valueChanged,this,[this]{applyDepth();});
-    bar->addAction("应用层级",this,[this]{applyDepth();});
     bar->addAction(actionIcon("expand"),"展开",this,[this]{depth->setValue(0);applyDepth();});
     bar->addAction(actionIcon("collapse"),"收起",this,[this]{depth->setValue(1);applyDepth();});
     auto *search=new QLineEdit;
@@ -400,7 +426,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     connect(search,&QLineEdit::returnPressed,this,[=,this]{
         auto hits=rows->findItems(search->text(),Qt::MatchContains|Qt::MatchRecursive,1);
         if(!hits.isEmpty()){
-            tabs->setCurrentWidget(rows);
+            showPage(rows);
             auto *hit=hits[(hits.indexOf(rows->currentItem())+1)%hits.size()];
             for(auto *ancestor=hit->parent();ancestor;ancestor=ancestor->parent())ancestor->setExpanded(true);
             rows->setCurrentItem(hit);
@@ -514,7 +540,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         if(!resolveDraft(true))return;
         auto before=context();
         auto index=records->indexOfTopLevelItem(records->currentItem());
-        if(tabs->currentWidget()==records && index>=0 &&
+        if(currentPageContent()==records && index>=0 &&
             QMessageBox::question(this,"删除记录","确认删除当前记录？")==QMessageBox::Yes &&
             before==context() && ok(doc.removeRecord(index)))refresh();
     });
@@ -523,15 +549,17 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     });
     saveResult=files->addAction("保存结果",this,[this]{if(resolveDraft(true))resultDialog(true);});
     files->addAction("打开结果",this,[this]{if(resolveDraft())resultDialog(false);});
-    exportAction=projectBar->addAction(actionIcon("export"),"导出 PNG",this,[this]{
+    exportAction=new QAction(actionIcon("export"),"导出 PNG",this);
+    connect(exportAction,&QAction::triggered,this,[this]{
         if(!resolveDraft(true) || !current)return;
         auto before=context();
         auto file=QFileDialog::getSaveFileName(this,"导出图表","排程.png","PNG (*.png)");
         if(before!=context() || file.isEmpty() || !current || QFileInfo(file)==QFileInfo(path))return;
         try{
-            chartPages.ensure(tabs->currentWidget()==single || tabs->currentWidget()==network?tabs->currentWidget():gantt);
-            if(tabs->currentWidget()==single)single->exportFullImage(file);
-            else if(tabs->currentWidget()==network)network->exportFullImage(file);
+            auto *page=currentPageContent();
+            chartPages.ensure(page==single || page==network?page:gantt);
+            if(page==single)single->exportFullImage(file);
+            else if(page==network)network->exportFullImage(file);
             else gantt->exportFullImage(file);
         }catch(const std::exception &e){QMessageBox::warning(this,"导出失败",QString::fromUtf8(e.what()));}
     });
@@ -544,13 +572,12 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     connect(resourcesView,&QTreeWidget::itemDoubleClicked,this,[=,this](QTreeWidgetItem *item){
         run([this,key=item->text(0)]{manage(this,doc,"RESOURCES",key);},true);
     });
-    connect(tabs,&QTabWidget::currentChanged,this,[this,taskBar]{
-        chartPages.ensure(tabs->currentWidget());
-        taskBar->setVisible(tabs->currentWidget()==rows);
+    connect(tabs,&QTabWidget::currentChanged,this,[this]{
+        chartPages.ensure(currentPageContent());
+        updateActions();
     });
     for(auto *chart:QList<ChartView *>{gantt,network,single}){
-        auto *controls=addToolBar(chart->objectName());
-        controls->setMovable(false);
+        auto *controls=chartBars.value(chart);
         chartPreferences.append(chartControls(controls,chart));
         if(chart==gantt){
             tradeLegend->setObjectName("tradeLegend");
@@ -559,11 +586,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             controls->addWidget(tradeLegend);
         }else controls->addWidget(new QLabel(chart==single?"□ 活动　虚线为完成后开始　红框为控制活动":
             "○ 事件　箭线为工作　红色为控制链"));
-        controls->hide();
-        connect(tabs,&QTabWidget::currentChanged,this,[=,this]{
-            controls->setVisible(tabs->currentWidget()==chart);
-            updateActions();
-        });
+        controls->addAction(exportAction);
     }
     updateActions();
     debounce.setSingleShot(true);

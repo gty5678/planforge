@@ -28,7 +28,7 @@ void SourceEditor::showHelp(){
     for(auto s:schema.keys())help+="\n["+s+"]\n"+QString::fromUtf8(QJsonDocument(schema[s].toObject()).toJson());
     topic->addItem("语言规范与字段");
     topic->addItems({"README.md","minimal.pf","02-dependencies.pfl","03-crew-leveling.pfl",
-                     "04-site-constraints.pfl","construction.pf","native.pfl","coverage.pf"});
+                     "04-site-constraints.pfl","05-concrete-pour.pfl","construction.pf","native.pfl","coverage.pf"});
     connect(topic,&QComboBox::currentIndexChanged,&dialog,[&](int i){
         view->setPlainText(i?read("examples/"+topic->currentText()):help);
     });

@@ -5,6 +5,7 @@
 /cmake-build-*/
 /build-local.cmd
 /.workbuddy/
+/.workbuddy-ai/
 # In-source CMake / Ninja output
 /CMakeCache.txt
 /CMakeFiles/

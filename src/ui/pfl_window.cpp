@@ -31,7 +31,7 @@ void PflWindow::applyDepth(){
 void PflWindow::updateActions(){
     approveAction->setEnabled(current.has_value());
     saveResult->setEnabled(current.has_value());
-    exportAction->setEnabled(current && qobject_cast<ChartView *>(tabs->currentWidget()));
+    exportAction->setEnabled(current && qobject_cast<ChartView *>(currentPageContent()));
 }
 bool PflWindow::ok(const QVector<text::Diagnostic> &errors){
     if(errors.isEmpty())return true;
@@ -46,7 +46,7 @@ void PflWindow::title(){
 bool PflWindow::applyDraft(){
     auto rev=doc.revision();
     if(!source->apply()){
-        tabs->setCurrentWidget(source);
+        showPage(source);
         statusBar()->showMessage("未应用或保存。请等待校验完成，或查看源码诊断后重试。");
         return false;
     }

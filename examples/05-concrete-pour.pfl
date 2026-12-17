@@ -1,0 +1,91 @@
+# 一层 A/B/C 三区混凝土浇筑流水施工。
+# 每区按“钢筋绑扎 → 模板安装 → 混凝土浇筑 → 养护 → 验收”组织，三个区共用钢筋班、木工班、混凝土班和泵车。
+# 每个流水段钢筋 12t、模板 480m2、混凝土 160m3，按给定生产率各需 8 小时（一个工作日）。
+# 同一工种只有一个班组，因此 A/B/C 三区按工序依次错开一天；养护按自然时间连续 7 天。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="一层混凝土浇筑流水施工"
+start=2026-12-07T08:00
+objective=earliest
+resource_leveling=delay
+
+[CALENDAR]
+workdays=Mon,Tue,Wed,Thu,Fri
+sessions=08:00-12:00,13:00-17:00
+
+[TRADES]
+name="钢筋工" color="#8B5A2B" sort_order=1
+name="木工" color="#2E7D32" sort_order=2
+name="混凝土工" color="#1565C0" sort_order=3
+name="质检" color="#6A1B9A" sort_order=4
+
+[RESOURCES]
+C1 type=crew name="钢筋班" skills=钢筋工 capacity=1
+C2 type=crew name="木工班" skills=木工 capacity=1
+C3 type=crew name="混凝土班" skills=混凝土工 capacity=1
+E4 type=equipment name="混凝土泵车" capacity=1
+S5 type=workface name="一层A区作业面" capacity=1
+S6 type=workface name="一层B区作业面" capacity=1
+S7 type=workface name="一层C区作业面" capacity=1
+
+[TASKS]
+# A区
+T1 name="A区钢筋绑扎" mode=quantity quantity=12 unit=t productivity=1.5 trade=钢筋工 crew_required=true
+T2 name="A区模板安装" mode=quantity quantity=480 unit=m2 productivity=60 trade=木工 crew_required=true
+T3 name="A区混凝土浇筑" mode=quantity quantity=160 unit=m3 productivity=20 trade=混凝土工 crew_required=true
+T4 name="A区混凝土养护" type=wait mode=physical duration=7d calendar=elapsed
+T5 name="A区结构验收" type=inspection duration=2h trade=质检
+# B区
+T6 name="B区钢筋绑扎" mode=quantity quantity=12 unit=t productivity=1.5 trade=钢筋工 crew_required=true
+T7 name="B区模板安装" mode=quantity quantity=480 unit=m2 productivity=60 trade=木工 crew_required=true
+T8 name="B区混凝土浇筑" mode=quantity quantity=160 unit=m3 productivity=20 trade=混凝土工 crew_required=true
+T9 name="B区混凝土养护" type=wait mode=physical duration=7d calendar=elapsed
+T10 name="B区结构验收" type=inspection duration=2h trade=质检
+# C区
+T11 name="C区钢筋绑扎" mode=quantity quantity=12 unit=t productivity=1.5 trade=钢筋工 crew_required=true
+T12 name="C区模板安装" mode=quantity quantity=480 unit=m2 productivity=60 trade=木工 crew_required=true
+T13 name="C区混凝土浇筑" mode=quantity quantity=160 unit=m3 productivity=20 trade=混凝土工 crew_required=true
+T14 name="C区混凝土养护" type=wait mode=physical duration=7d calendar=elapsed
+T15 name="C区结构验收" type=inspection duration=2h trade=质检
+
+[EVENTS]
+EV16 name="一层结构移交" status=derived
+
+[DEPENDENCIES]
+T1 -> T2 category=process
+T2 -> T3 category=process
+T3 -> T4 category=process
+T4 -> T5 category=inspection
+T6 -> T7 category=process
+T7 -> T8 category=process
+T8 -> T9 category=process
+T9 -> T10 category=inspection
+T11 -> T12 category=process
+T12 -> T13 category=process
+T13 -> T14 category=process
+T14 -> T15 category=inspection
+T5 -> EV16 category=handover
+T10 -> EV16 category=handover
+T15 -> EV16 category=handover
+
+[REQUIREMENTS]
+T1 S5 occupancy=full
+T2 S5 occupancy=full
+T3 S5 occupancy=full
+T3 E4 occupancy=productive
+T4 S5 occupancy=full
+T5 S5 occupancy=full
+T6 S6 occupancy=full
+T7 S6 occupancy=full
+T8 S6 occupancy=full
+T8 E4 occupancy=productive
+T9 S6 occupancy=full
+T10 S6 occupancy=full
+T11 S7 occupancy=full
+T12 S7 occupancy=full
+T13 S7 occupancy=full
+T13 E4 occupancy=productive
+T14 S7 occupancy=full
+T15 S7 occupancy=full
