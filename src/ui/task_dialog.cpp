@@ -99,15 +99,7 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     traffic_=new QDoubleSpinBox;traffic_->setObjectName("trafficReduction");traffic_->setDecimals(8);traffic_->setRange(0,std::max(9999.,task.trafficReduction));traffic_->setValue(task.trafficReduction);initialTraffic_=traffic_->value();traffic_->setSuffix(" 容量");traffic_->setEnabled(occupancy_->currentData()=="reduce");connect(occupancy_,&QComboBox::currentIndexChanged,this,[this]{traffic_->setEnabled(occupancy_->currentData()=="reduce");});
     notes_=new QPlainTextEdit(task.notes);notes_->setObjectName("taskNotes");notes_->setMaximumHeight(90);
     spaces_=new QListWidget;spaces_->setObjectName("spatialResources");spaces_->setMaximumHeight(120);resources_=new QListWidget;resources_->setObjectName("operationalResources");resources_->setMaximumHeight(120);
-    QSet<int> selected;for(const auto &r:task.resources)selected.insert(r.id);
-    for(const auto &r:task.requirements)selected.insert(r.resourceId);
-    for(const auto &r:options.resources){
-        if(r.type==pf::ResourceType::Crew)continue;
-        auto *list=r.type==pf::ResourceType::Workface || r.type==pf::ResourceType::Access?spaces_:resources_;
-        QString type=r.type==pf::ResourceType::Workface?QStringLiteral("作业面"):r.type==pf::ResourceType::Access?(r.isWorkface?QStringLiteral("作业面＋路径"):QStringLiteral("通行区域")):r.type==pf::ResourceType::Equipment?QStringLiteral("设备"):r.type==pf::ResourceType::Inspector?QStringLiteral("检查人员"):QStringLiteral("资源");
-        auto *item=new QListWidgetItem("["+type+"] "+r.name+(r.enabled?QString():QStringLiteral("（已停用）")),list);item->setData(Qt::UserRole,r.id);item->setFlags(item->flags()|Qt::ItemIsUserCheckable);item->setCheckState(selected.contains(r.id)?Qt::Checked:Qt::Unchecked);
-        if(splitSummary_ && r.servesAsWorkface()) item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
-    }
+    appendResourceCandidates(options.resources);
     auto *body=new QWidget;auto *form=new QFormLayout(body);form_=form;
     form->addRow("任务名称 *",name_);form->addRow("上级任务",parent_);form->addRow("活动类型",type_);form->addRow("事件状态",eventStatus_);form->addRow("事件时间",eventTime_);form->addRow("所属工序",process_);form->addRow("工种",trade_);form->addRow("所需班组能力",crewRequirement_);form->addRow(QString(),independentCrew_);form->addRow(QString(),applyTrade_);
     form->addRow("工期模式",mode_);form->addRow(durationLabel,durationRow);
@@ -123,6 +115,52 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     connect(mode_,&QComboBox::currentIndexChanged,this,[this]{updateProduction();});
     connect(process_,&QComboBox::currentIndexChanged,this,[this]{updateProduction();});
     connect(type_,&QComboBox::currentIndexChanged,this,[this]{updateType();});connect(eventStatus_,&QComboBox::currentIndexChanged,this,[this]{updateType();});connect(trade_,&QComboBox::currentTextChanged,this,[this]{updateType();});updateType();if(summary_)type_->setEnabled(false);
+}
+
+void TaskDialog::enableResourceCreation(std::function<void()> create){
+    auto *panel=new QWidget;
+    auto *layout=new QVBoxLayout(panel);
+    layout->setContentsMargins(0,0,0,0);
+    auto *add=new QPushButton("新增资源…");
+    add->setObjectName("inlineAddResource");
+    add->setAutoDefault(false);
+    layout->addWidget(add);
+    resourceNote_=new QLabel("资源单独提交，取消任务后仍保留，可独立撤销。班组按工种自动分配。");
+    resourceNote_->setWordWrap(true);
+    resourceNote_->setTextFormat(Qt::PlainText);
+    layout->addWidget(resourceNote_);
+    int row;
+    QFormLayout::ItemRole role;
+    form_->getWidgetPosition(resources_,&row,&role);
+    form_->insertRow(row+1,panel);
+    auto visible=[this,panel]{form_->setRowVisible(panel,type_->currentData()!="milestone");};
+    connect(type_,&QComboBox::currentIndexChanged,panel,visible);
+    visible();
+    connect(add,&QPushButton::clicked,this,[this,create]{
+        if(type_->currentData()!="milestone")create();
+    });
+}
+
+void TaskDialog::appendResourceCandidates(const QVector<pf::Resource> &resources){
+    QSet<int> selected;for(const auto &r:original_.resources)selected.insert(r.id);
+    for(const auto &r:original_.requirements)selected.insert(r.resourceId);
+    if(resourceNote_){
+        QStringList crews;
+        for(const auto &r:resources)if(r.type==pf::ResourceType::Crew && r.enabled)crews<<r.name;
+        resourceNote_->setText("资源已独立提交，取消任务后仍保留。班组由排程器自动分配。"+
+            (crews.empty()?QString():QString("\n已启用班组：")+crews.join("、")));
+    }
+    QSet<int> known;
+    for(auto *list:{spaces_,resources_})for(int i=0;i<list->count();++i)
+        known.insert(list->item(i)->data(Qt::UserRole).toInt());
+    for(const auto &r:resources){
+        if(known.contains(r.id))continue;
+        if(r.type==pf::ResourceType::Crew)continue;
+        auto *list=r.type==pf::ResourceType::Workface || r.type==pf::ResourceType::Access?spaces_:resources_;
+        QString type=r.type==pf::ResourceType::Workface?QStringLiteral("作业面"):r.type==pf::ResourceType::Access?(r.isWorkface?QStringLiteral("作业面＋路径"):QStringLiteral("通行区域")):r.type==pf::ResourceType::Equipment?QStringLiteral("设备"):r.type==pf::ResourceType::Inspector?QStringLiteral("检查人员"):QStringLiteral("资源");
+        auto *item=new QListWidgetItem("["+type+"] "+r.name+(r.enabled?QString():QStringLiteral("（已停用）")),list);item->setData(Qt::UserRole,r.id);item->setFlags(item->flags()|Qt::ItemIsUserCheckable);item->setCheckState(selected.contains(r.id)?Qt::Checked:Qt::Unchecked);
+        if(splitSummary_ && r.servesAsWorkface()) item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
+    }
 }
 
 void TaskDialog::updateType() {

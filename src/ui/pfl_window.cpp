@@ -315,10 +315,29 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus){
         if(total>INT_MAX)options.splitSummary=false;
     }
     TaskDialog dialog(options,task,this);
+    auto expected=context();
+    auto valid=[&]{
+        if(context()==expected && !source->dirty() && !doc.changedOnDisk())return true;
+        QMessageBox::warning(&dialog,"任务表单已过期","工程、磁盘文件或源码已变化。未提交本次修改，请关闭表单并重新选择任务。");
+        return false;
+    };
     if(input->model.availableResources && options.descendants.empty() && task.type!=ActivityType::Milestone){
-        auto *jump=new QPushButton("放弃任务修改并前往新增资源");
-        dialog.findChild<QScrollArea *>("taskFormScroll")->widget()->layout()->addWidget(jump);
-        connect(jump,&QPushButton::clicked,&dialog,[&]{dialog.done(2);});
+        dialog.enableResourceCreation([&]{
+            if(!valid())return;
+            // Only the resource form can modify this preview. commitPreview checks its
+            // session, single revision step and exact predecessor bytes.
+            auto preview=doc;
+            manage(&dialog,preview,"RESOURCES","+");
+            if(preview.revision()==expected.revision || !valid())return;
+            if(!doc.commitPreview(std::move(preview))){
+                QMessageBox::warning(&dialog,"新增资源失败","工程版本已改变，请重新打开任务表单。");
+                return;
+            }
+            expected=context();
+            const auto latest=doc.snapshot();
+            dialog.appendResourceCandidates(*latest->model.availableResources);
+            refresh();
+        });
     }
     if(!focus.isEmpty())QTimer::singleShot(0,&dialog,[&]{
         if(auto *field=dialog.findChild<QWidget *>(focus)){
@@ -326,27 +345,15 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus){
             dialog.findChild<QScrollArea *>("taskFormScroll")->ensureWidgetVisible(field);
         }
     });
-    const auto original=context();
-    const auto revision=doc.revision();
     dialog.commit=[&]{
-        if(original!=context())return false;
+        if(!valid())return false;
         auto edited=dialog.task();
-        if(!id){
-            edited.id=1;
-            for(auto existing:input->locations.keys()){
-                if(existing!=edited.id)break;
-                ++edited.id;
-            }
-        }
+        if(!id)edited.id=doc.nextId("TASKS");
         const auto errors=doc.editTask(edited,dialog.resourceIds(),dialog.applyTradeToChildren(),dialog.editsSplitTotal(),dialog.syncProcess());
         if(errors.isEmpty())id=edited.id;
         return ok(errors);
     };
-    auto result=dialog.exec();
-    if(result==2 && context()==original){
-        showPage(resourcesView);
-        findChild<QAction *>("addResource")->trigger();
-    }else if(result==QDialog::Accepted && doc.revision()!=revision){
+    if(dialog.exec()==QDialog::Accepted && doc.revision()!=expected.revision){
         refresh();
         rows->setCurrentItem(taskRows.value(id));
     }

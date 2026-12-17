@@ -28,6 +28,8 @@ public:
         bool splitSummary=false;
     };
     TaskDialog(const Options &options,pf::Activity task,QWidget *parent=nullptr,bool lockParent=false);
+    void enableResourceCreation(std::function<void()> create);
+    void appendResourceCandidates(const QVector<pf::Resource> &resources);
     pf::Activity task() const;
     QVector<int> resourceIds() const;
     bool applyTradeToChildren() const;
@@ -45,6 +47,7 @@ private:
     QLineEdit *quantity_,*unit_,*productivity_;
     QDoubleSpinBox *efficiency_;
     QLabel *forecast_;
+    QLabel *resourceNote_=nullptr;
     QCheckBox *syncProcess_;
     QFormLayout *form_=nullptr;
     QList<QWidget *> productionRows_;

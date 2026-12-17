@@ -299,6 +299,176 @@ private slots:
         QCOMPARE(reopened.bytes(),both);
         QCOMPARE(reopened.snapshot()->model.dependencies.size(),2);
     }
+    void p01InlineResourceCreation(){
+        QTemporaryDir dir;
+        QFile file(dir.filePath("inline.pfl"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray initial="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+            "[RESOURCES]\nE1 name=\"吊车\" type=equipment # keep\n"
+            "[TASKS]\nT5 name=\"原名\" duration=2h # task\n[REQUIREMENTS]\nT5 E1 demand=1\n";
+        file.write(initial);
+        file.close();
+        pf::ui::PflWindow w;
+        QVERIFY(w.load(file.fileName(),false));
+        w.resize(800,560);
+        w.show();
+        auto *rows=w.findChild<QTreeWidget *>("taskTree");
+        auto *pool=w.findChild<QTreeWidget *>("resourceTree");
+        auto *undo=w.findChild<QAction *>("projectUndo");
+        auto *redo=w.findChild<QAction *>("projectRedo");
+        auto *src=w.findChild<QPlainTextEdit *>("pflSource");
+        auto *apply=w.findChild<QPushButton *>("sourceApply");
+        QVERIFY(!apply->isEnabled());
+        auto command=[&](QString name){
+            for(auto *a:w.findChildren<QAction *>())if(a->text()==name){a->trigger();return;}
+            QFAIL("command missing");
+        };
+        auto add=[](QDialog *d,QString name,bool crew=false){
+            QTimer::singleShot(0,d,[=]{
+                auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if(name.isEmpty()){form->reject();return;}
+                form->findChild<QLineEdit *>("name")->setText(name);
+                if(crew){
+                    auto *type=form->findChild<QComboBox *>("type");
+                    type->setCurrentIndex(type->findData("crew"));
+                    form->findChild<QLineEdit *>("skills")->setText("杂工");
+                }
+                if(name=="错误"){
+                    form->findChild<QLineEdit *>("capacity")->setText("-1");
+                    QTimer::singleShot(0,d,[form]{
+                        QApplication::activeModalWidget()->close();
+                        QTimer::singleShot(0,form,&QDialog::reject);
+                    });
+                }
+                form->accept();
+            });
+            d->findChild<QPushButton *>("inlineAddResource")->click();
+            QCOMPARE(QApplication::activeModalWidget(),d);
+        };
+        rows->setCurrentItem(rows->topLevelItem(0));
+        QSignalSpy started(&w,SIGNAL(scheduleStarted()));
+        QSignalSpy finished(&w,SIGNAL(scheduleFinished()));
+        command("自动排程");
+        QTRY_COMPARE(finished.count(),1);
+        QTimer::singleShot(0,[&]{
+            auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            auto *name=d->findChild<QLineEdit *>("taskName");
+            auto *mode=d->findChild<QComboBox *>("taskMode");
+            auto *quantity=d->findChild<QLineEdit *>("taskQuantity");
+            auto *rate=d->findChild<QLineEdit *>("taskProductivity");
+            auto *list=d->findChild<QListWidget *>("operationalResources");
+            name->setText("未提交名称");
+            mode->setCurrentIndex(mode->findData("quantity"));
+            quantity->setText("12");
+            d->findChild<QLineEdit *>("taskUnit")->setText("t");
+            rate->setText("1.5");
+            add(d,{});
+            add(d,"错误");
+            QVERIFY(!undo->isEnabled());
+            QCOMPARE(list->count(),1);
+            add(d,"新设备");
+            QCOMPARE(list->count(),2);
+            QCOMPARE(name->text(),"未提交名称");
+            QCOMPARE(mode->currentData().toString(),"quantity");
+            QCOMPARE(quantity->text(),"12");
+            QCOMPARE(rate->text(),"1.5");
+            QCOMPARE(list->item(0)->checkState(),Qt::Checked);
+            QCOMPARE(list->item(1)->checkState(),Qt::Unchecked);
+            list->item(1)->setCheckState(Qt::Checked);
+            d->findChild<QPushButton *>("saveTask")->click();
+        });
+        command("编辑任务");
+        QTRY_COMPARE(finished.count(),2);
+        QCOMPARE(started.count(),2);
+        command("自动排程");
+        auto edited=src->toPlainText().toUtf8();
+        QVERIFY(edited.contains("# keep") && edited.contains("# task"));
+        QVERIFY(edited.contains("T5 E2"));
+        QCOMPARE(rows->topLevelItem(0)->text(1),"未提交名称");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(),initial);
+        file.close();
+        undo->trigger();
+        QCOMPARE(pool->topLevelItemCount(),2);
+        QCOMPARE(rows->topLevelItem(0)->text(1),"原名");
+        QVERIFY(!src->toPlainText().contains("T5 E2"));
+        undo->trigger();
+        QCOMPARE(src->toPlainText().toUtf8(),initial);
+        QVERIFY(!undo->isEnabled());
+        redo->trigger();
+        redo->trigger();
+        QCOMPARE(src->toPlainText().toUtf8(),edited);
+        command("保存");
+        ProjectDocument doc;
+        QVERIFY(doc.open(file.fileName()).empty());
+        QCOMPARE(doc.snapshot()->model.tasks.first().requirements.size(),2);
+        QTimer::singleShot(0,[&]{
+            auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            auto *name=d->findChild<QLineEdit *>("taskName");
+            name->setText("不保存");
+            add(d,"新增班组",true);
+            QCOMPARE(name->text(),"不保存");
+            d->reject();
+        });
+        command("新增同级任务");
+        QCOMPARE(rows->topLevelItemCount(),1);
+        QVERIFY(src->toPlainText().contains("新增班组"));
+        undo->trigger();
+        QCOMPARE(src->toPlainText().toUtf8(),edited);
+        QTimer::singleShot(0,[&]{
+            auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            d->findChild<QLineEdit *>("taskName")->setText("新任务");
+            add(d,"额外设备");
+            auto *list=d->findChild<QListWidget *>("operationalResources");
+            list->item(list->count()-1)->setCheckState(Qt::Checked);
+            d->findChild<QPushButton *>("saveTask")->click();
+        });
+        command("新增同级任务");
+        QCOMPARE(rows->topLevelItemCount(),2);
+        QVERIFY(src->toPlainText().contains("T1 E3"));
+        undo->trigger();
+        undo->trigger();
+        QCOMPARE(src->toPlainText().toUtf8(),edited);
+        rows->setCurrentItem(rows->topLevelItem(0));
+        QTimer::singleShot(0,[&]{
+            auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            d->findChild<QLineEdit *>("taskName")->setText("过期任务");
+            QVERIFY(file.open(QIODevice::Append));
+            file.write("# external\n");
+            file.close();
+            QTimer::singleShot(0,[]{
+                auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                box->reject();
+                QVERIFY(box->text().contains("未提交本次修改"));
+            });
+            d->findChild<QPushButton *>("saveTask")->click();
+            QCOMPARE(QApplication::activeModalWidget(),d);
+            d->reject();
+        });
+        command("编辑任务");
+        QCOMPARE(src->toPlainText().toUtf8(),edited);
+        QVERIFY(doc.changedOnDisk());
+        QVERIFY(w.load(file.fileName(),false));
+        rows->setCurrentItem(rows->topLevelItem(0));
+        ProjectDocument other;
+        QVERIFY(other.create(dir.filePath("other.pfl")).empty());
+        QTimer::singleShot(0,[&]{
+            auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            auto *button=d->findChild<QPushButton *>("inlineAddResource");
+            QTimer::singleShot(0,d,[&]{
+                auto *child=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                child->findChild<QLineEdit *>("name")->setText("过期资源");
+                QVERIFY(w.load(other.filePath(),false));
+                QTimer::singleShot(0,[]{QApplication::activeModalWidget()->close();});
+                child->accept();
+            });
+            button->click();
+            d->reject();
+        });
+        command("编辑任务");
+        QCOMPARE(src->toPlainText().toUtf8(),other.bytes());
+        QVERIFY(!undo->isEnabled() && !redo->isEnabled());
+    }
     void p0Commands(){
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);
