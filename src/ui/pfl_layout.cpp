@@ -343,9 +343,12 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     settings->addAction("项目日历",this,[=,this]{run([this]{calendarEditor(this,doc);});})->setObjectName("projectCalendar");
     auto group=[=,this](QMenu *menu,QList<QPair<QString,QString>> items){
         for(auto [title,key]:items)menu->addAction(title,this,[=,this]{
-            if(key=="PROCESSES" || key=="SITE"){
+            const bool siteWorkspace=key=="SITE" || key=="PATH_NODES" || key=="ROUTES" || key=="ROUTE_STEPS" ||
+                key=="SPACE_STATE" || key=="SPACE_CONDITIONS" || key=="SPACE_EFFECTS";
+            if(key=="PROCESSES" || key=="PROCESS_LINKS" || key=="WORK_STEPS" || key=="STEP_LINKS" || siteWorkspace){
                 QString target;
-                run([&]{target=catalogWorkspace(this,doc,key=="SITE",[this](int id,bool route){instantiateTemplate(id,route);},showSource);});
+                const bool site=siteWorkspace;
+                run([&]{target=catalogWorkspace(this,doc,site,[this](int id,bool route){instantiateTemplate(id,route);},showSource,key=="SITE"?QString():key);});
                 if(!target.isEmpty())for(auto *item:taskRows)if(item->text(0)==target){
                     showPage(rows);
                     rows->setCurrentItem(item);
@@ -404,6 +407,8 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     help->addAction("快速入门",this,[this]{
         QMessageBox::information(this,"PFL 工程",
             "先打开或新建工程。在项目菜单设置日历，在施工资源页维护资源，在业务管理中查看约束，双击任务或资源编辑。\n\n"
+            "任务属性按分类页签组织；跨分类修改保存时合并为一次事务，可一次撤销。作业面/前后置/材料需求/施工实绩可从任务对象直接进入。"
+            "前后置关系中的派生规则只读，请点击“定位来源规则”修改规则。等待/养护使用自然连续时间，工日=480 分钟、自然日=1440 分钟。\n\n"
             "日期示例 2026-10-01，时刻示例 2026-10-01T08:30:15。班次用英文逗号分隔。"
             "项目日历优先于资源出勤设置。\n\n"
             "自动排程只更新内存结果。Ctrl+S 保存工程，将当前排程设为计划基线会写入 PFL。数据日期（实绩截止日）在业务管理 → 现场设置。"
@@ -677,10 +682,16 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             else gantt->exportFullImage(file);
         }catch(const std::exception &e){QMessageBox::warning(this,"导出失败",QString::fromUtf8(e.what()));}
     });
-    connect(rows,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item){
+    connect(rows,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item,int column){
         if(currentPageContent()==rows && item->data(0,Qt::UserRole).isValid()){
             rows->setCurrentItem(item);
-            editTask(item->data(0,Qt::UserRole).toInt());
+            QString focus="basic";
+            if(column==2)focus="duration";
+            else if(column==12)focus="actuals";
+            else if(column==14)focus="spatial";
+            else if(column==15)focus="resources";
+            else if(column==10)focus="resources";
+            editTask(item->data(0,Qt::UserRole).toInt(),{},focus);
             return;
         }
     });

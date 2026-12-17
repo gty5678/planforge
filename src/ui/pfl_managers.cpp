@@ -208,7 +208,8 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
             entries.append(*record);
         };
         for(const auto &r:doc.records())if(r.at.section==section){
-            if(!taskKey.isEmpty() && value(r,"@id")!=taskKey && value(r,"@to")!=taskKey)continue;
+            if(!taskKey.isEmpty() && value(r,"@id")!=taskKey && value(r,"@to")!=taskKey &&
+               value(r,"@material")!=taskKey)continue;
             auto get=[&](QString key,QString fallback={}){
                 return r.fields.contains(key)?value(r,key):fallback;
             };
@@ -309,6 +310,26 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
     auto *edit=button("编辑",[&](int i){if(i>=0 && list->selectedItems().size()==1)editBusiness(&dialog,doc,section,entries[i],nullptr,taskKey);});
     QObject::connect(list,&QTreeWidget::itemDoubleClicked,edit,&QPushButton::click);
     if(section=="RESOURCES")button("资源日历",[&](int i){if(i>=0)calendarEditor(&dialog,doc,entries[i].at.entity);});
+    if(section=="MATERIALS"){
+        button("到货记录",[&](int i){
+            if(i<0)return;
+            auto key=entries[i].at.entity;
+            manage(&dialog,doc,"DELIVERIES",{},0,{},key);
+            reload();
+        });
+        button("需求与实耗",[&](int i){
+            if(i<0)return;
+            auto key=entries[i].at.entity;
+            QStringList lines;
+            for(const auto &row:doc.records())
+                if((row.at.section=="MATERIAL_DEMANDS" || row.at.section=="ACTUAL_CONSUMPTION") && value(row,"@material")==key){
+                    QStringList details;
+                    for(auto [k,v]:row.fields.asKeyValueRange())details<<k+"="+v.value;
+                    lines<<row.at.section+"  "+row.at.entity+"  "+details.join(" ");
+                }
+            QMessageBox::information(&dialog,key+" · 需求与实耗",lines.isEmpty()?"暂无材料需求或实耗记录":lines.join("\n"));
+        });
+    }
     button("删除",[&](int i){
         if(i<0)return;
         if(section=="DEPENDENCIES" && list->selectedItems().size()>1){
@@ -319,7 +340,7 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
             return;
         }
         auto r=entries[i];
-        if(!taskKey.isEmpty() && value(r,"@id")!=taskKey &&
+        if(!taskKey.isEmpty() && value(r,"@id")!=taskKey && value(r,"@material")!=taskKey &&
            (section!="DEPENDENCIES" || value(r,"@to")!=taskKey))return;
         if(section=="ROUTES" || section=="PROCESSES"){removeTemplate(dialog,doc,r);return;}
         const auto refs=section=="RESOURCES"?resourceReferences(doc,r.at.entity):QStringList{};

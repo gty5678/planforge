@@ -194,8 +194,14 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
     auto source=doc.records();
     auto r=original.value_or(Record{});
     r.at.section=section;
-    if(!owner.isEmpty() && (section=="ACTUALS" || section=="DEPENDENCIES" || section=="MATERIAL_DEMANDS")){
-        if(!original)put(r,section=="DEPENDENCIES" && incoming?"@to":"@id",owner);
+    const bool taskOwned=QStringList{"ACTUALS","ACTUAL_WORK","ACTUAL_OCCUPANCY","MATERIAL_DEMANDS",
+        "ACTUAL_CONSUMPTION","SPACE_EFFECTS","SPACE_CONDITIONS"}.contains(section);
+    if(!owner.isEmpty() && section=="DEPENDENCIES"){
+        if(!original)put(r,incoming?"@to":"@id",owner);
+    }else if(!owner.isEmpty() && section=="DELIVERIES"){
+        if(!original)put(r,"@id",owner);
+    }else if(!owner.isEmpty() && taskOwned){
+        if(!original)put(r,"@id",owner);
     }else if(!owner.isEmpty()){
         if(section=="STEP_LINKS")source.removeIf([&](const Record &step){
             return step.at.section=="WORK_STEPS" && value(step,"process")!=owner;
@@ -209,11 +215,17 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
     auto notes=[&]{f.line(r,"notes","备注",true);};
     auto order=[&]{f.line(r,"sort_order","排序");};
     auto trade=[&]{f.line(r,"trade","默认工种",true,"杂工");};
-    auto ref=[&](QString field,QString label,QString type){f.reference(r,field,label,source,{type});};
+    auto ref=[&](QString field,QString label,QString type){return f.reference(r,field,label,source,{type});};
     QString locked;
-    if(!owner.isEmpty() && (section=="ACTUALS" || section=="MATERIAL_DEMANDS" || section=="DEPENDENCIES")){
-        locked=section=="DEPENDENCIES" && value(r,"@to")==owner?"@to":"@id";
+    if(!owner.isEmpty() && section=="DEPENDENCIES"){
+        locked=value(r,"@to")==owner?"@to":"@id";
         if(value(r,locked)!=owner)return;
+    }else if(!owner.isEmpty() && taskOwned){
+        locked="@id";
+        if(value(r,"@id")!=owner)return;
+    }else if(!owner.isEmpty() && section=="DELIVERIES"){
+        locked="@id";
+        if(value(r,"@id")!=owner)return;
     }
     auto taskReference=[&](QString key,QString label){
         auto *box=f.reference(r,key,label,source,section=="DEPENDENCIES"?QStringList{"TASKS","EVENTS"}:QStringList{"TASKS"});
@@ -236,8 +248,8 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
         f.choice(r,"category","类别",{"process","material","drawing","inspection","handover","legal","logistics"},"process");
     };
     auto span=[&]{
-        f.line(r,"start","实际开始",false,"yyyy-MM-ddTHH:mm:ss");
-        f.line(r,"finish","实际结束");
+        f.dateTime(r,"start","实际开始",true);
+        f.dateTime(r,"finish","实际结束",true);
     };
     std::optional<Record> accessBefore;
     Record access;
@@ -248,6 +260,17 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
         auto *color=f.line(r,"color","颜色",true);
         auto *pick=new QPushButton("选择颜色");
         f.row("",pick);
+        auto *swatch=new QLabel;
+        swatch->setObjectName("tradeColorPreview");
+        swatch->setFixedHeight(18);
+        auto refreshSwatch=[swatch,color]{
+            QColor value(color->text());
+            swatch->setStyleSheet(value.isValid()?"background:"+value.name()+";border:1px solid #888;":QString());
+            swatch->setToolTip(value.isValid()?value.name():QStringLiteral("颜色无效"));
+        };
+        QObject::connect(color,&QLineEdit::textChanged,&f,refreshSwatch);
+        refreshSwatch();
+        f.row("颜色预览",swatch);
         QObject::connect(pick,&QPushButton::clicked,&f,[&]{
             auto c=QColorDialog::getColor(QColor(color->text()),&f);
             if(c.isValid())color->setText(c.name());
@@ -362,13 +385,14 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
         name();
         f.line(r,"unit","单位",true);
         f.line(r,"opening","期初库存");
-        f.line(r,"opening_at","期初时刻");
+        f.dateTime(r,"opening_at","期初时刻",false);
     }else if(section.startsWith("SPACE_")){
         if(section=="SPACE_STATE"){
             ref("@id","空间","RESOURCES");
             f.line(r,"at","确认时刻");
         }else{
-            f.reference(r,"@id","任务或事件",source,{"TASKS","EVENTS"});
+            auto *taskBox=f.reference(r,"@id","任务或事件",source,{"TASKS","EVENTS"});
+            if(locked=="@id"){taskBox->setEditable(false);taskBox->setEnabled(false);}
             ref("@resource","空间","RESOURCES");
         }
         for(auto key:QStringList{"handed_over","accessible","restricted","protected","closed","accepted"})
@@ -380,7 +404,7 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
             if(!original)put(r,"status","not_started");
             f.choice(r,"status","执行状态",{"unknown","not_started","in_progress","suspended","completed","cancelled"});
             span();
-            f.line(r,"resume","复工时刻");
+            f.dateTime(r,"resume","复工时刻",true);
             f.line(r,"completed","完成量");
             f.line(r,"remaining_minutes","剩余分钟");
             ref("crew","实际班组","RESOURCES");
@@ -395,10 +419,22 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
                 ref("release","释放事件","EVENTS");
             }
         }else{
-            ref(section=="DELIVERIES"?"@id":"@material","材料","MATERIALS");
+            auto *material=ref(section=="DELIVERIES"?"@id":"@material","材料","MATERIALS");
+            if(locked=="@id"){material->setEditable(false);material->setEnabled(false);}
             f.line(r,"quantity","数量");
-            f.line(r,"unit","单位",true);
-            if(section!="MATERIAL_DEMANDS")f.line(r,"time","时刻");
+            auto *unitEdit=f.line(r,"unit","单位",true);
+            auto applyUnit=[&,material,unitEdit]{
+                if(!original && unitEdit->text().trimmed().isEmpty()){
+                    const auto key=material->currentData().toString();
+                    for(const auto &row:source)if(row.at.section=="MATERIALS" && row.at.entity==key){
+                        unitEdit->setText(value(row,"unit"));
+                        break;
+                    }
+                }
+            };
+            QObject::connect(material,&QComboBox::currentIndexChanged,&f,applyUnit);
+            applyUnit();
+            if(section!="MATERIAL_DEMANDS")f.dateTime(r,"time","时刻",true);
             if(section=="DELIVERIES"){
                 if(!original)put(r,"status","pending");
                 f.choice(r,"status","到货状态",{"pending","expected","received"});

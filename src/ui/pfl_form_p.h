@@ -13,6 +13,7 @@
 #include <QFormLayout>
 #include <QFileDialog>
 #include <QHeaderView>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -85,6 +86,41 @@ public:
         resize(560,590);
     }
     void row(QString label,QWidget *widget){fields->addRow(label,widget);}
+    QDateTimeEdit *dateTime(Record &r,QString key,QString label,bool optional=true){
+        auto *edit=new QDateTimeEdit;
+        edit->setObjectName(key);
+        edit->setCalendarPopup(true);
+        edit->setDisplayFormat("yyyy-MM-dd HH:mm:ss");
+        const auto raw=value(r,key);
+        auto initial=QDateTime::fromString(raw,Qt::ISODate);
+        if(!initial.isValid())initial=QDateTime(QDate::currentDate(),QTime(8,0));
+        edit->setDateTime(initial);
+        QCheckBox *enable=nullptr;
+        QWidget *panel=edit;
+        const bool checked=!raw.isEmpty();
+        if(optional){
+            panel=new QWidget;
+            auto *rowLayout=new QHBoxLayout(panel);
+            rowLayout->setContentsMargins(0,0,0,0);
+            enable=new QCheckBox("记录");
+            enable->setObjectName(key+"Enabled");
+            enable->setChecked(checked);
+            edit->setEnabled(checked);
+            QObject::connect(enable,&QCheckBox::toggled,edit,&QWidget::setEnabled);
+            rowLayout->addWidget(enable);
+            rowLayout->addWidget(edit,1);
+        }
+        row(label,panel);
+        collect.append([=,&r]{
+            QString v;
+            if(!optional || enable->isChecked()){
+                auto dt=edit->dateTime();
+                v=text::timestamp(pf::civil(dt.date(),dt.time()));
+            }
+            if(value(r,key)!=v)put(r,key,v);
+        });
+        return edit;
+    }
     QLineEdit *line(Record &r,QString key,QString label,bool quoted=false,QString hint={}){
         auto *w=new QLineEdit;
         w->setMaxLength(text::maxBytes);
@@ -128,7 +164,9 @@ public:
         box->addItem("—",QString());
         for(const auto &item:source)if(sections.contains(item.at.section))
             box->addItem(item.at.entity+"  "+value(item,"name"),item.at.entity);
-        box->setCurrentIndex(std::max(0,box->findData(value(r,key))));
+        const auto current=value(r,key);
+        if(!current.isEmpty() && box->findData(current)<0)box->addItem(current+"（未登记）",current);
+        box->setCurrentIndex(std::max(0,box->findData(current)));
         row(label,box);
         collect.append([=,&r]{
             auto i=box->findText(box->currentText());

@@ -8,7 +8,7 @@ void projectSettings(QWidget *,text::ProjectDocument &,SettingsPage page=Setting
 void calendarEditor(QWidget *,text::ProjectDocument &,QString resource={});
 void libraryDialog(QWidget *,text::ProjectDocument &,bool);
 void overview(QWidget *,text::ProjectDocument &);
-QString catalogWorkspace(QWidget *,text::ProjectDocument &,bool,std::function<void(int,bool)>,std::function<void(text::Record)> locate={});
+QString catalogWorkspace(QWidget *,text::ProjectDocument &,bool,std::function<void(int,bool)>,std::function<void(text::Record)> locate={},QString focus={});
 void manage(QWidget *,text::ProjectDocument &,QString section,QString selected={},int focusLine=0,std::function<void(text::Record)> locate={},QString taskKey={});
 void splitFaces(QWidget *,text::ProjectDocument &,int id);
 void flowFaces(QWidget *,text::ProjectDocument &,int id);

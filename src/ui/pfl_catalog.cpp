@@ -207,7 +207,7 @@ static void routeDraft(QWidget *parent,ProjectDocument &doc,QString owner,Docume
     dialog.resize(530,420);dialog.exec();
 }
 
-QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::function<void(int,bool)> instantiate,std::function<void(text::Record)> locate){
+QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::function<void(int,bool)> instantiate,std::function<void(text::Record)> locate,QString focus){
     QDialog dialog(parent);
     dialog.setWindowTitle(site?"现场空间":"工序库");
     auto *root=new QVBoxLayout(&dialog);
@@ -265,22 +265,60 @@ QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::fun
     pages->addTab(split,site?"运输路线":"当前工程");
     std::function<void()> refresh;
     QVector<std::function<void()>> refreshPages;
-    if(site)for(auto key:QStringList{"RESOURCES","PATH_NODES","PATH_SEGMENTS"}){
+    if(site)for(auto key:QStringList{"RESOURCES","PATH_NODES","PATH_SEGMENTS","SPACE_STATE","SPACE_CONDITIONS","SPACE_EFFECTS"}){
         auto *page=new QWidget;
         pages->addTab(page,key=="RESOURCES"?"空间与作业面":titles.value(key));
         auto *layout=new QVBoxLayout(page);
         auto *table=new QTreeWidget;
+        table->setObjectName("catalogPage_"+key);
         table->setRootIsDecorated(false);
-        table->setHeaderLabels({"编号","名称","类别 / 方向","起点","终点","通道 / 容量","备注"});
+        if(key=="SPACE_STATE")table->setHeaderLabels({"空间","状态属性","状态","确认时刻","","",""});
+        else if(key.startsWith("SPACE_"))table->setHeaderLabels({"任务","空间","前提/效果","状态","","",""});
+        else table->setHeaderLabels({"编号","名称","类别 / 方向","起点","终点","通道 / 容量","备注"});
         layout->addWidget(table);
         auto *actions=new QHBoxLayout;
         layout->addLayout(actions);
         auto reload=[&,table,key]{
             auto selected=table->currentItem()?table->currentItem()->text(0):QString();
             table->clear();
+            auto input=doc.snapshot();
+            QSet<QString> spatialIds;
+            if(key=="RESOURCES"){
+                if(input && input->model.availableResources){
+                    for(const auto &r:*input->model.availableResources)
+                        if(r.servesAsWorkface() || r.type==ResourceType::Access)spatialIds.insert(text::resourceId(r));
+                }else if(input){
+                    for(const auto &a:input->model.tasks)for(const auto &r:a.resources)
+                        if(r.servesAsWorkface() || r.type==ResourceType::Access)spatialIds.insert(text::resourceId(r));
+                }
+            }
             for(auto r:doc.records())if(r.at.section==key){
-                auto *row=new QTreeWidgetItem(table,{r.at.entity,value(r,"name"),displayValue(value(r,key=="PATH_SEGMENTS"?"direction":"type")),
-                    value(r,"from"),value(r,"to"),value(r,key=="RESOURCES"?"capacity":"resource"),value(r,"notes")});
+                if(key=="RESOURCES"){
+                    // Spatial lists use the same RESOURCES records and editor; filter by real
+                    // resource type/servesAsWorkface semantics so crews and non-spatial
+                    // equipment never leak into workface/path views.
+                    const auto type=value(r,"type").isEmpty()?QStringLiteral("resource"):value(r,"type");
+                    const bool spatialRecord=type=="workface" || type=="access" ||
+                        (value(r,"is_workface")=="true" && (type.isEmpty() || type=="resource"));
+                    const bool spatialModel=spatialIds.contains(r.at.entity);
+                    if(!spatialRecord && !spatialModel)continue;
+                }
+                QStringList cells;
+                if(key=="SPACE_STATE"){
+                    QStringList flags;
+                    for(auto flag:QStringList{"handed_over","accessible","restricted","protected","closed","accepted"})
+                        if(r.fields.contains(flag))flags<<displayValue(flag)+"="+displayValue(value(r,flag));
+                    cells={r.at.entity,flags.value(0),flags.value(1),value(r,"at")};
+                }else if(key.startsWith("SPACE_")){
+                    QStringList flags;
+                    for(auto flag:QStringList{"handed_over","accessible","restricted","protected","closed","accepted"})
+                        if(r.fields.contains(flag))flags<<displayValue(flag)+"="+displayValue(value(r,flag));
+                    cells={value(r,"@id"),value(r,"@resource"),flags.join("、"),value(r,"notes")};
+                }else{
+                    cells={r.at.entity,value(r,"name"),displayValue(value(r,key=="PATH_SEGMENTS"?"direction":"type")),
+                        value(r,"from"),value(r,"to"),value(r,key=="RESOURCES"?"capacity":"resource"),value(r,"notes")};
+                }
+                auto *row=new QTreeWidgetItem(table,cells);
                 if(selected==r.at.entity)table->setCurrentItem(row);
             }
             table->resizeColumnToContents(1);
@@ -290,7 +328,29 @@ QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::fun
         auto *open=button(actions,"编辑",[&,key,table]{if(auto *item=table->currentItem()){manage(&dialog,doc,key,item->text(0));refresh();}});
         QObject::connect(table,&QTreeWidget::itemDoubleClicked,open,&QPushButton::click);
         button(actions,"管理与删除",[&,key]{manage(&dialog,doc,key);refresh();});
-        if(key=="RESOURCES")button(actions,"资源日历",[&,table]{if(auto *item=table->currentItem()){calendarEditor(&dialog,doc,item->text(0));refresh();}});
+        if(key=="RESOURCES"){
+            button(actions,"资源日历",[&,table]{if(auto *item=table->currentItem()){calendarEditor(&dialog,doc,item->text(0));refresh();}});
+            button(actions,"空间状态",[&,table]{
+                if(auto *item=table->currentItem())manage(&dialog,doc,"SPACE_STATE",{},0,{},item->text(0));
+                refresh();
+            });
+            button(actions,"关联任务",[&,table]{
+                if(!table->currentItem())return;
+                auto resource=table->currentItem()->text(0);
+                QStringList names;
+                if(auto input=doc.snapshot()){
+                    for(const auto &a:input->model.tasks){
+                        bool found=false;
+                        for(const auto &q:a.requirements)found|=q.resourceId==resource.mid(1).toInt();
+                        for(const auto &r:a.resources)found|=text::resourceId(r)==resource;
+                        if(found)names<<text::activityId(a)+"  "+a.name;
+                    }
+                }
+                for(const auto &r:doc.records())if(r.at.section.startsWith("ACTUAL") &&
+                    (value(r,"crew")==resource || value(r,"@resource")==resource))names<<value(r,"@id")+"  "+r.at.section;
+                QMessageBox::information(&dialog,resource+" · 关联任务",names.isEmpty()?"没有直接关联任务":names.join("\n"));
+            });
+        }
         actions->addStretch();
     }
     auto *footer=new QHBoxLayout;
@@ -528,6 +588,22 @@ QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::fun
     footer->addStretch();
     button(footer,"关闭",[&]{dialog.accept();});
     refresh();
+    if(!focus.isEmpty()){
+        if(site){
+            if(focus=="RESOURCES")pages->setCurrentIndex(1);
+            else if(focus=="PATH_NODES")pages->setCurrentIndex(2);
+            else if(focus=="PATH_SEGMENTS")pages->setCurrentIndex(3);
+            else if(focus=="SPACE_STATE")pages->setCurrentIndex(4);
+            else if(focus=="SPACE_CONDITIONS")pages->setCurrentIndex(5);
+            else if(focus=="SPACE_EFFECTS")pages->setCurrentIndex(6);
+            else if(focus=="ROUTES" || focus=="ROUTE_STEPS")pages->setCurrentIndex(0);
+        }else{
+            if(focus=="STEP_LINKS")tabs->setCurrentIndex(1);
+            else if(focus=="PROCESS_LINKS")tabs->setCurrentIndex(2);
+            else if(focus=="TASKS")tabs->setCurrentIndex(tabs->count()-1);
+            else tabs->setCurrentIndex(0);
+        }
+    }
     dialog.resize(1040,620);
     if(site)QTimer::singleShot(0,&dialog,update);
     dialog.exec();
