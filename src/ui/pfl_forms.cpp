@@ -1,4 +1,5 @@
 #include "pfl_form_p.h"
+#include <QCloseEvent>
 #include <QIntValidator>
 #include <QRegularExpression>
 
@@ -517,7 +518,13 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
 void batchSite(QWidget *parent,ProjectDocument &doc,QString first){
     auto rev=doc.revision();
     QVector<Change> pending;
-    QDialog dialog(parent);
+    struct BatchDialog:public QDialog{
+        using QDialog::QDialog;
+        std::function<bool()> confirmClose;
+        void closeEvent(QCloseEvent *event) override{if(confirmClose && !confirmClose()){event->ignore();return;}QDialog::closeEvent(event);}
+    };
+    BatchDialog dialog(parent);
+    dialog.confirmClose=[&]{if(pending.isEmpty())return true;return QMessageBox::question(&dialog,"批量草稿","放弃尚未提交的批量草稿？",QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Yes;};
     dialog.setWindowTitle("批量新增 · 全部确认后生效");
     auto *layout=new QVBoxLayout(&dialog);
     auto *kind=new QComboBox;

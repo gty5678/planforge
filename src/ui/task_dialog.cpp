@@ -225,14 +225,22 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     headerLayout->setContentsMargins(0,0,0,0);
     taskContext_=new QLabel;taskContext_->setObjectName("taskContext");taskContext_->setTextFormat(Qt::PlainText);
     relatedNotice_=new QLabel;relatedNotice_->setObjectName("relatedNotice");relatedNotice_->setTextFormat(Qt::PlainText);relatedNotice_->setStyleSheet("color:#8a5a00;");
-    headerLayout->addWidget(taskContext_,1);headerLayout->addWidget(relatedNotice_);
+    applyStatus_=new QLabel;applyStatus_->setObjectName("taskApplyNotice");applyStatus_->setTextFormat(Qt::PlainText);
+    applyStatus_->setStyleSheet("color:#1b5e20;");
+    headerLayout->addWidget(taskContext_,1);headerLayout->addWidget(applyStatus_);headerLayout->addWidget(relatedNotice_);
     refreshTaskContext();
     connect(name_,&QLineEdit::textChanged,this,[this]{refreshTaskContext();});
 
-    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Save)->setText("保存");buttons->button(QDialogButtonBox::Save)->setObjectName("saveTask");
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto *applyButton=buttons->addButton("应用",QDialogButtonBox::ApplyRole);
+    applyButton->setObjectName("applyTask");applyButton->setAutoDefault(false);
+    auto *applyClose=buttons->addButton("应用并关闭",QDialogButtonBox::AcceptRole);
+    applyClose->setObjectName("saveTask");applyClose->setAutoDefault(false);
     buttons->button(QDialogButtonBox::Cancel)->setText("取消");
-    connect(buttons,&QDialogButtonBox::accepted,this,&TaskDialog::save);
+    applyButton->setToolTip("提交当前未应用修改到内存 PFL 文档，编辑器保持打开");
+    applyClose->setToolTip("提交当前修改到内存 PFL 文档并关闭编辑器");
+    connect(applyButton,&QPushButton::clicked,this,&TaskDialog::applyOnly);
+    connect(applyClose,&QPushButton::clicked,this,&TaskDialog::save);
     connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);
     auto *layout=new QVBoxLayout(this);
     layout->addWidget(header);
@@ -1240,7 +1248,9 @@ void TaskDialog::focusError(const pf::text::Diagnostic &error){
     else if(error.at.section=="MATERIAL_DEMANDS")selectCategory("materials");
     else if(error.at.section=="REQUIREMENTS")selectCategory("resources");
 }
-void TaskDialog::save() {
+void TaskDialog::save(){commitEdits(true);}
+void TaskDialog::applyOnly(){commitEdits(false);}
+bool TaskDialog::commitEdits(bool closeAfter){
     for(int row=0;row<requirementTable_->rowCount();++row){
         auto *mode=qobject_cast<QComboBox *>(requirementTable_->cellWidget(row,2));
         if(mode->currentData()!="until_release")continue;
@@ -1251,7 +1261,7 @@ void TaskDialog::save() {
         release->setFocus();
         QToolTip::showText(release->mapToGlobal(release->rect().bottomLeft()),
                            "直到释放必须选择项目中的释放事件。",release);
-        return;
+        return false;
     }
     const auto name=name_->text().trimmed();
     const auto minimum=(original_.id && original_.durationMinutes>0 && original_.durationMinutes<5?1:5);
@@ -1260,12 +1270,12 @@ void TaskDialog::save() {
         QMessageBox::warning(this,"任务无效",event?QString("请填写名称。"):QString("请填写名称，非事件任务至少为 %1 分钟。").arg(minimum));
         if(name.trimmed().isEmpty()){categoryTabs_->setCurrentIndex(0);name_->setFocus();}
         else {categoryTabs_->setCurrentIndex(1);duration_->setFocus();}
-        return;
+        return false;
     }
     const auto caps=TaskCapabilities::forType(pf::activityType(type_->currentData().toString()),summary_);
     if(!caps.production() && !summary_ && mode_->currentData()=="quantity"){
         QMessageBox::warning(this,"类型不兼容","请返回施工或物流类型，先调整工程量驱动模式。");
-        return;
+        return false;
     }
     if(caps.production() && mode_->currentData().toString()=="quantity"){
         int minutes=0;QString message;
@@ -1275,33 +1285,65 @@ void TaskDialog::save() {
             if(quantity_->text().trimmed().isEmpty())quantity_->setFocus();
             else if(productivity_->text().trimmed().isEmpty())productivity_->setFocus();
             else efficiency_->setFocus();
-            return;
+            return false;
         }
     }
     if(!event && original_.type==pf::ActivityType::Milestone && eventStatus_->currentData()!="derived"){
         QMessageBox::warning(this,"类型不兼容","请先返回事件类型，将事件状态调整为推导后再转换。");
-        return;
+        return false;
     }
     if(!caps.crew && original_.type!=pf::activityType(type_->currentData().toString()) &&
        (independentCrew_->isChecked() || crewOccupancy_->currentData()=="full")){
         QMessageBox::warning(this,"类型不兼容","请先在原活动类型中调整班组占用设置。");
-        return;
+        return false;
     }
     if(event && original_.type!=pf::ActivityType::Milestone &&
        (mode_->currentData()=="physical" || !resourceIds().empty() || occupancy_->currentData()=="close" || traffic_->value()!=1.0 || noisy_->isChecked())){
         QMessageBox::warning(this,"类型不兼容","请返回原类型，先解除资源、物理工期或施工限制。");
-        return;
+        return false;
     }
     if(actualStatus_){
         bool ok=true;
         if(!actualCompleted_->text().trimmed().isEmpty()){
             QLocale::c().toDouble(actualCompleted_->text().trimmed(),&ok);
-            if(!ok || !std::isfinite(actualCompleted_->text().trimmed().toDouble())){selectCategory("actuals");actualCompleted_->setFocus();QMessageBox::warning(this,"施工实绩无效","完成量须为空或有效数字。");return;}
+            if(!ok || !std::isfinite(actualCompleted_->text().trimmed().toDouble())){selectCategory("actuals");actualCompleted_->setFocus();QMessageBox::warning(this,"施工实绩无效","完成量须为空或有效数字。");return false;}
         }
         if(!actualRemaining_->text().trimmed().isEmpty()){
             bool okInt=false;int value=actualRemaining_->text().trimmed().toInt(&okInt);
-            if(!okInt || value<0){selectCategory("actuals");actualRemaining_->setFocus();QMessageBox::warning(this,"施工实绩无效","剩余工期须为空或非负整数分钟。");return;}
+            if(!okInt || value<0){selectCategory("actuals");actualRemaining_->setFocus();QMessageBox::warning(this,"施工实绩无效","剩余工期须为空或非负整数分钟。");return false;}
         }
     }
-    if(!commit || commit())accept();
+    if(!commit || !commit())return false;
+    if(closeAfter)accept();
+    else if(applyStatus_)applyStatus_->setText(QStringLiteral("已应用到内存工程（尚未保存到磁盘）"));
+    return true;
 }
+void TaskDialog::adoptCommit(int assignedId){
+    auto current=task();
+    current.id=assignedId>0?assignedId:current.id;
+    original_=current;
+    provisionalOwner_=pf::text::activityId(current);
+    if(options_.document)originalRows_=options_.document->records();
+    pending_.clear();removedActualWork_.clear();reqDirty_.clear();
+    const auto &exec=original_.execution;
+    initialActualStatus_=exec.status;
+    initialHasActualStart_=exec.actualStart.isValid();initialActualStart_=exec.actualStart;
+    initialHasActualFinish_=exec.actualFinish.isValid();initialActualFinish_=exec.actualFinish;
+    initialHasResume_=exec.resumeAt.isValid();initialResume_=exec.resumeAt;
+    initialCompleted_=exec.completedQuantity?QString::number(*exec.completedQuantity,'g',17):QString();
+    initialRemaining_=exec.remainingDurationMinutes?QString::number(*exec.remainingDurationMinutes):QString();
+    initialCrew_=exec.actualCrewId?"C"+QString::number(*exec.actualCrewId):QString();
+    for(auto &row:actualWorkRows_){
+        row.before.reset();
+        if(!options_.document)continue;
+        const auto start=timestampText(row.start),finish=timestampText(row.finish);
+        for(const auto &r:options_.document->records()){
+            if(r.at.section!="ACTUAL_WORK" || fieldValue(r,"@id")!=ownerKey())continue;
+            if(fieldValue(r,"start")==start && fieldValue(r,"finish")==finish)row.before=r;
+        }
+    }
+    refreshDependencies();refreshMaterials();refreshSpaceRelated();refreshActualOccupancy();
+    refreshTaskContext();
+    if(applyStatus_)applyStatus_->setText(QStringLiteral("已应用到内存工程（尚未保存到磁盘）"));
+}
+

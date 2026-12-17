@@ -1,6 +1,7 @@
 #include "pfl_analysis.h"
 #include "pfl_window_p.h"
 #include "pfl_charts.h"
+#include "pfl_display.h"
 #include <QElapsedTimer>
 #include <QFileDialog>
 #include <QSaveFile>
@@ -10,6 +11,7 @@
 #include <QMessageBox>
 
 namespace pf::ui {
+void populateAnalysisPanels(QTreeWidget *chain,QTreeWidget *bottleneck,const QJsonObject &report,const ScheduleResult &result);
 void PflWindow::filterIntervals(){
     auto day=crewMonth->selectedDate();
     for(int i=0;i<crewCalendar->topLevelItemCount();++i){
@@ -46,17 +48,43 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
 
     for(const auto &a:input.model.tasks){
         auto *item=taskRows[a.id];
+        if(!item)continue;
         auto span=result.dates.value(a.id);
         item->setText(3,text::timestamp(span.start));
         item->setText(4,text::timestamp(span.finish));
+        item->setData(3,Qt::UserRole+1,span.start);
+        item->setData(4,Qt::UserRole+1,span.finish);
         item->setText(5,result.pending.value(a.id,result.reasons.value(a.id)));
+        item->setData(5,Qt::UserRole+1,item->text(5));
         if(a.execution.status==ExecutionStatus::Completed && a.execution.actualWorkIntervals.isEmpty())
             item->setText(5,item->text(5)+" 实际工作区间未记录");
+        bool summary=item->childCount()>0;
+        QString detail,actualDetail,remainingDetail;
+        item->setText(2,formatTaskDuration(a,&result,summary,&detail));
+        item->setToolTip(1,detail);item->setToolTip(2,detail);
+        item->setText(16,summary?QStringLiteral("—"):formatActualDuration(a,&actualDetail));
+        item->setToolTip(16,summary?QStringLiteral("汇总任务不单独显示实际历时"):actualDetail);
+        item->setText(17,summary?QStringLiteral("—"):formatRemainingDuration(a,&result,&remainingDetail));
+        item->setToolTip(17,summary?QStringLiteral("汇总任务不单独显示预计剩余"):remainingDetail);
+        if(!summary){
+            double durationKey=-1;
+            if(a.type!=ActivityType::Milestone){
+                if(a.production.mode==DurationMode::QuantityDriven){try{auto f=forecastMinutes(a);if(f)durationKey=*f;}catch(...){}}
+                else durationKey=a.durationMinutes;
+            }
+            item->setData(2,Qt::UserRole+1,durationKey);
+            double remainingKey=-1;
+            if(result.remainingMinutes.contains(a.id))remainingKey=result.remainingMinutes[a.id];
+            else if(a.execution.remainingDurationMinutes)remainingKey=*a.execution.remainingDurationMinutes;
+            item->setData(17,Qt::UserRole+1,remainingKey);
+            item->setData(16,Qt::UserRole+1,a.execution.actualStart.isValid() && a.execution.actualFinish.isValid()?double(a.execution.actualStart.secsTo(a.execution.actualFinish)):-1.0);
+        }
         if(a.execution.actualCrewId)for(const auto &part:a.execution.actualWorkIntervals)
             new QTreeWidgetItem(crewCalendar,{"C"+QString::number(*a.execution.actualCrewId),a.name,text::timestamp(part.start),text::timestamp(part.finish),"实际"});
         if(result.crewAssignments.contains(a.id)){
             auto crew="C"+QString::number(result.crewAssignments[a.id]);
             item->setText(10,crew);
+            item->setData(10,Qt::UserRole+1,crew);
             for(const auto &part:result.productiveIntervals.value(a.id))
                 new QTreeWidgetItem(crewCalendar,{crew,a.name,text::timestamp(part.start),text::timestamp(part.finish),"排程"});
         }
@@ -99,6 +127,7 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
     mark("visibleChart");
     for(auto *chart:QList<ChartView *>{gantt,network,single})chart->setEnabled(true);
     populateAnalysis(analysis,view.report,result);
+    populateAnalysisPanels(controlChainTree,bottleneckTree,view.report,result);
     mark("analysis");
     current=result;
     updateActions();

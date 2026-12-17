@@ -26,7 +26,8 @@ void PflWindow::contextActions(QTreeWidget *tree,QList<QAction *> actions){
     tree->setContextMenuPolicy(Qt::DefaultContextMenu);
     auto *handler=new RowMenu(tree);
     handler->open=[this,tree,actions](QContextMenuEvent *event){
-        if(currentPageContent()!=tree)return;
+        bool active=tree==rows?activePage=="tasks":tree==resourcesView?(activePage=="resources" && (activeSubpage=="crew" || activeSubpage=="equipment")):currentPageContent()==tree;
+        if(!active)return;
         bool keyboard=event->reason()==QContextMenuEvent::Keyboard;
         if(!keyboard)tree->setCurrentItem(tree->itemAt(event->pos()));
         if(!tree->currentItem() || tree->currentItem()->isHidden())return;
@@ -42,7 +43,7 @@ void PflWindow::contextActions(QTreeWidget *tree,QList<QAction *> actions){
         }
         auto point=keyboard?tree->visualItemRect(tree->currentItem()).center():event->pos();
         auto *command=commands.value(menu.exec(tree->viewport()->mapToGlobal(point)));
-        if(command && command->isEnabled() && before==context() && currentPageContent()==tree && tree->currentItem() &&
+        if(command && command->isEnabled() && before==context() && tree->currentItem() &&
            tree->currentItem()->data(0,Qt::UserRole)==key)command->trigger();
     };
 }
@@ -53,9 +54,11 @@ void PflWindow::setupResources(QToolBar *bar){
     auto *edit=bar->addAction("编辑资源");
     auto *remove=bar->addAction("删除资源");
     auto *calendar=bar->addAction("资源日历");
+    calendar->setObjectName("resourceCalendar");
     auto *toggle=bar->addAction("停用资源");
     toggle->setObjectName("toggleResource");
     auto *tasks=bar->addAction("关联任务");
+    tasks->setObjectName("resourceTasks");
     tasks->setToolTip("查看直接需求和实绩占用，不含自动班组分配");
     auto *search=new QLineEdit;
     search->setObjectName("resourceSearch");
@@ -70,9 +73,10 @@ void PflWindow::setupResources(QToolBar *bar){
         type->addItem(displayValue(token),token);
     bar->insertWidget(toggle,type);
     updateResourceActions=[=,this]{
-        auto *item=resourcesView->currentItem();
-        if(currentPageContent()!=resourcesView || (item && item->isHidden()))item=nullptr;
-        bool explicitPool=currentPageContent()==resourcesView && resourcesView->property("explicitPool").toBool();
+        const bool resourceActive=activePage=="resources" && (activeSubpage=="crew" || activeSubpage=="equipment");
+        auto *item=resourceActive?resourcesView->currentItem():nullptr;
+        if(item && item->isHidden())item=nullptr;
+        bool explicitPool=resourceActive && resourcesView->property("explicitPool").toBool();
         add->setEnabled(explicitPool);
         for(auto *action:{edit,remove,calendar,toggle})action->setEnabled(explicitPool && item);
         tasks->setEnabled(item!=nullptr);
@@ -93,35 +97,27 @@ void PflWindow::setupResources(QToolBar *bar){
     connect(type,&QComboBox::currentIndexChanged,this,filterResources);
     connect(resourcesView,&QTreeWidget::currentItemChanged,this,updateResourceActions);
     connect(resourcesView,&QTreeWidget::itemDoubleClicked,this,[this,edit](QTreeWidgetItem *item){
-        if(currentPageContent()!=resourcesView || item->isHidden())return;
+        if(activePage!="resources" || !(activeSubpage=="crew" || activeSubpage=="equipment") || item->isHidden())return;
         resourcesView->setCurrentItem(item);
         if(edit->isEnabled())edit->trigger();
     });
     for(auto *action:{add,edit,remove,calendar,toggle,tasks})connect(action,&QAction::triggered,this,[=,this]{
         const QString id=resourcesView->currentItem()?resourcesView->currentItem()->text(0):QString();
         auto valid=[&]{
-            return currentPageContent()==resourcesView && action->isEnabled() &&
+            return activePage=="resources" && (activeSubpage=="crew" || activeSubpage=="equipment") && action->isEnabled() &&
                 (action==add || (resourcesView->currentItem() && !resourcesView->currentItem()->isHidden() &&
                                 resourcesView->currentItem()->text(0)==id));
         };
         if(editing || !valid() || !resolveDraft(true) || !valid())return;
-        QScopedValueRollback lock(editing,true);
         auto before=context();
         if(action==tasks){
-            QStringList names;
-            const auto input=doc.snapshot();
-            if(!input)return;
-            for(const auto &a:input->model.tasks){
-                bool found=false;
-                for(const auto &q:a.requirements)found|=q.resourceId==id.mid(1).toInt();
-                for(const auto &r:a.resources)found|=text::resourceId(r)==id;
-                if(found)names<<activityId(a)+"  "+a.name;
-            }
-            for(const auto &r:doc.records())if(r.at.section.startsWith("ACTUAL") &&
-                (value(r,"crew")==id || value(r,"@resource")==id))names<<value(r,"@id")+"  "+r.at.section;
-            QMessageBox::information(this,id+" · 关联任务",names.empty()?"没有直接关联任务":names.join("\n"));
+            // The related-task dialog can open task properties or locate charts.
+            // Run it outside the editing lock so those modal entry points are not blocked.
+            resourceRelatedDialog(id);
+            if(before!=context())refresh();
             return;
         }
+        QScopedValueRollback lock(editing,true);
         if(action==add || action==edit)manage(this,doc,"RESOURCES",action==add?"+":id);
         else if(action==calendar)calendarEditor(this,doc,id);
         else for(const auto &r:doc.records())if(r.at.section=="RESOURCES" && r.at.entity==id){
@@ -160,32 +156,9 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
     auto *links=category("前后置关系","dependencies");
     auto *materials=category("编辑材料需求","materials");
     auto *actual=category("施工实绩","actuals");
-    auto *locate=rows->addAction("定位横道图",this,[this]{
-        auto *item=rows->currentItem();
-        if(currentPageContent()!=rows || !item || !current || !taskRows.contains(item->data(0,Qt::UserRole).toInt()))return;
-        int id=item->data(0,Qt::UserRole).toInt();
-        QList<int> ancestors;
-        for(auto *p=item->parent();p;p=p->parent())ancestors<<p->data(0,Qt::UserRole).toInt();
-        bool event=item->text(0).startsWith("EV");
-        showPage(gantt);
-        if(event)for(auto *a:contentPages.value(gantt)->findChildren<QAction *>())
-            if(a->text()=="里程碑")a->setChecked(true);
-        for(int parent:ancestors)gantt->setCollapsed(parent,false);
-        int index=0;
-        for(auto row:gantt->visibleRows()){
-            if(row.id==id){
-                gantt->verticalScrollBar()->setValue(index*GanttWidget::RowHeight);
-                auto bars=gantt->barRects(id);
-                if(!bars.empty())gantt->horizontalScrollBar()->setValue(int(bars.first().left())-GanttWidget::LabelWidth-20);
-                return;
-            }
-            ++index;
-        }
-        statusBar()->showMessage("当前横道图中无法定位该任务",5000);
-    });
     updateTaskActions=[=,this]{
-        auto *item=currentPageContent()==rows?rows->currentItem():nullptr;
-        sibling->setEnabled(currentPageContent()==rows && !path.isEmpty());
+        auto *item=activePage=="tasks"?rows->currentItem():nullptr;
+        sibling->setEnabled(activePage=="tasks" && !path.isEmpty());
         edit->setEnabled(item!=nullptr);
         remove->setEnabled(item!=nullptr);
         bool task=item && item->text(0).startsWith('T');
@@ -195,10 +168,13 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
         for(auto *a:{links,spaces})a->setEnabled(item && caps.leaf);
         split->setEnabled(task && resourcesView->property("explicitPool").toBool());
         flow->setEnabled(task && item->childCount() && resourcesView->property("explicitPool").toBool());
-        locate->setEnabled(item && current && taskRows.contains(item->data(0,Qt::UserRole).toInt()));
+        for(auto *a:rows->actions())if(a->objectName().startsWith("locate") && a->objectName()!="locateSource")
+            a->setEnabled(item && current && taskRows.contains(item->data(0,Qt::UserRole).toInt()));
     };
     connect(rows,&QTreeWidget::currentItemChanged,this,updateTaskActions);
-    contextActions(rows,{edit,sibling,child,remove,nullptr,production,resources,spaces,links,materials,actual,
-                         nullptr,split,flow,nullptr,locate});
+    QList<QAction *> rowActions{edit,sibling,child,remove,nullptr,production,resources,spaces,links,materials,actual,
+                         nullptr,split,flow,nullptr};
+    for(auto *a:rows->actions())if(a->objectName().startsWith("locate") && a->objectName()!="locateSource")rowActions<<a;
+    contextActions(rows,rowActions);
 }
 }

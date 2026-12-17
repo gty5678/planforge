@@ -53,6 +53,7 @@ public:
     void focusError(const pf::text::Diagnostic &error);
     void selectCategory(const QString &focus);
     std::function<bool()> commit;
+    void adoptCommit(int assignedId);
 private:
     struct ActualWorkRow {
         std::optional<pf::text::Record> before;
@@ -73,6 +74,7 @@ private:
     QTabWidget *categoryTabs_=nullptr;
     QLabel *taskContext_=nullptr;
     QLabel *relatedNotice_=nullptr;
+    QLabel *applyStatus_=nullptr;
     QLineEdit *name_;
     QComboBox *type_,*trade_,*calendar_,*eventStatus_,*process_,*occupancy_,*parent_,*durationUnit_;
     QComboBox *mode_,*crewOccupancy_;
@@ -175,4 +177,6 @@ private:
     void updateProduction();
     bool productionForecast(int &minutes,QString &message) const;
     void save();
+    void applyOnly();
+    bool commitEdits(bool closeAfter);
 };

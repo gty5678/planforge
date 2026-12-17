@@ -1,5 +1,6 @@
 #include "pfl_form_p.h"
 #include "pfl_tools.h"
+#include <QCloseEvent>
 
 namespace pf::ui {
 using namespace forms;
@@ -124,7 +125,7 @@ void forms::removeTemplate(QDialog &dialog,ProjectDocument &doc,const Record &r)
     }
 }
 
-static QString materialQuery(QWidget *parent,const ProjectDocument &doc,const Record &material){
+QString materialUsageDialog(QWidget *parent,const ProjectDocument &doc,const Record &material){
     const auto input=doc.snapshot();
     if(!input)return {};
     QDialog query(parent);
@@ -194,6 +195,18 @@ static QString materialQuery(QWidget *parent,const ProjectDocument &doc,const Re
     query.exec();
     return target;
 }
+namespace {
+class ManagedDialog final:public QDialog {
+public:
+    explicit ManagedDialog(QWidget *parent):QDialog(parent){}
+    std::function<bool()> confirmClose;
+protected:
+    void closeEvent(QCloseEvent *event) override{
+        if(confirmClose && !confirmClose()){event->ignore();return;}
+        QDialog::closeEvent(event);
+    }
+};
+}
 QString manage(QWidget *parent,ProjectDocument &doc,QString section,QString selected,int focusLine,std::function<void(Record)> locate,QString taskKey){
     if(!doc.snapshot())return {};
     if(selected=="+"){editBusiness(parent,doc,section,{});return {};}
@@ -205,7 +218,21 @@ QString manage(QWidget *parent,ProjectDocument &doc,QString section,QString sele
         return {};
     }
     QString target;
-    QDialog dialog(parent);
+    ManagedDialog dialog(parent);
+    const auto startRevision=doc.revision();
+    auto confirmClose=[&]()->bool{
+        const auto commits=doc.revision()-startRevision;
+        if(commits==0)return true;
+        QMessageBox box(QMessageBox::Question,"关闭管理页",
+            QString("本窗口已向内存工程提交 %1 项修改。关闭管理页不会撤销这些修改，可用主窗口“撤销”回退最近事务。").arg(commits),
+            QMessageBox::NoButton,&dialog);
+        auto *close=box.addButton("关闭并保留",QMessageBox::AcceptRole);
+        auto *stay=box.addButton("继续编辑",QMessageBox::RejectRole);
+        box.setDefaultButton(stay);
+        box.exec();
+        return box.clickedButton()==close;
+    };
+    dialog.confirmClose=confirmClose;
     dialog.setWindowTitle(titles.value(section)+(taskKey.isEmpty()?QString():" · "+taskKey));
     auto *layout=new QVBoxLayout(&dialog);
     auto *filter=new QLineEdit;
@@ -391,7 +418,7 @@ QString manage(QWidget *parent,ProjectDocument &doc,QString section,QString sele
         });
         button("需求与实耗",[&](int i){
             if(i<0)return;
-            target=materialQuery(&dialog,doc,entries[i]);
+            target=materialUsageDialog(&dialog,doc,entries[i]);
             if(!target.isEmpty() && doc.revision()==rev)dialog.accept();
             else target.clear();
         });
@@ -425,7 +452,7 @@ QString manage(QWidget *parent,ProjectDocument &doc,QString section,QString sele
     auto *close=new QPushButton("关闭");
     layout->addWidget(new QLabel("确认的编辑已保留在内存中。请在主窗口保存工程。"));
     actions->addWidget(close);
-    QObject::connect(close,&QPushButton::clicked,&dialog,&QDialog::accept);
+    QObject::connect(close,&QPushButton::clicked,&dialog,[&]{if(confirmClose())dialog.accept();});
     QObject::connect(filter,&QLineEdit::textChanged,&dialog,reload);
     reload();
     dialog.resize(820,510);

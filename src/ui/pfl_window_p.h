@@ -2,6 +2,7 @@
 #include "pfl_window.h"
 #include "pfl_source_editor.h"
 #include "pfl_charts.h"
+#include "pfl_display.h"
 #include "pfl_solver_process.h"
 #include "task_tree.h"
 #include "charts/gantt_widget.h"
@@ -16,6 +17,8 @@
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QSpinBox>
+#include <QStackedWidget>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
 #include <QToolBar>
@@ -27,7 +30,18 @@ public:
     int chartOrder=0;
     bool operator<(const QTreeWidgetItem &other) const override {
         auto *task=dynamic_cast<const TaskItem *>(&other);
-        return task?chartOrder<task->chartOrder:QTreeWidgetItem::operator<(other);
+        if(!task)return QTreeWidgetItem::operator<(other);
+        auto *tree=treeWidget();
+        const int column=tree?tree->sortColumn():-1;
+        if(column<=0)return chartOrder<task->chartOrder;
+        const auto a=data(column,Qt::UserRole+1),b=task->data(column,Qt::UserRole+1);
+        if(a.isValid() && b.isValid()){
+            if(a.typeId()==QMetaType::Double && b.typeId()==QMetaType::Double)return a.toDouble()<b.toDouble();
+            if(a.typeId()==QMetaType::LongLong && b.typeId()==QMetaType::LongLong)return a.toLongLong()<b.toLongLong();
+            if(a.typeId()==QMetaType::QDateTime && b.typeId()==QMetaType::QDateTime)return a.toDateTime()<b.toDateTime();
+            return a.toString().localeAwareCompare(b.toString())<0;
+        }
+        return text(column).localeAwareCompare(task->text(column))<0;
     }
 };
 
@@ -37,6 +51,26 @@ signals:
     void scheduleStarted();
     void scheduleFinished();
     void scheduleFailed(QString diagnostic);
+public:
+    struct NavigationTarget {
+        QString kind;      // task, event, resource, material, process, space, rule, record
+        QString id;        // typed stable identifier (T1, EV2, C1, M1, ...)
+        QString subpage;   // optional destination subpage
+        QString section;   // optional record section for raw records/rules
+        int line=0;        // optional record identity
+        bool readOnly=false;
+        QString sourceTag; // history/archive context; never edits the current project
+    };
+    explicit PflWindow(QString program={},int watchdogMs=-1);
+    int checkEngine();
+    bool load(const QString &selected,bool create,bool allowRepair=true);
+    bool navigateTo(const NavigationTarget &target,QString *reason=nullptr);
+    QString currentPageId() const {return activePage;}
+    QString currentSubpageId() const {return activeSubpage;}
+    bool openEntitySelector();
+    bool locateTaskInChart(int id,const QString &chartSubpage="gantt");
+protected:
+    bool eventFilter(QObject *watched,QEvent *event) override;
 private:
     text::ProjectDocument doc;
     SourceEditor *source=new SourceEditor(doc);
@@ -62,6 +96,7 @@ private:
     QTimer debounce,replan;
     QList<QAction *> projectActions;
     std::function<void()> filterResources,updateTaskActions,updateResourceActions,updateHistory;
+    std::function<void()> refreshWorkspaces;
     void setupTaskMenu(QAction *,QAction *,QAction *,QAction *,QAction *,QAction *,QAction *);
     void setupResources(QToolBar *);
     void contextActions(QTreeWidget *,QList<QAction *>);
@@ -92,12 +127,45 @@ private:
     TaskTree *rows=new TaskTree;
     GanttWidget *gantt=new GanttWidget;
     NetworkWidget *network=new NetworkWidget;
+    QWidget *singleWidget=nullptr;
     QTabWidget *tabs=new QTabWidget;
-    QHash<QWidget *,QWidget *> contentPages,pageContents;
+    QTabWidget *chartTabs=nullptr,*siteTabs=nullptr,*analysisTabs=nullptr,*catalogTabs=nullptr,*spaceTabs=nullptr;
+    QWidget *resourcePages=nullptr;
+    QTabBar *resourceTabs=nullptr;
+    QStackedWidget *resourceStack=nullptr;
+    QWidget *resourceListPage=nullptr,*resourceCalendarPage=nullptr,*resourceIntervalsPage=nullptr;
+    QWidget *tasksPage=nullptr,*chartsPage=nullptr,*resourcesPage=nullptr,*catalogPage=nullptr,*spacePage=nullptr,*sitePage=nullptr,*analysisPage=nullptr,*sourcePage=nullptr;
+    QWidget *chartsGanttPage=nullptr,*chartsDualPage=nullptr,*chartsSinglePage=nullptr;
+    QWidget *siteActualsPage=nullptr,*siteMaterialsPage=nullptr,*siteSpatialPage=nullptr,*siteTimelinePage=nullptr;
+    QWidget *analysisReportPage=nullptr,*analysisChainPage=nullptr,*analysisBottleneckPage=nullptr,*analysisComparePage=nullptr,*analysisHistoryPage=nullptr;
+    QTreeWidget *controlChainTree=nullptr,*bottleneckTree=nullptr;
+    QTreeWidget *resourceCalendarSummary=nullptr;
+    QTreeWidget *siteActualsView=nullptr,*siteMaterialsView=nullptr,*siteSpatialView=nullptr;
+    QTreeWidget *catalogProcessView=nullptr,*catalogStepView=nullptr,*catalogStepLinkView=nullptr,*catalogLinkView=nullptr,*catalogInstanceView=nullptr;
+    QTreeWidget *spaceResourceView=nullptr,*spaceNodeView=nullptr,*spaceSegmentView=nullptr,*spaceRouteView=nullptr,*spaceStateView=nullptr,*spaceConditionView=nullptr,*spaceEffectView=nullptr;
+    QDialog *recordsWindow=nullptr;
+    QHash<QString,QAction *> recordActions;
+    QHash<QString,QWidget *> outerPages,subpages,subpagePages;
+    QHash<QWidget *,QPair<QString,QString>> widgetRoutes;
+    QString activePage="tasks",activeSubpage="tree";
+    QWidget *activeContent=nullptr;
+    void addRoute(const QString &page,const QString &subpage,QWidget *content);
+    void navigate(const QString &page,const QString &subpage={});
+    void setActiveState(const QString &page,const QString &subpage);
     QWidget *addPage(QWidget *content,QToolBar *bar);
     void showPage(QWidget *content);
-    QWidget *currentPageContent() const;
+    QWidget *currentPageContent() const{return activeContent;}
+    QWidget *buildTasksWorkspace();
+    QWidget *buildChartsWorkspace();
+    QWidget *buildResourcesWorkspace();
+    QWidget *buildCatalogWorkspace();
+    QWidget *buildSpaceWorkspace();
+    QWidget *buildSiteWorkspace();
+    QWidget *buildAnalysisWorkspace();
+    QWidget *buildSourceWorkspace();
+    void refreshWorkspaceViews();
     QString preferenceKey() const;
+    void applyTaskColumnPrefs();
     void applyDepth();
     void updateActions();
     void filterIntervals();
@@ -106,7 +174,7 @@ private:
     void refresh();
     void watch();
     void choose(bool create);
-    void editTask(int id=0,std::optional<int> parentId={},QString focus={});
+    void editTask(int id=0,std::optional<int> parentId={},QString focus={},bool overlay=false);
     void editRecord(int index);
     void externalChange();
     void reviewMerge(const QByteArray &local,const text::ProjectDocument &external);
@@ -115,10 +183,10 @@ private:
     void resultDialog(bool save);
     void solve();
     void instantiateTemplate(int id,bool route);
-    void closeEvent(QCloseEvent *e) override {if(leave()){setPending(false);source->sync(true);solver.cancel();e->accept();}else e->ignore();}
-public:
-    explicit PflWindow(QString program={},int watchdogMs=-1);
-    int checkEngine();
-    bool load(const QString &selected,bool create,bool allowRepair=true);
+    void showTaskResources(int id);
+    void showTaskScheduleReason(int id);
+    void resourceRelatedDialog(const QString &resourceId);
+    void openAdvancedRecords();
+    void closeEvent(QCloseEvent *e) override {if(leave()){if(!path.isEmpty())persistTaskColumns(rows,preferenceKey());setPending(false);source->sync(true);solver.cancel();e->accept();}else e->ignore();}
 };
 }

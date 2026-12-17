@@ -12,4 +12,5 @@ QString catalogWorkspace(QWidget *,text::ProjectDocument &,bool,std::function<vo
 QString manage(QWidget *,text::ProjectDocument &,QString section,QString selected={},int focusLine=0,std::function<void(text::Record)> locate={},QString taskKey={});
 void splitFaces(QWidget *,text::ProjectDocument &,int id);
 void flowFaces(QWidget *,text::ProjectDocument &,int id);
+QString materialUsageDialog(QWidget *,const text::ProjectDocument &,const text::Record &material);
 }

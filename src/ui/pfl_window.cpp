@@ -1,4 +1,5 @@
 #include "pfl_window_p.h"
+#include "pfl_display.h"
 #include "pfl_form_p.h"
 #include "task_dialog.h"
 #include <cstdio>
@@ -33,11 +34,11 @@ void PflWindow::updateActions(){
     for(auto *action:projectActions)action->setEnabled(!path.isEmpty());
     validateDraft->setEnabled(source->findChild<QPushButton *>("sourceValidate")->isEnabled());
     updateHistory();
-    updateResourceActions();
-    updateTaskActions();
+    if(updateResourceActions)updateResourceActions();
+    if(updateTaskActions)updateTaskActions();
     approveAction->setEnabled(current.has_value());
     saveResult->setEnabled(current.has_value());
-    exportAction->setEnabled(current && qobject_cast<ChartView *>(currentPageContent()));
+    exportAction->setEnabled(current && activePage=="charts" && (activeSubpage=="gantt" || activeSubpage=="dual" || activeSubpage=="single"));
 }
 bool PflWindow::ok(const QVector<text::Diagnostic> &errors){
     if(errors.isEmpty())return true;
@@ -152,6 +153,8 @@ void PflWindow::refresh(){
     if(same)for(auto [id,item]:taskRows.asKeyValueRange())
         if(item->childCount() && !item->isExpanded())folded.insert(id);
     timeline->clear();
+    if(controlChainTree)controlChainTree->clear();
+    if(bottleneckTree)bottleneckTree->clear();
     auto selectedResource=same && resourcesView->currentItem()?resourcesView->currentItem()->text(0):QString();
     int resourceScroll=same?resourcesView->verticalScrollBar()->value():0;
     resourcesView->clear();
@@ -177,21 +180,19 @@ void PflWindow::refresh(){
     std::sort(ordered.begin(),ordered.end(),[](const Activity &a,const Activity &b){
         return std::tie(a.sortOrder,a.id)<std::tie(b.sortOrder,b.id);
     });
+    QSet<int> summaryParents;
+    for(const auto &a:ordered)if(a.parentId)summaryParents.insert(*a.parentId);
     for(const auto &a:ordered){
-        QString durationText=QString::number(a.durationMinutes),workloadTip;
-        if(a.production.mode==DurationMode::QuantityDriven){
-            const auto &p=a.production;
-            bool forecasted=false;
-            try{
-                if(auto forecast=forecastMinutes(a)){durationText=QString::number(*forecast);forecasted=true;}
-            }catch(const std::exception &){}
-            if(forecasted)workloadTip=QString("工程量 %1 %2，单位/班组小时 %3 %2，效率 %4 → 预计 %5 分钟")
-                .arg(QString::number(p.quantity,'g',12),p.unit,QString::number(p.unitsPerCrewHour,'g',12),
-                     QString::number(p.efficiency,'g',12),durationText);
-        }
-        auto *item=new TaskItem({text::activityId(a),a.name,durationText});
-        if(!workloadTip.isEmpty()){item->setToolTip(1,workloadTip);item->setToolTip(2,workloadTip);}
+        const bool summary=summaryParents.contains(a.id);
+        QStringList cells;
+        for(int i=0;i<taskColumnDefs().size();++i)cells<<QString();
+        auto *item=new TaskItem(cells);
+        item->setText(0,text::activityId(a));
+        item->setText(1,a.name);
         item->setData(0,Qt::UserRole,a.id);
+        QString detail;
+        item->setText(2,formatTaskDuration(a,nullptr,summary,&detail));
+        item->setToolTip(1,detail);item->setToolTip(2,detail);
         static const QMap<QString,QString> types{{"work","施工"},{"logistics","物流"},{"inspection","验收"},{"milestone","事件"},{"wait","等待"}};
         item->setText(6,types.value(token(a.type),token(a.type)));
         item->setText(7,a.trade);
@@ -208,6 +209,32 @@ void PflWindow::refresh(){
         }
         item->setText(14,spaces.join("、"));
         item->setText(15,other.join("、"));
+        QString actualDetail,remainingDetail;
+        item->setText(16,summary?QStringLiteral("—"):formatActualDuration(a,&actualDetail));
+        if(summary)actualDetail=QStringLiteral("汇总任务不单独显示实际历时");item->setToolTip(16,actualDetail);
+        item->setText(17,summary?QStringLiteral("—"):formatRemainingDuration(a,nullptr,&remainingDetail));
+        if(summary)remainingDetail=QStringLiteral("汇总任务不单独显示预计剩余");item->setToolTip(17,remainingDetail);
+        // Typed sort keys (never compare formatted display strings for numbers/dates).
+        item->setData(1,Qt::UserRole+1,a.name);
+        item->setData(7,Qt::UserRole+1,a.trade);
+        double durationKey=-1;
+        if(!summary && a.type!=ActivityType::Milestone){
+            if(a.production.mode==DurationMode::QuantityDriven){try{auto f=forecastMinutes(a);if(f)durationKey=*f;}catch(...){} }
+            else durationKey=a.durationMinutes;
+        }
+        item->setData(2,Qt::UserRole+1,durationKey);
+        item->setData(3,Qt::UserRole+1,QDateTime());
+        item->setData(4,Qt::UserRole+1,QDateTime());
+        item->setData(12,Qt::UserRole+1,item->text(12));
+        item->setData(6,Qt::UserRole+1,item->text(6));
+        item->setData(8,Qt::UserRole+1,a.noisy?1:0);
+        item->setData(9,Qt::UserRole+1,a.notes);
+        item->setData(10,Qt::UserRole+1,QString());
+        item->setData(11,Qt::UserRole+1,item->text(11));
+        item->setData(5,Qt::UserRole+1,QString());
+        item->setData(13,Qt::UserRole+1,a.earliestStart);
+        item->setData(16,Qt::UserRole+1,a.execution.actualStart.isValid() && a.execution.actualFinish.isValid()?double(a.execution.actualStart.secsTo(a.execution.actualFinish)):-1.0);
+        item->setData(17,Qt::UserRole+1,-1.0);
         taskRows[a.id]=item;
     }
     for(const auto &a:ordered){
@@ -217,26 +244,37 @@ void PflWindow::refresh(){
     for(auto [id,item]:taskRows.asKeyValueRange()){
         if(item->childCount()){
             item->setText(6,QString("汇总（%1 项）").arg(item->childCount()));
+            item->setText(12,QString("汇总（%1 项）").arg(item->childCount()));
+            item->setData(12,Qt::UserRole+1,item->text(12));
+            item->setData(6,Qt::UserRole+1,item->text(6));
             item->setText(2,"—");
+            item->setData(2,Qt::UserRole+1,-1.0);
             auto font=item->font(1);
             font.setBold(true);
             item->setFont(1,font);
         }
         item->setExpanded(!folded.contains(id));
     }
-    if(!same)applyDepth();
+    if(!same){
+        applyDepth();
+        applyTaskColumnPrefs();
+        for(auto *chart:QList<ChartView *>{gantt,network,single})chart->update();
+    }
     rows->setCurrentItem(taskRows.value(selected));
     rows->verticalScrollBar()->setValue(scroll);
-    for(const auto &r:pool)
-        (new QTreeWidgetItem(resourcesView,{text::resourceId(r),r.name,forms::displayValue(token(r.type)),
+    for(const auto &r:pool){
+        auto *item=new QTreeWidgetItem(resourcesView,{text::resourceId(r),r.name,forms::displayValue(token(r.type)),
             QString::number(r.capacity,'g',16),r.skills.join("、"),r.enabled?"是":"否",
-            (input->model.availableResources?QString():QString("推导资源池（只读） "))+r.notes}))->setData(0,Qt::UserRole,text::resourceId(r));
+            (input->model.availableResources?QString():QString("推导资源池（只读） "))+r.notes});
+        item->setData(0,Qt::UserRole,text::resourceId(r));
+    }
     if(!selectedResource.isEmpty()){
         auto matches=resourcesView->findItems(selectedResource,Qt::MatchExactly);
         if(!matches.empty())resourcesView->setCurrentItem(matches.first());
     }
-    filterResources();
-    updateTaskActions();
+    if(filterResources)filterResources();
+    refreshWorkspaceViews();
+    if(updateTaskActions)updateTaskActions();
     resourcesView->verticalScrollBar()->setValue(resourceScroll);
     QStringList legend;
     for(const auto &trade:input->catalog.trades)
@@ -275,12 +313,12 @@ void PflWindow::choose(bool create){
     if(create && !selected.isEmpty() && QFileInfo(selected).suffix().isEmpty())selected+=".pfl";
     if(!selected.isEmpty() && leave())load(selected,create);
 }
-void PflWindow::editTask(int id,std::optional<int> parentId,QString focus){
-    if(currentPageContent()!=rows || editing)return;
-    const auto target=rows->currentItem()?rows->currentItem()->data(0,Qt::UserRole):QVariant();
-    if(!resolveDraft(target.isValid()) || currentPageContent()!=rows)return;
-    if(target.isValid() && (!rows->currentItem() || rows->currentItem()->data(0,Qt::UserRole)!=target))return;
-    if(id && target.toInt()!=id)return;
+void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool overlay){
+    if((activePage!="tasks" && !overlay) || editing)return;
+    const auto target=activePage=="tasks" && rows->currentItem()?rows->currentItem()->data(0,Qt::UserRole):QVariant();
+    if(!resolveDraft(target.isValid()) || (activePage!="tasks" && !overlay))return;
+    if(!overlay && target.isValid() && (!rows->currentItem() || rows->currentItem()->data(0,Qt::UserRole)!=target))return;
+    if(!overlay && id && target.toInt()!=id)return;
     const auto input=doc.snapshot();
     if(!input)return;
     TaskDialog::Options options;
@@ -359,7 +397,7 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus){
     auto expected=context();
     auto valid=[&]{
         if(context()==expected && !source->dirty() && !doc.changedOnDisk())return true;
-        QMessageBox::warning(&dialog,"任务表单已过期","工程、磁盘文件或源码已变化。未提交本次修改，请关闭表单并重新选择任务。");
+        QMessageBox::warning(&dialog,"任务表单已过期","任务表单已过期：工程、磁盘文件或源码已变化。未提交本次修改，请关闭表单并重新选择任务。");
         return false;
     };
     if(input->model.availableResources && options.descendants.empty() && task.type!=ActivityType::Milestone){
@@ -387,6 +425,8 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus){
             if(auto *scroll=dialog.findChild<QScrollArea *>("taskFormScroll"))scroll->ensureWidgetVisible(field);
         }
     });
+    auto beforeExec=context();
+    quint64 refreshedRevision=beforeExec.revision;
     dialog.commit=[&]{
         if(!valid())return false;
         auto edited=dialog.task();
@@ -404,6 +444,9 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus){
         const auto commitErrors=doc.commitCandidate(expected.revision,draft,"编辑任务 "+key);
         if(!commitErrors.isEmpty())return ok(commitErrors);
         id=edited.id;
+        expected=context();
+        dialog.adoptCommit(id);
+        if(doc.revision()!=refreshedRevision){refreshedRevision=doc.revision();refresh();}
         return true;
     };
     if(dialog.exec()==QDialog::Accepted && doc.revision()!=expected.revision){

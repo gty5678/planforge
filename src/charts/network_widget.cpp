@@ -208,3 +208,28 @@ void NetworkWidget::paintEvent(QPaintEvent *) {
 void NetworkWidget::exportFullImage(const QString &path) const {if(!layoutError_.isEmpty())throw std::invalid_argument(layoutError_.toStdString());if(network_.tasks.isEmpty())throw std::invalid_argument("当前没有可导出的活动");auto size=fullContentSize();if(size.width()>30000 || size.height()>30000 || qint64(size.width())*size.height()>180000000)throw std::invalid_argument("时标网络图尺寸过大，请先缩小横向比例");exportChartPng(path,size,[this](QPainter &p,QRect clip){paintFull(p,clip);});}
 void NetworkWidget::mouseMoveEvent(QMouseEvent *event){auto point=event->position()+QPointF(horizontalScrollBar()->value(),verticalScrollBar()->value());for(auto it=nodes_.cbegin();it!=nodes_.cend();++it)if(it->body.adjusted(-5,-6,5,6).contains(point)){auto span=data_.project.schedule.dates.value(it.key());setToolTip(data_.tasks[it.key()].displayName(!data_.childIds(it.key()).isEmpty())+"\n开始："+span.start.toString("yyyy-MM-dd HH:mm")+"\n完成："+span.finish.toString("yyyy-MM-dd HH:mm")+"\n关键活动："+(criticalIds_.contains(it.key())?QStringLiteral("是"):QStringLiteral("否")));break;}ChartView::mouseMoveEvent(event);}
 
+
+int NetworkWidget::hitTaskAt(const QPoint &viewportPosition,bool *ambiguous) const{
+    if(ambiguous)*ambiguous=false;
+    if(viewportPosition.y()<HeaderHeight)return 0;
+    QPointF point(viewportPosition.x()+horizontalScrollBar()->value(),
+                  viewportPosition.y()+verticalScrollBar()->value());
+    if(layoutError_.size())return 0;
+    int found=0;
+    for(auto it=nodes_.cbegin();it!=nodes_.cend();++it){
+        if(!it->body.adjusted(-5,-6,5,6).contains(point))continue;
+        if(found){if(ambiguous)*ambiguous=true;return 0;}
+        found=it.key();
+    }
+    return found;
+}
+bool NetworkWidget::revealTask(int id){
+    if(!data_.project.schedule.dates.contains(id))return false;
+    // The network projects summaries and leaf tasks only. Switch to all levels
+    // when the current level filter hides the requested activity.
+    if(!nodes_.contains(id) && visibleLevels_>0){
+        visibleLevels_=0;
+        rebuildNetwork();
+    }
+    return nodes_.contains(id);
+}

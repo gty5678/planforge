@@ -24,6 +24,8 @@ public:
     QVector<NetworkLink> links() const{return links_;}
     QSet<int> criticalTaskIds() const{return criticalIds_;}
     QMap<int,QPair<int,int>> eventNumbers() const{return eventNumbers_;}
+    int hitTaskAt(const QPoint &viewportPosition,bool *ambiguous=nullptr) const;
+    bool revealTask(int id);
 protected:
     void paintEvent(QPaintEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;

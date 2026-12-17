@@ -21,6 +21,9 @@ public:
     QVector<QRectF> barRects(int id) const{return bars_.value(id);}
     QVector<pf::Span> displayIntervals(int id) const{return data_.productiveIntervals.value(id);}
     QColor taskColor(int id) const;
+    int rowIndex(int id) const;
+    int hitTaskAt(const QPoint &viewportPosition) const;
+    bool revealTask(int id);
 signals:
     void hierarchyChanged();
 protected:
