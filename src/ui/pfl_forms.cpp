@@ -194,13 +194,11 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
     auto source=doc.records();
     auto r=original.value_or(Record{});
     r.at.section=section;
-    const bool taskOwned=QStringList{"ACTUALS","ACTUAL_WORK","ACTUAL_OCCUPANCY","MATERIAL_DEMANDS",
+    const bool idOwned=QStringList{"SPACE_STATE","DELIVERIES","ACTUALS","ACTUAL_WORK","ACTUAL_OCCUPANCY","MATERIAL_DEMANDS",
         "ACTUAL_CONSUMPTION","SPACE_EFFECTS","SPACE_CONDITIONS"}.contains(section);
     if(!owner.isEmpty() && section=="DEPENDENCIES"){
         if(!original)put(r,incoming?"@to":"@id",owner);
-    }else if(!owner.isEmpty() && section=="DELIVERIES"){
-        if(!original)put(r,"@id",owner);
-    }else if(!owner.isEmpty() && taskOwned){
+    }else if(!owner.isEmpty() && idOwned){
         if(!original)put(r,"@id",owner);
     }else if(!owner.isEmpty()){
         if(section=="STEP_LINKS")source.removeIf([&](const Record &step){
@@ -220,10 +218,7 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
     if(!owner.isEmpty() && section=="DEPENDENCIES"){
         locked=value(r,"@to")==owner?"@to":"@id";
         if(value(r,locked)!=owner)return;
-    }else if(!owner.isEmpty() && taskOwned){
-        locked="@id";
-        if(value(r,"@id")!=owner)return;
-    }else if(!owner.isEmpty() && section=="DELIVERIES"){
+    }else if(!owner.isEmpty() && idOwned){
         locked="@id";
         if(value(r,"@id")!=owner)return;
     }
@@ -388,7 +383,8 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
         f.dateTime(r,"opening_at","期初时刻",false);
     }else if(section.startsWith("SPACE_")){
         if(section=="SPACE_STATE"){
-            ref("@id","空间","RESOURCES");
+            auto *space=ref("@id","空间","RESOURCES");
+            if(locked=="@id"){space->setEditable(false);space->setEnabled(false);}
             f.line(r,"at","确认时刻");
         }else{
             auto *taskBox=f.reference(r,"@id","任务或事件",source,{"TASKS","EVENTS"});

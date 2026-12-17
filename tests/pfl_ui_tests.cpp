@@ -18,7 +18,7 @@
 #include "ui/pfl_analysis.h"
 #include <QSettings>
 #include <QJsonDocument>
-#include "ui/pfl_forms.h"
+#include "ui/pfl_form_p.h"
 #include "planforge/text/project_document.h"
 #include "charts/gantt_widget.h"
 #include "charts/network_widget.h"
@@ -3914,6 +3914,53 @@ private slots:
         });
         QCOMPARE(pf::ui::manage(nullptr,doc,"MATERIALS"),"T2");
         QCOMPARE(doc.bytes(),initial);QCOMPARE(doc.revision(),rev);
+    }
+    void p111SpaceOwner(){
+        QTemporaryDir dir;
+        ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("现场.pfl")).empty());
+        QByteArray source="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+            "[RESOURCES]\nS1 type=workface name=\"现场\"\nS2 type=workface name=\"二区\"\n[TASKS]\nT1 name=\"甲\"\n";
+        QVERIFY(doc.replaceText(doc.revision(),source.replace("\n","\r\n")).empty());
+        auto edit=[&](QString owner,QString id,std::optional<pf::text::Record> old={}){
+            QTimer::singleShot(0,[&]{
+                auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                auto *box=form->findChild<QComboBox *>("@id");
+                if(owner.isEmpty())box->setCurrentIndex(box->findData(id));
+                if(box->isEnabled()!=owner.isEmpty() || box->currentData()!=id){form->reject();return;}
+                auto *flag=form->findChild<QComboBox *>("closed");
+                flag->setCurrentIndex(flag->findData(old?"false":"true"));
+                form->findChild<QLineEdit *>("at")->setText("2026-11-02T08:00");
+                form->accept();
+            });
+            pf::ui::forms::editBusiness(nullptr,doc,"SPACE_STATE",old,nullptr,owner);
+        };
+        auto state=[&](QString id){
+            for(const auto &r:doc.records())if(r.at.section=="SPACE_STATE" && r.at.entity==id)
+                return r.fields.value("closed").value;
+            return QString();
+        };
+        edit({},"S2");
+        QVERIFY(state("S2")=="true");
+        edit("S1","S1");
+        QVERIFY(state("S1")=="true");
+        QVERIFY(!doc.bytes().contains("from="));
+        QVERIFY(doc.save().empty());
+        QVERIFY(pf::text::parse(doc.bytes(),"现场.pfl").input);
+        QVERIFY(!QByteArray(doc.bytes()).replace("\r\n","").contains('\n'));
+        edit("S1","S1",doc.records().last());
+        QVERIFY(state("S1")=="false");
+        QTimer::singleShot(0,[]{
+            auto *manager=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            auto *list=manager->findChild<QTreeWidget *>();
+            list->setCurrentItem(list->topLevelItem(0));
+            QTimer::singleShot(0,[]{qobject_cast<QMessageBox *>(QApplication::activeModalWidget())->button(QMessageBox::Yes)->click();});
+            for(auto *b:manager->findChildren<QPushButton *>())if(b->text()=="删除")b->click();
+            manager->reject();
+        });
+        pf::ui::manage(nullptr,doc,"SPACE_STATE",{},0,{},"S1");
+        QVERIFY(state("S1").isEmpty());
+        QVERIFY(state("S2")=="true");
     }
     void p11SpatialStateDisplay(){
         QTemporaryDir dir;
