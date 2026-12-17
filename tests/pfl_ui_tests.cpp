@@ -4148,6 +4148,21 @@ private slots:
             auto *occ=qobject_cast<QComboBox *>(table->cellWidget(row,2));
             occ->setCurrentIndex(occ->findData("until_release"));
             auto *release=qobject_cast<QComboBox *>(table->cellWidget(row,4));
+            auto *phase=qobject_cast<QSpinBox *>(table->cellWidget(row,3));
+            dialog->findChild<QPushButton *>("saveTask")->click();
+            QVERIFY(dialog->isVisible());
+            QVERIFY(!release->isEditable() && release->currentIndex()==-1);
+            release->setCurrentIndex(release->findData("EV9"));
+            occ->setCurrentIndex(occ->findData("full"));
+            QVERIFY(!release->isEnabled() && release->currentIndex()==-1);
+            for(auto key:{"start","finish"}){
+                occ->setCurrentIndex(occ->findData(key));
+                phase->setValue(0);
+                QCOMPARE(phase->value(),1);
+            }
+            occ->setCurrentIndex(occ->findData("productive"));
+            QVERIFY(!phase->isEnabled());
+            occ->setCurrentIndex(occ->findData("until_release"));
             release->setCurrentIndex(release->findData("EV9"));
             int faceRow=-1;
             for(int i=0;i<table->rowCount();++i)if(table->item(i,0)->text().contains("A区"))faceRow=i;

@@ -5,6 +5,7 @@
 #include <QComboBox>
 #include <QDateTimeEdit>
 #include <QDialogButtonBox>
+#include <QToolTip>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -679,7 +680,7 @@ void TaskDialog::rebuildRequirementTable(){
     QSet<int> selectedIds;
     for(auto *list:{spaces_,resources_})for(int i=0;i<list->count();++i)
         if(list->item(i)->checkState()==Qt::Checked)selectedIds.insert(list->item(i)->data(Qt::UserRole).toInt());
-    QStringList releaseChoices{QString()};
+    QStringList releaseChoices;
     if(options_.document)for(const auto &r:options_.document->records())if(r.at.section=="EVENTS")releaseChoices<<r.at.entity;
     requirementTable_->setRowCount(0);
     for(int resourceId:selectedIds){
@@ -701,10 +702,10 @@ void TaskDialog::rebuildRequirementTable(){
         for(const auto &[label,code]:QVector<QPair<QString,QString>>{{"全程","full"},{"工作区间","productive"},{"开始阶段","start"},{"结束阶段","finish"},{"直到释放","until_release"}})
             occupancyBox->addItem(label,code);
         occupancyBox->setCurrentIndex(std::max(0,occupancyBox->findData(token(occupancy))));
-        auto *phaseSpin=new QSpinBox;phaseSpin->setObjectName("requirementPhase");phaseSpin->setRange(0,INT_MAX);phaseSpin->setValue(phase);
-        auto *releaseBox=new QComboBox;releaseBox->setObjectName("requirementRelease");releaseBox->setEditable(true);releaseBox->setInsertPolicy(QComboBox::NoInsert);
-        releaseBox->addItem("无","");for(auto key:releaseChoices)if(!key.isEmpty())releaseBox->addItem(key,key);
-        if(releaseBox->findData(release)<0)releaseBox->addItem(release,release);
+        auto *phaseSpin=new QSpinBox;phaseSpin->setObjectName("requirementPhase");phaseSpin->setRange(1,INT_MAX);phaseSpin->setValue(phase);
+        auto *releaseBox=new QComboBox;releaseBox->setObjectName("requirementRelease");
+        releaseBox->setPlaceholderText(releaseChoices.isEmpty()?"请先创建事件":"请选择事件（必填）");
+        for(const auto &key:releaseChoices)releaseBox->addItem(key,key);
         releaseBox->setCurrentIndex(releaseBox->findData(release));
         requirementTable_->setCellWidget(row,1,demandEdit);
         requirementTable_->setCellWidget(row,2,occupancyBox);
@@ -717,19 +718,19 @@ void TaskDialog::rebuildRequirementTable(){
             reqOccupancy_[resourceId]=occupancy;
             // Phase minutes and release events are only applicable to matching occupancy modes.
             reqPhase_[resourceId]=(occupancy==pf::OccupancyMode::StartPhase || occupancy==pf::OccupancyMode::FinishPhase)?phaseSpin->value():0;
-            auto releaseValue=releaseBox->currentText().trimmed();
-            if(releaseValue=="无")releaseValue.clear();
-            reqRelease_[resourceId]=occupancy==pf::OccupancyMode::UntilReleaseEvent?releaseValue:QString();
+            reqRelease_[resourceId]=occupancy==pf::OccupancyMode::UntilReleaseEvent?releaseBox->currentData().toString():QString();
         };
         auto syncApplicability=[occupancyBox,phaseSpin,releaseBox]{
             const auto mode=occupancyMode(occupancyBox->currentData().toString());
             phaseSpin->setEnabled(mode==pf::OccupancyMode::StartPhase || mode==pf::OccupancyMode::FinishPhase);
             releaseBox->setEnabled(mode==pf::OccupancyMode::UntilReleaseEvent);
+            if(mode!=pf::OccupancyMode::StartPhase && mode!=pf::OccupancyMode::FinishPhase)phaseSpin->setValue(1);
+            if(mode!=pf::OccupancyMode::UntilReleaseEvent)releaseBox->setCurrentIndex(-1);
         };
         connect(demandEdit,&QLineEdit::textChanged,this,[markDirty]{markDirty();});
         connect(occupancyBox,&QComboBox::currentIndexChanged,this,[markDirty,syncApplicability]{syncApplicability();markDirty();});
         connect(phaseSpin,&QSpinBox::valueChanged,this,[markDirty]{markDirty();});
-        connect(releaseBox,&QComboBox::currentTextChanged,this,[markDirty]{markDirty();});
+        connect(releaseBox,&QComboBox::currentIndexChanged,this,[markDirty]{markDirty();});
         syncApplicability();
         Q_UNUSED(hasExisting);
     }
@@ -1237,6 +1238,18 @@ void TaskDialog::focusError(const pf::text::Diagnostic &error){
     else if(error.at.section=="REQUIREMENTS")selectCategory("resources");
 }
 void TaskDialog::save() {
+    for(int row=0;row<requirementTable_->rowCount();++row){
+        auto *mode=qobject_cast<QComboBox *>(requirementTable_->cellWidget(row,2));
+        if(mode->currentData()!="until_release")continue;
+        auto *release=qobject_cast<QComboBox *>(requirementTable_->cellWidget(row,4));
+        if(release->currentIndex()>=0)continue;
+        selectCategory("resources");
+        requirementTable_->scrollToItem(requirementTable_->item(row,0));
+        release->setFocus();
+        QToolTip::showText(release->mapToGlobal(release->rect().bottomLeft()),
+                           "直到释放必须选择项目中的释放事件。",release);
+        return;
+    }
     const auto name=name_->text().trimmed();
     const auto minimum=(original_.id && original_.durationMinutes>0 && original_.durationMinutes<5?1:5);
     const bool event=type_->currentData()=="milestone";
