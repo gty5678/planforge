@@ -28,6 +28,7 @@
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QSpinBox>
+#include <QStandardItemModel>
 #include <QProcess>
 #include "report_test.h"
 using ProjectDocument=pf::text::ProjectDocument;
@@ -1474,6 +1475,82 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(done.count(),1);
     }
+    void reopenLastProject(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto fixture=[&](const QString &name){
+            QFile f(dir.filePath(name+".pfl"));
+            if(!f.open(QIODevice::WriteOnly))return QString();
+            f.write(("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-01T08:00\n[TASKS]\nT1 name=\""+name+"\" type=wait duration=2h calendar=elapsed\n").toUtf8());
+            return QFileInfo(f.fileName()).canonicalFilePath();
+        };
+        auto first=fixture("first"),second=fixture("second");
+        auto title=[&](std::unique_ptr<QMainWindow> &w){return w?w->windowTitle():QString();};
+        auto remembered=[&](std::unique_ptr<QMainWindow> &w,const QString &name){
+            QVERIFY(w);
+            QVERIFY2(title(w).contains(name+".pfl"),qPrintable(title(w)));
+            auto *tree=w->findChild<QTreeWidget *>("taskTree");
+            QVERIFY(tree);
+            QCOMPARE(tree->topLevelItemCount(),1);
+            QCOMPARE(tree->topLevelItem(0)->text(1),name);
+        };
+        {
+            std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(first));
+            QVERIFY(w);
+            QCOMPARE(QSettings().value("lastPfl").toString(),first);
+            QCOMPARE(QSettings().value("recentPfl").toStringList().value(0),first);
+        }
+        {
+            std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(QString()));
+            remembered(w,"first");
+        }
+        {
+            std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(second));
+            QVERIFY(w);
+            QCOMPARE(QSettings().value("lastPfl").toString(),second);
+        }
+        {
+            std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(QString()));
+            remembered(w,"second");
+        }
+        // An explicit command-line project wins over the remembered one.
+        {
+            std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(first));
+            remembered(w,"first");
+        }
+        // A deleted remembered project falls back to the next recent file, then to an empty window.
+        QVERIFY(QFile::remove(second));
+        {
+            std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(QString()));
+            remembered(w,"first");
+        }
+        QVERIFY(QFile::remove(first));
+        {
+            QFile f(dir.filePath("broken.pfl"));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[FORMAT]\nversion=999\n");
+            f.close();
+            QSettings().setValue("recentPfl",QStringList{f.fileName()});
+            QSettings().setValue("lastPfl",f.fileName());
+        }
+        // An unreadable remembered project never blocks startup with a modal dialog.
+        {
+            QElapsedTimer timer;
+            timer.start();
+            std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(QString()));
+            QVERIFY(w);
+            QCOMPARE(w->windowTitle(),QString("Planforge"));
+            QVERIFY(w->statusBar()->currentMessage().contains("broken.pfl"));
+            QVERIFY(timer.elapsed()<5000);
+        }
+        QSettings().clear();
+        {
+            std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(QString()));
+            QVERIFY(w);
+            QCOMPARE(w->windowTitle(),QString("Planforge"));
+        }
+    }
     void largeProjectDebounce(){
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -2256,6 +2333,113 @@ private slots:
         window.reset(pf::ui::createPflWindow(path));
         QVERIFY(window);
         QCOMPARE(QDir(dir.path()).entryList({"*.db","*-wal","*.planforge"},QDir::Files).size(),0);
+    }
+    void taskWorkloadEditing(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto path=dir.filePath("工作量.pfl");
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n"
+                    "[TRADES]\nname=\"钢筋工\" color=\"#8B5A2B\" sort_order=1\n"
+                    "[PROCESSES]\n1 name=\"钢筋绑扎\" trade=\"钢筋工\"\n"
+                    "[RESOURCES]\nC1 type=crew name=\"钢筋班\" skills=钢筋工 capacity=1\n"
+                    "[TASKS]\nT1 name=\"A区钢筋绑扎\" process=1 trade=\"钢筋工\"\n");
+        }
+        ProjectDocument doc;
+        QVERIFY(doc.open(path).isEmpty());
+        std::unique_ptr<QMainWindow> window(pf::ui::createPflWindow(path));
+        QVERIFY(window);
+        window->show();
+        auto *rows=window->findChild<QTreeWidget *>("taskTree");
+        QVERIFY(rows);
+        auto trigger=[&](QString name){
+            for(auto *action:window->findChildren<QAction *>())if(action->text()==name){action->trigger();return;}
+            QFAIL("action missing");
+        };
+        QTimer::singleShot(0,[]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto *mode=dialog->findChild<QComboBox *>("taskMode");
+            QVERIFY(mode);
+            mode->setCurrentIndex(mode->findData("quantity"));
+            dialog->findChild<QLineEdit *>("taskQuantity")->setText("12");
+            dialog->findChild<QLineEdit *>("taskUnit")->setText("t");
+            dialog->findChild<QLineEdit *>("taskProductivity")->setText("1.5");
+            auto *duration=dialog->findChild<QDoubleSpinBox *>("durationValue");
+            QVERIFY(!duration->isEnabled());
+            QCOMPARE(duration->value(),1.0);
+            auto *forecast=dialog->findChild<QLabel *>("taskForecast");
+            QVERIFY(forecast->text().contains("480"));
+            QVERIFY(!dialog->findChild<QCheckBox *>("independentCrew")->isEnabled());
+            auto *sync=dialog->findChild<QCheckBox *>("taskSyncProcess");
+            QVERIFY(sync->isEnabled());
+            sync->setChecked(true);
+            dialog->findChild<QPushButton *>("saveTask")->click();
+        });
+        rows->itemDoubleClicked(rows->topLevelItem(0),2);
+        QCOMPARE(rows->topLevelItem(0)->text(2),"480");
+        QVERIFY(rows->topLevelItem(0)->toolTip(1).contains("工程量 12 t"));
+        trigger("保存");
+        QVERIFY(doc.open(path).isEmpty());
+        auto saved=doc.snapshot()->model.tasks.first();
+        QCOMPARE(saved.production.mode,pf::DurationMode::QuantityDriven);
+        QCOMPARE(saved.production.quantity,12.0);
+        QCOMPARE(saved.production.unit,QString("t"));
+        QCOMPARE(saved.production.unitsPerCrewHour,1.5);
+        QCOMPARE(saved.durationMinutes,480);
+        QCOMPARE(doc.snapshot()->catalog.standards.value(1).unitsPerCrewHour,1.5);
+        QCOMPARE(doc.snapshot()->catalog.standards.value(1).unit,QString("t"));
+        for(const auto &token:{"mode=quantity","quantity=12","unit=\"t\"","productivity=1.5","efficiency=1"})
+            QVERIFY2(doc.bytes().contains(token),token);
+        {
+            QSignalSpy done(window.get(),SIGNAL(scheduleFinished()));
+            trigger("排程");
+            QTRY_COMPARE(done.count(),1);
+            auto *row=rows->topLevelItem(0);
+            QCOMPARE(row->text(3),QString("2026-12-07T08:00"));
+            QCOMPARE(row->text(4),QString("2026-12-07T17:00"));
+        }
+        QTimer::singleShot(0,[]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto *mode=dialog->findChild<QComboBox *>("taskMode");
+            QCOMPARE(mode->currentData().toString(),QString("quantity"));
+            QCOMPARE(dialog->findChild<QLineEdit *>("taskQuantity")->text(),QString("12"));
+            QCOMPARE(dialog->findChild<QLineEdit *>("taskUnit")->text(),QString("t"));
+            QCOMPARE(dialog->findChild<QLineEdit *>("taskProductivity")->text(),QString("1.5"));
+            QVERIFY(dialog->findChild<QCheckBox *>("taskSyncProcess")->isEnabled());
+            auto *type=dialog->findChild<QComboBox *>("taskType");
+            auto *modeModel=qobject_cast<QStandardItemModel *>(mode->model());
+            QVERIFY(modeModel);
+            mode->setCurrentIndex(mode->findData("fixed"));
+            QVERIFY(dialog->findChild<QDoubleSpinBox *>("durationValue")->isEnabled());
+            type->setCurrentIndex(type->findData("inspection"));
+            QVERIFY(!(modeModel->item(mode->findData("quantity"))->flags()&Qt::ItemIsEnabled));
+            type->setCurrentIndex(type->findData("work"));
+            QVERIFY(modeModel->item(mode->findData("quantity"))->flags()&Qt::ItemIsEnabled);
+            dialog->findChild<QPushButton *>("saveTask")->click();
+        });
+        rows->itemDoubleClicked(rows->topLevelItem(0),2);
+        trigger("保存");
+        QVERIFY(doc.open(path).isEmpty());
+        QVERIFY(!doc.bytes().contains("mode=quantity"));
+        QVERIFY(!doc.bytes().contains("quantity="));
+        QCOMPARE(doc.snapshot()->model.tasks.first().production.mode,pf::DurationMode::Fixed);
+        QCOMPARE(doc.snapshot()->model.tasks.first().durationMinutes,480);
+        rows->setCurrentItem(rows->topLevelItem(0));
+        QAction *workload=window->findChild<QAction *>("taskWorkload");
+        QVERIFY(workload);
+        QVERIFY(workload->isEnabled());
+        QTimer::singleShot(0,[]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            QCOMPARE(dialog->windowTitle(),QString("编辑任务/事件"));
+            dialog->reject();
+        });
+        workload->trigger();
     }
     void calendarIsolation(){
         QTemporaryDir dir;

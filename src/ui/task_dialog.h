@@ -9,6 +9,7 @@ class QComboBox;
 class QSpinBox;
 class QDoubleSpinBox;
 class QCheckBox;
+class QFormLayout;
 
 class QDateTimeEdit;
 class QPlainTextEdit;
@@ -31,6 +32,7 @@ public:
     QVector<int> resourceIds() const;
     bool applyTradeToChildren() const;
     bool editsSplitTotal() const;
+    bool syncProcess() const;
     bool isSummary() const {return summary_;}
     std::function<bool()> commit;
 private:
@@ -39,6 +41,15 @@ private:
     bool splitSummary_=false;
     QLineEdit *name_;
     QComboBox *type_,*trade_,*calendar_,*eventStatus_,*process_,*occupancy_,*parent_,*durationUnit_;
+    QComboBox *mode_,*crewOccupancy_;
+    QLineEdit *quantity_,*unit_,*productivity_;
+    QDoubleSpinBox *efficiency_;
+    QLabel *forecast_;
+    QCheckBox *syncProcess_;
+    QFormLayout *form_=nullptr;
+    QList<QWidget *> productionRows_;
+    bool lastQuantityMode_=false;
+    int savedDurationMinutes_=0;
     QTime dayStart_;
     QSpinBox *priority_;
     QDoubleSpinBox *duration_,*traffic_;
@@ -51,5 +62,7 @@ private:
     QPlainTextEdit *notes_;
     QListWidget *spaces_,*resources_;
     void updateType();
+    void updateProduction();
+    bool productionForecast(int &minutes,QString &message) const;
     void save();
 };

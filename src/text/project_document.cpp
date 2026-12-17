@@ -396,13 +396,26 @@ QMap<QString,Field> taskFields(const Activity &a){
         set("independent_crew",a.independentCrew?"true":"false");
         set("spatial",token(a.spatialOccupancy));
         set("traffic_reduction",QString::number(a.trafficReduction,'g',17));
+        const auto &production=a.production;
+        if(production.mode!=DurationMode::Fixed){
+            const bool quantity=production.mode==DurationMode::QuantityDriven;
+            set("mode",quantity?"quantity":"physical");
+            if(quantity){
+                set("quantity",QString::number(production.quantity,'g',17));
+                set("unit",production.unit,true);
+                set("productivity",QString::number(production.unitsPerCrewHour,'g',17));
+                set("efficiency",QString::number(production.efficiency,'g',17));
+                set("crew_required",a.crewRequired?"true":"false");
+            }
+        }
+        if(a.crewOccupancy==OccupancyMode::FullActivitySpan)set("crew_occupancy","full");
     }
     return fields;
 }
 }
 
 QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector<int> &resources,
-                                              bool syncTrade,bool splitTotal){
+                                              bool syncTrade,bool splitTotal,bool syncProcess){
     if(!input_ || task.id<=0)return fileError(path_,"缺少有效任务编号");
     QMap<int,Activity> tasks;
     QMap<int,QString> resourceKeys;
@@ -564,6 +577,21 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
                     row.fields[key].value=newKey;
                     touched=true;
                 }
+                if(!touched)continue;
+                replacement=renderRecord(row);
+            }else if(section=="PROCESSES" && syncProcess && task.processTemplateId &&
+                     task.production.mode==DurationMode::QuantityDriven &&
+                     it->at.entity==QString::number(*task.processTemplateId)){
+                bool touched=false;
+                auto sync=[&](const QString &key,const QString &v,bool quoted=false){
+                    const auto current=row.fields.value(key);
+                    if(current.value==v && current.quoted==quoted)return;
+                    row.fields[key]={{},v,quoted};
+                    touched=true;
+                };
+                sync("productivity",QString::number(task.production.unitsPerCrewHour,'g',17));
+                sync("unit",task.production.unit,true);
+                sync("efficiency",QString::number(task.production.efficiency,'g',17));
                 if(!touched)continue;
                 replacement=renderRecord(row);
             }else continue;

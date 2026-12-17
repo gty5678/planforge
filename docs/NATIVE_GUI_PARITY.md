@@ -49,11 +49,11 @@ P1-05 | 项目 → 约束关系、约束总览 | DEPENDENCIES、PROCESS_LINKS、
 P1-06 | 按作业面拆分、作业面流水 | TASKS、REQUIREMENTS、DEPENDENCIES | taskLifecycle、workfaceCommands、splitWholeConstraints、splitEventAndRejections、splitSupplementConflict、splitPreviewAndUndo | 默认整体继承：原任务每条显式 FS 入边传播到所有子任务、出边从所有子任务接回原后继，保留间隔/日历/类别，来源为显式 manual。补建时有非流水外部关系须显式选择复制共同关系或仅新增作业面，参数冲突时拒绝复制。拆分前 GUI 预览新增/移除边与受影响任务。拒绝实绩、基准、模板/路线、非固定工期和父级作业面绑定；同一文档事务、一次撤销。不提供首尾继承模式
 P1-07 | 工序模板、应用模板 | PROCESSES、WORK_STEPS、PROCESS_LINKS、STEP_LINKS、process、instance、step | nativeProject、nativeGallery、detachProcessKeepsEffectiveEdges、processDeleteDialogKeepsOrDropsDerived | 可复制其他 PFL 工序库、查询实例、指定父级及最早开始、创建单项或分步实例。删除工序默认“解除继承，保留施工逻辑”：预演解除引用与规则删除后，将即将消失的有效 FS 固化为显式 manual 边，保留仍有规则支撑的边与显式覆盖且不重复；语义冲突时拒绝默认模式。可选“同时删除派生约束”破坏性模式并二次确认，列出将消失的边与受影响任务。没有独立公共库服务
 P1-08 | 路径与空间、应用模板 | PATH_NODES、PATH_SEGMENTS、RESOURCES、ROUTES、ROUTE_STEPS | compoundChanges、nativeBusinessForms、nativeProject | 通道与路段同时创建，路线预览用文档副本编译。阻止新增断点或从不连通路线生成物流。已有断点可打开修复。删除路线保留已有任务和显式关系
-P1-09 | 现场 → 施工实绩、实际工作区间、选中任务的生产率 | ACTUALS、ACTUAL_WORK、TASKS、PROCESSES | nativeBusinessForms | 可批量新增多任务实绩和工作区间，生产率可显式同步。既有实绩逐条编辑
+P1-09 | 现场 → 施工实绩、实际工作区间、选中任务的工期与工作量…（打开统一任务编辑对话框） | ACTUALS、ACTUAL_WORK、TASKS、PROCESSES | nativeBusinessForms、taskWorkloadEditing、editTaskProduction | 可批量新增多任务实绩和工作区间；任务编辑对话框直接设置工期模式（固定/工程量驱动/物理时间）、工程量、单位、单位/班组小时、效率与班组占用，实时预览预计工期，并可显式同步至所属工序标准。既有实绩逐条编辑
 P1-10 | 现场、路径与空间、现场时间线与冲突 | REQUIREMENTS、ACTUAL_OCCUPANCY、SPACE_STATE、SPACE_CONDITIONS、SPACE_EFFECTS、MATERIALS、DELIVERIES、MATERIAL_DEMANDS、ACTUAL_CONSUMPTION | nativeBusinessForms、roundtrip | 分数需求和首段已测试。支持跨类别批量新增，材料定义单独维护。未覆盖全部库存边界
 P1-11 | 横道图、双代号、单代号、班组工作区间 | ScheduleResult、WorkCalendar | nativeGallery、chart_tests | 图种独立控制。实际工作来自实绩，排程区间单独标识。横道图有工种图例。旧历史无精确区间时不推算
 P2-01 | 文件 → 保存结果、打开结果，结果历史 → 归档、查看 | resultFile/readResult、独立 history.json | nativeEditing、history | 归档只读，旧库历史不重放
-P2-02 | 任务层级、自动排程、图表控制、最近 | QSettings | nativeGallery 部分 | 旧偏好不自动导入。验证不同网络图缩放独立、重开恢复
+P2-02 | 任务层级、自动排程、图表控制、最近、启动时默认打开上次工程 | QSettings（recentPfl / lastPfl） | nativeGallery 部分 | 旧偏好不自动导入。验证不同网络图缩放独立、重开恢复。不带参数启动打开上次工程，显式路径优先；上次文件缺失回退到下一条存在的最近工程，无法解析时空白启动并提示
 P2-03 | 下表及 ACCEPTANCE.md | 测试临时副本 | Windows Release | 150% 离屏复测通过。macOS/Linux、人工高 DPI、小窗口和全量性能未验收
 
 ## P0 正确性修复：拆分、工序解除继承与批量日历

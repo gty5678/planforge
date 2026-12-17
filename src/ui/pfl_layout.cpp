@@ -324,12 +324,13 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         {"运输路线","ROUTES"},{"路线步骤","ROUTE_STEPS"},{"空间状态","SPACE_STATE"},
         {"空间前提","SPACE_CONDITIONS"},{"完成效果","SPACE_EFFECTS"}});
     auto *site=menuBar()->addMenu("现场");
-    auto *production=site->addAction("选中任务的生产率",this,[=,this]{
-        run([this]{if(auto item=rows->currentItem())taskSite(this,doc,item->data(0,Qt::UserRole).toInt());},true);
+    auto *production=site->addAction("选中任务的工期与工作量…",this,[this]{
+        if(auto *item=rows->currentItem())editTask(item->data(0,Qt::UserRole).toInt());
     });
+    production->setObjectName("taskWorkload");
     production->setEnabled(false);
     connect(rows,&QTreeWidget::currentItemChanged,this,[production](QTreeWidgetItem *item){
-        production->setEnabled(item && item->text(0).startsWith('T') && !item->childCount());
+        production->setEnabled(item && item->data(0,Qt::UserRole).isValid());
     });
     group(site,{{"施工实绩","ACTUALS"},{"实际工作区间","ACTUAL_WORK"},{"资源需求","REQUIREMENTS"},
         {"实际占用","ACTUAL_OCCUPANCY"},{"材料库存","MATERIALS"},{"材料需求","MATERIAL_DEMANDS"},

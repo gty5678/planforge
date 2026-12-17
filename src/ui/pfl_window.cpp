@@ -168,7 +168,19 @@ void PflWindow::refresh(){
         return std::tie(a.sortOrder,a.id)<std::tie(b.sortOrder,b.id);
     });
     for(const auto &a:ordered){
-        auto *item=new TaskItem({text::activityId(a),a.name,QString::number(a.durationMinutes)});
+        QString durationText=QString::number(a.durationMinutes),workloadTip;
+        if(a.production.mode==DurationMode::QuantityDriven){
+            const auto &p=a.production;
+            bool forecasted=false;
+            try{
+                if(auto forecast=forecastMinutes(a)){durationText=QString::number(*forecast);forecasted=true;}
+            }catch(const std::exception &){}
+            if(forecasted)workloadTip=QString("工程量 %1 %2，单位/班组小时 %3 %2，效率 %4 → 预计 %5 分钟")
+                .arg(QString::number(p.quantity,'g',12),p.unit,QString::number(p.unitsPerCrewHour,'g',12),
+                     QString::number(p.efficiency,'g',12),durationText);
+        }
+        auto *item=new TaskItem({text::activityId(a),a.name,durationText});
+        if(!workloadTip.isEmpty()){item->setToolTip(1,workloadTip);item->setToolTip(2,workloadTip);}
         item->setData(0,Qt::UserRole,a.id);
         static const QMap<QString,QString> types{{"work","施工"},{"logistics","物流"},{"inspection","验收"},{"milestone","事件"},{"wait","等待"}};
         item->setText(6,types.value(token(a.type),token(a.type)));
@@ -236,6 +248,7 @@ void PflWindow::watch(){
     if(QFileInfo::exists(path))watcher.addPath(path);
     watcher.addPath(QFileInfo(path).absolutePath());
     QSettings settings;
+    settings.setValue("lastPfl",path);
     auto recent=settings.value("recentPfl").toStringList();
     recent.removeAll(path);
     recent.prepend(path);
@@ -296,7 +309,7 @@ void PflWindow::editTask(int id,std::optional<int> parentId){
                 ++edited.id;
             }
         }
-        const auto errors=doc.editTask(edited,dialog.resourceIds(),dialog.applyTradeToChildren(),dialog.editsSplitTotal());
+        const auto errors=doc.editTask(edited,dialog.resourceIds(),dialog.applyTradeToChildren(),dialog.editsSplitTotal(),dialog.syncProcess());
         if(errors.isEmpty())id=edited.id;
         return ok(errors);
     };
@@ -418,7 +431,7 @@ void PflWindow::saveCopy(){
         bindProject();
     }
 }
-bool PflWindow::load(const QString &selected,bool create){
+bool PflWindow::load(const QString &selected,bool create,bool allowRepair){
     if(editing)return false;
     const auto suffix=QFileInfo(selected).suffix().toLower();
     if(suffix!="pfl" && suffix!="pf"){
@@ -427,7 +440,7 @@ bool PflWindow::load(const QString &selected,bool create){
     }
     if(!resolveDraft())return false;
     auto errors=create?doc.create(selected):doc.open(selected);
-    if(!errors.empty() && (create || !repairFile(selected))){
+    if(!errors.empty() && (create || !allowRepair || !repairFile(selected))){
         if(create)ok(errors);
         statusBar()->showMessage("加载失败，当前显示上次有效版本");
         return false;
@@ -460,9 +473,29 @@ bool PflWindow::repairFile(const QString &file){
     }while(QMessageBox::question(this,"取消修复","放弃修复草稿？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes);
     return false;
 }
+namespace {
+QString lastProjectPath(){
+    QSettings settings;
+    QStringList candidates;
+    const auto last=settings.value("lastPfl").toString();
+    if(!last.isEmpty())candidates<<last;
+    for(const auto &file:settings.value("recentPfl").toStringList())
+        if(!file.isEmpty() && !candidates.contains(file))candidates<<file;
+    for(const auto &file:candidates)
+        if(QFileInfo(file).isFile())return file;
+    return {};
+}
+}
 QMainWindow *createPflWindow(const QString &path){
     auto window=std::make_unique<PflWindow>();
-    if(!path.isEmpty() && !window->load(path,false))return nullptr;
+    if(path.isEmpty()){
+        const auto last=lastProjectPath();
+        if(last.isEmpty())return window.release();
+        if(!window->load(last,false,false))
+            window->statusBar()->showMessage("无法自动打开上次的工程："+last,8000);
+        return window.release();
+    }
+    if(!window->load(path,false))return nullptr;
     return window.release();
 }
 int PflWindow::checkEngine(){

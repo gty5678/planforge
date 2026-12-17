@@ -1,6 +1,5 @@
 <div align="center">
 
-原生桌面版从同目录启动 planforge-cli，未保存的修改通过私有快照参与排程。请一起安装两份程序。缺少 CLI 时仍可编辑，普通计算不会保存工程。参见[进程协议与命令示例](docs/ENGINE_PROCESS_PROTOCOL.md)。
   <h1>Planforge · 工程计划横道图</h1>
   <p>基于 C++20、Qt 6.12.0 和 PFL 的单机施工进度计划软件。</p>
   <p>
@@ -11,21 +10,40 @@
   </p>
 </div>
 
-在 **PFL 源码** 页可直接修改工程原文。用左侧大纲跳转和折叠分区，Ctrl+F 查找，Ctrl+H 替换，Ctrl+Space 补全。任务和资源可右键定位源码。可分别查看草稿差异与最近一次工程事务，格式化须确认后才生成草稿。输入后自动校验，点击“应用修改”更新任务、资源和图表，Ctrl+S 应用并保存。非法工程可在独立窗口修复。详见[源码编辑与恢复](docs/PFL_SOURCE_EDITOR.md)。
+Planforge 用于编制和更新本地施工计划，核心是一套纯文本的工程语言 **PFL**（Planforge Language）。**工程的唯一事实来源是 PFL 文本**：任务、里程碑、施工日历、现场资源、约束、实绩与计划假设全部写在 `.pfl` / `.pf` 文件中。求解、校验、比较、格式化都由 `planforge-cli` 直接读取 PFL 完成。
 
-Planforge 用于编制和更新本地施工计划。桌面版可维护任务、里程碑、施工日历和现场资源，查看横道图、时标网络图，并导出 PNG。命令行可直接校验、求解和比较 PFL 文本方案。项目由 Python / PySide6 版工程计划横道图（MM）迁移而来，面向 Windows、macOS 和 Linux。
+- **PFL 是工程本体**：不依赖数据库或私有二进制格式，可用任意文本编辑器、Git 和 AI 工具读写。
+- **GUI 是修改 PFL 的便捷入口**：桌面版把表单编辑、源码编辑、校验、合并和撤销统一落到同一份 PFL 文档上，最终仍以 PFL 文本保存。
+- **AI 可直接改 PFL**：通过 `planforge-cli` 的 `schema`、`validate`、`solve`、`compare`、`explain`、`format` 形成闭环，无需操作界面。
+- **GUI 负责取回计算结果并可视化**：窗口调用同目录的 `planforge-cli` 对 PFL 求解，取回排程结果后在界面中渲染横道图、双代号/单代号时标网络图，并支持导出 PNG。
+
+```text
+  ┌─────────────┐   编辑/校验/应用   ┌──────────────────┐   solve/validate   ┌───────────────┐
+  │  GUI 表单 /  │ ───────────────▶ │  PFL 文本（唯一源）│ ────────────────▶ │ planforge-cli │
+  │  PFL 源码页  │ ◀─────────────── │   .pfl / .pf      │ ◀──────────────── │  求解 / 校验   │
+  └─────────────┘   草稿 / 定位/合并 └──────────────────┘   结果 JSON / view  └───────────────┘
+        │                                      ▲                                       │
+        │ 横道图 / 网络图 / PNG 导出             │ 直接读写同一份 PFL                      │
+        ▼                                      │                                       ▼
+  ┌─────────────┐                       ┌─────────────┐                        ┌───────────────┐
+  │  可视化结果   │                       │  AI / 外部工具│                        │ 结果历史 / 归档 │
+  └─────────────┘                       └─────────────┘                        └───────────────┘
+```
 
 ## 快速上手
 
 ### 桌面版
 
-构建并运行 planforge，打开 [住宅装修](examples/construction.pf) 或 [模板与通道](examples/native.pfl)。先另存为新的 .pfl 文件，再双击任务修改工期。通过“项目”维护日历、工种、资源与约束。通过“工序模板”“路径与空间”和“现场”管理业务数据。排程后可查看横道图、两种网络图，并在“结果历史”归档当前输入和结果。修改需要显式保存。详见[原生桌面功能与验收差异](docs/NATIVE_GUI_PARITY.md)。在高级页“工程记录”中双击一行可修改字段，新增记录时选择对应分区。字符串勾选“字符串”，位置参数按 [语言规范](docs/LANGUAGE_SPEC.md) 填写。
+构建并运行 planforge，打开 [住宅装修](examples/construction.pf) 或 [模板与通道](examples/native.pfl)。建议先另存为新的 `.pfl` 文件再修改。
 
-点击“重新排程”查看任务日期、班组工作区间、甘特图和网络图。“设为基准”将当前计划写入可撤销的 PREVIOUS_PLAN。点击“保存”才会写入工程。外部修改在无本地编辑时自动重载，有本地编辑时可另存副本。
+- **PFL 源码页**：直接编辑工程原文。左侧大纲按分区跳转与折叠，支持 Ctrl+F 查找、Ctrl+H 替换、Ctrl+Space 补全；输入后自动校验，点击“应用修改”生成一笔工程事务并刷新任务、资源与图表，Ctrl+S 应用并保存。非法工程会进入独立的修复窗口。详见[源码编辑与恢复](docs/PFL_SOURCE_EDITOR.md)。
+- **表单编辑**：任务、日历、工种、资源、约束、工序模板、路径与空间、现场记录等都提供表单入口，本质是把修改写回 PFL 文档事务；右键可“定位 PFL 源码”，源码中也可反向“定位图形界面”。
+- **排程与可视化**：点击“重新排程”后窗口通过同包 CLI 对当前 PFL 求解，取回结果并刷新任务表、横道图、双代号时标网络图和单代号时标网络图；图表可导出 PNG。“设为基准”写入可撤销的 `PREVIOUS_PLAN`，“结果历史”归档当前输入与结果。详见[原生桌面功能与验收差异](docs/NATIVE_GUI_PARITY.md)。
+- **外部协作**：窗口监视磁盘上的 PFL 文件；外部修改在无本地编辑时自动重载，有本地编辑时可比较、合并或另存副本。修改需要显式保存。
 
 ### PFL 与命令行
 
-仓库提供[从单任务到住宅装修的 PFL 示例](examples/README.md)，每个示例都有对应的求解观察点。
+仓库提供[从单任务到一层混凝土浇筑的 PFL 示例](examples/README.md)，每个示例都有对应的求解观察点。
 
 从项目根目录运行。以下使用 macOS Release 构建。Linux 将程序路径换为 `./build/linux/planforge-cli`，Windows 换为 `.\build\msvc-release\planforge-cli.exe`。
 
@@ -35,28 +53,36 @@ Planforge 用于编制和更新本地施工计划。桌面版可维护任务、�
 ./build/macos/planforge-cli explain examples/construction.pf --task T103 --json
 ```
 
-用 `compare` 比较两份 PFL 方案，用 `format` 生成规范文本。退出码 `10` 表示部分任务待排，JSON 仍包含已排任务和阻塞原因。命令参数和完整工作流见 [CLI 使用步骤](docs/AI_WORKFLOW.md)、[PFL v1 规范](docs/LANGUAGE_SPEC.md) 和 [JSON 契约](docs/RESULT_SCHEMA.md)。
+`planforge-cli` 提供 `schema`、`validate`、`solve`、`present`、`compare`、`format`、`explain` 子命令。`compare` 比较两份 PFL 方案，`format` 生成规范文本。退出码 `10` 表示部分任务待排，JSON 仍包含已排任务和阻塞原因。命令参数和完整工作流见 [CLI 使用步骤](docs/AI_WORKFLOW.md)、[PFL v1 规范](docs/LANGUAGE_SPEC.md) 和 [JSON 契约](docs/RESULT_SCHEMA.md)。
+
+### 用 AI 修改 PFL
+
+AI 或外部工具直接操作 PFL 文本，再通过 CLI 验证，流程与[文件比较施工方案](docs/AI_WORKFLOW.md)一致：
+
+1. 用 `planforge-cli schema --json` 查询字段、引用和条件字段，在副本上修改 PFL。
+2. 依次执行 `validate`、`solve`、`compare`，检查诊断、退出码、待排原因、实绩与基准变化。
+3. 将确认过的副本替换到工作路径；原生窗口检测到外部修改后可自动重载或进入比较与合并。
+
+`solve` 支持 `--result` 与 `--view` 输出完整结果快照和界面投影，GUI 正是通过这套[进程协议与命令示例](docs/ENGINE_PROCESS_PROTOCOL.md)取回数据并核验摘要；也可用 `present` 对已有结果跳过求解直接重放。VS Code 扩展见 [tools/vscode-pfl](tools/vscode-pfl/README.md)，仅提供本地着色。
 
 ## 工程文件
 
-默认桌面程序直接读写 UTF-8 的 .pfl 或 .pf。命令行可用 `planforge examples/native.pfl`。
+工程文件为 UTF-8 的 `.pfl` 或 `.pf` 纯文本。默认桌面程序直接读写 PFL，命令行可用 `planforge examples/native.pfl`。窗口通过同包 CLI 对私有输入快照求解，结果默认保存在内存，不写回工程文件；求解结果不会成为工程事实。
 
 ## 项目范围与排程模型
 
 围绕一个本地施工计划，提供任务树、工作日历、任务关系、事件/里程碑、班组与空间资源平衡、关键路径、横道图和时标网络图。当前不包括成本和多项目管理。
 
-默认按固定工期排程。也可以在“工程记录”页录入独立实绩、单班组工程量与生产率、阶段性资源占用、空间条件及共享材料库存。基准日将已记录的现场实绩与后续预测衔接起来，历史计划可作为稳定性偏好。详见[现场排程与局限](docs/SITE_SCHEDULING.md)。
+默认按固定工期排程。也可以在 PFL 中录入独立实绩、单班组工程量与生产率、阶段性资源占用、空间条件及共享材料库存。基准日将已记录的现场实绩与后续预测衔接起来，历史计划可作为稳定性偏好。详见[现场排程与局限](docs/SITE_SCHEDULING.md)。
 
 - **任务实例**：持续执行，有开始和完成时间，可占用班组、设备和作业面容量。工期按分钟保存，1 工日 = 8 小时；区分工作日历与自然连续时间。
 - **事件实例**：零工期，用于图纸批准、材料到场、验收通过和作业面移交等事实。支持前序推导、预计发生、已实际发生和待发生；待发生事件阻断后续任务。
 - **汇总任务**：日期由后代任务汇总，不作为普通末级活动参与排程。
 - **工序与衔接**：一道工序可直接生成一条现场任务。工序衔接规则定义上下道工序和交接间隔，排程时按同一上级任务及共同作业面生成现场关系。多步骤作业模板仍可生成任务和事件。
 - **资源与空间**：班组按所需工种能力自动分配；设备、作业面和路径按容量参与平衡。资源竞争形成的先后顺序属于计算结果，不写成固定工艺关系。
-- **输入与结果**：任务定义与排程输出分离，排程结果默认保存在内存，CLI 可用 --result 保存完整快照。
+- **输入与结果**：任务定义与排程输出分离，排程结果默认保存在内存，CLI 可用 `--result` 保存完整快照。
 
-末级任务和事件之间只使用 **完成后开始（FS）** 关系。后续项最早可在前置项完成并经过设定间隔后开始，间隔可用工作日或自然日。
-
-现场事件可先设置为“待发生”以阻断后续施工，确认后改为“已实际发生”并填写时间，再重新排程。
+末级任务和事件之间只使用 **完成后开始（FS）** 关系。后续项最早可在前置项完成并经过设定间隔后开始，间隔可用工作日或自然日。现场事件可先设置为“待发生”以阻断后续施工，确认后改为“已实际发生”并填写时间，再重新排程。
 
 ### 排程策略与结果解释
 
@@ -64,9 +90,25 @@ Planforge 用于编制和更新本地施工计划。桌面版可维护任务、�
 
 CLI 的 `solve` 和 `explain` 可查看限制、待排根因与控制链。预测开工的控制链根据实际绑定的约束回溯，可能经过材料、资源或释放事件。JSON 中的 `control_chain.float_calculated` 为 `false`，因此控制链不提供 CPM 总时差或自由时差。详见 [JSON 契约](docs/RESULT_SCHEMA.md)。
 
-## 迁移状态
+## 桌面界面与图表
 
-MM 的日历、任务结构、资源平衡、预计排班和主要图表已有对应实现。原版对照及各平台验收仍有未完成项。详细状态见 [功能复核](docs/PARITY_AUDIT.md)、[分模块对比](docs/MODULE_PARITY.md) 和 [逐行对照记录](docs/LINE_REVIEW.md)。
+Windows 与 macOS 统一使用 Qt Fusion 控件样式、固定浅色调色板、14 逻辑像素基础字体及同一份应用级样式表，覆盖主窗口与对话框。系统深色模式不改变应用主题；字体仍按本机可用中文字体回退，字形、系统标题栏和屏幕缩放下的像素渲染可能存在差异。
+
+通过“文件”菜单打开或保存工程，点击“排程”或“重新排程”取回 CLI 结果并生成可视化。不带工程参数启动时默认打开上次打开的工程；上次的工程已删除时回退到最近列表中仍存在的工程，文件无法解析时以空窗口启动并在状态栏提示，不弹出修复对话框。命令行传入工程路径时以传入的为准。
+
+主窗口有任务表、横道图、双代号时标网络图和单代号时标网络图四个页签，各自带页内控制栏。横道图可单独展开/收起和筛选层级。滚轮缩放、Ctrl＋滚轮纵向滚动、Shift＋滚轮横向滚动，中键拖动平移，缩放滑块同步更新。横道图固定任务名称栏和日期栏，班组工作时段显示午休、休息日和每日工时限制留下的空档，汇总及自然连续活动保持连续跨度。两种网络图使用同一排程结果，显示 FS 关系与间隔。双代号用事件圆圈和工作箭线，单代号用活动方框。详见[网络图样式](docs/NETWORK_STYLE.md)。
+
+图表使用已解析 PFL 的名称、工种、层级、关系、工作日历和记录的实际区间，读取 CLI 结果中的日期、班组、占用、生产区间和现场时间线。横道图与两种时标网络图均可导出当前比例下的完整日期范围，横道图采用当前层级和展开状态。PNG 分条渲染、压缩后原子写入，失败时保留已有文件；超宽图片会提示先缩小比例。P1 引擎基准和早期 Windows 大样本及 PNG 导出记录见 [性能记录](docs/PERFORMANCE.md)。
+
+## 架构分层
+
+- **`planforge-cli`（`planforge_text` + `planforge_core`）**：唯一求解与校验入口，直接读取 PFL；`solve`/`present` 输出结果 JSON 与界面投影 `view.json`，GUI 与 AI 共用。
+- **`planforge_pfl_ui`（桌面窗口）**：链接 `planforge_document`、`planforge_charts`、`planforge_task_form` 和 `planforge_model`，不链接 `planforge_text` 或 `planforge_core`。窗口只编辑 PFL 文档，并通过同包 CLI 求解和生成业务报告。
+- **`planforge_document`**：PFL 解析、规范写出、文档事务、差异合并、引用索引与进程协议实现，窗口与 CLI 共用。
+- **`planforge_charts`**：将图表准备、交互和绘图独立于窗口编排，预览与导出共用绘制代码。`chart_tests` 覆盖冻结栏、缩放锚点、预计工作时段、关键资源/事件驱动映射，以及 PNG 像素、完整尺寸和失败原子性。
+- **`planforge_core`**：只依赖 QtCore，承载排程引擎与资源分析。排程新入口为 `SchedulingEngine::calculate(ScheduleModel, ScheduleOptions)`，资源决策只进入结果，不添加到用户工艺关系。
+
+`pfl_ui_tests` 使用 Qt 离屏平台和临时 PFL 工程验证窗口行为；[排程对照样本](tests/fixtures/README.md)由 Python 参考测试采集，C++ 运行测试不需要 Python。
 
 ## 开发、构建与打包
 
@@ -181,32 +223,14 @@ macOS 本机部署时，Qt 报告 Mimer SQL 插件缺少 `/usr/local/lib/libmime
 
 Windows 历史候选包、原生操作及迁移测试的证据见 [验收清单](docs/ACCEPTANCE.md) 和 [验证记录](docs/VALIDATION.md)。
 
-## 桌面界面与图表
+## 迁移状态
 
-Windows 与 macOS 统一使用 Qt Fusion 控件样式、固定浅色调色板、14 逻辑像素基础字体及同一份应用级样式表，覆盖主窗口与对话框。系统深色模式不改变应用主题；字体仍按本机可用中文字体回退，字形、系统标题栏和屏幕缩放下的像素渲染可能存在差异。macOS 已通过界面测试和渲染检查，统一样式的 Windows 实机效果仍需复核。
+MM 的日历、任务结构、资源平衡、预计排班和主要图表已有对应实现，且已完全切换到 PFL 驱动、移除旧 SQLite 存储与迁移路径。原版对照及各平台验收仍有未完成项。详细状态见 [功能复核](docs/PARITY_AUDIT.md)、[分模块对比](docs/MODULE_PARITY.md) 和 [逐行对照记录](docs/LINE_REVIEW.md)。
 
-通过“文件”菜单打开或保存工程，点击“排程”生成结果。
+## PFL 外部协作与参考
 
-主窗口有任务表、横道图、双代号时标网络图和单代号时标网络图四个页签。横道图可单独展开/收起和筛选层级。滚轮缩放、Ctrl＋滚轮纵向滚动、Shift＋滚轮横向滚动，中键拖动平移，缩放滑块同步更新。横道图固定任务名称栏和日期栏，班组工作时段显示午休、休息日和每日工时限制留下的空档，汇总及自然连续活动保持连续跨度。两种网络图使用同一排程结果，显示 FS 关系与间隔。双代号用事件圆圈和工作箭线，单代号用活动方框。详见[网络图样式](docs/NETWORK_STYLE.md)。
-
-横道图与两种时标网络图均可导出当前比例下的完整日期范围，横道图采用当前层级和展开状态。PNG 分条渲染、压缩后原子写入，失败时保留已有文件；超宽图片会提示先缩小比例。
-
-P1 引擎基准和早期 Windows 大样本及 PNG 导出记录见 [性能记录](docs/PERFORMANCE.md)。
-
-## 分层
-
-原生窗口 planforge_pfl_ui 与 planforge-cli 共用 planforge_document 的文档和协议实现。窗口通过同包 CLI 求解和生成业务报告，不链接 planforge_text 或 planforge_core。planforge_core 只依赖 QtCore。
-
-`planforge_charts` 将图表准备、交互和绘图独立于窗口编排，预览与导出共用绘制代码。`chart_tests` 覆盖冻结栏、缩放锚点、预计工作时段、关键资源/事件驱动映射，以及 PNG 像素、完整尺寸和失败原子性。
-
-pfl_ui_tests 使用 Qt 离屏平台和临时 PFL 工程验证窗口行为。
-
-排程新入口为 `SchedulingEngine::calculate(ScheduleModel, ScheduleOptions)`。资源决策只进入结果，不添加到用户工艺关系。`criticalPath` 与 `crewActualWorkIntervals` 供后续界面分析使用；分析班组驱动链时须提供已填充 `assignedCrew` 的任务。[排程对照样本](tests/fixtures/README.md)由 Python 参考测试采集，C++ 运行测试不需要 Python。
+使用 `planforge-cli schema --json` 查询 v1 元数据。源码页提供离线帮助、查找引用和编号重命名。外部修改可先比较两端差异，再审查合并草稿。结果历史菜单可比较当前工程与另一方案。参见[操作流程](docs/AI_WORKFLOW.md)、[编辑与引用范围](docs/PFL_SOURCE_EDITOR.md)、[进程协议](docs/ENGINE_PROCESS_PROTOCOL.md)、[VS Code 本地扩展](tools/vscode-pfl/README.md)、[LSP 评估](docs/adr/PFL_LSP.md)及[P2 验收记录](docs/PFL_SOURCE_EDITOR_P2_REPORT.md)。
 
 ## 开源协议
 
 本项目沿用 Python 版本的 GNU General Public License v3.0（GPL v3），协议全文见 [LICENSE](LICENSE)。
-
-### PFL 外部协作
-
-使用 `planforge-cli schema --json` 查询 v1 元数据。源码页提供离线帮助、查找引用和编号重命名。外部修改可先比较两端差异，再审查合并草稿。结果历史菜单可比较当前工程与另一方案。参见[操作流程](docs/AI_WORKFLOW.md)、[编辑与引用范围](docs/PFL_SOURCE_EDITOR.md)、[VS Code 本地扩展](tools/vscode-pfl/README.md)、[LSP 评估](docs/adr/PFL_LSP.md)及[P2 验收记录](docs/PFL_SOURCE_EDITOR_P2_REPORT.md)。

@@ -1413,6 +1413,99 @@ T2 status=completed start=2026-10-01T08:00 finish=2026-10-01T09:00
         QVERIFY(result.actuals.isEmpty());
         QCOMPARE(result.forecast[1].start,round.input->model.projectStart);
     }
+    void editTaskProduction(){
+        QTemporaryDir dir;
+        QFile f(dir.filePath("workload.pfl"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(header+"[TRADES]\nname=\"钢筋工\" color=\"#8B5A2B\" sort_order=1\n"
+            "[PROCESSES]\n1 name=\"钢筋绑扎\" trade=\"钢筋工\"\n"
+            "[RESOURCES]\nC1 type=crew name=\"钢筋班\" skills=钢筋工 capacity=1\n"
+            "[TASKS]\nT1 name=\"A区钢筋绑扎\" process=1 trade=\"钢筋工\"\n");
+        f.close();
+        ProjectDocument doc;
+        QVERIFY(doc.open(f.fileName()).isEmpty());
+        auto before=doc.bytes();
+        auto taskLine=[&]{
+            for(const auto &line:doc.bytes().split('\n'))if(line.startsWith("T1 "))return line;
+            return QByteArray();
+        };
+        auto task=doc.snapshot()->model.tasks.first();
+        task.production.mode=DurationMode::QuantityDriven;
+        task.production.quantity=12;
+        task.production.unit="t";
+        task.production.unitsPerCrewHour=1.5;
+        task.production.efficiency=1;
+        task.crewRequired=true;
+        task.independentCrew=false;
+        task.crewOccupancy=OccupancyMode::FullActivitySpan;
+        auto errors=doc.editTask(task,{},false,false,true);
+        QVERIFY2(errors.isEmpty(),qPrintable(errors.isEmpty()?QString():errors.first().message));
+        QVERIFY(taskLine().contains("mode=quantity"));
+        QVERIFY(taskLine().contains("quantity=12"));
+        QVERIFY(taskLine().contains("unit=\"t\""));
+        QVERIFY(taskLine().contains("productivity=1.5"));
+        QVERIFY(taskLine().contains("crew_occupancy=full"));
+        QVERIFY(taskLine().contains("crew_required=true"));
+        const auto edited=doc.snapshot()->model.tasks.first();
+        QCOMPARE(edited.production.mode,DurationMode::QuantityDriven);
+        QCOMPARE(edited.production.quantity,12.0);
+        QCOMPARE(edited.production.unit,QString("t"));
+        QCOMPARE(edited.production.unitsPerCrewHour,1.5);
+        QCOMPARE(edited.production.efficiency,1.0);
+        QCOMPARE(edited.crewOccupancy,OccupancyMode::FullActivitySpan);
+        QCOMPARE(forecastMinutes(edited).value(),480);
+        const auto &standard=doc.snapshot()->catalog.standards.value(1);
+        QCOMPARE(standard.unitsPerCrewHour,1.5);
+        QCOMPARE(standard.unit,QString("t"));
+        QCOMPARE(standard.efficiency,1.0);
+        // 只改工程量与效率，其余字段和工序标准保持不动
+        auto changed=edited;
+        changed.production.quantity=24;changed.production.efficiency=0.5;
+        QVERIFY(doc.editTask(changed,{},false,false,false).isEmpty());
+        QVERIFY(taskLine().contains("quantity=24"));
+        QVERIFY(taskLine().contains("efficiency=0.5"));
+        QCOMPARE(forecastMinutes(doc.snapshot()->model.tasks.first()).value(),1920);
+        QCOMPARE(doc.snapshot()->catalog.standards.value(1).unitsPerCrewHour,1.5);
+        // 切回固定工期：移除工程量相关字段，保留班组占用
+        auto fixed=doc.snapshot()->model.tasks.first();
+        fixed.production.mode=DurationMode::Fixed;fixed.crewOccupancy=OccupancyMode::ProductiveTime;
+        QVERIFY(doc.editTask(fixed,{},false,false).isEmpty());
+        QVERIFY(!taskLine().contains("mode="));
+        QVERIFY(!taskLine().contains("quantity="));
+        QVERIFY(!taskLine().contains("productivity="));
+        QVERIFY(!taskLine().contains("crew_occupancy="));
+        QCOMPARE(doc.snapshot()->model.tasks.first().production.mode,DurationMode::Fixed);
+        // 工程量模式要求共享班组，独立班组会被拒绝
+        auto invalid=doc.snapshot()->model.tasks.first();
+        invalid.production.mode=DurationMode::QuantityDriven;invalid.production.quantity=5;
+        invalid.production.unit="m";invalid.production.unitsPerCrewHour=1;invalid.production.efficiency=1;
+        invalid.crewRequired=true;invalid.independentCrew=true;
+        QVERIFY(!doc.editTask(invalid,{},false,false).isEmpty());
+        QVERIFY(!taskLine().contains("mode=quantity"));
+        QVERIFY(doc.undo());
+        QVERIFY(taskLine().contains("mode=quantity"));
+        QVERIFY(doc.undo());
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),before);
+        // 新建任务直接以工程量驱动写入 PFL
+        Activity created;
+        created.id=2;created.name="B区钢筋绑扎";created.type=ActivityType::Construction;
+        created.trade="钢筋工";created.durationMinutes=480;created.crewRequired=true;
+        created.production.mode=DurationMode::QuantityDriven;
+        created.production.quantity=6;created.production.unit="t";
+        created.production.unitsPerCrewHour=1.5;created.production.efficiency=1;
+        auto createdErrors=doc.editTask(created,{},false,false);
+        QVERIFY2(createdErrors.isEmpty(),qPrintable(createdErrors.isEmpty()?QString():createdErrors.first().message));
+        QByteArray added;
+        for(const auto &line:doc.bytes().split('\n'))if(line.startsWith("T2 "))added=line;
+        QVERIFY(added.contains("mode=quantity"));
+        QVERIFY(added.contains("quantity=6"));
+        QVERIFY(added.contains("unit=\"t\""));
+        const auto tasks=doc.snapshot()->model.tasks;
+        QCOMPARE(tasks.size(),2);
+        QCOMPARE(tasks.last().production.quantity,6.0);
+        QCOMPARE(forecastMinutes(tasks.last()).value(),240);
+    }
     void model(){
         auto p=parse(sample("construction"));QVERIFY(p.input);
         auto &i=*p.input;const auto &a=i.model.tasks.first();

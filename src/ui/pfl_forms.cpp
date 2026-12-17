@@ -415,29 +415,4 @@ void batchSite(QWidget *parent,ProjectDocument &doc,QString first){
     dialog.exec();
 }
 }
-void taskSite(QWidget *parent,ProjectDocument &doc,int id){
-    auto rev=doc.revision();
-    for(auto r:doc.records())if(r.at.section=="TASKS" && r.at.entity=="T"+QString::number(id)){
-        auto original=r;
-        Form form(parent,"工期与生产率");
-        form.choice(r,"mode","工期模式",{"fixed","quantity","physical"},"fixed");
-        form.line(r,"quantity","工程量");
-        form.line(r,"unit","单位",true);
-        form.line(r,"productivity","单位 / 班组小时");
-        form.line(r,"efficiency","效率",false,"1");
-        form.choice(r,"crew_occupancy","班组占用",{"full","productive"},"productive");
-        auto *sync=new QCheckBox("同步至所属工序标准");
-        sync->setEnabled(r.fields.contains("process"));
-        form.row("",sync);
-        if(!form.submit())return;
-        QVector<Change> changes{{original,r}};
-        if(sync->isChecked())for(auto p:doc.records())if(p.at.section=="PROCESSES" && p.at.entity==value(r,"process")){
-            auto before=p;
-            for(auto k:{"unit","productivity","efficiency"})put(p,k,value(r,k),QString(k)=="unit");
-            changes.append(Change{before,p});
-        }
-        checked(parent,doc.applyChanges(rev,changes));
-        return;
-    }
-}
 }

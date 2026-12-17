@@ -113,6 +113,6 @@ private:
 public:
     explicit PflWindow(QString program={},int watchdogMs=-1);
     int checkEngine();
-    bool load(const QString &selected,bool create);
+    bool load(const QString &selected,bool create,bool allowRepair=true);
 };
 }

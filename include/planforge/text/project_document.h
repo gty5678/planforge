@@ -45,7 +45,7 @@ public:
     QVector<Diagnostic> addTask(int id,const QString &name);
     QVector<int> taskDescendants(int taskId) const;
     QVector<Diagnostic> editTask(const Activity &task,const QVector<int> &resources,
-                                 bool syncTrade=false,bool splitTotal=false);
+                                 bool syncTrade=false,bool splitTotal=false,bool syncProcess=false);
     QVector<Diagnostic> addEquipment(int id,const QString &name);
     QVector<Diagnostic> open(const QString &path);
     QVector<Diagnostic> setDuration(int taskId,int minutes);
