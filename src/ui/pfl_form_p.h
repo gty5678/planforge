@@ -64,6 +64,11 @@ inline QString displayValue(QString token){
         };
     return labels.value(token,token);
 }
+inline QStringList spatialCells(const Record &r){
+    for(auto key:QStringList{"handed_over","accessible","restricted","protected","closed","accepted"})
+        if(r.fields.contains(key))return {displayValue(key),displayValue(value(r,key))};
+    return {"未记录","—"};
+}
 class Form:public QDialog {
     QFormLayout *fields=new QFormLayout;
     QVector<std::function<void()>> collect;
@@ -92,8 +97,9 @@ public:
         edit->setCalendarPopup(true);
         edit->setDisplayFormat("yyyy-MM-dd HH:mm:ss");
         const auto raw=value(r,key);
-        auto initial=QDateTime::fromString(raw,Qt::ISODate);
-        if(!initial.isValid())initial=QDateTime(QDate::currentDate(),QTime(8,0));
+        edit->setTimeZone(QTimeZone::UTC);
+        auto initial=QDateTime::fromString(raw+"Z",Qt::ISODateWithMs);
+        if(!initial.isValid())initial=pf::civil(QDate::currentDate(),QTime(8,0));
         edit->setDateTime(initial);
         QCheckBox *enable=nullptr;
         QWidget *panel=edit;
@@ -115,6 +121,7 @@ public:
             QString v;
             if(!optional || enable->isChecked()){
                 auto dt=edit->dateTime();
+                if(checked && dt==initial)return;
                 v=text::timestamp(pf::civil(dt.date(),dt.time()));
             }
             if(value(r,key)!=v)put(r,key,v);
@@ -203,7 +210,7 @@ inline bool confirmDisable(QWidget *parent,const ProjectDocument &doc,const QStr
         resourceReferences(doc,id).join("\n"),QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Yes;
 }
 void removeTemplate(QDialog &,ProjectDocument &,const Record &);
-void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr,QString owner={},bool incoming=false);
+void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr,QString owner={},bool incoming=false,bool readOnly=false);
 void batchSite(QWidget *,ProjectDocument &,QString);
 void batchLinks(QWidget *,ProjectDocument &,bool);
 void sequenceDialog(QWidget *,ProjectDocument &);

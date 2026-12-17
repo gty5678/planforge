@@ -189,7 +189,7 @@ void projectSettings(QWidget *parent,ProjectDocument &doc,SettingsPage page){
     }
 }
 namespace forms {
-void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::optional<Record> original,QVector<Change> *batch,QString owner,bool incoming){
+void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::optional<Record> original,QVector<Change> *batch,QString owner,bool incoming,bool readOnly){
     auto rev=doc.revision();
     auto source=doc.records();
     auto r=original.value_or(Record{});
@@ -441,6 +441,13 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
                 ref("source","来源事件","EVENTS");
             }
         }
+    }
+    if(readOnly){
+        f.setWindowTitle(f.windowTitle()+" · "+r.at.entity+"（只读）");
+        f.findChild<QScrollArea *>()->widget()->setEnabled(false);
+        f.findChild<QDialogButtonBox *>()->setStandardButtons(QDialogButtonBox::Close);
+        f.exec();
+        return;
     }
     while(f.submit()){
         if(!locked.isEmpty() && (value(r,locked)!=owner || rev!=doc.revision())){

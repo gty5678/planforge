@@ -345,17 +345,17 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         for(auto [title,key]:items)menu->addAction(title,this,[=,this]{
             const bool siteWorkspace=key=="SITE" || key=="PATH_NODES" || key=="ROUTES" || key=="ROUTE_STEPS" ||
                 key=="SPACE_STATE" || key=="SPACE_CONDITIONS" || key=="SPACE_EFFECTS";
+            QString target;
             if(key=="PROCESSES" || key=="PROCESS_LINKS" || key=="WORK_STEPS" || key=="STEP_LINKS" || siteWorkspace){
-                QString target;
                 const bool site=siteWorkspace;
                 run([&]{target=catalogWorkspace(this,doc,site,[this](int id,bool route){instantiateTemplate(id,route);},showSource,key=="SITE"?QString():key);});
-                if(!target.isEmpty())for(auto *item:taskRows)if(item->text(0)==target){
-                    showPage(rows);
-                    rows->setCurrentItem(item);
-                    rows->scrollToItem(item);
-                    break;
-                }
-            }else run([=,this]{manage(this,doc,key,{},0,showSource);});
+            }else run([&]{target=manage(this,doc,key,{},0,showSource);});
+            if(!target.isEmpty() && resolveDraft(true))for(auto *item:taskRows)if(item->text(0)==target){
+                showPage(rows);
+                rows->setCurrentItem(item);
+                rows->scrollToItem(item);
+                break;
+            }
         })->setObjectName(key);
     };
     business->addAction("全部排程约束",this,[=,this]{run([this]{overview(this,doc);});})->setObjectName("constraints");
@@ -372,7 +372,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         if(auto *item=rows->currentItem())editTask(item->data(0,Qt::UserRole).toInt(),{},"durationValue");
     });
     production->setObjectName("taskWorkload");
-    group(site,{{"施工实绩","ACTUALS"},{"实际工作区间","ACTUAL_WORK"},{"资源需求","REQUIREMENTS"},
+    group(site,{{"施工实绩台账","ACTUALS"},{"实际工作区间","ACTUAL_WORK"},{"资源需求","REQUIREMENTS"},
         {"实际占用","ACTUAL_OCCUPANCY"},{"材料库存","MATERIALS"},{"材料需求","MATERIAL_DEMANDS"},
         {"到货","DELIVERIES"},{"实际消耗","ACTUAL_CONSUMPTION"}});
     auto *preferences=editingMenu->addAction("应用偏好…",this,[this]{
@@ -408,7 +408,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         QMessageBox::information(this,"PFL 工程",
             "先打开或新建工程。在项目菜单设置日历，在施工资源页维护资源，在业务管理中查看约束，双击任务或资源编辑。\n\n"
             "任务属性按分类页签组织；跨分类修改保存时合并为一次事务，可一次撤销。作业面/前后置/材料需求/施工实绩可从任务对象直接进入。"
-            "前后置关系中的派生规则只读，请点击“定位来源规则”修改规则。等待/养护使用自然连续时间，工日=480 分钟、自然日=1440 分钟。\n\n"
+            "“定位来源规则”仅供查看。结束任务编辑后可在工序库修改规则。材料库存可查询计划与实耗，双击返回任务。等待/养护使用自然连续时间，工日=480 分钟、自然日=1440 分钟。\n\n"
             "日期示例 2026-10-01，时刻示例 2026-10-01T08:30:15。班次用英文逗号分隔。"
             "项目日历优先于资源出勤设置。\n\n"
             "自动排程只更新内存结果。Ctrl+S 保存工程，将当前排程设为计划基线会写入 PFL。数据日期（实绩截止日）在业务管理 → 现场设置。"

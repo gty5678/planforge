@@ -97,7 +97,7 @@ std::optional<Record> scanRecord(QStringView line,Location at){
     }catch(const Diagnostic &){return {};}
 }
 
-ParseResult parse(QByteArray bytes,QString file,Document *syntax){
+static ParseResult readDocument(QByteArray bytes,QString file,Document *syntax,bool syntaxOnly){
     ParseResult out;
     Location root{file,{},{},1,1,0,true};
     auto &errors=out.diagnostics;
@@ -157,9 +157,19 @@ ParseResult parse(QByteArray bytes,QString file,Document *syntax){
     if(version.value!="1" || version.quoted)
         errors.append({version.value.isEmpty()?root:version.at,"PFL100","必须声明 version=1"});
     for(auto &field:format.fields)errors.append({field.at,"PFL100","未知格式字段"});
+    if(syntaxOnly){
+        if(errors.empty())*syntax=std::move(sourceRows);
+        return out;
+    }
     if(errors.isEmpty())convert(settings.values()+rows,out,root);
     if(out.input)out.input->comments=std::move(comments);
     if(syntax && out.input)*syntax=std::move(sourceRows);
     return out;
+}
+ParseResult parse(QByteArray bytes,QString file,Document *syntax){
+    return readDocument(bytes,file,syntax,false);
+}
+QVector<Diagnostic> scanRecords(const QByteArray &bytes,const QString &file,Document &syntax){
+    return readDocument(bytes,file,&syntax,true).diagnostics;
 }
 }

@@ -1,3 +1,4 @@
+#include "task_capabilities.h"
 #include "pfl_window_p.h"
 #include "pfl_form_p.h"
 #include <QContextMenuEvent>
@@ -147,31 +148,18 @@ void PflWindow::setupResources(QToolBar *bar){
 
 void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAction *remove,
                               QAction *production,QAction *split,QAction *flow){
-    auto *resources=rows->addAction("资源与作业面",this,[this]{
-        if(auto *item=rows->currentItem())editTask(item->data(0,Qt::UserRole).toInt(),{},"spatialResources");
-    });
     auto category=[this](QString label,QString focus){
         return rows->addAction(label,this,[this,focus]{
             auto *item=rows->currentItem();
-            if(!item || !item->text(0).startsWith('T') && !item->text(0).startsWith("EV"))return;
+            if(!item || (!item->text(0).startsWith('T') && !item->text(0).startsWith("EV")))return;
             editTask(item->data(0,Qt::UserRole).toInt(),{},focus);
         });
     };
-    auto scoped=[this](QString label,QString section){
-        return rows->addAction(label,this,[this,section]{
-            if(editing || currentPageContent()!=rows || !rows->currentItem())return;
-            auto key=rows->currentItem()->text(0);
-            if(!resolveDraft(true) || currentPageContent()!=rows || !rows->currentItem() || rows->currentItem()->text(0)!=key)return;
-            QScopedValueRollback lock(editing,true);
-            auto before=context();
-            manage(this,doc,section,{},0,{},key);
-            if(before!=context())refresh();
-        });
-    };
+    auto *resources=category("班组与资源","resources");
+    auto *spaces=category("作业面与空间","spatial");
     auto *links=category("前后置关系","dependencies");
     auto *materials=category("编辑材料需求","materials");
-    auto *actual=scoped("填报实绩","ACTUALS");
-    auto *actualObject=category("编辑实绩与工作区间","actuals");
+    auto *actual=category("施工实绩","actuals");
     auto *locate=rows->addAction("定位横道图",this,[this]{
         auto *item=rows->currentItem();
         if(currentPageContent()!=rows || !item || !current || !taskRows.contains(item->data(0,Qt::UserRole).toInt()))return;
@@ -202,15 +190,15 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
         remove->setEnabled(item!=nullptr);
         bool task=item && item->text(0).startsWith('T');
         child->setEnabled(task);
-        bool leaf=task && !item->childCount();
-        for(auto *a:{production,resources,materials,actual,actualObject})a->setEnabled(leaf);
-        links->setEnabled(item && !item->childCount());
+        auto caps=TaskCapabilities::forType(task?ActivityType::Construction:ActivityType::Milestone,item && item->childCount());
+        for(auto *a:{production,resources,materials,actual})a->setEnabled(item && caps.execution());
+        for(auto *a:{links,spaces})a->setEnabled(item && caps.leaf);
         split->setEnabled(task && resourcesView->property("explicitPool").toBool());
         flow->setEnabled(task && item->childCount() && resourcesView->property("explicitPool").toBool());
         locate->setEnabled(item && current && taskRows.contains(item->data(0,Qt::UserRole).toInt()));
     };
     connect(rows,&QTreeWidget::currentItemChanged,this,updateTaskActions);
-    contextActions(rows,{edit,sibling,child,remove,nullptr,production,resources,links,materials,actual,actualObject,
+    contextActions(rows,{edit,sibling,child,remove,nullptr,production,resources,spaces,links,materials,actual,
                          nullptr,split,flow,nullptr,locate});
 }
 }

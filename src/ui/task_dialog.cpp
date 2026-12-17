@@ -1,3 +1,5 @@
+#include "task_capabilities.h"
+#include "pfl_form_p.h"
 #include "task_dialog.h"
 #include <QCheckBox>
 #include <QComboBox>
@@ -35,11 +37,6 @@ void setField(pf::text::Record &r,const QString &key,const QString &value){
     if(fieldValue(r,key)==value)return;
     if(value.isEmpty())r.fields.remove(key);
     else r.fields[key]={{},value,false};
-}
-void setQuotedField(pf::text::Record &r,const QString &key,const QString &value){
-    if(fieldValue(r,key)==value && r.fields.value(key).quoted==(!value.isEmpty()))return;
-    if(value.isEmpty())r.fields.remove(key);
-    else r.fields[key]={{},value,true};
 }
 QString executionToken(pf::ExecutionStatus status){
     switch(status){
@@ -97,14 +94,13 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     QDialog(parent),original_(task),options_(options){
     setWindowTitle(task.id?QStringLiteral("编辑任务/事件"):QStringLiteral("新增任务/事件"));
     resize(860,820);setMinimumWidth(620);setStyleSheet(pythonApplicationStyle());
-    if(options_.document)stage_=*options_.document;
-    stageBaseRevision_=stage_.revision();
+    if(options_.document)originalRows_=options_.document->records();
     provisionalOwner_=QString("T")+QString::number(options_.provisionalTaskId>0?options_.provisionalTaskId:options_.document?options_.document->nextId("TASKS"):1);
     for(const auto &resource:options_.resources){
         resourceKeys_[resource.id]=pf::text::resourceId(resource);
         resourceNames_[resource.id]=pf::text::resourceId(resource)+" "+resource.name;
     }
-    summary_=options.descendants.size()>1;
+    summary_=!options.descendants.empty();
     splitSummary_=summary_ && options.splitSummary;
     int minutes=task.durationMinutes;
     durationFactor_=minutes>0 && task.calendar==pf::CalendarType::Elapsed && minutes%1440==0?1440:
@@ -271,22 +267,20 @@ void TaskDialog::refreshTaskContext(){
 }
 void TaskDialog::noteRelatedPending(){
     if(!relatedNotice_)return;
-    if(!newRelated_.isEmpty())relatedNotice_->setText(QString("已暂存 %1 条附属记录，保存时与任务一并提交").arg(newRelated_.size()));
+    if(!pending_.isEmpty())relatedNotice_->setText(QString("已暂存 %1 条附属记录，保存时与任务一并提交").arg(pending_.size()));
     else relatedNotice_->clear();
 }
 void TaskDialog::selectCategory(const QString &focus){
     int index=0;
     if(focus=="duration" || focus=="durationValue")index=1;
-    else if(focus=="resources" || focus=="spatialResources" || focus=="operationalResources")index=2;
-    else if(focus=="spatial" || focus=="spaces")index=3;
+    else if(focus=="resources" || focus=="operationalResources")index=2;
+    else if(focus=="spatial" || focus=="spatialResources" || focus=="spaces")index=3;
     else if(focus=="dependencies" || focus=="relations")index=4;
     else if(focus=="materials")index=5;
     else if(focus=="actuals" || focus=="actual")index=6;
     else if(focus=="results" || focus=="schedule")index=7;
     else if(focus=="taskName" || focus=="basic")index=0;
-    categoryTabs_->setCurrentIndex(index);
-    auto focusWidget=[&](const QString &name)->QWidget *{return findChild<QWidget *>(name);};
-    if(auto *widget=focusWidget(focus)){categoryTabs_->setCurrentIndex(categoryTabs_->indexOf(widget->parentWidget()));}
+    categoryTabs_->setCurrentIndex(categoryTabs_->isTabEnabled(index)?index:0);
 }
 
 void TaskDialog::buildBasicPage(){
@@ -347,49 +341,33 @@ void TaskDialog::buildSpacePage(){
         tree=new QTreeWidget;tree->setRootIsDecorated(false);tree->setAlternatingRowColors(true);
         tree->setHeaderLabels(headers);tree->setMaximumHeight(120);
     };
-    makeSpaceList(conditionTree_,{"任务","空间","前提","状态"});
-    makeSpaceList(effectTree_,{"任务","空间","完成效果","状态"});
+    makeSpaceList(conditionTree_,{"任务","空间","前提","状态","备注"});
+    makeSpaceList(effectTree_,{"任务","空间","完成效果","状态","备注"});
+    conditionTree_->setObjectName("conditionTree");
+    effectTree_->setObjectName("effectTree");
     auto *addCondition=new QPushButton("新增前提");addCondition->setObjectName("addCondition");
     auto *editCondition=new QPushButton("编辑前提");auto *removeCondition=new QPushButton("删除前提");
     auto *addEffect=new QPushButton("新增效果");addEffect->setObjectName("addEffect");
     auto *editEffect=new QPushButton("编辑效果");auto *removeEffect=new QPushButton("删除效果");
-    auto editSpaceRecord=[this](QWidget *page,QTreeWidget *tree,const QVector<pf::text::Record> &rows,const QString &section,std::optional<pf::text::Record> original){
-        if(summary_)return;
-        auto editOne=[&](std::optional<pf::text::Record> rec){
-            if(canEditRelatedRecord()){
-                if(options_.editRelated && options_.editRelated(this,stage_,section,rec,ownerKey(),false)){
-                    relatedTouched_=true;refreshSpaceRelated();
-                }
-            }else if(options_.batchRelated){
-                QVector<pf::text::ProjectDocument::Change> batch;
-                if(options_.batchRelated(this,*options_.document,section,rec,batch,ownerKey(),false)){
-                    newRelated_+=batch;noteRelatedPending();
-                }
-            }
-        };
-        if(original)editOne(original);
-        else editOne(std::nullopt);
-        Q_UNUSED(page);Q_UNUSED(tree);Q_UNUSED(rows);
+    auto editSpaceRecord=[this](const QString &section,std::optional<pf::text::Record> original){
+        stage(section,original);
     };
     auto deleteSelected=[this](QTreeWidget *tree,const QVector<pf::text::Record> &rows){
-        if(summary_ || !tree->currentItem())return;
-        int index=tree->indexOfTopLevelItem(tree->currentItem());
-        if(index<0 || index>=rows.size())return;
-        if(!canEditRelatedRecord())return;
-        if(options_.removeRelated && options_.removeRelated(this,stage_,rows[index])){relatedTouched_=true;refreshSpaceRelated();}
+        int i=tree->indexOfTopLevelItem(tree->currentItem());
+        if(i>=0 && i<rows.size())stage(rows[i].at.section,rows[i],false,true);
     };
-    connect(addCondition,&QPushButton::clicked,this,[=]{editSpaceRecord(page,conditionTree_,conditionRows_,"SPACE_CONDITIONS",std::nullopt);});
-    connect(editCondition,&QPushButton::clicked,this,[=]{
+    connect(addCondition,&QPushButton::clicked,this,[editSpaceRecord]{editSpaceRecord("SPACE_CONDITIONS",std::nullopt);});
+    connect(editCondition,&QPushButton::clicked,this,[=,this]{
         int i=conditionTree_->indexOfTopLevelItem(conditionTree_->currentItem());
-        if(i>=0 && i<conditionRows_.size())editSpaceRecord(page,conditionTree_,conditionRows_,"SPACE_CONDITIONS",conditionRows_[i]);
+        if(i>=0 && i<conditionRows_.size())editSpaceRecord("SPACE_CONDITIONS",conditionRows_[i]);
     });
-    connect(removeCondition,&QPushButton::clicked,this,[=]{deleteSelected(conditionTree_,conditionRows_);});
-    connect(addEffect,&QPushButton::clicked,this,[=]{editSpaceRecord(page,effectTree_,effectRows_,"SPACE_EFFECTS",std::nullopt);});
-    connect(editEffect,&QPushButton::clicked,this,[=]{
+    connect(removeCondition,&QPushButton::clicked,this,[=,this]{deleteSelected(conditionTree_,conditionRows_);});
+    connect(addEffect,&QPushButton::clicked,this,[editSpaceRecord]{editSpaceRecord("SPACE_EFFECTS",std::nullopt);});
+    connect(editEffect,&QPushButton::clicked,this,[=,this]{
         int i=effectTree_->indexOfTopLevelItem(effectTree_->currentItem());
-        if(i>=0 && i<effectRows_.size())editSpaceRecord(page,effectTree_,effectRows_,"SPACE_EFFECTS",effectRows_[i]);
+        if(i>=0 && i<effectRows_.size())editSpaceRecord("SPACE_EFFECTS",effectRows_[i]);
     });
-    connect(removeEffect,&QPushButton::clicked,this,[=]{deleteSelected(effectTree_,effectRows_);});
+    connect(removeEffect,&QPushButton::clicked,this,[=,this]{deleteSelected(effectTree_,effectRows_);});
     connect(conditionTree_,&QTreeWidget::itemDoubleClicked,editCondition,&QPushButton::click);
     connect(effectTree_,&QTreeWidget::itemDoubleClicked,editEffect,&QPushButton::click);
     spaceForm_->addRow("空间前提",conditionTree_);
@@ -414,34 +392,22 @@ void TaskDialog::buildDependencyPage(){
     locateDependency_=new QPushButton("定位来源规则");locateDependency_->setObjectName("locateDependencyRule");
     auto editRelationship=[this](bool incoming,std::optional<pf::text::Record> original){
         if(summary_)return;
-        if(canEditRelatedRecord()){
-            if(options_.editRelated && options_.editRelated(this,stage_,"DEPENDENCIES",original,ownerKey(),incoming)){
-                relatedTouched_=true;refreshDependencies();
-            }
-        }else if(options_.batchRelated){
-            QVector<pf::text::ProjectDocument::Change> batch;
-            if(options_.batchRelated(this,*options_.document,"DEPENDENCIES",original,batch,ownerKey(),incoming)){
-                newRelated_+=batch;noteRelatedPending();refreshDependencies();
-            }
-        }
+        stage("DEPENDENCIES",original,incoming);
     };
-    connect(addPrereq_,&QPushButton::clicked,this,[=]{editRelationship(true,std::nullopt);});
-    connect(addSucc_,&QPushButton::clicked,this,[=]{editRelationship(false,std::nullopt);});
-    connect(editDependency_,&QPushButton::clicked,this,[=]{
+    connect(addPrereq_,&QPushButton::clicked,this,[editRelationship]{editRelationship(true,std::nullopt);});
+    connect(addSucc_,&QPushButton::clicked,this,[editRelationship]{editRelationship(false,std::nullopt);});
+    connect(editDependency_,&QPushButton::clicked,this,[=,this]{
         int i=dependencyTree_->indexOfTopLevelItem(dependencyTree_->currentItem());
         if(i<0 || i>=dependencyRows_.size() || dependencyRows_[i].derived)return;
         editRelationship(dependencyRows_[i].incoming,dependencyRows_[i].record);
     });
     connect(dependencyTree_,&QTreeWidget::itemDoubleClicked,editDependency_,&QPushButton::click);
-    connect(removeDependency_,&QPushButton::clicked,this,[=]{
+    connect(removeDependency_,&QPushButton::clicked,this,[=,this]{
         int i=dependencyTree_->indexOfTopLevelItem(dependencyTree_->currentItem());
         if(i<0 || i>=dependencyRows_.size() || dependencyRows_[i].derived)return;
-        if(!canEditRelatedRecord())return;
-        if(options_.removeRelated && options_.removeRelated(this,stage_,dependencyRows_[i].record)){
-            relatedTouched_=true;refreshDependencies();
-        }
+        stage("DEPENDENCIES",dependencyRows_[i].record,false,true);
     });
-    connect(locateDependency_,&QPushButton::clicked,this,[=]{
+    connect(locateDependency_,&QPushButton::clicked,this,[=,this]{
         int i=dependencyTree_->indexOfTopLevelItem(dependencyTree_->currentItem());
         if(i<0 || i>=dependencyRows_.size())return;
         const auto &row=dependencyRows_[i];
@@ -452,8 +418,8 @@ void TaskDialog::buildDependencyPage(){
         int i=dependencyTree_->indexOfTopLevelItem(dependencyTree_->currentItem());
         bool has=i>=0 && i<dependencyRows_.size();
         bool explicitRow=has && !dependencyRows_[i].derived;
-        editDependency_->setEnabled(explicitRow && canEditRelatedRecord());
-        removeDependency_->setEnabled(explicitRow && canEditRelatedRecord());
+        editDependency_->setEnabled(explicitRow);
+        removeDependency_->setEnabled(explicitRow);
         locateDependency_->setEnabled(has && dependencyRows_[i].derived);
     };
     connect(dependencyTree_,&QTreeWidget::itemSelectionChanged,this,selectionChanged);
@@ -489,31 +455,22 @@ void TaskDialog::buildMaterialPage(){
     removeMaterial_=new QPushButton("删除材料需求");removeMaterial_->setObjectName("removeMaterialDemand");
     auto editOne=[this](std::optional<pf::text::Record> original){
         if(summary_)return;
-        if(canEditRelatedRecord()){
-            if(options_.editRelated && options_.editRelated(this,stage_,"MATERIAL_DEMANDS",original,ownerKey(),false)){
-                relatedTouched_=true;refreshMaterials();
-            }
-        }else if(options_.batchRelated){
-            QVector<pf::text::ProjectDocument::Change> batch;
-            if(options_.batchRelated(this,*options_.document,"MATERIAL_DEMANDS",original,batch,ownerKey(),false)){
-                newRelated_+=batch;noteRelatedPending();refreshMaterials();
-            }
-        }
+        stage("MATERIAL_DEMANDS",original);
     };
-    connect(addMaterial_,&QPushButton::clicked,this,[=]{editOne(std::nullopt);});
-    connect(editMaterial_,&QPushButton::clicked,this,[=]{
+    connect(addMaterial_,&QPushButton::clicked,this,[editOne]{editOne(std::nullopt);});
+    connect(editMaterial_,&QPushButton::clicked,this,[=,this]{
         int i=materialTree_->indexOfTopLevelItem(materialTree_->currentItem());
         if(i>=0 && i<materialRows_.size())editOne(materialRows_[i]);
     });
     connect(materialTree_,&QTreeWidget::itemDoubleClicked,editMaterial_,&QPushButton::click);
-    connect(removeMaterial_,&QPushButton::clicked,this,[=]{
+    connect(removeMaterial_,&QPushButton::clicked,this,[=,this]{
         int i=materialTree_->indexOfTopLevelItem(materialTree_->currentItem());
-        if(i<0 || i>=materialRows_.size() || !canEditRelatedRecord())return;
-        if(options_.removeRelated && options_.removeRelated(this,stage_,materialRows_[i])){relatedTouched_=true;refreshMaterials();}
+        if(i<0 || i>=materialRows_.size())return;
+        stage("MATERIAL_DEMANDS",materialRows_[i],false,true);
     });
-    connect(materialTree_,&QTreeWidget::itemSelectionChanged,this,[=]{
+    connect(materialTree_,&QTreeWidget::itemSelectionChanged,this,[=,this]{
         bool has=materialTree_->currentItem()!=nullptr;
-        editMaterial_->setEnabled(has && canEditRelatedRecord());removeMaterial_->setEnabled(has && canEditRelatedRecord());
+        editMaterial_->setEnabled(has);removeMaterial_->setEnabled(has);
     });
     connect(materialSearch_,&QLineEdit::textChanged,this,[this](const QString &needle){
         for(int i=0;i<materialTree_->topLevelItemCount();++i){
@@ -538,10 +495,12 @@ void TaskDialog::buildActualPage(){
     const auto &exec=original_.execution;
     initialActualStatus_=exec.status;
     actualStatus_->setCurrentIndex(std::max(0,actualStatus_->findData(executionToken(exec.status))));
-    auto makeDateRow=[&](const QString &name,const QString &objectName,const QDateTime &initial,bool enabled,
+    auto makeDateRow=[&](const QString &objectName,const QDateTime &initial,bool enabled,
                          QCheckBox *&check,QDateTimeEdit *&edit){
         check=new QCheckBox("记录");check->setObjectName(objectName+"Enabled");check->setChecked(enabled);
-        edit=new QDateTimeEdit(initial.isValid()?initial:QDateTime(QDate::currentDate(),dayStart_));
+        edit=new QDateTimeEdit;
+        edit->setTimeZone(QTimeZone::UTC);
+        edit->setDateTime(initial.isValid()?initial:pf::civil(QDate::currentDate(),dayStart_));
         edit->setObjectName(objectName);edit->setCalendarPopup(true);edit->setDisplayFormat("yyyy-MM-dd HH:mm:ss");
         edit->setEnabled(enabled);QObject::connect(check,&QCheckBox::toggled,edit,&QWidget::setEnabled);
         auto *row=new QWidget;auto *bar=new QHBoxLayout(row);bar->setContentsMargins(0,0,0,0);
@@ -554,9 +513,9 @@ void TaskDialog::buildActualPage(){
     initialCompleted_=exec.completedQuantity?QString::number(*exec.completedQuantity,'g',17):QString();
     initialRemaining_=exec.remainingDurationMinutes?QString::number(*exec.remainingDurationMinutes):QString();
     initialCrew_=exec.actualCrewId?"C"+QString::number(*exec.actualCrewId):QString();
-    auto *startRow=makeDateRow("start","actualStart",initialActualStart_,initialHasActualStart_,actualStartEnabled_,actualStart_);
-    auto *finishRow=makeDateRow("finish","actualFinish",initialActualFinish_,initialHasActualFinish_,actualFinishEnabled_,actualFinish_);
-    auto *resumeRow=makeDateRow("resume","actualResume",initialResume_,initialHasResume_,actualResumeEnabled_,actualResume_);
+    auto *startRow=makeDateRow("actualStart",initialActualStart_,initialHasActualStart_,actualStartEnabled_,actualStart_);
+    auto *finishRow=makeDateRow("actualFinish",initialActualFinish_,initialHasActualFinish_,actualFinishEnabled_,actualFinish_);
+    auto *resumeRow=makeDateRow("actualResume",initialResume_,initialHasResume_,actualResumeEnabled_,actualResume_);
     actualCompleted_=new QLineEdit(initialCompleted_);actualCompleted_->setObjectName("actualCompleted");
     actualCompleted_->setPlaceholderText("可填小数，留空表示未记录");
     actualRemaining_=new QLineEdit(initialRemaining_);actualRemaining_->setObjectName("actualRemaining");
@@ -583,7 +542,7 @@ void TaskDialog::buildActualPage(){
     auto *addWork=new QPushButton("新增工作区间");addWork->setObjectName("addActualWork");
     auto *removeWork=new QPushButton("删除所选区间");removeWork->setObjectName("removeActualWork");
     connect(addWork,&QPushButton::clicked,this,[this]{
-        auto start=QDateTime(QDate::currentDate(),dayStart_);
+        auto start=pf::civil(QDate::currentDate(),dayStart_);
         appendActualWorkRow(start,start.addSecs(3600),std::nullopt);
     });
     connect(removeWork,&QPushButton::clicked,this,[this]{
@@ -595,8 +554,8 @@ void TaskDialog::buildActualPage(){
     if(options_.document){
         for(const auto &r:options_.document->records()){
             if(r.at.section!="ACTUAL_WORK" || fieldValue(r,"@id")!=ownerKey())continue;
-            QDateTime a=QDateTime::fromString(fieldValue(r,"start"),Qt::ISODate);
-            QDateTime b=QDateTime::fromString(fieldValue(r,"finish"),Qt::ISODate);
+            QDateTime a=QDateTime::fromString(fieldValue(r,"start")+"Z",Qt::ISODateWithMs);
+            QDateTime b=QDateTime::fromString(fieldValue(r,"finish")+"Z",Qt::ISODateWithMs);
             if(!a.isValid() || !b.isValid())continue;
             appendActualWorkRow(pf::civil(a.date(),a.time()),pf::civil(b.date(),b.time()),r);
         }
@@ -616,22 +575,17 @@ void TaskDialog::buildActualPage(){
     auto *addOcc=new QPushButton("新增占用");auto *editOcc=new QPushButton("编辑占用");auto *removeOcc=new QPushButton("删除占用");
     connect(addOcc,&QPushButton::clicked,this,[this]{
         if(summary_)return;
-        if(canEditRelatedRecord()){
-            if(options_.editRelated && options_.editRelated(this,stage_,"ACTUAL_OCCUPANCY",std::nullopt,ownerKey(),false)){relatedTouched_=true;refreshActualOccupancy();}
-        }else if(options_.batchRelated){
-            QVector<pf::text::ProjectDocument::Change> batch;
-            if(options_.batchRelated(this,*options_.document,"ACTUAL_OCCUPANCY",std::nullopt,batch,ownerKey(),false)){newRelated_+=batch;noteRelatedPending();}
-        }
+        stage("ACTUAL_OCCUPANCY");
     });
     connect(editOcc,&QPushButton::clicked,this,[this]{
         int i=occupancyTree_->indexOfTopLevelItem(occupancyTree_->currentItem());
-        if(i<0 || i>=occupancyRows_.size() || !canEditRelatedRecord())return;
-        if(options_.editRelated && options_.editRelated(this,stage_,"ACTUAL_OCCUPANCY",occupancyRows_[i],ownerKey(),false)){relatedTouched_=true;refreshActualOccupancy();}
+        if(i<0 || i>=occupancyRows_.size())return;
+        stage("ACTUAL_OCCUPANCY",occupancyRows_[i]);
     });
     connect(removeOcc,&QPushButton::clicked,this,[this]{
         int i=occupancyTree_->indexOfTopLevelItem(occupancyTree_->currentItem());
-        if(i<0 || i>=occupancyRows_.size() || !canEditRelatedRecord())return;
-        if(options_.removeRelated && options_.removeRelated(this,stage_,occupancyRows_[i])){relatedTouched_=true;refreshActualOccupancy();}
+        if(i<0 || i>=occupancyRows_.size())return;
+        stage("ACTUAL_OCCUPANCY",occupancyRows_[i],false,true);
     });
     layout->addWidget(buttonRow({addOcc,editOcc,removeOcc}));
     layout->addStretch();
@@ -643,8 +597,8 @@ void TaskDialog::appendActualWorkRow(const QDateTime &start,const QDateTime &fin
     row.before=before;
     int index=actualWorkTable_->rowCount();
     actualWorkTable_->insertRow(index);
-    row.start=new QDateTimeEdit(start);row.start->setCalendarPopup(true);row.start->setDisplayFormat("yyyy-MM-dd HH:mm:ss");
-    row.finish=new QDateTimeEdit(finish);row.finish->setCalendarPopup(true);row.finish->setDisplayFormat("yyyy-MM-dd HH:mm:ss");
+    row.start=new QDateTimeEdit;row.start->setTimeZone(QTimeZone::UTC);row.start->setDateTime(pf::civil(start.date(),start.time()));row.start->setCalendarPopup(true);row.start->setDisplayFormat("yyyy-MM-dd HH:mm:ss");
+    row.finish=new QDateTimeEdit;row.finish->setTimeZone(QTimeZone::UTC);row.finish->setDateTime(pf::civil(finish.date(),finish.time()));row.finish->setCalendarPopup(true);row.finish->setDisplayFormat("yyyy-MM-dd HH:mm:ss");
     actualWorkTable_->setCellWidget(index,0,row.start);
     actualWorkTable_->setCellWidget(index,1,row.finish);
     actualWorkRows_.append(row);
@@ -689,6 +643,8 @@ void TaskDialog::enableResourceCreation(std::function<void()> create){
 }
 
 void TaskDialog::appendResourceCandidates(const QVector<pf::Resource> &resources){
+    for(const auto &r:resources)if(r.type==pf::ResourceType::Crew && actualCrew_->findData(pf::text::resourceId(r))<0)
+        actualCrew_->addItem(pf::text::resourceId(r)+" "+r.name,pf::text::resourceId(r));
     QSet<int> selected;for(const auto &r:original_.resources)selected.insert(r.id);
     for(const auto &r:original_.requirements)selected.insert(r.resourceId);
     if(resourceNote_){
@@ -723,7 +679,6 @@ void TaskDialog::rebuildRequirementTable(){
     QSet<int> selectedIds;
     for(auto *list:{spaces_,resources_})for(int i=0;i<list->count();++i)
         if(list->item(i)->checkState()==Qt::Checked)selectedIds.insert(list->item(i)->data(Qt::UserRole).toInt());
-    for(const auto &requirement:original_.requirements)selectedIds.insert(requirement.resourceId);
     QStringList releaseChoices{QString()};
     if(options_.document)for(const auto &r:options_.document->records())if(r.at.section=="EVENTS")releaseChoices<<r.at.entity;
     requirementTable_->setRowCount(0);
@@ -732,7 +687,7 @@ void TaskDialog::rebuildRequirementTable(){
         const auto &existing=std::find_if(original_.requirements.begin(),original_.requirements.end(),
             [resourceId](const pf::ResourceRequirement &q){return q.resourceId==resourceId;});
         const bool hasExisting=existing!=original_.requirements.end();
-        double demand=reqDemand_.contains(resourceId)?reqDemand_[resourceId]:hasExisting?existing->demand:1.0;
+        const auto demand=reqDemand_.value(resourceId,QString::number(hasExisting?existing->demand:1.0,'g',17));
         pf::OccupancyMode occupancy=reqOccupancy_.contains(resourceId)?reqOccupancy_[resourceId]:
             hasExisting?existing->occupancy:pf::OccupancyMode::FullActivitySpan;
         int phase=reqPhase_.contains(resourceId)?reqPhase_[resourceId]:(hasExisting?existing->phaseMinutes:0);
@@ -741,7 +696,7 @@ void TaskDialog::rebuildRequirementTable(){
         int row=requirementTable_->rowCount();requirementTable_->insertRow(row);
         auto *nameItem=new QTableWidgetItem(name);nameItem->setData(Qt::UserRole,resourceId);nameItem->setFlags(nameItem->flags()&~Qt::ItemIsEditable);
         requirementTable_->setItem(row,0,nameItem);
-        auto *demandEdit=new QLineEdit(QString::number(demand,'g',17));demandEdit->setObjectName("requirementDemand");
+        auto *demandEdit=new QLineEdit(demand);demandEdit->setObjectName("requirementDemand");
         auto *occupancyBox=new QComboBox;occupancyBox->setObjectName("requirementOccupancy");
         for(const auto &[label,code]:QVector<QPair<QString,QString>>{{"全程","full"},{"工作区间","productive"},{"开始阶段","start"},{"结束阶段","finish"},{"直到释放","until_release"}})
             occupancyBox->addItem(label,code);
@@ -749,21 +704,21 @@ void TaskDialog::rebuildRequirementTable(){
         auto *phaseSpin=new QSpinBox;phaseSpin->setObjectName("requirementPhase");phaseSpin->setRange(0,INT_MAX);phaseSpin->setValue(phase);
         auto *releaseBox=new QComboBox;releaseBox->setObjectName("requirementRelease");releaseBox->setEditable(true);releaseBox->setInsertPolicy(QComboBox::NoInsert);
         releaseBox->addItem("无","");for(auto key:releaseChoices)if(!key.isEmpty())releaseBox->addItem(key,key);
-        releaseBox->setCurrentIndex(std::max(0,releaseBox->findData(release)));
+        if(releaseBox->findData(release)<0)releaseBox->addItem(release,release);
+        releaseBox->setCurrentIndex(releaseBox->findData(release));
         requirementTable_->setCellWidget(row,1,demandEdit);
         requirementTable_->setCellWidget(row,2,occupancyBox);
         requirementTable_->setCellWidget(row,3,phaseSpin);
         requirementTable_->setCellWidget(row,4,releaseBox);
         auto markDirty=[this,resourceId,demandEdit,occupancyBox,phaseSpin,releaseBox]{
             reqDirty_[resourceId]=true;
-            reqDemand_[resourceId]=QLocale::c().toDouble(demandEdit->text().trimmed());
+            reqDemand_[resourceId]=demandEdit->text();
             const auto occupancy=occupancyMode(occupancyBox->currentData().toString());
             reqOccupancy_[resourceId]=occupancy;
             // Phase minutes and release events are only applicable to matching occupancy modes.
             reqPhase_[resourceId]=(occupancy==pf::OccupancyMode::StartPhase || occupancy==pf::OccupancyMode::FinishPhase)?phaseSpin->value():0;
-            auto releaseValue=releaseBox->currentData().toString();
-            if(releaseValue.isEmpty() && releaseBox->currentText().trimmed()!=QStringLiteral("无"))
-                releaseValue=releaseBox->currentText().trimmed();
+            auto releaseValue=releaseBox->currentText().trimmed();
+            if(releaseValue=="无")releaseValue.clear();
             reqRelease_[resourceId]=occupancy==pf::OccupancyMode::UntilReleaseEvent?releaseValue:QString();
         };
         auto syncApplicability=[occupancyBox,phaseSpin,releaseBox]{
@@ -774,17 +729,63 @@ void TaskDialog::rebuildRequirementTable(){
         connect(demandEdit,&QLineEdit::textChanged,this,[markDirty]{markDirty();});
         connect(occupancyBox,&QComboBox::currentIndexChanged,this,[markDirty,syncApplicability]{syncApplicability();markDirty();});
         connect(phaseSpin,&QSpinBox::valueChanged,this,[markDirty]{markDirty();});
-        connect(releaseBox,&QComboBox::currentIndexChanged,this,[markDirty]{markDirty();});
+        connect(releaseBox,&QComboBox::currentTextChanged,this,[markDirty]{markDirty();});
         syncApplicability();
         Q_UNUSED(hasExisting);
     }
     buildingRequirements_=false;
 }
+// The opening syntax is immutable. Positive line numbers identify its records,
+// negative numbers identify additions. Resource insertions cannot shift either key.
+pf::text::Document TaskDialog::relatedRows(const QString &section) const {
+    pf::text::Document rows;
+    for(const auto &r:originalRows_){
+        if(r.at.section!=section || (fieldValue(r,"@id")!=ownerKey() &&
+            !(section=="DEPENDENCIES" && fieldValue(r,"@to")==ownerKey())))continue;
+        auto it=std::find_if(pending_.cbegin(),pending_.cend(),[&](const auto &c){
+            return c.before && c.before->at.line==r.at.line;
+        });
+        if(it==pending_.cend())rows.append(r);
+        else if(it->after)rows.append(*it->after);
+    }
+    for(const auto &c:pending_)if(!c.before && c.after && c.after->at.section==section)rows.append(*c.after);
+    return rows;
+}
+void TaskDialog::stage(const QString &section,std::optional<pf::text::Record> original,bool incoming,bool remove){
+    if(summary_ || !options_.document || !options_.batchRelated)return;
+    std::optional<pf::text::Record> after;
+    if(remove){
+        if(!original || QMessageBox::question(this,"删除附属记录","确认移除此记录？")!=QMessageBox::Yes)return;
+    }else{
+        QVector<pf::text::ProjectDocument::Change> batch;
+        if(!options_.batchRelated(this,*options_.document,section,original,batch,ownerKey(),incoming) ||
+           batch.size()!=1 || !batch.first().after)return;
+        after=batch.first().after;
+        after->at.line=original?original->at.line:nextTemporaryLine_--;
+    }
+    auto it=std::find_if(pending_.begin(),pending_.end(),[&](const auto &c){
+        return original && c.after && c.after->at.line==original->at.line;
+    });
+    if(it==pending_.end())pending_.append(pf::text::ProjectDocument::Change{original,after});
+    else if(!after && !it->before)pending_.erase(it);
+    else it->after=after;
+    noteRelatedPending();
+    QTreeWidget *tree=section=="DEPENDENCIES"?dependencyTree_:section=="MATERIAL_DEMANDS"?materialTree_:
+        section=="ACTUAL_OCCUPANCY"?occupancyTree_:section=="SPACE_EFFECTS"?effectTree_:conditionTree_;
+    int index=tree->indexOfTopLevelItem(tree->currentItem());
+    if(section=="DEPENDENCIES")refreshDependencies();
+    else if(section=="MATERIAL_DEMANDS")refreshMaterials();
+    else if(section=="ACTUAL_OCCUPANCY")refreshActualOccupancy();
+    else refreshSpaceRelated();
+    if(!original)index=int(relatedRows(section).size())-1;
+    if(auto *item=tree->topLevelItem(std::min(index,tree->topLevelItemCount()-1));item && !item->isHidden())
+        tree->setCurrentItem(item);
+}
 void TaskDialog::refreshDependencies(){
     if(!dependencyTree_)return;
     dependencyTree_->clear();dependencyRows_.clear();
     if(!options_.document)return;
-    auto input=stage_.snapshot();
+    auto input=options_.document->snapshot();
     if(!input)return;
     QMap<int,QString> names,keys;
     for(const auto &task:input->model.tasks){
@@ -792,12 +793,10 @@ void TaskDialog::refreshDependencies(){
         names[task.id]=keys[task.id]+" "+task.name;
     }
     const int taskId=original_.id;
-    if(!taskId){
+    {
         QMap<QString,QString> keyNames;
         for(auto [id,key]:keys.asKeyValueRange())keyNames[key]=names.value(id,key);
-        for(const auto &change:newRelated_){
-            if(!change.after || change.after->at.section!="DEPENDENCIES")continue;
-            const auto &r=*change.after;
+        for(const auto &r:relatedRows("DEPENDENCIES")){
             DependencyRow row;
             row.incoming=fieldValue(r,"@to")==ownerKey();
             row.otherKey=row.incoming?fieldValue(r,"@id"):fieldValue(r,"@to");
@@ -805,14 +804,12 @@ void TaskDialog::refreshDependencies(){
             row.lagDays=fieldValue(r,"lag_days").isEmpty()?0:fieldValue(r,"lag_days").toDouble();
             row.calendar=fieldValue(r,"calendar")=="workday"?pf::LagCalendar::Workday:pf::LagCalendar::CalendarDay;
             row.category=fieldValue(r,"category").isEmpty()?"process":fieldValue(r,"category");
-            row.sourceLabel="显式（待保存）";row.derived=true;
+            row.sourceLabel=r.at.line<0?"显式（待保存）":"显式";row.record=r;
             dependencyRows_.append(row);
             auto *item=new QTreeWidgetItem(dependencyTree_,{row.incoming?"前置":"后继",row.otherName,
                 row.sourceLabel,row.category,QString::number(row.lagDays,'g',12),row.calendar==pf::LagCalendar::Workday?"工作日":"自然日"});
             item->setToolTip(2,"保存任务后将写入显式关系");
         }
-        for(int c=0;c<dependencyTree_->columnCount();++c)dependencyTree_->resizeColumnToContents(c);
-        return;
     }
     for(const auto &dep:input->model.dependencies){
         if(dep.predecessor!=taskId && dep.successor!=taskId)continue;
@@ -828,67 +825,38 @@ void TaskDialog::refreshDependencies(){
             row.sourceLabel=dep.templateRelationId?"工序继承":"步骤继承";
             row.ruleSection=dep.templateRelationId?"PROCESS_LINKS":"STEP_LINKS";
             row.ruleId=QString::number(dep.templateRelationId?*dep.templateRelationId:*dep.workTemplateStepRelationId);
-        }else{
-            row.sourceLabel="显式";
-            const auto pred=keys.value(dep.predecessor),succ=keys.value(dep.successor);
-            for(const auto &r:stage_.records())if(r.at.section=="DEPENDENCIES" &&
-                fieldValue(r,"@id")==pred && fieldValue(r,"@to")==succ){
-                row.record=r;
-                row.ruleId=r.at.entity;
-                break;
-            }
-            if(row.ruleId.isEmpty())continue;
-        }
+        }else continue;
         dependencyRows_.append(row);
         auto *item=new QTreeWidgetItem(dependencyTree_,{row.incoming?"前置":"后继",row.otherName,
             row.sourceLabel,row.category,QString::number(row.lagDays,'g',12),dep.calendar==pf::LagCalendar::Workday?"工作日":"自然日"});
         item->setToolTip(2,row.derived?"由来源规则生成，只读；请修改规则":"显式记录，可编辑间隔、日历与类别");
     }
     for(int c=0;c<dependencyTree_->columnCount();++c)dependencyTree_->resizeColumnToContents(c);
-    if(dependencyTree_->currentItem())dependencyTree_->itemSelectionChanged();
+    dependencySearch_->textChanged(dependencySearch_->text());
 }
 void TaskDialog::refreshMaterials(){
     if(!materialTree_)return;
     materialTree_->clear();materialRows_.clear();
     if(!options_.document)return;
     auto materialName=[&](QString key){
-        for(const auto &r:stage_.records())if(r.at.section=="MATERIALS" && r.at.entity==key)
+        for(const auto &r:options_.document->records())if(r.at.section=="MATERIALS" && r.at.entity==key)
             return key+" "+fieldValue(r,"name");
         return key;
     };
-    for(const auto &r:stage_.records())if(r.at.section=="MATERIAL_DEMANDS" && fieldValue(r,"@id")==ownerKey()){
+    for(const auto &r:relatedRows("MATERIAL_DEMANDS")){
         materialRows_.append(r);
         new QTreeWidgetItem(materialTree_,{materialName(fieldValue(r,"@material")),fieldValue(r,"quantity"),fieldValue(r,"unit")});
     }
-    if(!canEditRelatedRecord()){
-        for(const auto &change:newRelated_)if(change.after && change.after->at.section=="MATERIAL_DEMANDS"){
-            const auto &r=*change.after;
-            materialRows_.append(r);
-            new QTreeWidgetItem(materialTree_,{materialName(fieldValue(r,"@material")),fieldValue(r,"quantity"),fieldValue(r,"unit")});
-        }
-    }
     for(int c=0;c<materialTree_->columnCount();++c)materialTree_->resizeColumnToContents(c);
-    if(materialTree_->currentItem())materialTree_->itemSelectionChanged();
+    materialSearch_->textChanged(materialSearch_->text());
 }
 void TaskDialog::refreshSpaceRelated(){
     auto reload=[&](QTreeWidget *tree,const QString &section,QVector<pf::text::Record> &rows){
         if(!tree)return;tree->clear();rows.clear();
-        for(const auto &r:stage_.records())if(r.at.section==section && fieldValue(r,"@id")==ownerKey()){
+        for(const auto &r:relatedRows(section)){
             rows.append(r);
-            QStringList flags;
-            for(auto key:QStringList{"handed_over","accessible","restricted","protected","closed","accepted"})
-                if(fieldValue(r,key)=="true")flags<<key;
-            new QTreeWidgetItem(tree,{fieldValue(r,"@id"),fieldValue(r,"@resource"),flags.join("、"),fieldValue(r,"notes")});
-        }
-        if(!canEditRelatedRecord()){
-            for(const auto &change:newRelated_)if(change.after && change.after->at.section==section){
-                const auto &r=*change.after;
-                rows.append(r);
-                QStringList flags;
-                for(auto flag:QStringList{"handed_over","accessible","restricted","protected","closed","accepted"})
-                    if(fieldValue(r,flag)=="true")flags<<flag;
-                new QTreeWidgetItem(tree,{fieldValue(r,"@id"),fieldValue(r,"@resource"),flags.join("、"),fieldValue(r,"notes")});
-            }
+            new QTreeWidgetItem(tree,QStringList{fieldValue(r,"@id"),fieldValue(r,"@resource")}+
+                pf::ui::forms::spatialCells(r)+QStringList{fieldValue(r,"notes")});
         }
     };
     reload(conditionTree_,"SPACE_CONDITIONS",conditionRows_);
@@ -899,50 +867,50 @@ void TaskDialog::refreshActualOccupancy(){
     occupancyTree_->clear();occupancyRows_.clear();
     if(!options_.document)return;
     auto resourceName=[&](QString key){
-        for(const auto &r:stage_.records())if(r.at.section=="RESOURCES" && r.at.entity==key)return key+" "+fieldValue(r,"name");
+        for(const auto &r:options_.document->records())if(r.at.section=="RESOURCES" && r.at.entity==key)return key+" "+fieldValue(r,"name");
         return key;
     };
-    for(const auto &r:stage_.records())if(r.at.section=="ACTUAL_OCCUPANCY" && fieldValue(r,"@id")==ownerKey()){
+    for(const auto &r:relatedRows("ACTUAL_OCCUPANCY")){
         occupancyRows_.append(r);
         new QTreeWidgetItem(occupancyTree_,{resourceName(fieldValue(r,"@resource")),fieldValue(r,"start"),fieldValue(r,"finish"),fieldValue(r,"demand")});
-    }
-    if(!canEditRelatedRecord()){
-        for(const auto &change:newRelated_)if(change.after && change.after->at.section=="ACTUAL_OCCUPANCY"){
-            const auto &r=*change.after;
-            occupancyRows_.append(r);
-            new QTreeWidgetItem(occupancyTree_,{resourceName(fieldValue(r,"@resource")),fieldValue(r,"start"),fieldValue(r,"finish"),fieldValue(r,"demand")});
-        }
     }
     if(occupancyTree_->currentItem())occupancyTree_->itemSelectionChanged();
 }
 
 void TaskDialog::updateType() {
-    const bool event=type_->currentData()=="milestone";
-    const bool waiting=type_->currentData()=="wait";
-    const bool usesCrew=type_->currentData()=="work" || type_->currentData()=="logistics";
-    const bool hasWork=original_.durationMinutes>0 || pf::token(original_.type)!=type_->currentData().toString();
-    const bool canEditDuration=(!summary_ || (splitSummary_ && hasWork)) && !event;
-    if(event)duration_->setValue(0);
-    else if(canEditDuration && duration_->value()<=0)duration_->setValue(5.0/durationFactor_);
+    const auto caps=TaskCapabilities::forType(pf::activityType(type_->currentData().toString()),summary_);
+    const bool event=caps.event,waiting=caps.waiting;
+    categoryTabs_->setTabEnabled(2,caps.execution() || splitSummary_);
+    for(int index:{3,4})categoryTabs_->setTabEnabled(index,caps.leaf);
+    for(int index:{5,6})categoryTabs_->setTabEnabled(index,caps.execution());
+    for(auto *widget:QList<QWidget *>{spaces_,occupancy_,traffic_})widget->setEnabled(!event);
+    traffic_->setEnabled(!event && occupancy_->currentData()=="reduce");
+    if(!event && original_.type==pf::ActivityType::Milestone && duration_->value()==0)
+        duration_->setValue(5.0/durationFactor_);
+    if(!waiting && previousCalendar_>=0){
+        QSignalBlocker block(calendar_);
+        calendar_->setCurrentIndex(previousCalendar_);
+        previousCalendar_=-1;
+    }
     // Event rows: hide duration and inapplicable production rows.
     if(form_){
         form_->setRowVisible(durationPanel_,!event);
         form_->setRowVisible(calendar_,!event);
         form_->setRowVisible(noisy_,!event);
-        form_->setRowVisible(priority_,!event || true);
     }
     if(basicForm_){
         basicForm_->setRowVisible(eventStatus_,event);
         basicForm_->setRowVisible(eventTime_,event && (eventStatus_->currentData()=="planned" || eventStatus_->currentData()=="occurred"));
     }
     if(event){
-        calendar_->setEnabled(false);noisy_->setEnabled(false);noisy_->setChecked(false);
+        calendar_->setEnabled(false);noisy_->setEnabled(false);
         earliestEnabled_->setEnabled(false);earliest_->setEnabled(false);
     }else{
         calendar_->setEnabled(true);noisy_->setEnabled(true);
         earliestEnabled_->setEnabled(true);earliest_->setEnabled(earliestEnabled_->isChecked());
     }
-    if(waiting && !event){
+    if(waiting){
+        if(previousCalendar_<0)previousCalendar_=calendar_->currentIndex();
         // Waiting/curing is continuous natural time; user-visible fields follow the same rule.
         QSignalBlocker block(calendar_);
         calendar_->setCurrentIndex(std::max(0,calendar_->findData("elapsed")));
@@ -953,26 +921,23 @@ void TaskDialog::updateType() {
     updateProduction();
 }
 void TaskDialog::updateProduction() {
-    const bool event=type_->currentData()=="milestone";
-    const bool waiting=type_->currentData()=="wait";
-    const bool usesCrew=type_->currentData()=="work" || type_->currentData()=="logistics";
+    const auto caps=TaskCapabilities::forType(pf::activityType(type_->currentData().toString()),summary_);
+    const bool event=caps.event,waiting=caps.waiting,usesCrew=caps.crew;
     const bool hasWork=original_.durationMinutes>0 || pf::token(original_.type)!=type_->currentData().toString();
     const bool canEditDuration=(!summary_ || (splitSummary_ && hasWork)) && !event;
     const bool showProduction=!summary_ && !event;
-    const bool canQuantity=showProduction && usesCrew && !waiting;
+    const bool canQuantity=caps.production();
     if(auto *model=qobject_cast<QStandardItemModel *>(mode_->model())){
         if(auto *item=model->item(mode_->findData("quantity"))){
             const auto flags=canQuantity?item->flags()|Qt::ItemIsEnabled:item->flags()&~Qt::ItemIsEnabled;
             if(item->flags()!=flags)item->setFlags(flags);
         }
     }
-    if(!canQuantity && mode_->currentData().toString()=="quantity"){
-        QSignalBlocker block(mode_);
-        mode_->setCurrentIndex(std::max(0,mode_->findData("fixed")));
-    }
-    const bool quantityMode=showProduction && mode_->currentData().toString()=="quantity";
+    const bool quantityMode=canQuantity && mode_->currentData().toString()=="quantity";
     if(form_){
         for(auto *w:productionRows_)form_->setRowVisible(w,showProduction && !waiting);
+        if(!usesCrew)for(auto *w:QList<QWidget *>{quantity_,unit_,productivity_,efficiency_,crewOccupancy_,syncProcess_,syncPreview_})
+            form_->setRowVisible(w,false);
         mode_->setEnabled(showProduction && !waiting);
         for(auto *w:QList<QWidget *>{quantity_,unit_,productivity_,efficiency_,syncProcess_})w->setEnabled(quantityMode);
         crewOccupancy_->setEnabled(usesCrew);
@@ -1076,15 +1041,21 @@ bool TaskDialog::syncProcess() const {
 pf::Activity TaskDialog::task() const {
     auto t=original_;t.name=name_->text();t.type=pf::activityType(type_->currentData().toString());
     t.trade=trade_->currentText();t.calendar=pf::calendarType(calendar_->currentData().toString());t.noisy=noisy_->isChecked() && t.type!=pf::ActivityType::Milestone;
-    if(t.type==pf::ActivityType::Waiting)t.calendar=pf::CalendarType::Elapsed;
+    if(t.type==pf::ActivityType::Waiting){
+        // Preserve the original representation on unrelated edits to legacy waiting tasks.
+        if(original_.id && original_.type==t.type && int(std::nearbyint(duration_->value()*durationFactor_))==original_.durationMinutes)
+            t.calendar=original_.calendar;
+        else t.calendar=pf::CalendarType::Elapsed;
+    }
     if(t.type!=original_.type || t.type==pf::ActivityType::Construction || t.type==pf::ActivityType::Logistics)
         t.independentCrew=(t.type==pf::ActivityType::Construction || t.type==pf::ActivityType::Logistics) && independentCrew_->isChecked();
     if(editsSplitTotal() || (!summary_ && t.type!=pf::ActivityType::Milestone))
         t.durationMinutes=int(std::nearbyint(duration_->value()*durationFactor_));
     else if(!summary_)
         t.durationMinutes=0;
-    if(!summary_ && t.type!=pf::ActivityType::Milestone){
-        const bool usesCrew=t.type==pf::ActivityType::Construction || t.type==pf::ActivityType::Logistics;
+    const auto caps=TaskCapabilities::forType(t.type,summary_);
+    if(caps.execution()){
+        const bool usesCrew=caps.crew;
         const QString mode=mode_->currentData().toString();
         t.crewOccupancy=crewOccupancy_->currentData().toString()=="full"?pf::OccupancyMode::FullActivitySpan:pf::OccupancyMode::ProductiveTime;
         if(mode=="quantity" && usesCrew){
@@ -1095,7 +1066,11 @@ pf::Activity TaskDialog::task() const {
             t.production.efficiency=efficiency_->value();
             t.crewRequired=true;t.independentCrew=false;
             int minutes=0;QString message;
-            if(productionForecast(minutes,message))t.durationMinutes=minutes;
+            const auto &old=original_.production;
+            if(old.mode==t.production.mode && old.quantity==t.production.quantity && old.unit==t.production.unit &&
+               old.unitsPerCrewHour==t.production.unitsPerCrewHour && old.efficiency==t.production.efficiency)
+                t.durationMinutes=original_.durationMinutes;
+            else if(productionForecast(minutes,message))t.durationMinutes=minutes;
         }else{
             t.production.mode=mode=="physical"?pf::DurationMode::Physical:pf::DurationMode::Fixed;
         }
@@ -1119,36 +1094,24 @@ QVector<int> TaskDialog::resourceIds() const {
 }
 bool TaskDialog::applyTradeToChildren() const{return applyTrade_->isChecked();}
 bool TaskDialog::editsSplitTotal() const {return splitSummary_ && duration_->isEnabled();}
-bool TaskDialog::hasStageEdits() const {
-    return relatedTouched_;
-}
-
-QVector<pf::text::Diagnostic> TaskDialog::applyRelated(pf::text::ProjectDocument &draft,const QString &taskKey){
+QVector<pf::text::ProjectDocument::Change> TaskDialog::relatedPlan(const pf::text::Document &records,const QString &taskKey) const {
     using namespace pf::text;
     if(summary_)return {};
-    QVector<Diagnostic> errors;
-    auto applyOrReturn=[&](const QVector<ProjectDocument::Change> &changes,const QString &operation)->bool{
-        if(changes.isEmpty())return true;
-        errors=draft.applyChanges(draft.revision(),changes,operation);
-        return errors.isEmpty();
-    };
-    // 1. Pending records staged for a brand new task (all references to provisional owner remapped).
-    if(!newRelated_.isEmpty()){
-        QVector<ProjectDocument::Change> changes;
-        for(auto change:newRelated_){
-            if(change.before){
+    QVector<ProjectDocument::Change> plan;
+    if(!pending_.isEmpty()){
+        for(auto change:pending_){
+            if(change.before && (change.before->at.section=="DEPENDENCIES" || change.before->at.section.startsWith("SPACE_"))){
                 auto before=*change.before;
-                for(const auto &key:{"@id","@to"})if(fieldValue(before,key)==provisionalOwner_)setField(before,key,taskKey);
+                for(const auto &key:{"@id","@to"})if(fieldValue(before,key)==ownerKey())setField(before,key,taskKey);
                 change.before=before;
             }
             if(change.after){
                 auto after=*change.after;
-                for(const auto &key:{"@id","@to"})if(fieldValue(after,key)==provisionalOwner_)setField(after,key,taskKey);
+                for(const auto &key:{"@id","@to"})if(fieldValue(after,key)==ownerKey())setField(after,key,taskKey);
                 change.after=after;
             }
-            changes.append(change);
+            plan.append(change);
         }
-        if(!applyOrReturn(changes,"新增任务附属记录"))return errors;
     }
     // 2. Requirement detail overrides (only touched rows are written).
     if(!reqDirty_.isEmpty()){
@@ -1158,16 +1121,16 @@ QVector<pf::text::Diagnostic> TaskDialog::applyRelated(pf::text::ProjectDocument
             const auto key=resourceKeys_.value(resourceId);
             if(key.isEmpty())continue;
             const Record *before=nullptr;
-            for(const auto &r:draft.records())
+            for(const auto &r:records)
                 if(r.at.section=="REQUIREMENTS" && r.at.entity==taskKey && fieldValue(r,"@resource")==key){before=&r;break;}
             if(!before)continue;
             auto after=*before;
-            const double demand=reqDemand_.value(resourceId,1.0);
+            const double demand=QLocale::c().toDouble(reqDemand_.value(resourceId,"1").trimmed());
             const auto occupancy=reqOccupancy_.value(resourceId,pf::OccupancyMode::FullActivitySpan);
             const int phase=reqPhase_.value(resourceId,0);
             const auto release=reqRelease_.value(resourceId);
             const double currentDemand=fieldValue(after,"demand").isEmpty()?1.0:fieldValue(after,"demand").toDouble();
-            if(std::abs(demand-currentDemand)>1e-12)
+            if(!std::isfinite(demand) || std::abs(demand-currentDemand)>1e-12)
                 setField(after,"demand",QString::number(demand,'g',17));
             const auto currentOccupancy=fieldValue(after,"occupancy").isEmpty()?"full":fieldValue(after,"occupancy");
             const auto desiredOccupancy=token(occupancy);
@@ -1183,7 +1146,7 @@ QVector<pf::text::Diagnostic> TaskDialog::applyRelated(pf::text::ProjectDocument
                 if(!after.fields.contains(k))changed=true;
             if(changed)changes.append(ProjectDocument::Change{*before,after});
         }
-        if(!applyOrReturn(changes,"编辑资源占用参数"))return errors;
+        plan+=changes;
     }
     // 3. Inline actuals + actual work interval table.
     if(actualStatus_){
@@ -1199,66 +1162,48 @@ QVector<pf::text::Diagnostic> TaskDialog::applyRelated(pf::text::ProjectDocument
         auto sameCivil=[](const QDateTime &a,const QDateTime &b){
             return a.isValid() && b.isValid() && a.date()==b.date() && a.time()==b.time();
         };
-        bool actualChanged=actualStatus_->currentData().toString()!=executionToken(initialActualStatus_) ||
-            actualStartEnabled_->isChecked()!=initialHasActualStart_ ||
-            actualFinishEnabled_->isChecked()!=initialHasActualFinish_ ||
-            actualResumeEnabled_->isChecked()!=initialHasResume_ ||
-            currentCompleted!=initialCompleted_ || currentRemaining!=initialRemaining_ || currentCrew!=initialCrew_;
-        if(actualChanged){
-            if(actualStartEnabled_->isChecked() && initialHasActualStart_ && !sameCivil(actualStart_->dateTime(),initialActualStart_))actualChanged=true;
-            if(actualFinishEnabled_->isChecked() && initialHasActualFinish_ && !sameCivil(actualFinish_->dateTime(),initialActualFinish_))actualChanged=true;
-            if(actualResumeEnabled_->isChecked() && initialHasResume_ && !sameCivil(actualResume_->dateTime(),initialResume_))actualChanged=true;
-        }
-        if(actualChanged){
+        auto changed=[&](QCheckBox *check,QDateTimeEdit *edit,const QDateTime &initial){
+            return check->isChecked()!=initial.isValid() || (check->isChecked() && !sameCivil(edit->dateTime(),initial));
+        };
+        const bool startChanged=changed(actualStartEnabled_,actualStart_,initialActualStart_);
+        const bool finishChanged=changed(actualFinishEnabled_,actualFinish_,initialActualFinish_);
+        const bool resumeChanged=changed(actualResumeEnabled_,actualResume_,initialResume_);
+        const bool statusChanged=actualStatus_->currentData().toString()!=executionToken(initialActualStatus_);
+        if(statusChanged || startChanged || finishChanged || resumeChanged ||
+           currentCompleted!=initialCompleted_ || currentRemaining!=initialRemaining_ || currentCrew!=initialCrew_){
             const Record *before=nullptr;
-            for(const auto &r:draft.records())if(r.at.section=="ACTUALS" && r.at.entity==taskKey){before=&r;break;}
+            for(const auto &r:records)if(r.at.section=="ACTUALS" && r.at.entity==taskKey){before=&r;break;}
             Record after=before?*before:Record{};
             after.at.section="ACTUALS";
             if(!before)after.fields["@id"]={{},taskKey,false};
             else after.at.entity=before->at.entity;
             const auto status=actualStatus_->currentData().toString();
-            setField(after,"status",status);
-            if(actualStartEnabled_->isChecked())setField(after,"start",timestampText(actualStart_));else setField(after,"start",QString());
-            if(actualFinishEnabled_->isChecked())setField(after,"finish",timestampText(actualFinish_));else setField(after,"finish",QString());
-            if(actualResumeEnabled_->isChecked())setField(after,"resume",timestampText(actualResume_));else setField(after,"resume",QString());
-            setField(after,"completed",currentCompleted);
-            setField(after,"remaining_minutes",currentRemaining);
-            setField(after,"crew",currentCrew);
-            bool changed=!before;
-            if(before){
-                for(const auto &[key,value]:after.fields.asKeyValueRange())
-                    if(fieldValue(*before,key)!=value.value)changed=true;
-                for(const auto &[key,value]:before->fields.asKeyValueRange())
-                    if(!after.fields.contains(key))changed=true;
-            }
-            if(changed){
-                QVector<ProjectDocument::Change> changes;
-                changes.append(ProjectDocument::Change{before?std::optional<Record>(*before):std::nullopt,after});
-                if(!applyOrReturn(changes,"编辑施工实绩"))return errors;
-            }
+            if(!before || statusChanged)setField(after,"status",status);
+            if(startChanged)setField(after,"start",actualStartEnabled_->isChecked()?timestampText(actualStart_):QString());
+            if(finishChanged)setField(after,"finish",actualFinishEnabled_->isChecked()?timestampText(actualFinish_):QString());
+            if(resumeChanged)setField(after,"resume",actualResumeEnabled_->isChecked()?timestampText(actualResume_):QString());
+            if(currentCompleted!=initialCompleted_)setField(after,"completed",currentCompleted);
+            if(currentRemaining!=initialRemaining_)setField(after,"remaining_minutes",currentRemaining);
+            if(currentCrew!=initialCrew_)setField(after,"crew",currentCrew);
+            plan.append(ProjectDocument::Change{before?std::optional<Record>(*before):std::nullopt,after});
         }
     }
     if(actualWorkTable_){
         QVector<ProjectDocument::Change> changes;
-        for(const auto &before:removedActualWork_){
-            const Record *found=nullptr;
-            for(const auto &r:draft.records())if(r.at.section=="ACTUAL_WORK" &&
-                fieldValue(r,"@id")==fieldValue(before,"@id") && fieldValue(r,"start")==fieldValue(before,"start") &&
-                fieldValue(r,"finish")==fieldValue(before,"finish")){found=&r;break;}
-            if(found)changes.append(ProjectDocument::Change{*found,std::nullopt});
-        }
+        // applyChanges resolves the original record by identity after task patches.
+        for(const auto &before:removedActualWork_)changes.append(ProjectDocument::Change{before,std::nullopt});
         for(const auto &row:actualWorkRows_){
             if(row.removed)continue;
             const auto start=timestampText(row.start),finish=timestampText(row.finish);
             if(row.before){
-                const Record *found=nullptr;
-                for(const auto &r:draft.records())if(r.at.section=="ACTUAL_WORK" && fieldValue(r,"@id")==fieldValue(*row.before,"@id") &&
-                    fieldValue(r,"start")==fieldValue(*row.before,"start") && fieldValue(r,"finish")==fieldValue(*row.before,"finish")){found=&r;break;}
-                if(!found)continue;
-                auto after=*found;
-                setField(after,"start",start);setField(after,"finish",finish);
-                if(fieldValue(after,"start")!=fieldValue(*found,"start") || fieldValue(after,"finish")!=fieldValue(*found,"finish"))
-                    changes.append(ProjectDocument::Change{*found,after});
+                const auto &before=*row.before;
+                auto after=before;
+                if(row.start->dateTime()!=QDateTime::fromString(fieldValue(before,"start")+"Z",Qt::ISODateWithMs))
+                    setField(after,"start",start);
+                if(row.finish->dateTime()!=QDateTime::fromString(fieldValue(before,"finish")+"Z",Qt::ISODateWithMs))
+                    setField(after,"finish",finish);
+                if(fieldValue(after,"start")!=fieldValue(before,"start") || fieldValue(after,"finish")!=fieldValue(before,"finish"))
+                    changes.append(ProjectDocument::Change{before,after});
             }else{
                 Record after;after.at.section="ACTUAL_WORK";
                 after.fields["@id"]={{},taskKey,false};
@@ -1267,9 +1212,29 @@ QVector<pf::text::Diagnostic> TaskDialog::applyRelated(pf::text::ProjectDocument
                 changes.append(ProjectDocument::Change{std::nullopt,after});
             }
         }
-        if(!applyOrReturn(changes,"编辑实际工作区间"))return errors;
+        plan+=changes;
     }
-    return errors;
+    return plan;
+}
+void TaskDialog::focusError(const pf::text::Diagnostic &error){
+    const auto &message=error.message;
+    if(error.at.section.startsWith("ACTUAL") || message.contains("实绩") || message.contains("实际") || message.contains("复工")){
+        selectCategory("actuals");
+        auto focus=[](QCheckBox *check,QDateTimeEdit *edit){
+            if(check->isChecked())edit->setFocus();
+            else check->setFocus();
+        };
+        if(message.contains("复工"))focus(actualResumeEnabled_,actualResume_);
+        else if(message.contains("完工"))focus(actualFinishEnabled_,actualFinish_);
+        else if(message.contains("剩余"))actualRemaining_->setFocus();
+        else if(message.contains("工程量"))actualCompleted_->setFocus();
+        else if(message.contains("占用"))occupancyTree_->setFocus();
+        else if(message.contains("区间"))actualWorkTable_->setFocus();
+        else focus(actualStartEnabled_,actualStart_);
+    }else if(error.at.section.startsWith("SPACE"))selectCategory("spatial");
+    else if(error.at.section=="DEPENDENCIES")selectCategory("dependencies");
+    else if(error.at.section=="MATERIAL_DEMANDS")selectCategory("materials");
+    else if(error.at.section=="REQUIREMENTS")selectCategory("resources");
 }
 void TaskDialog::save() {
     const auto name=name_->text().trimmed();
@@ -1281,7 +1246,12 @@ void TaskDialog::save() {
         else {categoryTabs_->setCurrentIndex(1);duration_->setFocus();}
         return;
     }
-    if(!summary_ && type_->currentData()!="milestone" && mode_->currentData().toString()=="quantity"){
+    const auto caps=TaskCapabilities::forType(pf::activityType(type_->currentData().toString()),summary_);
+    if(!caps.production() && !summary_ && mode_->currentData()=="quantity"){
+        QMessageBox::warning(this,"类型不兼容","请返回施工或物流类型，先调整工程量驱动模式。");
+        return;
+    }
+    if(caps.production() && mode_->currentData().toString()=="quantity"){
         int minutes=0;QString message;
         if(!productionForecast(minutes,message)){
             QMessageBox::warning(this,"工程量设置无效",message);
@@ -1292,15 +1262,29 @@ void TaskDialog::save() {
             return;
         }
     }
+    if(!event && original_.type==pf::ActivityType::Milestone && eventStatus_->currentData()!="derived"){
+        QMessageBox::warning(this,"类型不兼容","请先返回事件类型，将事件状态调整为推导后再转换。");
+        return;
+    }
+    if(!caps.crew && original_.type!=pf::activityType(type_->currentData().toString()) &&
+       (independentCrew_->isChecked() || crewOccupancy_->currentData()=="full")){
+        QMessageBox::warning(this,"类型不兼容","请先在原活动类型中调整班组占用设置。");
+        return;
+    }
+    if(event && original_.type!=pf::ActivityType::Milestone &&
+       (mode_->currentData()=="physical" || !resourceIds().empty() || occupancy_->currentData()=="close" || traffic_->value()!=1.0 || noisy_->isChecked())){
+        QMessageBox::warning(this,"类型不兼容","请返回原类型，先解除资源、物理工期或施工限制。");
+        return;
+    }
     if(actualStatus_){
         bool ok=true;
         if(!actualCompleted_->text().trimmed().isEmpty()){
             QLocale::c().toDouble(actualCompleted_->text().trimmed(),&ok);
-            if(!ok || !std::isfinite(actualCompleted_->text().trimmed().toDouble())){QMessageBox::warning(this,"施工实绩无效","完成量须为空或有效数字。");return;}
+            if(!ok || !std::isfinite(actualCompleted_->text().trimmed().toDouble())){selectCategory("actuals");actualCompleted_->setFocus();QMessageBox::warning(this,"施工实绩无效","完成量须为空或有效数字。");return;}
         }
         if(!actualRemaining_->text().trimmed().isEmpty()){
             bool okInt=false;int value=actualRemaining_->text().trimmed().toInt(&okInt);
-            if(!okInt || value<0){QMessageBox::warning(this,"施工实绩无效","剩余工期须为空或非负整数分钟。");return;}
+            if(!okInt || value<0){selectCategory("actuals");actualRemaining_->setFocus();QMessageBox::warning(this,"施工实绩无效","剩余工期须为空或非负整数分钟。");return;}
         }
     }
     if(!commit || commit())accept();

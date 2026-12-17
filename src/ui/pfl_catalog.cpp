@@ -272,14 +272,14 @@ QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::fun
         auto *table=new QTreeWidget;
         table->setObjectName("catalogPage_"+key);
         table->setRootIsDecorated(false);
-        if(key=="SPACE_STATE")table->setHeaderLabels({"空间","状态属性","状态","确认时刻","","",""});
-        else if(key.startsWith("SPACE_"))table->setHeaderLabels({"任务","空间","前提/效果","状态","","",""});
+        if(key=="SPACE_STATE")table->setHeaderLabels({"空间","状态属性","状态值","确认时刻"});
+        else if(key.startsWith("SPACE_"))table->setHeaderLabels({"关联任务","空间","前提/效果","状态","备注"});
         else table->setHeaderLabels({"编号","名称","类别 / 方向","起点","终点","通道 / 容量","备注"});
         layout->addWidget(table);
         auto *actions=new QHBoxLayout;
         layout->addLayout(actions);
         auto reload=[&,table,key]{
-            auto selected=table->currentItem()?table->currentItem()->text(0):QString();
+            auto selected=table->currentItem()?table->currentItem()->data(0,Qt::UserRole).toInt():0;
             table->clear();
             auto input=doc.snapshot();
             QSet<QString> spatialIds;
@@ -305,27 +305,29 @@ QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::fun
                 }
                 QStringList cells;
                 if(key=="SPACE_STATE"){
-                    QStringList flags;
-                    for(auto flag:QStringList{"handed_over","accessible","restricted","protected","closed","accepted"})
-                        if(r.fields.contains(flag))flags<<displayValue(flag)+"="+displayValue(value(r,flag));
-                    cells={r.at.entity,flags.value(0),flags.value(1),value(r,"at")};
+                    cells=QStringList{r.at.entity}+spatialCells(r)+QStringList{value(r,"at")};
                 }else if(key.startsWith("SPACE_")){
-                    QStringList flags;
-                    for(auto flag:QStringList{"handed_over","accessible","restricted","protected","closed","accepted"})
-                        if(r.fields.contains(flag))flags<<displayValue(flag)+"="+displayValue(value(r,flag));
-                    cells={value(r,"@id"),value(r,"@resource"),flags.join("、"),value(r,"notes")};
+                    cells=QStringList{value(r,"@id"),value(r,"@resource")}+spatialCells(r)+QStringList{value(r,"notes")};
                 }else{
                     cells={r.at.entity,value(r,"name"),displayValue(value(r,key=="PATH_SEGMENTS"?"direction":"type")),
                         value(r,"from"),value(r,"to"),value(r,key=="RESOURCES"?"capacity":"resource"),value(r,"notes")};
                 }
                 auto *row=new QTreeWidgetItem(table,cells);
-                if(selected==r.at.entity)table->setCurrentItem(row);
+                row->setData(0,Qt::UserRole,r.at.line);
+                if(selected==r.at.line)table->setCurrentItem(row);
             }
             table->resizeColumnToContents(1);
         };
         refreshPages<<reload;
         button(actions,"新增",[&,key]{manage(&dialog,doc,key,"+");refresh();});
-        auto *open=button(actions,"编辑",[&,key,table]{if(auto *item=table->currentItem()){manage(&dialog,doc,key,item->text(0));refresh();}});
+        auto *open=button(actions,"编辑",[&,key,table]{if(auto *item=table->currentItem()){
+            const auto line=item->data(0,Qt::UserRole).toInt();
+            for(const auto &r:doc.records())if(r.at.section==key && r.at.line==line){
+                editBusiness(&dialog,doc,key,r);
+                break;
+            }
+            refresh();
+        }});
         QObject::connect(table,&QTreeWidget::itemDoubleClicked,open,&QPushButton::click);
         button(actions,"管理与删除",[&,key]{manage(&dialog,doc,key);refresh();});
         if(key=="RESOURCES"){

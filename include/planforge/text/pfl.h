@@ -82,6 +82,7 @@ struct Completion {
 Completion completions(const Document &rows,QString section,QString line,int cursor,int number);
 QString quote(QString value);
 std::optional<Record> scanRecord(QStringView line,Location at);
+QVector<Diagnostic> scanRecords(const QByteArray &bytes,const QString &file,Document &syntax);
 ParseResult parse(QByteArray bytes,QString file={}, Document *syntax=nullptr);
 void convert(const Document &records,ParseResult &result,Location root);
 QString activityId(const Activity &task);

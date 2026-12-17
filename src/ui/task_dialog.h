@@ -37,8 +37,6 @@ public:
         QString scheduleState;
         QStringList scheduleDetails;
         // Related-record editors reuse the shared business form in the owning window.
-        std::function<bool(QWidget *,pf::text::ProjectDocument &,const QString &,std::optional<pf::text::Record>,const QString &,bool)> editRelated;
-        std::function<bool(QWidget *,pf::text::ProjectDocument &,const pf::text::Record &)> removeRelated;
         std::function<bool(QWidget *,const pf::text::ProjectDocument &,const QString &,std::optional<pf::text::Record>,QVector<pf::text::ProjectDocument::Change> &,const QString &,bool)> batchRelated;
         std::function<void(QWidget *,const QString &,const QString &)> locateRelated;
     };
@@ -51,12 +49,8 @@ public:
     bool editsSplitTotal() const;
     bool syncProcess() const;
     bool isSummary() const {return summary_;}
-    bool hasRelatedEdits() const;
-    bool hasStageEdits() const;
-    pf::text::ProjectDocument baseDocument(const pf::text::ProjectDocument &current) const {
-        return hasStageEdits()?stage_:current;
-    }
-    QVector<pf::text::Diagnostic> applyRelated(pf::text::ProjectDocument &draft,const QString &taskKey);
+    QVector<pf::text::ProjectDocument::Change> relatedPlan(const pf::text::Document &records,const QString &taskKey) const;
+    void focusError(const pf::text::Diagnostic &error);
     void selectCategory(const QString &focus);
     std::function<bool()> commit;
 private:
@@ -68,10 +62,11 @@ private:
     };
     pf::Activity original_;
     Options options_;
-    pf::text::ProjectDocument stage_;
-    quint64 stageBaseRevision_=0;
-    bool relatedTouched_=false;
-    QVector<pf::text::ProjectDocument::Change> newRelated_;
+    pf::text::Document originalRows_;
+    QVector<pf::text::ProjectDocument::Change> pending_;
+    int nextTemporaryLine_=-1;
+    pf::text::Document relatedRows(const QString &section) const;
+    void stage(const QString &section,std::optional<pf::text::Record> original={},bool incoming=false,bool remove=false);
     QString provisionalOwner_;
     bool summary_=false;
     bool splitSummary_=false;
@@ -92,6 +87,7 @@ private:
     QList<QWidget *> productionRows_;
     QList<QWidget *> durationOnlyRows_;
     QWidget *durationPanel_=nullptr;
+    int previousCalendar_=-1;
     bool lastQuantityMode_=false;
     int savedDurationMinutes_=0;
     QTime dayStart_;
@@ -112,7 +108,7 @@ private:
     QMap<int,QString> resourceNames_;
     bool buildingRequirements_=false;
     QMap<int,bool> reqDirty_;
-    QMap<int,double> reqDemand_;
+    QMap<int,QString> reqDemand_;
     QMap<int,pf::OccupancyMode> reqOccupancy_;
     QMap<int,int> reqPhase_;
     QMap<int,QString> reqRelease_;
@@ -173,7 +169,7 @@ private:
     void appendActualWorkRow(const QDateTime &start,const QDateTime &finish,const std::optional<pf::text::Record> &before={});
     QString ownerKey() const;
     bool relatedAvailable() const {return !summary_;}
-    bool canEditRelatedRecord() const {return original_.id!=0;}
+
     void noteRelatedPending();
     void updateType();
     void updateProduction();

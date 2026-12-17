@@ -1,6 +1,7 @@
 #pragma once
 #include "planforge/text/pfl.h"
 #include <memory>
+#include <functional>
 
 namespace pf::text {
 struct TaskMatch {
@@ -44,8 +45,10 @@ public:
     QVector<Diagnostic> create(const QString &path);
     QVector<Diagnostic> addTask(int id,const QString &name);
     QVector<int> taskDescendants(int taskId) const;
+    using RelatedPlan=std::function<QVector<Change>(const Document &)>;
+    ProjectDocument candidate() const;
     QVector<Diagnostic> editTask(const Activity &task,const QVector<int> &resources,
-                                 bool syncTrade=false,bool splitTotal=false,bool syncProcess=false);
+                                 bool syncTrade=false,bool splitTotal=false,bool syncProcess=false,RelatedPlan related={});
     QVector<Diagnostic> addEquipment(int id,const QString &name);
     QVector<Diagnostic> open(const QString &path);
     QVector<Diagnostic> setDuration(int taskId,int minutes);
@@ -103,6 +106,12 @@ private:
     Document syntax_;
     QVector<Edit> edits_;
     std::shared_ptr<const int> session_=std::make_shared<const int>(0);
+    struct Base {
+        std::shared_ptr<const int> session;
+        quint64 revision;
+        QByteArray bytes;
+    };
+    std::optional<Base> base_;
     bool reversed_=false,redone_=false;
     qsizetype cursor_=0;
     quint64 revision_=0;

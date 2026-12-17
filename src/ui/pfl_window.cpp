@@ -332,18 +332,7 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus){
         if(options.scheduleState=="过期")
             options.scheduleDetails<<QStringLiteral("结果基于旧输入，仅作参考；保存后重新计算以更新。");
     }
-    options.editRelated=[this](QWidget *owner,text::ProjectDocument &stage,const QString &section,
-                               std::optional<text::Record> original,const QString &ownerKey,bool incoming){
-        const auto rev=stage.revision();
-        forms::editBusiness(owner,stage,section,original,nullptr,ownerKey,incoming);
-        return stage.revision()!=rev;
-    };
-    options.removeRelated=[this](QWidget *owner,text::ProjectDocument &stage,const text::Record &record){
-        if(QMessageBox::question(owner,"删除附属记录","确认删除 "+record.at.section+" "+record.at.entity+"？")!=QMessageBox::Yes)return false;
-        const auto rev=stage.revision();
-        return forms::checked(owner,stage.applyChanges(rev,{{record,{}}})) && stage.revision()!=rev;
-    };
-    options.batchRelated=[this](QWidget *owner,const text::ProjectDocument &stage,const QString &section,
+    options.batchRelated=[](QWidget *owner,const text::ProjectDocument &stage,const QString &section,
                                 std::optional<text::Record> original,QVector<text::ProjectDocument::Change> &batch,
                                 const QString &ownerKey,bool incoming){
         auto working=stage;
@@ -352,7 +341,7 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus){
     };
     options.locateRelated=[this](QWidget *owner,const QString &section,const QString &ruleId){
         for(const auto &r:doc.records())if(r.at.section==section && r.at.entity==ruleId){
-            manage(owner,doc,section,ruleId,0,{});
+            forms::editBusiness(owner,doc,section,r,nullptr,{},false,true);
             break;
         }
     };
@@ -402,12 +391,16 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus){
         if(!valid())return false;
         auto edited=dialog.task();
         if(!id)edited.id=options.provisionalTaskId;
-        auto draft=dialog.baseDocument(doc);
-        const auto errors=draft.editTask(edited,dialog.resourceIds(),dialog.applyTradeToChildren(),dialog.editsSplitTotal(),dialog.syncProcess());
-        if(!errors.isEmpty())return ok(errors);
         const auto key=text::activityId(edited);
-        const auto related=dialog.applyRelated(draft,key);
-        if(!related.isEmpty())return ok(related);
+        auto draft=doc.candidate();
+        auto errors=draft.editTask(edited,dialog.resourceIds(),dialog.applyTradeToChildren(),
+            dialog.editsSplitTotal(),dialog.syncProcess(),[&](const text::Document &records){
+                return dialog.relatedPlan(records,key);
+            });
+        if(!errors.empty()){
+            dialog.focusError(errors.first());
+            return ok(errors);
+        }
         const auto commitErrors=doc.commitCandidate(expected.revision,draft,"编辑任务 "+key);
         if(!commitErrors.isEmpty())return ok(commitErrors);
         id=edited.id;

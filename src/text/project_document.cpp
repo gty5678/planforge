@@ -415,7 +415,7 @@ QMap<QString,Field> taskFields(const Activity &a){
 }
 
 QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector<int> &resources,
-                                              bool syncTrade,bool splitTotal,bool syncProcess){
+                                              bool syncTrade,bool splitTotal,bool syncProcess,RelatedPlan related){
     if(!input_ || task.id<=0)return fileError(path_,"缺少有效任务编号");
     QMap<int,Activity> tasks;
     QMap<int,QString> resourceKeys;
@@ -614,6 +614,19 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
         }
         if(!bindings.isEmpty())additional+="[REQUIREMENTS]"+newline+bindings;
         candidate=insertSections(candidate,additional,newline);
+        if(related){
+            // Re-index local patches without validating an incomplete execution history.
+            auto scratch=*this;
+            scratch.bytes_=candidate;
+            auto errors=scanRecords(candidate,path_,scratch.syntax_);
+            if(!errors.empty())return errors;
+            auto changes=related(scratch.syntax_);
+            if(!changes.empty()){
+                errors=scratch.applyChanges(revision_,changes);
+                if(!errors.empty())return errors;
+                candidate=scratch.bytes_;
+            }
+        }
         return apply({0,bytes_,candidate,(exists?"编辑任务 ":"新增任务 ")+newKey});
     }catch(const std::invalid_argument &e){
         return fileError(path_,QString::fromUtf8(e.what()));
@@ -1070,8 +1083,16 @@ bool ProjectDocument::commitPreview(ProjectDocument &&candidate){
     *this=std::move(candidate);
     return true;
 }
+ProjectDocument ProjectDocument::candidate() const {
+    auto draft=*this;
+    draft.base_=Base{session_,revision_,bytes_};
+    return draft;
+}
 QVector<Diagnostic> ProjectDocument::commitCandidate(quint64 expected,const ProjectDocument &candidate,const QString &operation){
     if(expected!=revision_ || !input_)return fileError(path_,"工程已改变，请重新打开编辑窗口");
+    if(!candidate.base_ || candidate.base_->session!=session_ ||
+       candidate.base_->revision!=revision_ || candidate.base_->bytes!=bytes_)
+        return fileError(path_,"候选工程基准已变化，暂存修改冲突，请重新打开任务");
     if(candidate.session_!=session_)return fileError(path_,"候选工程不属于当前会话");
     return apply({0,bytes_,candidate.bytes_,operation.isEmpty()?QStringLiteral("编辑任务"):operation});
 }

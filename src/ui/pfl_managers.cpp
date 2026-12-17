@@ -124,16 +124,87 @@ void forms::removeTemplate(QDialog &dialog,ProjectDocument &doc,const Record &r)
     }
 }
 
-void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selected,int focusLine,std::function<void(Record)> locate,QString taskKey){
-    if(!doc.snapshot())return;
-    if(selected=="+"){editBusiness(parent,doc,section,{});return;}
+static QString materialQuery(QWidget *parent,const ProjectDocument &doc,const Record &material){
+    const auto input=doc.snapshot();
+    if(!input)return {};
+    QDialog query(parent);
+    query.setWindowTitle(material.at.entity+" · "+value(material,"name")+" · 需求与实耗");
+    query.resize(840,460);
+    auto *layout=new QVBoxLayout(&query);
+    auto *search=new QLineEdit;
+    search->setPlaceholderText("搜索任务编号或名称");
+    layout->addWidget(search);
+    auto *cutoff=new QDateTimeEdit;
+    cutoff->setTimeZone(QTimeZone::UTC);
+    cutoff->setCalendarPopup(true);
+    cutoff->setDisplayFormat("yyyy-MM-dd HH:mm:ss.zzz");
+    auto boundary=civil(input->options.statusDate,input->model.calendar.sessions.first().first);
+    auto *filter=new QCheckBox("实耗截至（工程时钟）");
+    filter->setChecked(boundary.isValid());
+    if(boundary.isValid())cutoff->setMaximumDateTime(boundary);
+    cutoff->setDateTime(boundary.isValid()?boundary:input->model.projectStart);
+    cutoff->setEnabled(filter->isChecked());
+    auto *dates=new QHBoxLayout;
+    dates->addWidget(filter);dates->addWidget(cutoff);dates->addStretch();
+    layout->addLayout(dates);
+    auto *table=new QTreeWidget;
+    table->setObjectName("materialUsage");
+    table->setRootIsDecorated(false);
+    table->setHeaderLabels({"任务编号","任务名称","单位","计划需求","实际消耗","计划－实耗"});
+    layout->addWidget(table);
+    auto *note=new QLabel;
+    layout->addWidget(note);
+    auto *go=new QPushButton("返回并定位任务");
+    layout->addWidget(go);
+    QMap<int,QString> names;
+    for(const auto &task:input->model.tasks)names[task.id]=task.name;
+    const int id=material.at.entity.mid(1).toInt();
+    auto refresh=[&]{
+        struct Totals {std::optional<double> plan,used;};
+        QMap<QPair<int,QString>,Totals> totals;
+        table->clear();
+        for(const auto &entry:input->model.site.stock){
+            if(entry.materialId!=id || (entry.kind!=StockKind::Consumed && entry.kind!=StockKind::Demand))continue;
+            auto &row=totals[{entry.taskId,entry.unit}];
+            if(entry.kind==StockKind::Consumed && filter->isChecked() && entry.time>cutoff->dateTime())continue;
+            auto &amount=entry.kind==StockKind::Demand?row.plan:row.used;
+            amount=amount.value_or(0)+entry.quantity;
+        }
+        auto number=[](std::optional<double> v){return v?QString::number(*v,'g',12):QStringLiteral("—");};
+        for(auto [key,row]:totals.asKeyValueRange()){
+            const QString task="T"+QString::number(key.first),name=names.value(key.first);
+            if(!(task+" "+name).contains(search->text().trimmed(),Qt::CaseInsensitive))continue;
+            std::optional<double> delta;
+            if(row.plan && row.used)delta=*row.plan-*row.used;
+            new QTreeWidgetItem(table,{task,name,key.second,number(row.plan),number(row.used),number(delta)});
+        }
+        note->setText(table->topLevelItemCount()?"按任务和单位合计。— 表示未记录或无法比较，负差额表示超耗。":"没有匹配的任务记录");
+        table->resizeColumnToContents(1);
+    };
+    QString target;
+    QObject::connect(filter,&QCheckBox::toggled,cutoff,&QWidget::setEnabled);
+    QObject::connect(filter,&QCheckBox::toggled,&query,refresh);
+    QObject::connect(cutoff,&QDateTimeEdit::dateTimeChanged,&query,refresh);
+    QObject::connect(search,&QLineEdit::textChanged,&query,refresh);
+    QObject::connect(table,&QTreeWidget::itemDoubleClicked,go,&QPushButton::click);
+    QObject::connect(go,&QPushButton::clicked,&query,[&]{
+        if(auto *item=table->currentItem()){target=item->text(0);query.accept();}
+    });
+    refresh();
+    query.exec();
+    return target;
+}
+QString manage(QWidget *parent,ProjectDocument &doc,QString section,QString selected,int focusLine,std::function<void(Record)> locate,QString taskKey){
+    if(!doc.snapshot())return {};
+    if(selected=="+"){editBusiness(parent,doc,section,{});return {};}
     if(!selected.isEmpty()){
         for(const auto &r:doc.records())if(r.at.section==section && r.at.entity==selected){
             editBusiness(parent,doc,section,r);
-            return;
+            return {};
         }
-        return;
+        return {};
     }
+    QString target;
     QDialog dialog(parent);
     dialog.setWindowTitle(titles.value(section)+(taskKey.isEmpty()?QString():" · "+taskKey));
     auto *layout=new QVBoxLayout(&dialog);
@@ -184,7 +255,7 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
     quint64 rev=0;
     auto reload=[&]{
         rev=doc.revision();
-        auto previous=list->currentItem()?list->currentItem()->text(0):QString();
+        auto previous=list->currentItem()?list->currentItem()->data(0,Qt::UserRole).toInt():0;
         entries.clear();
         list->clear();
         QMap<QString,QString> names;
@@ -203,7 +274,8 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
                 return;
             }
             if(section=="TRADES")item->setForeground(0,QColor(value(*record,"color")));
-            if(!previous.isEmpty() && cells.first()==previous && !list->currentItem())list->setCurrentItem(item);
+            item->setData(0,Qt::UserRole,record->at.line);
+            if(previous==record->at.line)list->setCurrentItem(item);
             if(focusLine && focusLine==record->at.line)list->setCurrentItem(item);
             entries.append(*record);
         };
@@ -319,15 +391,9 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
         });
         button("需求与实耗",[&](int i){
             if(i<0)return;
-            auto key=entries[i].at.entity;
-            QStringList lines;
-            for(const auto &row:doc.records())
-                if((row.at.section=="MATERIAL_DEMANDS" || row.at.section=="ACTUAL_CONSUMPTION") && value(row,"@material")==key){
-                    QStringList details;
-                    for(auto [k,v]:row.fields.asKeyValueRange())details<<k+"="+v.value;
-                    lines<<row.at.section+"  "+row.at.entity+"  "+details.join(" ");
-                }
-            QMessageBox::information(&dialog,key+" · 需求与实耗",lines.isEmpty()?"暂无材料需求或实耗记录":lines.join("\n"));
+            target=materialQuery(&dialog,doc,entries[i]);
+            if(!target.isEmpty() && doc.revision()==rev)dialog.accept();
+            else target.clear();
         });
     }
     button("删除",[&](int i){
@@ -364,6 +430,7 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
     reload();
     dialog.resize(820,510);
     dialog.exec();
+    return target;
 }
 
 }

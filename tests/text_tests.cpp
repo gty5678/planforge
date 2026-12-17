@@ -404,6 +404,29 @@ private slots:
         auto big=lineDiff(QByteArray("# a\n").repeated(300000),QByteArray("# b\n").repeated(300000));
         QVERIFY(big.fallback);QVERIFY(big.lines.empty());
     }
+    void p11CandidateRejectStaleBase(){
+        QTemporaryDir dir;
+        ProjectDocument doc,foreign;
+        QVERIFY(doc.create(dir.filePath("base.pfl")).empty());
+        QVERIFY(foreign.open(doc.filePath()).empty());
+        auto stale=doc.candidate();
+        QVERIFY(stale.addTask(1,"旧任务").empty());
+        auto branch=doc;
+        QVERIFY(branch.addEquipment(1,"另一设备").empty());
+        QVERIFY(doc.addEquipment(1,"设备").empty());
+        auto rev=doc.revision();
+        auto bytes=doc.bytes();
+        QVERIFY(!doc.commitCandidate(rev,stale).empty());
+        QVERIFY(!doc.commitCandidate(rev,branch.candidate()).empty());
+        QVERIFY(!doc.commitCandidate(rev,foreign.candidate()).empty());
+        QVERIFY(doc.commitCandidate(rev,doc.candidate()).empty());
+        QCOMPARE(doc.revision(),rev);
+        QCOMPARE(doc.bytes(),bytes);
+        QCOMPARE(doc.undoDepth(),1);
+        QVERIFY(doc.undo());
+        QVERIFY(!doc.commitCandidate(doc.revision(),stale).empty());
+        QVERIFY(doc.canRedo() && !doc.dirty() && !doc.changedOnDisk());
+    }
     void operationNames(){
         QTemporaryDir dir;
         ProjectDocument doc;
