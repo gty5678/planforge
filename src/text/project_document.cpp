@@ -1070,6 +1070,11 @@ bool ProjectDocument::commitPreview(ProjectDocument &&candidate){
     *this=std::move(candidate);
     return true;
 }
+QVector<Diagnostic> ProjectDocument::commitCandidate(quint64 expected,const ProjectDocument &candidate,const QString &operation){
+    if(expected!=revision_ || !input_)return fileError(path_,"工程已改变，请重新打开编辑窗口");
+    if(candidate.session_!=session_)return fileError(path_,"候选工程不属于当前会话");
+    return apply({0,bytes_,candidate.bytes_,operation.isEmpty()?QStringLiteral("编辑任务"):operation});
+}
 QString ProjectDocument::lastOperation() const {
     auto i=reversed_?cursor_:cursor_-1;
     if(i<0 || i>=edits_.size())return {};

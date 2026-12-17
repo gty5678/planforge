@@ -47,7 +47,7 @@ if(PLANFORGE_BUILD_GUI)
   target_link_libraries(planforge_legacy_charts PUBLIC planforge_charts planforge_core)
   add_library(planforge_task_form src/ui/task_dialog.cpp src/ui/appearance.cpp src/ui/task_tree.cpp src/ui/icons.cpp)
   qt_add_resources(planforge_task_form planforge_assets PREFIX "/planforge" BASE assets FILES assets/planforge_icon.png)
-  target_link_libraries(planforge_task_form PUBLIC planforge_model Qt6::Widgets)
+  target_link_libraries(planforge_task_form PUBLIC planforge_model planforge_document Qt6::Widgets)
   add_library(planforge_pfl_ui
     src/ui/pfl_reference_view.cpp src/ui/pfl_language_help.cpp src/ui/pfl_merge_dialog.cpp
     src/ui/pfl_window.cpp src/ui/pfl_window_p.h src/ui/pfl_layout.cpp src/ui/pfl_actions.cpp src/ui/pfl_source_editor.cpp src/ui/pfl_tools.cpp src/ui/pfl_search.cpp src/ui/pfl_diff_view.cpp src/ui/pfl_results.cpp src/ui/pfl_solver_process.cpp src/ui/pfl_cli_process.cpp

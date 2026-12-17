@@ -72,6 +72,8 @@ public:
     QString lastOperation() const;
     QString changeSummary() const;
     bool commitPreview(ProjectDocument &&candidate);
+    // Commit a draft built from this document as one validated transaction/undo step.
+    QVector<Diagnostic> commitCandidate(quint64 expected,const ProjectDocument &candidate,const QString &operation={});
     std::optional<QByteArray> previousBytes() const;
     qsizetype undoDepth() const {return cursor_;}
     bool canRedo() const {return cursor_<edits_.size();}

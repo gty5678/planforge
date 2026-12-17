@@ -304,6 +304,58 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus){
     if(id && !task.id)return;
     options.resources=resources.values();
     options.descendants=descendants;
+    options.document=&doc;
+    options.provisionalTaskId=id?0:doc.nextId("TASKS");
+    if(!current){
+        options.scheduleState="未计算";
+        options.scheduleDetails<<QStringLiteral("尚未计算排程。点击“计算排程”后可查看预测日期、班组、约束与待排原因。");
+    }else{
+        options.scheduleState=current->stale?"过期":current->inputDigest==text::fingerprint(*input)?"有效":"过期";
+        options.scheduleDetails<<QStringLiteral("排程结果状态：")+options.scheduleState;
+        if(id){
+            if(current->dates.contains(id)){
+                const auto span=current->dates[id];
+                options.scheduleDetails<<QStringLiteral("预测日期：%1 → %2").arg(text::timestamp(span.start),text::timestamp(span.finish));
+            }else options.scheduleDetails<<QStringLiteral("预测日期：尚未排定");
+            if(current->crewAssignments.contains(id))
+                options.scheduleDetails<<QStringLiteral("班组：C%1").arg(current->crewAssignments[id]);
+            if(current->pending.contains(id))options.scheduleDetails<<QStringLiteral("待排原因：")+current->pending[id];
+            if(current->reasons.contains(id))options.scheduleDetails<<QStringLiteral("原因：")+current->reasons[id];
+            for(const auto &conflict:current->conflicts.value(id)){
+                QStringList blockers;for(int other:conflict.blockers)blockers<<QString::number(other);
+                options.scheduleDetails<<QStringLiteral("约束 %1：%2%3").arg(conflict.code,text::timestamp(conflict.window.start),
+                    blockers.isEmpty()?QString():QStringLiteral("，阻塞任务 ")+blockers.join("、"));
+            }
+        }else{
+            options.scheduleDetails<<QStringLiteral("新任务尚未参与排程；保存并计算后显示预测。");
+        }
+        if(options.scheduleState=="过期")
+            options.scheduleDetails<<QStringLiteral("结果基于旧输入，仅作参考；保存后重新计算以更新。");
+    }
+    options.editRelated=[this](QWidget *owner,text::ProjectDocument &stage,const QString &section,
+                               std::optional<text::Record> original,const QString &ownerKey,bool incoming){
+        const auto rev=stage.revision();
+        forms::editBusiness(owner,stage,section,original,nullptr,ownerKey,incoming);
+        return stage.revision()!=rev;
+    };
+    options.removeRelated=[this](QWidget *owner,text::ProjectDocument &stage,const text::Record &record){
+        if(QMessageBox::question(owner,"删除附属记录","确认删除 "+record.at.section+" "+record.at.entity+"？")!=QMessageBox::Yes)return false;
+        const auto rev=stage.revision();
+        return forms::checked(owner,stage.applyChanges(rev,{{record,{}}})) && stage.revision()!=rev;
+    };
+    options.batchRelated=[this](QWidget *owner,const text::ProjectDocument &stage,const QString &section,
+                                std::optional<text::Record> original,QVector<text::ProjectDocument::Change> &batch,
+                                const QString &ownerKey,bool incoming){
+        auto working=stage;
+        forms::editBusiness(owner,working,section,original,&batch,ownerKey,incoming);
+        return !batch.isEmpty();
+    };
+    options.locateRelated=[this](QWidget *owner,const QString &section,const QString &ruleId){
+        for(const auto &r:doc.records())if(r.at.section==section && r.at.entity==ruleId){
+            manage(owner,doc,section,ruleId,0,{});
+            break;
+        }
+    };
     if(!descendants.isEmpty()){
         qint64 total=0;
         options.splitSummary=true;
@@ -339,19 +391,27 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus){
             refresh();
         });
     }
+    dialog.selectCategory(focus);
     if(!focus.isEmpty())QTimer::singleShot(0,&dialog,[&]{
         if(auto *field=dialog.findChild<QWidget *>(focus)){
             field->setFocus();
-            dialog.findChild<QScrollArea *>("taskFormScroll")->ensureWidgetVisible(field);
+            if(auto *scroll=dialog.findChild<QScrollArea *>("taskFormScroll"))scroll->ensureWidgetVisible(field);
         }
     });
     dialog.commit=[&]{
         if(!valid())return false;
         auto edited=dialog.task();
-        if(!id)edited.id=doc.nextId("TASKS");
-        const auto errors=doc.editTask(edited,dialog.resourceIds(),dialog.applyTradeToChildren(),dialog.editsSplitTotal(),dialog.syncProcess());
-        if(errors.isEmpty())id=edited.id;
-        return ok(errors);
+        if(!id)edited.id=options.provisionalTaskId;
+        auto draft=dialog.baseDocument(doc);
+        const auto errors=draft.editTask(edited,dialog.resourceIds(),dialog.applyTradeToChildren(),dialog.editsSplitTotal(),dialog.syncProcess());
+        if(!errors.isEmpty())return ok(errors);
+        const auto key=text::activityId(edited);
+        const auto related=dialog.applyRelated(draft,key);
+        if(!related.isEmpty())return ok(related);
+        const auto commitErrors=doc.commitCandidate(expected.revision,draft,"编辑任务 "+key);
+        if(!commitErrors.isEmpty())return ok(commitErrors);
+        id=edited.id;
+        return true;
     };
     if(dialog.exec()==QDialog::Accepted && doc.revision()!=expected.revision){
         refresh();

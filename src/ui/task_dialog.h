@@ -4,18 +4,24 @@
 #include "planforge/model.h"
 #include "planforge/project_settings.h"
 #include "planforge/templates.h"
+#include "planforge/text/project_document.h"
 class QLineEdit;
 class QComboBox;
 class QSpinBox;
 class QDoubleSpinBox;
 class QCheckBox;
 class QFormLayout;
-
 class QDateTimeEdit;
 class QPlainTextEdit;
 class QListWidget;
 class QLabel;
+class QTabWidget;
+class QTreeWidget;
+class QTableWidget;
+class QPushButton;
 
+// Categorized object-level task/event property editor. All related edits are kept on a
+// private staged document and committed with the task in one ProjectDocument transaction.
 class TaskDialog:public QDialog {
 public:
     struct Options {
@@ -26,6 +32,15 @@ public:
         QVector<int> descendants;
         QTime dayStart;
         bool splitSummary=false;
+        const pf::text::ProjectDocument *document=nullptr;
+        int provisionalTaskId=0;
+        QString scheduleState;
+        QStringList scheduleDetails;
+        // Related-record editors reuse the shared business form in the owning window.
+        std::function<bool(QWidget *,pf::text::ProjectDocument &,const QString &,std::optional<pf::text::Record>,const QString &,bool)> editRelated;
+        std::function<bool(QWidget *,pf::text::ProjectDocument &,const pf::text::Record &)> removeRelated;
+        std::function<bool(QWidget *,const pf::text::ProjectDocument &,const QString &,std::optional<pf::text::Record>,QVector<pf::text::ProjectDocument::Change> &,const QString &,bool)> batchRelated;
+        std::function<void(QWidget *,const QString &,const QString &)> locateRelated;
     };
     TaskDialog(const Options &options,pf::Activity task,QWidget *parent=nullptr,bool lockParent=false);
     void enableResourceCreation(std::function<void()> create);
@@ -36,21 +51,47 @@ public:
     bool editsSplitTotal() const;
     bool syncProcess() const;
     bool isSummary() const {return summary_;}
+    bool hasRelatedEdits() const;
+    bool hasStageEdits() const;
+    pf::text::ProjectDocument baseDocument(const pf::text::ProjectDocument &current) const {
+        return hasStageEdits()?stage_:current;
+    }
+    QVector<pf::text::Diagnostic> applyRelated(pf::text::ProjectDocument &draft,const QString &taskKey);
+    void selectCategory(const QString &focus);
     std::function<bool()> commit;
 private:
+    struct ActualWorkRow {
+        std::optional<pf::text::Record> before;
+        QDateTimeEdit *start=nullptr;
+        QDateTimeEdit *finish=nullptr;
+        bool removed=false;
+    };
     pf::Activity original_;
+    Options options_;
+    pf::text::ProjectDocument stage_;
+    quint64 stageBaseRevision_=0;
+    bool relatedTouched_=false;
+    QVector<pf::text::ProjectDocument::Change> newRelated_;
+    QString provisionalOwner_;
     bool summary_=false;
     bool splitSummary_=false;
+    QTabWidget *categoryTabs_=nullptr;
+    QLabel *taskContext_=nullptr;
+    QLabel *relatedNotice_=nullptr;
     QLineEdit *name_;
     QComboBox *type_,*trade_,*calendar_,*eventStatus_,*process_,*occupancy_,*parent_,*durationUnit_;
     QComboBox *mode_,*crewOccupancy_;
     QLineEdit *quantity_,*unit_,*productivity_;
     QDoubleSpinBox *efficiency_;
     QLabel *forecast_;
+    QLabel *syncPreview_=nullptr;
     QLabel *resourceNote_=nullptr;
     QCheckBox *syncProcess_;
-    QFormLayout *form_=nullptr;
+    QFormLayout *form_=nullptr; // duration & productivity page
+    QFormLayout *basicForm_=nullptr,*resourceForm_=nullptr,*spaceForm_=nullptr,*materialForm_=nullptr,*actualForm_=nullptr,*resultForm_=nullptr;
     QList<QWidget *> productionRows_;
+    QList<QWidget *> durationOnlyRows_;
+    QWidget *durationPanel_=nullptr;
     bool lastQuantityMode_=false;
     int savedDurationMinutes_=0;
     QTime dayStart_;
@@ -63,7 +104,77 @@ private:
     QDateTimeEdit *earliest_;
     QDateTimeEdit *eventTime_;
     QPlainTextEdit *notes_;
+    QLabel *eventStatusLabel_=nullptr,*eventTimeLabel_=nullptr;
     QListWidget *spaces_,*resources_;
+    // resource requirement detail
+    QTableWidget *requirementTable_=nullptr;
+    QMap<int,QString> resourceKeys_;
+    QMap<int,QString> resourceNames_;
+    bool buildingRequirements_=false;
+    QMap<int,bool> reqDirty_;
+    QMap<int,double> reqDemand_;
+    QMap<int,pf::OccupancyMode> reqOccupancy_;
+    QMap<int,int> reqPhase_;
+    QMap<int,QString> reqRelease_;
+    void rebuildRequirementTable();
+    // dependency editor
+    struct DependencyRow {
+        bool incoming=false;
+        bool derived=false;
+        QString otherKey,otherName;
+        double lagDays=0;
+        pf::LagCalendar calendar=pf::LagCalendar::CalendarDay;
+        QString category;
+        QString sourceLabel;
+        pf::text::Record record;
+        QString ruleSection,ruleId;
+    };
+    QVector<DependencyRow> dependencyRows_;
+    QTreeWidget *dependencyTree_=nullptr;
+    QLineEdit *dependencySearch_=nullptr;
+    QPushButton *addPrereq_=nullptr,*addSucc_=nullptr,*editDependency_=nullptr,*removeDependency_=nullptr,*locateDependency_=nullptr;
+    void refreshDependencies();
+    // material demands
+    QVector<pf::text::Record> materialRows_;
+    QTreeWidget *materialTree_=nullptr;
+    QLineEdit *materialSearch_=nullptr;
+    QPushButton *addMaterial_=nullptr,*editMaterial_=nullptr,*removeMaterial_=nullptr;
+    void refreshMaterials();
+    // space conditions/effects
+    QVector<pf::text::Record> conditionRows_,effectRows_;
+    QTreeWidget *conditionTree_=nullptr,*effectTree_=nullptr;
+    void refreshSpaceRelated();
+    // actuals
+    QComboBox *actualStatus_=nullptr,*actualCrew_=nullptr;
+    QCheckBox *actualStartEnabled_=nullptr,*actualFinishEnabled_=nullptr,*actualResumeEnabled_=nullptr;
+    QDateTimeEdit *actualStart_=nullptr,*actualFinish_=nullptr,*actualResume_=nullptr;
+    QLineEdit *actualCompleted_=nullptr,*actualRemaining_=nullptr;
+    QTableWidget *actualWorkTable_=nullptr;
+    QVector<ActualWorkRow> actualWorkRows_;
+    QVector<pf::text::Record> removedActualWork_;
+    QVector<pf::text::Record> occupancyRows_;
+    QTreeWidget *occupancyTree_=nullptr;
+    pf::ExecutionStatus initialActualStatus_=pf::ExecutionStatus::Unknown;
+    bool initialHasActualStart_=false,initialHasActualFinish_=false,initialHasResume_=false;
+    QDateTime initialActualStart_,initialActualFinish_,initialResume_;
+    QString initialCompleted_,initialRemaining_,initialCrew_;
+    void buildBasicPage();
+    void buildDurationPage();
+    void buildResourcePage();
+    void buildSpacePage();
+    void buildDependencyPage();
+    void buildMaterialPage();
+    void buildActualPage();
+    void buildResultPage();
+    void refreshTaskContext();
+    void refreshSpaceConditions();
+    void refreshSpaceEffects();
+    void refreshActualOccupancy();
+    void appendActualWorkRow(const QDateTime &start,const QDateTime &finish,const std::optional<pf::text::Record> &before={});
+    QString ownerKey() const;
+    bool relatedAvailable() const {return !summary_;}
+    bool canEditRelatedRecord() const {return original_.id!=0;}
+    void noteRelatedPending();
     void updateType();
     void updateProduction();
     bool productionForecast(int &minutes,QString &message) const;

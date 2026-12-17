@@ -3671,6 +3671,503 @@ private slots:
         QCOMPARE(doc.snapshot()->model.dependencies.first().successor,3);
         QVERIFY(doc.snapshot()->model.dependencies.first().workTemplateStepRelationId.has_value());
     }
+    void p1TaskCategories(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto path=dir.filePath("p1-categories.pfl");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                   "[TRADES]\nname=\"杂工\" color=\"#336699\"\n"
+                   "[RESOURCES]\nC1 type=crew name=\"木工班\" skills=杂工\n"
+                   "E2 type=equipment name=\"泵车\" # resource keep\n"
+                   "S3 type=workface name=\"A区\"\n"
+                   "[EVENTS]\nEV9 name=\"移交\"\n"
+                   "[TASKS]\nT1 name=\"本任务\" # task keep\n"
+                   "T2 name=\"后任务\"\nT3 name=\"先任务\"\n"
+                   "[DEPENDENCIES]\nT3 -> T1 # dependency keep\n"
+                   "[MATERIALS]\nM1 name=\"水泥\" unit=t opening=10 opening_at=2026-11-02T08:00\n");
+        file.close();
+        pf::ui::PflWindow w;
+        QVERIFY(w.load(path,false));
+        w.resize(1100,800);
+        w.show();
+        auto *rows=w.findChild<QTreeWidget *>("taskTree");
+        auto *src=w.findChild<QPlainTextEdit *>("pflSource");
+        auto *undo=w.findChild<QAction *>("projectUndo");
+        auto originalText=src->toPlainText();
+        rows->setCurrentItem(rows->findItems("T1",Qt::MatchExactly|Qt::MatchRecursive).first());
+        bool dependencyAdded=false;
+        bool materialAdded=false;
+        QTimer::singleShot(0,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto *tabs=dialog->findChild<QTabWidget *>("taskCategories");
+            QVERIFY(tabs);
+            QCOMPARE(tabs->count(),8);
+            QVERIFY(dialog->findChild<QLabel *>("taskContext")->text().contains("T1"));
+            auto *name=dialog->findChild<QLineEdit *>("taskName");
+            name->setText("本任务（改）");
+            tabs->setCurrentIndex(1);
+            auto *mode=dialog->findChild<QComboBox *>("taskMode");
+            mode->setCurrentIndex(mode->findData("quantity"));
+            dialog->findChild<QLineEdit *>("taskQuantity")->setText("12");
+            dialog->findChild<QLineEdit *>("taskUnit")->setText("t");
+            dialog->findChild<QLineEdit *>("taskProductivity")->setText("1.5");
+            QVERIFY(dialog->findChild<QLabel *>("taskForecast")->text().contains("480"));
+            // Resource requirement detail: only the edited resource should be written.
+            tabs->setCurrentIndex(2);
+            auto *ops=dialog->findChild<QListWidget *>("operationalResources");
+            auto *spaces=dialog->findChild<QListWidget *>("spatialResources");
+            for(int i=0;i<ops->count();++i)if(ops->item(i)->text().contains("泵车"))ops->item(i)->setCheckState(Qt::Checked);
+            for(int i=0;i<spaces->count();++i)if(spaces->item(i)->text().contains("A区"))spaces->item(i)->setCheckState(Qt::Checked);
+            auto *table=dialog->findChild<QTableWidget *>("requirementTable");
+            QVERIFY(table && table->rowCount()==2);
+            int row=-1;
+            for(int i=0;i<table->rowCount();++i)if(table->item(i,0)->text().contains("E2"))row=i;
+            QVERIFY(row>=0);
+            qobject_cast<QLineEdit *>(table->cellWidget(row,1))->setText("0.5");
+            auto *occ=qobject_cast<QComboBox *>(table->cellWidget(row,2));
+            occ->setCurrentIndex(occ->findData("until_release"));
+            auto *release=qobject_cast<QComboBox *>(table->cellWidget(row,4));
+            release->setCurrentIndex(release->findData("EV9"));
+            int faceRow=-1;
+            for(int i=0;i<table->rowCount();++i)if(table->item(i,0)->text().contains("A区"))faceRow=i;
+            QVERIFY(faceRow>=0);
+            auto *faceOcc=qobject_cast<QComboBox *>(table->cellWidget(faceRow,2));
+            faceOcc->setCurrentIndex(faceOcc->findData("start"));
+            qobject_cast<QSpinBox *>(table->cellWidget(faceRow,3))->setValue(45);
+            // Dependency add through the shared business form.
+            tabs->setCurrentIndex(4);
+            auto *dep=dialog->findChild<QTreeWidget *>("dependencyTree");
+            QCOMPARE(dep->topLevelItemCount(),1);
+            QTimer::singleShot(0,[&]{
+                auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if(!form)return;
+                auto *pred=form->findChild<QComboBox *>("@id");
+                auto *succ=form->findChild<QComboBox *>("@to");
+                if(!pred || !succ)return;
+                QVERIFY(!succ->isEnabled() && succ->currentData()=="T1");
+                pred->setCurrentIndex(pred->findData("T2"));
+                form->accept();
+            });
+            dialog->findChild<QPushButton *>("addPrerequisite")->click();
+            dependencyAdded=dep->topLevelItemCount()==2;
+            // Material demand add; unit inherits the material's defined unit.
+            tabs->setCurrentIndex(5);
+            QTimer::singleShot(0,[&]{
+                auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if(!form)return;
+                auto *material=form->findChild<QComboBox *>("@material");
+                material->setCurrentIndex(material->findData("M1"));
+                QCOMPARE(form->findChild<QLineEdit *>("unit")->text(),QString("t"));
+                form->findChild<QLineEdit *>("quantity")->setText("5");
+                form->accept();
+            });
+            auto *addMat=dialog->findChild<QPushButton *>("addMaterialDemand");
+            addMat->click();
+            auto *mtree=dialog->findChild<QTreeWidget *>("materialDemandTree");
+            materialAdded=mtree->topLevelItemCount()==1;
+            // Actuals inline + work interval table.
+            tabs->setCurrentIndex(6);
+            auto *status=dialog->findChild<QComboBox *>("actualStatus");
+            status->setCurrentIndex(status->findData("in_progress"));
+            dialog->findChild<QCheckBox *>("actualStartEnabled")->setChecked(true);
+            dialog->findChild<QDateTimeEdit *>("actualStart")->setDateTime(QDateTime(QDate(2026,11,2),QTime(8,0)));
+            dialog->findChild<QLineEdit *>("actualCompleted")->setText("2.5");
+            dialog->findChild<QLineEdit *>("actualRemaining")->setText("120");
+            auto *crew=dialog->findChild<QComboBox *>("actualCrew");
+            crew->setCurrentIndex(crew->findData("C1"));
+            dialog->findChild<QPushButton *>("addActualWork")->click();
+            auto *workTable=dialog->findChild<QTableWidget *>("actualWorkTable");
+            QCOMPARE(workTable->rowCount(),1);
+            qobject_cast<QDateTimeEdit *>(workTable->cellWidget(0,0))->setDateTime(QDateTime(QDate(2026,11,2),QTime(9,0)));
+            qobject_cast<QDateTimeEdit *>(workTable->cellWidget(0,1))->setDateTime(QDateTime(QDate(2026,11,2),QTime(10,0)));
+            tabs->setCurrentIndex(7);
+            QVERIFY(dialog->findChild<QLabel *>("scheduleResultState")->text().contains("未计算"));
+            dialog->findChild<QPushButton *>("saveTask")->click();
+        });
+        rows->itemDoubleClicked(rows->topLevelItem(0),2);
+        QVERIFY(dependencyAdded);
+        QVERIFY(materialAdded);
+        QVERIFY(src->toPlainText().contains("本任务（改）"));
+        QVERIFY(undo->isEnabled());
+        // All categories commit as one undo transaction.
+        undo->trigger();
+        QCOMPARE(src->toPlainText(),originalText);
+        auto *redo=w.findChild<QAction *>("projectRedo");
+        QVERIFY(redo->isEnabled());
+        redo->trigger();
+        auto changed=src->toPlainText();
+        QVERIFY(changed.contains("# task keep"));
+        QVERIFY(changed.contains("# resource keep"));
+        QVERIFY(changed.contains("# dependency keep"));
+        QVERIFY(changed.contains("mode=quantity"));
+        QVERIFY(changed.contains("quantity=12"));
+        QVERIFY(changed.contains("T1 E2 demand=0.5 occupancy=until_release release=EV9"));
+        QVERIFY(changed.contains("T1 S3 occupancy=start phase_minutes=45"));
+        QVERIFY(changed.contains("T2 -> T1"));
+        QVERIFY(changed.contains("M1") && changed.contains("quantity=5"));
+        QVERIFY(changed.contains("status=in_progress"));
+        QVERIFY(changed.contains("start=2026-11-02T08:00"));
+        QVERIFY(changed.contains("T1 finish=2026-11-02T10:00 start=2026-11-02T09:00"));
+        // Verify the final document through the independent CLI validator.
+        auto save=[&]{for(auto *a:w.findChildren<QAction *>())if(a->text()=="保存"){a->trigger();return;}};
+        save();
+        QProcess validate;
+        validate.start(CLI_PATH,{"validate",path,"--json"});
+        QVERIFY(validate.waitForFinished());
+        QCOMPARE(validate.exitCode(),0);
+        ProjectDocument check;
+        QVERIFY(check.open(path).isEmpty());
+        auto input=check.snapshot();
+        const auto &task=input->model.tasks.front();
+        QCOMPARE(task.production.mode,pf::DurationMode::QuantityDriven);
+        QCOMPARE(task.production.quantity,12.0);
+        QCOMPARE(task.production.unit,QString("t"));
+        QCOMPARE(task.requirements.size(),2);
+        const auto e1=std::find_if(task.requirements.begin(),task.requirements.end(),[](auto &q){return q.resourceId==2;});
+        QVERIFY(e1!=task.requirements.end());
+        QCOMPARE(e1->demand,0.5);
+        QCOMPARE(e1->occupancy,pf::OccupancyMode::UntilReleaseEvent);
+        QVERIFY(e1->releaseEventId.has_value());
+        QCOMPARE(input->model.dependencies.size(),2);
+        QVERIFY(check.bytes().contains("T1 finish=2026-11-02T10:00 start=2026-11-02T09:00"));
+    }
+    void p1TypeAdaptationAndResources(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto path=dir.filePath("p1-types.pfl");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                   "[RESOURCES]\nE1 type=equipment name=\"泵\"\nE2 type=equipment name=\"塔吊\"\n"
+                   "[TASKS]\nT1 name=\"养护\" type=wait calendar=elapsed duration=10080min\n"
+                   "T2 name=\"事件前置\"\n"
+                   "[REQUIREMENTS]\nT2 E1 demand=0.5 occupancy=start phase_minutes=30\n");
+        file.close();
+        pf::ui::PflWindow w;
+        QVERIFY(w.load(path,false));
+        w.show();
+        auto *rows=w.findChild<QTreeWidget *>("taskTree");
+        auto *src=w.findChild<QPlainTextEdit *>("pflSource");
+        const auto waitBefore=src->toPlainText();
+        rows->setCurrentItem(rows->findItems("T1",Qt::MatchExactly).first());
+        QTimer::singleShot(0,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            dialog->findChild<QTabWidget *>("taskCategories")->setCurrentIndex(1);
+            auto *unit=dialog->findChild<QComboBox *>("durationUnit");
+            auto *duration=dialog->findChild<QDoubleSpinBox *>("durationValue");
+            QCOMPARE(unit->currentData().toInt(),1440);
+            QCOMPARE(duration->value(),7.0);
+            QVERIFY(!dialog->findChild<QComboBox *>("taskMode")->isVisible());
+            QVERIFY(!dialog->findChild<QLineEdit *>("taskProductivity")->isVisible());
+            QVERIFY(dialog->findChild<QComboBox *>("taskCalendar")->currentData().toString()=="elapsed");
+            QVERIFY(!dialog->findChild<QComboBox *>("taskCalendar")->isEnabled());
+            unit->setCurrentIndex(unit->findData(480));
+            QCOMPARE(duration->value(),21.0);
+            unit->setCurrentIndex(unit->findData(60));
+            QCOMPARE(duration->value(),168.0);
+            unit->setCurrentIndex(unit->findData(1));
+            QCOMPARE(duration->value(),10080.0);
+            unit->setCurrentIndex(unit->findData(1440));
+            QCOMPARE(duration->value(),7.0);
+            dialog->findChild<QPushButton *>("saveTask")->click();
+        });
+        rows->itemDoubleClicked(rows->topLevelItem(0),2);
+        QCOMPARE(src->toPlainText(),waitBefore);
+        // Preserve the original bytes after cancel: modify and reject.
+        QTimer::singleShot(0,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            dialog->findChild<QLineEdit *>("taskName")->setText("不应保存");
+            dialog->findChild<QDoubleSpinBox *>("durationValue")->setValue(9);
+            dialog->reject();
+        });
+        rows->itemDoubleClicked(rows->topLevelItem(0),2);
+        QCOMPARE(src->toPlainText(),waitBefore);
+        // Event hides editable duration and cannot convert a task with resources.
+        rows->setCurrentItem(rows->findItems("T2",Qt::MatchExactly).first());
+        const auto eventSource=src->toPlainText();
+        QTimer::singleShot(0,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            dialog->findChild<QTabWidget *>("taskCategories")->setCurrentIndex(1);
+            auto *type=dialog->findChild<QComboBox *>("taskType");
+            type->setCurrentIndex(type->findData("milestone"));
+            QVERIFY(!dialog->findChild<QWidget *>("durationValue")->isVisible());
+            QVERIFY(!dialog->findChild<QComboBox *>("taskMode")->isVisible());
+            QTimer::singleShot(0,[]{if(auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))box->reject();});
+            dialog->findChild<QPushButton *>("saveTask")->click();
+            QCOMPARE(dialog->findChild<QLineEdit *>("taskName")->text(),QString("事件前置"));
+            dialog->reject();
+        });
+        rows->itemDoubleClicked(rows->topLevelItem(1),2);
+        QCOMPARE(src->toPlainText(),eventSource);
+        // Requirement detail editing must preserve untouched fields and records.
+        QTimer::singleShot(0,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto *tabs=dialog->findChild<QTabWidget *>("taskCategories");
+            tabs->setCurrentIndex(2);
+            auto *table=dialog->findChild<QTableWidget *>("requirementTable");
+            int row=0;
+            QVERIFY(table->rowCount()>=1);
+            qobject_cast<QLineEdit *>(table->cellWidget(row,1))->setText("0.75");
+            dialog->findChild<QPushButton *>("saveTask")->click();
+        });
+        rows->itemDoubleClicked(rows->topLevelItem(1),2);
+        QVERIFY(src->toPlainText().contains("T2 E1 demand=0.75 occupancy=start phase_minutes=30"));
+    }
+    void p1SpatialFilterAndDerived(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto path=dir.filePath("p1-spatial.pfl");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                   "[RESOURCES]\nC1 type=crew name=\"班组\" skills=杂工\n"
+                   "E2 type=equipment name=\"非空间设备\"\n"
+                   "S3 type=workface name=\"作业面\"\n"
+                   "R4 type=access name=\"通道兼作业面\" is_workface=true\n"
+                   "R5 type=access name=\"普通通道\"\n"
+                   "[PATH_NODES]\n1 name=\"A\"\n2 name=\"B\"\n"
+                   "[PATH_SEGMENTS]\n1 name=\"路段\" from=1 to=2 resource=R5\n");
+        file.close();
+        ProjectDocument doc;
+        QVERIFY(doc.open(path).isEmpty());
+        QStringList resourcesInSpatial;
+        QTimer::singleShot(0,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto *tabs=dialog->findChild<QTabWidget *>();
+            // First page tab in workspace is the master split; pages (workspace tabs) are separate.
+            auto tables=dialog->findChildren<QTreeWidget *>("catalogPage_RESOURCES");
+            QCOMPARE(tables.size(),1);
+            auto *table=tables.first();
+            for(int i=0;i<table->topLevelItemCount();++i)resourcesInSpatial<<table->topLevelItem(i)->text(0);
+            dialog->reject();
+        });
+        pf::ui::catalogWorkspace(nullptr,doc,true,[](int,bool){});
+        QVERIFY(resourcesInSpatial.contains("S3"));
+        QVERIFY(resourcesInSpatial.contains("R4"));
+        QVERIFY(resourcesInSpatial.contains("R5"));
+        QVERIFY(!resourcesInSpatial.contains("C1"));
+        QVERIFY(!resourcesInSpatial.contains("E2"));
+    }
+    void p1NewTaskCrossCategoryTransaction(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto path=dir.filePath("p1-new-task.pfl");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                   "[RESOURCES]\nE1 type=equipment name=\"泵车\"\n"
+                   "[EVENTS]\nEV9 name=\"移交\"\n"
+                   "[TASKS]\nT1 name=\"已有任务\"\n"
+                   "[MATERIALS]\nM1 name=\"水泥\" unit=t opening=8 opening_at=2026-11-02T08:00\n");
+        file.close();
+        pf::ui::PflWindow w;
+        QVERIFY(w.load(path,false));
+        w.resize(1000,780);
+        w.show();
+        auto *rows=w.findChild<QTreeWidget *>("taskTree");
+        auto *src=w.findChild<QPlainTextEdit *>("pflSource");
+        auto *undo=w.findChild<QAction *>("projectUndo");
+        auto original=src->toPlainText();
+        QAction *create=nullptr;
+        for(auto *a:w.findChildren<QAction *>())if(a->text()=="新增同级任务")create=a;
+        QVERIFY(create);
+        rows->setCurrentItem(rows->topLevelItem(0));
+        bool materialAdded=false,dependencyAdded=false;
+        QTimer::singleShot(0,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto *tabs=qobject_cast<QTabWidget *>(dialog->findChild<QWidget *>("taskCategories"));
+            dialog->findChild<QLineEdit *>("taskName")->setText("新任务跨分类");
+            // Resource requirement detail for the new task.
+            tabs->setCurrentIndex(2);
+            auto *ops=dialog->findChild<QListWidget *>("operationalResources");
+            for(int i=0;i<ops->count();++i)if(ops->item(i)->text().contains("泵车"))ops->item(i)->setCheckState(Qt::Checked);
+            auto *table=dialog->findChild<QTableWidget *>("requirementTable");
+            QVERIFY(table && table->rowCount()==1);
+            auto *demand=qobject_cast<QLineEdit *>(table->cellWidget(0,1));
+            demand->setText("0.5");
+            // Material demand staged for the new task.
+            tabs->setCurrentIndex(5);
+            QTimer::singleShot(0,[&]{
+                auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if(!form)return;
+                auto *material=form->findChild<QComboBox *>("@material");
+                material->setCurrentIndex(material->findData("M1"));
+                QCOMPARE(form->findChild<QLineEdit *>("unit")->text(),QString("t"));
+                form->findChild<QLineEdit *>("quantity")->setText("4");
+                form->accept();
+            });
+            auto *addMat=dialog->findChild<QPushButton *>("addMaterialDemand");
+            addMat->click();
+            auto *mtree=dialog->findChild<QTreeWidget *>("materialDemandTree");
+            materialAdded=mtree->topLevelItemCount()==1;
+            // Prerequisite relationship staged for the new task.
+            tabs->setCurrentIndex(4);
+            QTimer::singleShot(0,[&]{
+                auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if(!form)return;
+                auto *pred=form->findChild<QComboBox *>("@id");
+                if(!pred)return;
+                pred->setCurrentIndex(pred->findData("T1"));
+                form->accept();
+            });
+            auto *addPre=dialog->findChild<QPushButton *>("addPrerequisite");
+            addPre->click();
+            // Inline actuals for the new task.
+            tabs->setCurrentIndex(6);
+            auto *status=dialog->findChild<QComboBox *>("actualStatus");
+            status->setCurrentIndex(status->findData("in_progress"));
+            dialog->findChild<QCheckBox *>("actualStartEnabled")->setChecked(true);
+            dialog->findChild<QDateTimeEdit *>("actualStart")->setDateTime(QDateTime(QDate(2026,11,2),QTime(8,0)));
+            dialog->findChild<QLineEdit *>("actualCompleted")->setText("1.25");
+            dialog->findChild<QPushButton *>("saveTask")->click();
+        });
+        create->trigger();
+        QVERIFY(materialAdded);
+        auto changed=src->toPlainText();
+        QVERIFY(changed.contains("新任务跨分类"));
+        QVERIFY(changed.contains("T1 -> T2"));
+        QVERIFY(changed.contains("T2 M1 quantity=4 unit=\"t\""));
+        QVERIFY(changed.contains("T2 E1 demand=0.5"));
+        QVERIFY(changed.contains("T2 completed=1.25"));
+        QVERIFY(undo->isEnabled());
+        undo->trigger();
+        QCOMPARE(src->toPlainText(),original);
+        // Invalid reference / duplicate staging must not alter the document.
+        QTimer::singleShot(0,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            dialog->findChild<QLineEdit *>("taskName")->setText("非法关系");
+            auto *tabs=dialog->findChild<QTabWidget *>("taskCategories");
+            tabs->setCurrentIndex(4);
+            QTimer::singleShot(0,[&]{
+                auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if(!form)return;
+                auto *pred=form->findChild<QComboBox *>("@id");
+                // Force an inconsistent endpoint through the editable text path.
+                if(pred)pred->setCurrentText("T99");
+                form->accept();
+            });
+            dialog->findChild<QPushButton *>("addPrerequisite")->click();
+            QTimer::singleShot(0,[]{if(auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))box->reject();});
+            dialog->findChild<QPushButton *>("saveTask")->click();
+            // The warning closes the save attempt and keeps the dialog open for correction.
+            if(QApplication::activeModalWidget()==dialog)dialog->reject();
+        });
+        create->trigger();
+        QCOMPARE(src->toPlainText(),original);
+    }
+    void p1DerivedDependencyReadOnly(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto path=dir.filePath("p1-derived.pfl");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-10-01T08:00\n"
+                   "[PROCESSES]\n1 name=\"主体\"\n"
+                   "[WORK_STEPS]\n1 process=1 name=\"钢筋\"\n2 process=1 name=\"模板\"\n"
+                   "[STEP_LINKS]\n1 from=1 to=2 lag_days=2 calendar=workday category=inspection\n"
+                   "[TASKS]\nT1 name=\"主体\" process=1 instance=T2\n"
+                   "T2 name=\"钢筋\" parent=T1 process=1 step=1 instance=T2 duration=1h crew_required=false\n"
+                   "T3 name=\"模板\" parent=T1 process=1 step=2 instance=T2 duration=1h crew_required=false\n");
+        file.close();
+        pf::ui::PflWindow w;
+        QVERIFY(w.load(path,false));
+        w.show();
+        auto *rows=w.findChild<QTreeWidget *>("taskTree");
+        auto *t3=rows->findItems("T3",Qt::MatchExactly|Qt::MatchRecursive).first();
+        QVERIFY(t3);
+        rows->setCurrentItem(t3);
+        QTimer::singleShot(0,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto *tabs=dialog->findChild<QTabWidget *>("taskCategories");
+            tabs->setCurrentIndex(4);
+            auto *tree=dialog->findChild<QTreeWidget *>("dependencyTree");
+            QVERIFY(tree->topLevelItemCount()>=1);
+            bool derivedFound=false;
+            for(int i=0;i<tree->topLevelItemCount();++i)if(tree->topLevelItem(i)->text(2)=="步骤继承"){
+                derivedFound=true;
+                tree->setCurrentItem(tree->topLevelItem(i));
+            }
+            QVERIFY(derivedFound);
+            auto *editBtn=dialog->findChild<QPushButton *>("editDependency");
+            auto *removeBtn=dialog->findChild<QPushButton *>("removeDependency");
+            auto *locateBtn=dialog->findChild<QPushButton *>("locateDependencyRule");
+            QVERIFY(!editBtn->isEnabled());
+            QVERIFY(!removeBtn->isEnabled());
+            QVERIFY(locateBtn->isEnabled());
+            QTimer::singleShot(0,[&]{
+                auto *rule=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY(rule);
+                QCOMPARE(rule->findChild<QComboBox *>("from")->currentData().toString(),QString("1"));
+                QCOMPARE(rule->findChild<QComboBox *>("to")->currentData().toString(),QString("2"));
+                rule->reject();
+            });
+            locateBtn->click();
+            dialog->reject();
+        });
+        rows->itemDoubleClicked(t3,0);
+    }
+    void p1ConcretePourWorkflow(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto path=dir.filePath("05-concrete-pour.pfl");
+        QVERIFY(QFile::copy(QString(EXAMPLES_DIR)+"05-concrete-pour.pfl",path));
+        QFile originalFile(QString(EXAMPLES_DIR)+"05-concrete-pour.pfl");
+        QVERIFY(originalFile.open(QIODevice::ReadOnly));
+        const auto originalExample=originalFile.readAll();
+        originalFile.close();
+        pf::ui::PflWindow w;
+        QVERIFY(w.load(path,false));
+        w.show();
+        auto *rows=w.findChild<QTreeWidget *>("taskTree");
+        auto *src=w.findChild<QPlainTextEdit *>("pflSource");
+        QVERIFY(rows->topLevelItemCount()>0);
+        auto *first=rows->topLevelItem(0);
+        rows->setCurrentItem(first);
+        auto originalText=src->toPlainText();
+        QTimer::singleShot(0,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            dialog->findChild<QLineEdit *>("taskName")->setText(dialog->findChild<QLineEdit *>("taskName")->text()+QStringLiteral("·演练"));
+            dialog->findChild<QPushButton *>("saveTask")->click();
+        });
+        rows->itemDoubleClicked(first,1);
+        QVERIFY(src->toPlainText()!=originalText);
+        auto srcText=src->toPlainText();
+        QSignalSpy finished(&w,SIGNAL(scheduleFinished()));
+        QAction *solve=nullptr;
+        for(auto *a:w.findChildren<QAction *>())if(a->text()=="计算排程")solve=a;
+        QVERIFY(solve);
+        solve->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(),1,30000);
+        for(auto *a:w.findChildren<QAction *>())if(a->text()=="保存"){a->trigger();break;}
+        QProcess validate;
+        validate.start(CLI_PATH,{"validate",path,"--json"});
+        QVERIFY(validate.waitForFinished());
+        QCOMPARE(validate.exitCode(),0);
+        QProcess solveCli;
+        solveCli.start(CLI_PATH,{"solve",path,"--json"});
+        QVERIFY(solveCli.waitForFinished());
+        QCOMPARE(solveCli.exitCode(),0);
+        QVERIFY(QFileInfo(originalFile.fileName()).size()==originalExample.size());
+        QVERIFY(srcText.contains("·演练"));
+    }
 };
 QTEST_MAIN(PflUiTests)
 #include "pfl_ui_tests.moc"

@@ -150,6 +150,13 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
     auto *resources=rows->addAction("资源与作业面",this,[this]{
         if(auto *item=rows->currentItem())editTask(item->data(0,Qt::UserRole).toInt(),{},"spatialResources");
     });
+    auto category=[this](QString label,QString focus){
+        return rows->addAction(label,this,[this,focus]{
+            auto *item=rows->currentItem();
+            if(!item || !item->text(0).startsWith('T') && !item->text(0).startsWith("EV"))return;
+            editTask(item->data(0,Qt::UserRole).toInt(),{},focus);
+        });
+    };
     auto scoped=[this](QString label,QString section){
         return rows->addAction(label,this,[this,section]{
             if(editing || currentPageContent()!=rows || !rows->currentItem())return;
@@ -161,9 +168,10 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
             if(before!=context())refresh();
         });
     };
-    auto *links=scoped("前后置关系","DEPENDENCIES");
-    auto *materials=scoped("编辑材料需求","MATERIAL_DEMANDS");
+    auto *links=category("前后置关系","dependencies");
+    auto *materials=category("编辑材料需求","materials");
     auto *actual=scoped("填报实绩","ACTUALS");
+    auto *actualObject=category("编辑实绩与工作区间","actuals");
     auto *locate=rows->addAction("定位横道图",this,[this]{
         auto *item=rows->currentItem();
         if(currentPageContent()!=rows || !item || !current || !taskRows.contains(item->data(0,Qt::UserRole).toInt()))return;
@@ -195,14 +203,14 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
         bool task=item && item->text(0).startsWith('T');
         child->setEnabled(task);
         bool leaf=task && !item->childCount();
-        for(auto *a:{production,resources,materials,actual})a->setEnabled(leaf);
+        for(auto *a:{production,resources,materials,actual,actualObject})a->setEnabled(leaf);
         links->setEnabled(item && !item->childCount());
         split->setEnabled(task && resourcesView->property("explicitPool").toBool());
         flow->setEnabled(task && item->childCount() && resourcesView->property("explicitPool").toBool());
         locate->setEnabled(item && current && taskRows.contains(item->data(0,Qt::UserRole).toInt()));
     };
     connect(rows,&QTreeWidget::currentItemChanged,this,updateTaskActions);
-    contextActions(rows,{edit,sibling,child,remove,nullptr,production,resources,links,materials,actual,
+    contextActions(rows,{edit,sibling,child,remove,nullptr,production,resources,links,materials,actual,actualObject,
                          nullptr,split,flow,nullptr,locate});
 }
 }
