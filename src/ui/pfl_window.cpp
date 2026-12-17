@@ -1,4 +1,5 @@
 #include "pfl_window_p.h"
+#include "pfl_form_p.h"
 #include "task_dialog.h"
 #include <cstdio>
 #include <QScopeGuard>
@@ -29,6 +30,9 @@ void PflWindow::applyDepth(){
     if(!path.isEmpty())QSettings().setValue(preferenceKey()+"depth",depth->value());
 }
 void PflWindow::updateActions(){
+    for(auto *action:projectActions)action->setEnabled(!path.isEmpty());
+    validateDraft->setEnabled(source->findChild<QPushButton *>("sourceValidate")->isEnabled());
+    if(updateTaskActions)updateTaskActions();
     approveAction->setEnabled(current.has_value());
     saveResult->setEnabled(current.has_value());
     exportAction->setEnabled(current && qobject_cast<ChartView *>(currentPageContent()));
@@ -163,6 +167,9 @@ void PflWindow::refresh(){
     if(!input)return;
     QMap<int,Resource> pool;
     if(input->model.availableResources)for(const auto &r:*input->model.availableResources)pool[r.id]=r;
+    resourcesView->setProperty("explicitPool",input->model.availableResources.has_value());
+    if(!input->model.availableResources)
+        for(const auto &a:input->model.tasks)for(const auto &r:a.resources)pool[r.id]=r;
     auto ordered=input->model.tasks;
     std::sort(ordered.begin(),ordered.end(),[](const Activity &a,const Activity &b){
         return std::tie(a.sortOrder,a.id)<std::tie(b.sortOrder,b.id);
@@ -217,12 +224,16 @@ void PflWindow::refresh(){
     if(!same)applyDepth();
     rows->setCurrentItem(taskRows.value(selected));
     rows->verticalScrollBar()->setValue(scroll);
-    if(input->model.availableResources)for(const auto &r:*input->model.availableResources)
-        (new QTreeWidgetItem(resourcesView,{text::resourceId(r),r.name,token(r.type),QString::number(r.capacity,'g',16),r.skills.join("、"),r.enabled?"是":"否",r.notes}))->setData(0,Qt::UserRole,text::resourceId(r));
+    for(const auto &r:pool)
+        (new QTreeWidgetItem(resourcesView,{text::resourceId(r),r.name,forms::displayValue(token(r.type)),
+            QString::number(r.capacity,'g',16),r.skills.join("、"),r.enabled?"是":"否",
+            (input->model.availableResources?QString():QString("推导资源池（只读） "))+r.notes}))->setData(0,Qt::UserRole,text::resourceId(r));
     if(!selectedResource.isEmpty()){
         auto matches=resourcesView->findItems(selectedResource,Qt::MatchExactly);
         if(!matches.empty())resourcesView->setCurrentItem(matches.first());
     }
+    filterResources();
+    updateTaskActions();
     resourcesView->verticalScrollBar()->setValue(resourceScroll);
     QStringList legend;
     for(const auto &trade:input->catalog.trades)
@@ -261,7 +272,7 @@ void PflWindow::choose(bool create){
     if(create && !selected.isEmpty() && QFileInfo(selected).suffix().isEmpty())selected+=".pfl";
     if(!selected.isEmpty() && leave())load(selected,create);
 }
-void PflWindow::editTask(int id,std::optional<int> parentId){
+void PflWindow::editTask(int id,std::optional<int> parentId,QString focus){
     if(!resolveDraft(id!=0 || parentId.has_value()))return;
     const auto input=doc.snapshot();
     if(!input)return;
@@ -297,6 +308,17 @@ void PflWindow::editTask(int id,std::optional<int> parentId){
         if(total>INT_MAX)options.splitSummary=false;
     }
     TaskDialog dialog(options,task,this);
+    if(input->model.availableResources && options.descendants.empty() && task.type!=ActivityType::Milestone){
+        auto *jump=new QPushButton("放弃任务修改并前往新增资源");
+        dialog.findChild<QScrollArea *>("taskFormScroll")->widget()->layout()->addWidget(jump);
+        connect(jump,&QPushButton::clicked,&dialog,[&]{dialog.done(2);});
+    }
+    if(!focus.isEmpty())QTimer::singleShot(0,&dialog,[&]{
+        if(auto *field=dialog.findChild<QWidget *>(focus)){
+            field->setFocus();
+            dialog.findChild<QScrollArea *>("taskFormScroll")->ensureWidgetVisible(field);
+        }
+    });
     const auto original=context();
     const auto revision=doc.revision();
     dialog.commit=[&]{
@@ -313,7 +335,11 @@ void PflWindow::editTask(int id,std::optional<int> parentId){
         if(errors.isEmpty())id=edited.id;
         return ok(errors);
     };
-    if(dialog.exec()==QDialog::Accepted && doc.revision()!=revision){
+    auto result=dialog.exec();
+    if(result==2 && context()==original){
+        showPage(resourcesView);
+        findChild<QAction *>("addResource")->trigger();
+    }else if(result==QDialog::Accepted && doc.revision()!=revision){
         refresh();
         rows->setCurrentItem(taskRows.value(id));
     }

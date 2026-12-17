@@ -3,6 +3,9 @@
 #include "ui/pfl_tools.h"
 #include <QTextLayout>
 #include <QMenu>
+#include <QMenuBar>
+#include <QInputDialog>
+#include <QContextMenuEvent>
 #include <QClipboard>
 #include <QSaveFile>
 #include <QStatusBar>
@@ -69,6 +72,197 @@ private slots:
     }
     void initTestCase(){
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    }
+    void p0Commands(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        pf::ui::PflWindow w;
+        auto action=[&](QString text)->QAction *{
+            for(auto *a:w.findChildren<QAction *>())if(a->text()==text && !a->menu())return a;
+            return nullptr;
+        };
+        QStringList menus;
+        for(auto *a:w.menuBar()->actions())menus<<a->text();
+        QCOMPARE(menus,QStringList({"文件","编辑","项目","排程","视图","业务管理","工具","帮助"}));
+        QVERIFY(!action("计算排程")->isEnabled());
+        QVERIFY(!action("项目基本信息")->isEnabled());
+        QVERIFY(!action("新增资源")->isEnabled());
+        QFile f(dir.filePath("p0.pfl"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                "[RESOURCES]\nE1 name=\"超长中文名称的施工现场起重设备甲\" type=equipment\nC2 name=\"乙\" type=crew skills=杂工\n"
+                "[TASKS]\nT1 name=\"甲\"\nT2 name=\"乙\" parent=T1\nT3 name=\"丙\" parent=T2\n"
+                "T4 name=\"丁\" parent=T3\nT5 name=\"戊\"\n[REQUIREMENTS]\nT4 E1 demand=1\n");
+        f.close();
+        QVERIFY(w.load(f.fileName(),false,false));
+        w.resize(800,560);
+        w.show();
+        QTest::qWait(25);
+        QVERIFY(action("计算排程")->isEnabled());
+        QVERIFY(!action("将当前排程设为计划基线")->isEnabled());
+        auto *rows=w.findChild<QTreeWidget *>("taskTree");
+        auto *depth=w.findChild<QSpinBox *>("taskDepth");
+        depth->setValue(3);
+        auto *third=rows->findItems("T3",Qt::MatchExactly|Qt::MatchRecursive).first();
+        third->setExpanded(true);
+        w.findChild<QAction *>("applyDepth")->trigger();
+        QVERIFY(!third->isExpanded());
+        rows->setCurrentItem(third);
+        QVERIFY(!action("工期与生产率")->isEnabled());
+        auto *other=rows->findItems("T5",Qt::MatchExactly).first();
+        auto point=rows->visualItemRect(other).center();
+        bool found=false;
+        QTimer::singleShot(0,&w,[&]{
+            auto *menu=qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if(!menu)return;
+            for(auto *a:menu->actions())if(a->text()=="填报实绩")found=true;
+            menu->close();
+        });
+        QContextMenuEvent event(QContextMenuEvent::Mouse,point,rows->viewport()->mapToGlobal(point));
+        QApplication::sendEvent(rows->viewport(),&event);
+        QVERIFY(found);
+        QCOMPARE(rows->currentItem(),other);
+        QVERIFY(action("工期与生产率")->isEnabled());
+        bool keyboardMenu=false;
+        QTimer::singleShot(0,&w,[&]{
+            if(auto *popup=QApplication::activePopupWidget()){
+                keyboardMenu=true;
+                popup->close();
+            }
+        });
+        QContextMenuEvent keyboard(QContextMenuEvent::Keyboard,QPoint(0,0),rows->viewport()->mapToGlobal(QPoint(0,0)));
+        QApplication::sendEvent(rows->viewport(),&keyboard);
+        QVERIFY(keyboardMenu);
+        QCOMPARE(rows->currentItem(),other);
+        QTimer::singleShot(0,[]{
+            auto *manager=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QTimer::singleShot(0,[]{
+                auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                auto *task=form->findChild<QComboBox *>("@id");
+                form->reject();
+                QCOMPARE(task->currentData().toString(),"T5");
+            });
+            for(auto *b:manager->findChildren<QPushButton *>())if(b->text()=="新增")b->click();
+            manager->reject();
+        });
+        action("填报实绩")->trigger();
+        action("施工资源")->trigger();
+        auto *pool=w.findChild<QTreeWidget *>("resourceTree");
+        pool->setCurrentItem(nullptr);
+        QVERIFY(!action("删除资源")->isEnabled());
+        auto *filter=w.findChild<QComboBox *>("resourceCategory");
+        filter->setCurrentIndex(filter->findData("equipment"));
+        auto *search=w.findChild<QLineEdit *>("resourceSearch");
+        search->setText("起重");
+        QVERIFY(pool->findItems("C2",Qt::MatchExactly).first()->isHidden());
+        pool->setCurrentItem(pool->findItems("E1",Qt::MatchExactly).first());
+        QVERIFY(action("删除资源")->isEnabled());
+        QTimer::singleShot(0,[]{
+            auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            QVERIFY(box);
+            box->reject();
+            QVERIFY(box->text().contains("REQUIREMENTS"));
+        });
+        action("删除资源")->trigger();
+        QVERIFY(!w.windowTitle().contains('*'));
+        QTimer::singleShot(0,[]{
+            auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            form->findChild<QLineEdit *>("name")->setText("起重机");
+            form->accept();
+        });
+        action("编辑资源")->trigger();
+        QVERIFY(pool->currentItem());
+        QCOMPARE(pool->currentItem()->text(1),"起重机");
+        action("撤销")->trigger();
+        QVERIFY(pool->currentItem());
+        QCOMPARE(pool->currentItem()->text(0),"E1");
+        QCOMPARE(search->text(),"起重");
+        QCOMPARE(filter->currentData().toString(),"equipment");
+        QVERIFY(!w.windowTitle().contains('*'));
+        QTimer::singleShot(0,[]{
+            auto *dialog=qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+            dialog->setIntValue(0);
+            dialog->accept();
+        });
+        action("应用偏好…")->trigger();
+        QCOMPARE(QSettings().value("solver/runtimeMinutes").toInt(),0);
+        QVERIFY(!w.windowTitle().contains('*'));
+        action("重做")->trigger();
+        QCOMPARE(pool->currentItem()->text(1),"起重机");
+        search->clear();
+        filter->setCurrentIndex(0);
+        QTimer::singleShot(0,[]{
+            auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            form->findChild<QLineEdit *>("name")->setText("新增设备");
+            form->accept();
+        });
+        action("新增资源")->trigger();
+        QCOMPARE(pool->topLevelItemCount(),3);
+        pool->setCurrentItem(pool->findItems("新增设备",Qt::MatchExactly,1).first());
+        auto confirm=[]{
+            auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            box->button(QMessageBox::Yes)->click();
+        };
+        QTimer::singleShot(0,confirm);
+        action("停用资源")->trigger();
+        QCOMPARE(pool->currentItem()->text(5),"否");
+        action("启用资源")->trigger();
+        QCOMPARE(pool->currentItem()->text(5),"是");
+        QTimer::singleShot(0,confirm);
+        action("删除资源")->trigger();
+        QCOMPARE(pool->topLevelItemCount(),2);
+        action("撤销")->trigger();
+        QCOMPARE(pool->topLevelItemCount(),3);
+    }
+    void p0Settings(){
+        QTemporaryDir dir;
+        ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("calendar.pfl")).empty());
+        QVERIFY(doc.replaceText(doc.revision(),doc.bytes()+"[CALENDAR]\nworkdays=Mon,Tue,Wed,Thu,Fri # keep\n").empty());
+        auto original=doc.bytes();
+        auto rev=doc.revision();
+        QTimer::singleShot(0,[]{
+            auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            d->findChild<QLineEdit *>("name")->setText("取消");
+            d->reject();
+        });
+        pf::ui::projectSettings(nullptr,doc);
+        QCOMPARE(doc.revision(),rev);
+        QTimer::singleShot(0,[]{
+            auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(!d->findChild<QDateEdit *>("required_finish"));
+            d->findChild<QCheckBox *>()->setChecked(true);
+            d->findChild<QDateEdit *>("data_date")->setDate(QDate(2027,1,1));
+            d->accept();
+        });
+        pf::ui::projectSettings(nullptr,doc,pf::ui::SettingsPage::Progress);
+        QVERIFY(doc.bytes().contains("data_date=2027-01-01"));
+        QVERIFY(!doc.bytes().contains("PREVIOUS_PLAN"));
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),original);
+        rev=doc.revision();
+        QTimer::singleShot(0,[]{
+            auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            for(auto *b:d->findChildren<QPushButton *>())
+                if(b->text()=="夜间" || b->text().startsWith("加入日期"))b->click();
+            auto *mode=d->findChild<QComboBox *>("calendarMode");
+            mode->setCurrentIndex(mode->findData("resting"));
+            d->accept();
+        });
+        pf::ui::calendarEditor(nullptr,doc);
+        QCOMPARE(doc.revision(),rev+1);
+        QVERIFY(doc.bytes().contains("19:00-21:00"));
+        QVERIFY(doc.bytes().contains("working=false"));
+        QVERIFY(doc.bytes().contains("Fri # keep"));
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),original);
+        QTimer::singleShot(0,[]{
+            auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            for(auto *b:d->findChildren<QPushButton *>())if(b->text()=="撤销上一次操作")QVERIFY(!b->isEnabled());
+            d->reject();
+        });
+        pf::ui::catalogWorkspace(nullptr,doc,false,{});
     }
     void sourceSectionsAndHistory(){
         QTemporaryDir dir;
@@ -775,7 +969,7 @@ private slots:
             }
             QFAIL("missing apply action");
         };
-        for(QString name:{"排程","项目设置","另存为","撤销","重做","打开","新建"}){
+        for(QString name:{"计算排程","项目基本信息","另存为","撤销","重做","打开","新建"}){
             // File choosers precede the leave guard; exercise direct load below.
             if(name=="打开" || name=="新建"){
                 QTimer::singleShot(0,&w,checkGuard);
@@ -846,7 +1040,7 @@ private slots:
         e->insertPlainText("# latest");
         QTRY_VERIFY(apply->isEnabled());
         QTimer::singleShot(0,&w,accept);
-        action("排程")->trigger();
+        action("计算排程")->trigger();
         QTRY_COMPARE(done.count(),2);
         QCOMPARE(started.count(),2);
         action("自动排程")->setChecked(false);
@@ -905,7 +1099,7 @@ private slots:
         QCOMPARE(editor->textCursor().blockNumber(),5);
         tab->setCurrentIndex(0);
         QTimer::singleShot(0,&w,[]{if(auto box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))box->reject();});
-        action("排程")->trigger();
+        action("计算排程")->trigger();
         QVERIFY(editor->toPlainText().contains("修改😀"));
         tab->setCurrentIndex(tab->count()-1);
         editor->setFocus();
@@ -1108,7 +1302,7 @@ private slots:
         auto expected=QByteArray(remote).replace("2h","3h")+"# 本地草稿\n";
         QCOMPARE(f.readAll(),expected);f.close();
         QSignalSpy done(&w,SIGNAL(scheduleFinished()));
-        trigger("排程");QTRY_VERIFY(done.count()>0);
+        trigger("计算排程");QTRY_VERIFY(done.count()>0);
         auto run=[&](QStringList args){
             QProcess cli;cli.start(CLI_PATH,args+QStringList{"--json"});
             if(!cli.waitForFinished() || cli.exitCode()!=0)return QJsonObject{};
@@ -1158,7 +1352,7 @@ private slots:
         auto editor=w.findChild<QPlainTextEdit *>("pflSource");
         auto apply=w.findChild<QPushButton *>("sourceApply");
         auto solve=[&]{
-            for(auto action:w.findChildren<QAction *>())if(action->text()=="排程")action->trigger();
+            for(auto action:w.findChildren<QAction *>())if(action->text()=="计算排程")action->trigger();
         };
         QSignalSpy done(&w,SIGNAL(scheduleFinished()));
         QSignalSpy started(&w,SIGNAL(scheduleStarted()));
@@ -1277,7 +1471,7 @@ private slots:
         auto sample=[&]{auto now=t.nsecsElapsed();gap=qMax(gap,now-last);last=now;};
         connect(&pulse,&QTimer::timeout,this,sample);
         pulse.start(1);
-        for(auto a:w->findChildren<QAction *>())if(a->text()=="排程")a->trigger();
+        for(auto a:w->findChildren<QAction *>())if(a->text()=="计算排程")a->trigger();
         if(done.empty())QVERIFY(done.wait(60000));
         sample();
         pulse.stop();
@@ -1451,25 +1645,25 @@ private slots:
         };
         pf::ui::PflWindow missing(dir.filePath("no-cli"));
         QVERIFY(missing.load(valid,false));
-        trigger(missing,"排程");
+        trigger(missing,"计算排程");
         QVERIFY(missing.findChild<QLabel *>("scheduleState")->toolTip().contains("planforge-cli"));
         pf::ui::PflWindow w(FAKE_CLI,3000);
         auto state=w.findChild<QLabel *>("scheduleState");
         QSignalSpy done(&w,SIGNAL(scheduleFinished()));
         QSignalSpy started(&w,SIGNAL(scheduleStarted()));
         QVERIFY(w.load(slow,false));
-        trigger(w,"排程");
+        trigger(w,"计算排程");
         QTRY_COMPARE(started.count(),1);
         QVERIFY(w.load(broken,false));
-        trigger(w,"排程");
+        trigger(w,"计算排程");
         QTRY_VERIFY(state->text().contains("失败"));
         QCOMPARE(done.count(),0);
         QVERIFY(w.load(valid,false));
-        trigger(w,"排程");
+        trigger(w,"计算排程");
         QTRY_COMPARE(done.count(),1);
         QVERIFY(state->text().contains("完整"));
         QVERIFY(w.load(slow,false));
-        trigger(w,"排程");
+        trigger(w,"计算排程");
         QTRY_COMPARE(started.count(),4);
         w.close();
         QTest::qWait(100);
@@ -1576,7 +1770,7 @@ private slots:
             dialog->findChild<QLineEdit *>("name")->setText("只在内存编辑");
             dialog->accept();
         });
-        trigger("项目设置");
+        trigger("项目基本信息");
         QVERIFY(window->windowTitle().contains('*'));
         trigger("自动排程");
         trigger("撤销");
@@ -1619,37 +1813,29 @@ private slots:
         QSignalSpy finished(window.get(),SIGNAL(scheduleFinished()));
         trigger("自动排程");
         QTRY_COMPARE(finished.count(),1);
-        QTimer::singleShot(0,[&]{
-            auto *manager=qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            auto *list=manager->findChild<QTreeWidget *>();
-            list->setCurrentItem(list->topLevelItem(0));
-            for(auto *button:manager->findChildren<QPushButton *>())if(button->text()=="资源日历"){
-                QTimer::singleShot(0,[]{
-                    auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
-                    QCOMPARE(form->findChild<QLineEdit *>("dailyCapacity")->text(),"2");
-                    form->accept();
-                });
-                button->click();
-                list->setCurrentItem(list->topLevelItem(0));
-                QTimer::singleShot(0,[]{
-                    auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
-                    auto *month=form->findChild<QCalendarWidget *>();
-                    for(auto day:{QDate(2026,11,2),QDate(2026,12,1)}){
-                        month->setSelectedDate(day);
-                        for(auto *b:form->findChildren<QPushButton *>())if(b->text().startsWith("加入日期"))b->click();
-                    }
-                    auto *attendance=form->findChild<QComboBox *>("calendarMode");
-                    attendance->setCurrentIndex(attendance->findData("resting"));
-                    form->findChild<QLineEdit *>("calendarNote")->setText("调休");
-                    form->accept();
-                });
-                button->click();
-                QTest::qWait(360);
-                QCOMPARE(started.count(),1);
-            }
-            manager->accept();
-        });
         trigger("施工资源");
+        auto *list=window->findChild<QTreeWidget *>("resourceTree");
+        list->setCurrentItem(list->topLevelItem(0));
+        QTimer::singleShot(0,[]{
+            auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QCOMPARE(form->findChild<QLineEdit *>("dailyCapacity")->text(),"2");
+            form->accept();
+        });
+        trigger("资源日历");
+        list->setCurrentItem(list->topLevelItem(0));
+        QTimer::singleShot(0,[]{
+            auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            auto *month=form->findChild<QCalendarWidget *>();
+            for(auto day:{QDate(2026,11,2),QDate(2026,12,1)}){
+                month->setSelectedDate(day);
+                for(auto *b:form->findChildren<QPushButton *>())if(b->text().startsWith("加入日期"))b->click();
+            }
+            auto *attendance=form->findChild<QComboBox *>("calendarMode");
+            attendance->setCurrentIndex(attendance->findData("resting"));
+            form->findChild<QLineEdit *>("calendarNote")->setText("调休");
+            form->accept();
+        });
+        trigger("资源日历");
         QTRY_COMPARE(finished.count(),2);
         QCOMPARE(started.count(),2);
         trigger("保存");
@@ -1714,7 +1900,7 @@ private slots:
             });
             trigger(title);
         };
-        manage("工种与颜色","编辑",[](QWidget *form){
+        manage("工种管理","编辑",[](QWidget *form){
             form->findChild<QLineEdit *>("name")->setText("精装 木工");
             form->findChild<QLineEdit *>("color")->setText("#123456");
         });
@@ -1724,7 +1910,7 @@ private slots:
             form->findChild<QComboBox *>("to")->setCurrentIndex(2);
             form->findChild<QLineEdit *>("capacity")->setText("1.5");
         });
-        manage("约束关系","一对多",[](QWidget *form){
+        manage("任务依赖关系","一对多",[](QWidget *form){
             auto *choices=form->findChild<QListWidget *>();
             QCOMPARE(choices->count(),2);
             choices->item(1)->setCheckState(Qt::Checked);
@@ -1866,7 +2052,7 @@ private slots:
             click(dialog,"夜间");
             dialog->accept();
         });
-        pf::ui::projectSettings(nullptr,doc);
+        pf::ui::calendarEditor(nullptr,doc);
         QCOMPARE(doc.snapshot()->model.calendar.sessions.last().second,QTime(21,0));
         QVERIFY(doc.save().isEmpty());
         QVERIFY(reopened.open(path).isEmpty());
@@ -1964,7 +2150,7 @@ private slots:
             auto *tabs=window->findChild<QTabWidget *>();
             auto *state=window->findChild<QLabel *>("scheduleState");
             QVERIFY(tree && tabs && state);
-            trigger("排程");
+            trigger("计算排程");
             QTRY_VERIFY_WITH_TIMEOUT(state->text().contains("方案"),10000);
             auto folder=QString(UI_RENDER_DIRECTORY)+(qEnvironmentVariableIsSet("PF_TEST_HIDPI")?"/native-hidpi":"/native");
             QVERIFY(QDir().mkpath(folder));
@@ -2006,7 +2192,7 @@ private slots:
             };
             tree->setCurrentItem(tree->topLevelItem(0)->child(0));
             modal("编辑任务","task-editor");
-            modal("项目设置","project");
+            modal("项目基本信息","project");
             modal("项目日历","calendar");
             modal("工序库","templates");
             modal("现场空间","site");
@@ -2028,12 +2214,12 @@ private slots:
                 dialog->reject();
             });
             trigger("历史浏览器");
-            modal("施工资源","resources");
-            modal("约束关系","relations");
+            trigger("施工资源");
+            modal("任务依赖关系","relations");
             modal("通行路段","paths");
             modal("施工实绩","actuals");
-            modal("约束总览","constraints");
-            modal("工种与颜色","trades");
+            modal("全部排程约束","constraints");
+            modal("工种管理","trades");
             auto *search=window->findChild<QLineEdit *>("taskSearch");
             tree->topLevelItem(0)->setExpanded(false);
             search->setText("验收");
@@ -2048,11 +2234,17 @@ private slots:
                 auto *form=QApplication::activeModalWidget();
                 QCOMPARE(form->findChild<QDateTimeEdit *>("projectStart")->time(),QTime(8,0));
                 form->findChild<QLineEdit *>("name")->setText("施工 \"甲\"");
-                form->findChild<QDoubleSpinBox *>("crew_max_daily_hours")->setValue(0);
+                QVERIFY(!form->findChild<QDoubleSpinBox *>("crew_max_daily_hours"));
                 form->findChild<QDateTimeEdit *>("projectStart")->setTime(QTime(8,30,25));
                 form->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
             });
-            trigger("项目设置");
+            trigger("项目基本信息");
+            QTimer::singleShot(0,[]{
+                auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                form->findChild<QDoubleSpinBox *>("crew_max_daily_hours")->setValue(0);
+                form->accept();
+            });
+            trigger("排程设置");
             QCOMPARE(tabs->currentWidget(),single->parentWidget());
             QVERIFY(!tree->topLevelItem(0)->isExpanded());
             QVERIFY(!single->isEnabled());
@@ -2104,7 +2296,7 @@ private slots:
             for(auto *item:window->findChildren<QAction *>())if(item->text()==text)return item;
             return nullptr;
         };
-        auto *create=action("新增任务");
+        auto *create=action("新增同级任务");
         auto *save=action("保存");
         QVERIFY(create);
         QVERIFY(save);
@@ -2195,7 +2387,7 @@ private slots:
         QVERIFY(resourceTree);
         {
             QSignalSpy done(window.get(),SIGNAL(scheduleFinished()));
-            trigger("排程");
+            trigger("计算排程");
             QTRY_COMPARE(done.count(),1);
             auto row=rows->topLevelItem(0);
             QCOMPARE(QDateTime::fromString(row->text(3),Qt::ISODate).secsTo(
@@ -2232,7 +2424,7 @@ private slots:
         QVERIFY(doc.setDuration(9,75).isEmpty());
         QVERIFY(doc.save().isEmpty());
         QTRY_COMPARE(rows->topLevelItem(0)->text(2),"75");
-        trigger("排程");
+        trigger("计算排程");
         QTRY_VERIFY(!rows->topLevelItem(0)->text(4).isEmpty());
         QCOMPARE(tabs->currentIndex(),0);
         auto *gantt=window->findChild<GanttWidget *>("gantt");
@@ -2317,15 +2509,15 @@ private slots:
         pf::ui::viewArchive(window.get(),history);
         QVERIFY(cache.remove());
         QVERIFY(!doc.changedOnDisk());
-        trigger("排程");
+        trigger("计算排程");
         trigger("取消排程");
-        trigger("排程");
+        trigger("计算排程");
         tabs->setCurrentIndex(0);
         QTRY_COMPARE(published.count(),2);
         QTRY_VERIFY(!rows->topLevelItem(0)->text(4).isEmpty());
         QCOMPARE(tabs->currentIndex(),0);
         QCOMPARE(rows->topLevelItem(0)->text(4),pf::text::timestamp(expected.dates[9].finish));
-        trigger("设为基准");
+        trigger("将当前排程设为计划基线");
         trigger("保存");
         QVERIFY(doc.open(path).isEmpty());
         QVERIFY(doc.snapshot()->model.tasks.first().previousDates.has_value());
@@ -2396,7 +2588,7 @@ private slots:
             QVERIFY2(doc.bytes().contains(token),token);
         {
             QSignalSpy done(window.get(),SIGNAL(scheduleFinished()));
-            trigger("排程");
+            trigger("计算排程");
             QTRY_COMPARE(done.count(),1);
             auto *row=rows->topLevelItem(0);
             QCOMPARE(row->text(3),QString("2026-12-07T08:00"));

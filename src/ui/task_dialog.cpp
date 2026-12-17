@@ -80,7 +80,7 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     syncProcess_->setToolTip("把当前单位、单位/班组小时和效率写入“所属工序”的产能标准，之后引用该工序的任务沿用");
     trade_=new QComboBox;trade_->setObjectName("taskTrade");for(const auto &trade:options.trades)trade_->addItem(trade.name,trade.name);trade_->setEditable(true);if(trade_->findData(task.trade)<0)trade_->addItem(task.trade,task.trade);trade_->setCurrentIndex(trade_->findData(task.trade));
     crewRequirement_=new QLabel;crewRequirement_->setObjectName("crewRequirement");crewRequirement_->setWordWrap(true);
-    independentCrew_=new QCheckBox("独立班组");
+    independentCrew_=new QCheckBox("不参与共享班组调度");
     independentCrew_->setObjectName("independentCrew");
     independentCrew_->setChecked(task.independentCrew);
     independentCrew_->setToolTip("勾选后，此任务不参与班组分配及班组资源计算");

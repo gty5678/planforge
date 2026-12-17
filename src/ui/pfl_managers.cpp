@@ -124,7 +124,7 @@ void forms::removeTemplate(QDialog &dialog,ProjectDocument &doc,const Record &r)
     }
 }
 
-void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selected,int focusLine,std::function<void(Record)> locate){
+void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selected,int focusLine,std::function<void(Record)> locate,QString taskKey){
     if(!doc.snapshot())return;
     if(selected=="+"){editBusiness(parent,doc,section,{});return;}
     if(!selected.isEmpty()){
@@ -135,7 +135,7 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
         return;
     }
     QDialog dialog(parent);
-    dialog.setWindowTitle(titles.value(section));
+    dialog.setWindowTitle(titles.value(section)+(taskKey.isEmpty()?QString():" · "+taskKey));
     auto *layout=new QVBoxLayout(&dialog);
     auto *filter=new QLineEdit;
     filter->setPlaceholderText("搜索名称、编号或属性");
@@ -199,7 +199,7 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
             auto *item=new QTreeWidgetItem(list,cells);
             if(!record){
                 item->setFlags(Qt::ItemIsEnabled);
-                item->setToolTip(2,"请从约束总览定位并编辑来源规则");
+                item->setToolTip(2,"请从全部排程约束定位并编辑来源规则");
                 return;
             }
             if(section=="TRADES")item->setForeground(0,QColor(value(*record,"color")));
@@ -208,6 +208,7 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
             entries.append(*record);
         };
         for(const auto &r:doc.records())if(r.at.section==section){
+            if(!taskKey.isEmpty() && value(r,"@id")!=taskKey && value(r,"@to")!=taskKey)continue;
             auto get=[&](QString key,QString fallback={}){
                 return r.fields.contains(key)?value(r,key):fallback;
             };
@@ -260,7 +261,8 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
             auto input=doc.snapshot();
             QMap<int,QString> tasks;
             for(const auto &a:input->model.tasks)tasks[a.id]=names.value(activityId(a));
-            for(const auto &d:input->model.dependencies)if(d.templateRelationId || d.workTemplateStepRelationId)
+            for(const auto &d:input->model.dependencies)if((d.templateRelationId || d.workTemplateStepRelationId) &&
+                (taskKey.isEmpty() || taskKey=="T"+QString::number(d.predecessor) || taskKey=="T"+QString::number(d.successor)))
                 append({tasks[d.predecessor],tasks[d.successor],d.templateRelationId?"工序继承":"步骤继承",
                         displayValue(d.category),QString::number(d.lagDays),displayValue(token(d.calendar))},nullptr);
         }
@@ -287,11 +289,11 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
         });
         return b;
     };
-    button("新增",[&](int){editBusiness(&dialog,doc,section,{});});
-    if(section.startsWith("ACTUAL") || section.startsWith("SPACE_") ||
-       section=="MATERIAL_DEMANDS" || section=="DELIVERIES" || section=="REQUIREMENTS")
+    button("新增",[&](int){editBusiness(&dialog,doc,section,{},nullptr,taskKey);});
+    if(taskKey.isEmpty() && (section.startsWith("ACTUAL") || section.startsWith("SPACE_") ||
+       section=="MATERIAL_DEMANDS" || section=="DELIVERIES" || section=="REQUIREMENTS"))
         button("批量新增",[&](int){batchSite(&dialog,doc,section);});
-    if(section=="DEPENDENCIES"){
+    if(section=="DEPENDENCIES" && taskKey.isEmpty()){
         button("作业面串联",[&](int){sequenceDialog(&dialog,doc);})->setObjectName("addWorkfaceSequence");
         button("一对多",[&](int){batchLinks(&dialog,doc,false);});
         button("多对一",[&](int){batchLinks(&dialog,doc,true);});
@@ -315,10 +317,7 @@ void manage(QWidget *parent,ProjectDocument &doc,QString section,QString selecte
         }
         auto r=entries[i];
         if(section=="ROUTES" || section=="PROCESSES"){removeTemplate(dialog,doc,r);return;}
-        QStringList refs;
-        if(section=="RESOURCES")for(const auto &row:doc.records())if(row.at.section!=section)
-            for(const auto &field:row.fields)if(!field.quoted && field.value==r.at.entity)
-                refs<<row.at.section+" "+row.at.entity;
+        const auto refs=section=="RESOURCES"?resourceReferences(doc,r.at.entity):QStringList{};
         if(!refs.empty()){QMessageBox::information(&dialog,"请先处理资源引用",refs.join("\n"));return;}
         if(QMessageBox::question(&dialog,"删除确认","删除"+titles.value(section)+" "+r.at.entity+" "+value(r,"name")+"？")!=QMessageBox::Yes)return;
         checked(&dialog,section=="TRADES"?doc.changeTrade(rev,value(r,"name"),{},{},0):doc.applyChanges(rev,{{r,{}}}));

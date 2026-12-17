@@ -83,7 +83,7 @@ void overview(QWidget *parent,ProjectDocument &doc){
     auto input=doc.snapshot();
     if(!input)return;
     QDialog dialog(parent);
-    dialog.setWindowTitle("约束总览 · 双击定位来源");
+    dialog.setWindowTitle("全部排程约束 · 双击定位来源");
     auto *layout=new QVBoxLayout(&dialog);
     auto *type=new QComboBox;
     type->addItem("全部");

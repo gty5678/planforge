@@ -122,13 +122,13 @@ SourceTools::SourceTools(QWidget *parent):QWidget(parent){
         if(edit->textCursor().hasSelection())query->setText(edit->textCursor().selectedText().replace(QChar::ParagraphSeparator,'\n'));
         query->setFocus();query->selectAll();invalidateSearch(0);
     };
-    button("查找",[find]{find(false);});
+    button("查找",[find]{find(false);})->setObjectName("sourceSearch");
     button("替换",[find]{find(true);});
     button("补全",[this]{complete();})->setToolTip("Ctrl+Space · 仅显式记录，草稿索引可能不完整");
     button("定位图形界面",[this]{if(locate)locate(edit->textCursor().blockNumber()+1);});
     button("草稿差异",[this]{if(draft)draft();});
     button("最近事务",[this]{if(transaction)transaction();});
-    button("格式化文档",[this]{if(format)format();});
+    button("格式化文档",[this]{if(format)format();})->setObjectName("sourceFormat");
     row->addStretch();
     shortcut(QKeySequence::Find,[find]{find(false);});
     shortcut(QKeySequence("Ctrl+H"),[find]{find(true);});

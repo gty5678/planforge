@@ -73,7 +73,7 @@ static void transfer(QWidget *parent,ProjectDocument &doc,const ProjectDocument 
     if(!changes.empty())checked(parent,doc.applyChanges(rev,changes));
 }
 
-static void libraryDialog(QWidget *parent,ProjectDocument &project,bool create){
+void libraryDialog(QWidget *parent,ProjectDocument &project,bool create){
     auto base=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/libraries";
     QDir().mkpath(base);
     auto file=create?QFileDialog::getSaveFileName(parent,"新建公共库",base+"/公共库.pfl","PFL (*.pfl)"):
@@ -97,7 +97,7 @@ static void libraryDialog(QWidget *parent,ProjectDocument &project,bool create){
     layout->addWidget(path);
     dialog.setWindowTitle("公共工序库");
     action("浏览与编辑工序",[&]{catalogWorkspace(&dialog,library,false,{});});
-    action("工种与颜色",[&]{manage(&dialog,library,"TRADES");});
+    action("工种管理",[&]{manage(&dialog,library,"TRADES");});
     action("选择库工序复制到当前工程",[&]{transfer(&dialog,project,library);});
     action("选择工程工序复制到库",[&]{transfer(&dialog,library,project);});
     action("保存公共库",[&]{checked(&dialog,library.save());});
@@ -490,7 +490,12 @@ QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::fun
             item->setZValue(match?2:1);
         }
     });
+    const auto initialDepth=doc.undoDepth();
+    auto *undo=button(footer,"撤销上一次操作",[&]{
+        if(doc.undoDepth()>initialDepth && doc.undo())refresh();
+    });
     refresh=[&]{
+        undo->setEnabled(doc.undoDepth()>initialDepth);
         for(auto &reload:refreshPages)reload();
         auto previous=id();
         QSignalBlocker block(list);
@@ -519,8 +524,7 @@ QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::fun
         button(footer,"新建公共库",[&]{libraryDialog(&dialog,doc,true);refresh();});
     }
     if(!instantiate)pages->setTabText(0,"公共库 · "+QFileInfo(doc.filePath()).fileName());
-    auto initial=doc.bytes();
-    button(footer,"撤销本次编辑",[&]{if(doc.bytes()!=initial && doc.undo())refresh();});
+
     footer->addStretch();
     button(footer,"关闭",[&]{dialog.accept();});
     refresh();

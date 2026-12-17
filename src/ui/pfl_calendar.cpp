@@ -1,5 +1,5 @@
 #include "pfl_form_p.h"
-#include <QIntValidator>
+#include <QTabWidget>
 #include <QRegularExpression>
 
 namespace pf::ui {
@@ -19,6 +19,11 @@ QString calendarKey(QString section,QString id,QString date){
 }
 }
 void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
+    if(resource.isEmpty())projectSettings(parent,doc,SettingsPage::Calendar);
+    else calendarDialog(parent,doc,resource,nullptr,{});
+}
+void forms::calendarDialog(QWidget *parent,ProjectDocument &doc,QString resource,QWidget *regular,
+                           std::function<bool(QVector<Change> &)> collect){
     auto input=doc.snapshot();
     if(!input)return;
     auto source=doc.records();
@@ -36,6 +41,19 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
     CalendarDialog dialog(parent);
     dialog.setWindowTitle(project?"项目日历":"资源日历 · "+resource);
     auto *layout=new QVBoxLayout(&dialog);
+    auto *outer=layout;
+    auto *tabs=new QTabWidget(&dialog);
+    if(regular){
+        outer->addWidget(tabs);
+        tabs->addTab(regular,"工作日、班次与噪音");
+    }else tabs->hide();
+    auto *exceptions=new QWidget;
+    auto *scroll=new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(exceptions);
+    if(regular)tabs->addTab(scroll,"日期例外");
+    else outer->addWidget(scroll);
+    layout=new QVBoxLayout(exceptions);
     auto *form=new QFormLayout;
     layout->addLayout(form);
     auto *month=new QCalendarWidget;
@@ -128,7 +146,7 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Ok)->setText("确定");
     buttons->button(QDialogButtonBox::Cancel)->setText("取消");
-    layout->addWidget(buttons);
+    outer->addWidget(buttons);
 
     auto selectedDays=[&]{
         QStringList result;
@@ -240,7 +258,7 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
         updateSummary();
     });
     auto connectEditor=[&](QLineEdit *edit,QComboBox *mode){
-        QObject::connect(edit,&QLineEdit::textEdited,&dialog,[&,edit,mode]{
+        QObject::connect(edit,&QLineEdit::textEdited,&dialog,[&,mode]{
             if(loading)return;
             if(mode->currentData().toString()!="set"){
                 QSignalBlocker block(mode);
@@ -248,7 +266,7 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
             }
             updateSummary();
         });
-        QObject::connect(edit,&QLineEdit::textChanged,&dialog,[&,edit,mode]{
+        QObject::connect(edit,&QLineEdit::textChanged,&dialog,[&,mode]{
             if(loading)return;
             if(mode->currentData().toString()=="keep"){
                 QSignalBlocker block(mode);
@@ -261,10 +279,23 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
     if(!project)connectEditor(capacity,capacityMode);
 
     auto finish=[&]{dialog.QDialog::accept();};
+    auto submit=[&](QVector<Change> changes){
+        if(collect && !collect(changes)){tabs->setCurrentIndex(0);return;}
+        if(changes.isEmpty()){
+            finish();
+            return;
+        }
+        const auto errors=doc.applyChanges(rev,changes);
+        if(!errors.isEmpty()){
+            QMessageBox::warning(&dialog,"无法提交批量日历",errors.first().message);
+            return;
+        }
+        finish();
+    };
     auto commit=[&]{
         const auto list=selectedDays();
         if(list.isEmpty()){
-            finish();
+            submit({});
             return;
         }
         const auto attendance=attendanceMode->currentData().toString();
@@ -272,7 +303,7 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
         const auto noteAction=noteMode->currentData().toString();
         const auto noteValue=note->text();
         if(attendance=="keep" && cap=="keep" && noteAction=="keep"){
-            finish();
+            submit({});
             return;
         }
         int capValue=0;
@@ -375,16 +406,7 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
             if(hasAfter)change.after=after;
             changes.append(change);
         }
-        if(changes.isEmpty()){
-            finish();
-            return;
-        }
-        const auto errors=doc.applyChanges(rev,changes);
-        if(!errors.isEmpty()){
-            QMessageBox::warning(&dialog,"无法提交批量日历",errors.first().message);
-            return;
-        }
-        finish();
+        submit(changes);
     };
     dialog.onSubmit=commit;
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{dialog.accept();});

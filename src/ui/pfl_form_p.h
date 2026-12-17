@@ -28,6 +28,7 @@ namespace pf::ui {
 using namespace text;
 namespace forms {
 using Change=ProjectDocument::Change;
+void calendarDialog(QWidget *,ProjectDocument &,QString,QWidget *,std::function<bool(QVector<Change> &)>);
 inline bool checked(QWidget *parent,const QVector<Diagnostic> &errors){
     if(errors.empty())return true;
     QMessageBox::warning(parent,"无法提交",errors.first().message);
@@ -135,21 +136,33 @@ public:
             else put(r,key,box->currentText());
         });
     }
+    void readFields(){for(auto &f:collect)f();}
     bool submit(){
         if(exec()!=Accepted)return false;
-        for(auto &f:collect)f();
+        readFields();
         return true;
     }
 };
 inline const QMap<QString,QString> titles{
-    {"TRADES","工种与颜色"},{"RESOURCES","施工资源"},{"PROCESSES","工序库"},{"WORK_STEPS","模板步骤"},
-    {"PROCESS_LINKS","工序衔接"},{"STEP_LINKS","步骤关系"},{"DEPENDENCIES","完成后开始（FS）"},
+    {"TRADES","工种管理"},{"RESOURCES","施工资源"},{"PROCESSES","工序库"},{"WORK_STEPS","模板步骤"},
+    {"PROCESS_LINKS","工序衔接"},{"STEP_LINKS","步骤关系"},{"DEPENDENCIES","任务依赖关系 · 完成后开始（FS）"},
     {"PATH_NODES","路径节点"},{"PATH_SEGMENTS","通行路段"},{"ROUTES","运输路线"},{"ROUTE_STEPS","路线步骤"},
     {"ACTUALS","施工实绩"},{"ACTUAL_WORK","实际工作区间"},{"ACTUAL_OCCUPANCY","实际占用"},
     {"REQUIREMENTS","资源需求"},{"MATERIALS","材料库存"},{"MATERIAL_DEMANDS","材料需求"},
     {"DELIVERIES","到货"},{"ACTUAL_CONSUMPTION","实际消耗"},{"SPACE_STATE","空间状态"},
     {"SPACE_EFFECTS","完成效果"},{"SPACE_CONDITIONS","空间前提"}
 };
+inline QStringList resourceReferences(const ProjectDocument &doc,const QString &id){
+    QStringList refs;
+    for(const auto &r:doc.records())if(r.at.section!="RESOURCES")
+        for(const auto &field:r.fields)if(!field.quoted && field.value==id)
+            refs<<r.at.section+" "+r.at.entity;
+    return refs;
+}
+inline bool confirmDisable(QWidget *parent,const ProjectDocument &doc,const QString &id){
+    return QMessageBox::question(parent,"停用资源","停用 "+id+" 可能使任务无法排程。确认继续？\n"+
+        resourceReferences(doc,id).join("\n"),QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Yes;
+}
 void removeTemplate(QDialog &,ProjectDocument &,const Record &);
 void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr,QString owner={});
 void batchSite(QWidget *,ProjectDocument &,QString);

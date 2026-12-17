@@ -8,6 +8,7 @@
 #include "appearance.h"
 #include "icons.h"
 #include <QMenuBar>
+#include <QPlainTextEdit>
 #include <QScrollBar>
 #include <QProgressBar>
 #include <QToolButton>
@@ -155,7 +156,9 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     tabs->addTab(addPage(gantt,chartBars.value(gantt)),"横道图");
     tabs->addTab(addPage(network,chartBars.value(network)),"双代号时标网络图");
     tabs->addTab(addPage(single,chartBars.value(single)),"单代号时标网络图");
-    tabs->addTab(resourcesView,"施工资源");
+    auto *resourceBar=new QToolBar("施工资源",this);
+    resourceBar->setObjectName("resourceBar");
+    tabs->addTab(addPage(resourcesView,resourceBar),"施工资源");
     records->setHeaderLabels({"分区","字段"});
     records->setColumnWidth(0,220);
     tabs->addTab(records,"工程记录");
@@ -200,7 +203,16 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         if(!source->locateRecord(r)){statusBar()->showMessage("尚未应用或无法唯一定位",5000);return;}
         showPage(source);
     };
-    source->navigate=[this,showSource](const text::Record &r){
+    auto revealResource=[this,resourceBar](QTreeWidgetItem *item){
+        if(item->isHidden()){
+            resourceBar->findChild<QLineEdit *>("resourceSearch")->clear();
+            resourceBar->findChild<QComboBox *>("resourceCategory")->setCurrentIndex(0);
+        }
+        showPage(resourcesView);
+        resourcesView->setCurrentItem(item);
+        resourcesView->scrollToItem(item);
+    };
+    source->navigate=[this,showSource,revealResource](const text::Record &r){
         if(editing)return;
         auto s=r.at.section,id=r.at.entity;
         if(s=="TASKS" || s=="EVENTS"){
@@ -212,7 +224,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             for(int i=0;i<resourcesView->topLevelItemCount();++i){
                 auto item=resourcesView->topLevelItem(i);
                 if(item->data(0,Qt::UserRole).toString()!=id)continue;
-                showPage(resourcesView);resourcesView->setCurrentItem(item);resourcesView->scrollToItem(item);return;
+                revealResource(item);return;
             }
             statusBar()->showMessage("推导资源池中没有独立条目",5000);
         }else if(s=="PROCESSES" || s=="DEPENDENCIES"){
@@ -279,11 +291,11 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     source->renamed=[this]{refresh();};
     source->discard=[this]{source->sync(true);};
     analysis->setObjectName("scheduleAnalysis");
-    connect(analysis,&QTreeWidget::itemActivated,this,[this](QTreeWidgetItem *item,int column){
+    connect(analysis,&QTreeWidget::itemActivated,this,[this,revealResource](QTreeWidgetItem *item,int column){
         auto resource=item->data(3,Qt::UserRole).toString();
         if(column==3 && !resource.isEmpty()){
             auto found=resourcesView->findItems(resource,Qt::MatchExactly);
-            if(!found.empty()){showPage(resourcesView);resourcesView->setCurrentItem(found.first());return;}
+            if(!found.empty()){revealResource(found.first());return;}
         }
         auto key=item->data(0,Qt::UserRole).toString();
         for(auto *task:taskRows)if(task->text(0)==key){
@@ -299,8 +311,35 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         action();
         if(doc.revision()!=rev)refresh();
     };
+    auto *editingMenu=menuBar()->addMenu("编辑");
     auto *settings=menuBar()->addMenu("项目");
-    settings->addAction("项目设置",this,[=,this]{run([this]{projectSettings(this,doc);});})->setObjectName("projectSettings");
+    auto *history=menuBar()->addMenu("排程");
+    auto *viewMenu=menuBar()->addMenu("视图");
+    auto *business=menuBar()->addMenu("业务管理");
+    auto *tools=menuBar()->addMenu("工具");
+    for(int i=0;i<tabs->count();++i)
+        viewMenu->addAction(tabs->tabText(i),this,[this,i]{tabs->setCurrentIndex(i);});
+    viewMenu->addSeparator();
+    taskBar->setWindowTitle("任务工具栏");
+    resourceBar->setWindowTitle("资源工具栏");
+    viewMenu->addAction(taskBar->toggleViewAction());
+    viewMenu->addAction(resourceBar->toggleViewAction());
+    auto *advanced=tools->addMenu("高级工程记录");
+    advanced->addAction("查看工程记录",this,[this]{showPage(records);});
+    auto sourceCommand=[this](QMenu *menu,QString title,QString key){
+        return menu->addAction(title,this,[this,key]{
+            showPage(source);
+            source->findChild<QPushButton *>(key)->click();
+        });
+    };
+    validateDraft=sourceCommand(tools,"PFL 校验","sourceValidate");
+    validateDraft->setObjectName("validateDraft");
+    sourceCommand(tools,"格式化 PFL","sourceFormat");
+    auto *library=tools->addMenu("公共工序库");
+    for(bool create:{false,true})library->addAction(create?"新建公共库":"打开公共库",this,[=,this]{
+        run([=,this]{libraryDialog(this,doc,create);});
+    });
+    settings->addAction("项目基本信息",this,[=,this]{run([this]{projectSettings(this,doc);});})->setObjectName("projectSettings");
     settings->addAction("项目日历",this,[=,this]{run([this]{calendarEditor(this,doc);});})->setObjectName("projectCalendar");
     auto group=[=,this](QMenu *menu,QList<QPair<QString,QString>> items){
         for(auto [title,key]:items)menu->addAction(title,this,[=,this]{
@@ -316,32 +355,33 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             }else run([=,this]{manage(this,doc,key,{},0,showSource);});
         })->setObjectName(key);
     };
-    settings->addAction("约束总览",this,[=,this]{run([this]{overview(this,doc);});})->setObjectName("constraints");
-    group(settings,{{"工种与颜色","TRADES"},{"施工资源","RESOURCES"},{"约束关系","DEPENDENCIES"}});
-    group(menuBar()->addMenu("工序模板"),{{"工序库","PROCESSES"},{"工序衔接","PROCESS_LINKS"},
+    business->addAction("全部排程约束",this,[=,this]{run([this]{overview(this,doc);});})->setObjectName("constraints");
+    group(settings,{{"工种管理","TRADES"}});
+    group(business,{{"任务依赖关系","DEPENDENCIES"}});
+    group(business->addMenu("工序模板"),{{"工序库","PROCESSES"},{"工序衔接","PROCESS_LINKS"},
         {"模板步骤","WORK_STEPS"},{"步骤关系","STEP_LINKS"}});
-    group(menuBar()->addMenu("路径与空间"),{{"现场空间","SITE"},{"路径节点","PATH_NODES"},{"通行路段","PATH_SEGMENTS"},
+    group(business->addMenu("路径与空间"),{{"现场空间","SITE"},{"路径节点","PATH_NODES"},{"通行路段","PATH_SEGMENTS"},
         {"运输路线","ROUTES"},{"路线步骤","ROUTE_STEPS"},{"空间状态","SPACE_STATE"},
         {"空间前提","SPACE_CONDITIONS"},{"完成效果","SPACE_EFFECTS"}});
-    auto *site=menuBar()->addMenu("现场");
-    auto *production=site->addAction("选中任务的工期与工作量…",this,[this]{
-        if(auto *item=rows->currentItem())editTask(item->data(0,Qt::UserRole).toInt());
+    auto *site=business->addMenu("现场");
+    site->addAction("现场进度设置",this,[=,this]{run([this]{projectSettings(this,doc,SettingsPage::Progress);});});
+    auto *production=site->addAction("工期与生产率",this,[this]{
+        if(auto *item=rows->currentItem())editTask(item->data(0,Qt::UserRole).toInt(),{},"durationValue");
     });
     production->setObjectName("taskWorkload");
-    production->setEnabled(false);
-    connect(rows,&QTreeWidget::currentItemChanged,this,[production](QTreeWidgetItem *item){
-        production->setEnabled(item && item->data(0,Qt::UserRole).isValid());
-    });
     group(site,{{"施工实绩","ACTUALS"},{"实际工作区间","ACTUAL_WORK"},{"资源需求","REQUIREMENTS"},
         {"实际占用","ACTUAL_OCCUPANCY"},{"材料库存","MATERIALS"},{"材料需求","MATERIAL_DEMANDS"},
         {"到货","DELIVERIES"},{"实际消耗","ACTUAL_CONSUMPTION"}});
-    settings->addAction("外部进程时限…",this,[this]{
+    auto *preferences=editingMenu->addAction("应用偏好…",this,[this]{
         bool accepted=false;
-        int minutes=QInputDialog::getInt(this,"应用偏好","排程、展示或比较的单次进程时限（分钟，比较两侧共用，0 不限制）",
+        int minutes=QInputDialog::getInt(this,"应用偏好","单次计算运行时限（分钟，比较两侧共用，0 不限制）",
             SolverProcess::runtimeMinutes(),0,35791,1,&accepted);
         if(accepted)QSettings().setValue("solver/runtimeMinutes",minutes);
     });
-    auto *history=menuBar()->addMenu("结果历史");
+    preferences->setMenuRole(QAction::PreferencesRole);
+    auto *scheduleSettings=history->addAction("排程设置",this,[=,this]{
+        run([this]{projectSettings(this,doc,SettingsPage::Schedule);});
+    });
     history->addAction("方案比较…",this,[=,this]{run([this]{compareProject(this,doc,{},solver.options());});});
     history->addAction("历史浏览器",this,[=,this]{run([&]{browseHistory(this,doc,path,current);});});
     auto *archive=history->addAction("归档当前快照",this,[this]{
@@ -353,7 +393,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         try{archiveResult(file,doc.bytes(),*current,path);}
         catch(const std::exception &e){QMessageBox::warning(this,"归档失败",QString::fromUtf8(e.what()));}
     });
-    connect(history,&QMenu::aboutToShow,this,[this,archive]{archive->setEnabled(current.has_value());});
+
     history->addAction("查看只读归档",this,[this]{
         auto file=QFileDialog::getOpenFileName(this,"查看只读归档",{},"JSON (*.json)");
         if(file.isEmpty())return;
@@ -361,15 +401,20 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         catch(const std::exception &e){QMessageBox::warning(this,"读取失败",QString::fromUtf8(e.what()));}
     });
     auto *help=menuBar()->addMenu("帮助");
-    help->addAction("PFL 编辑与排程",this,[this]{
+    help->addAction("快速入门",this,[this]{
         QMessageBox::information(this,"PFL 工程",
-            "先打开或新建工程。在项目菜单设置日历、资源和约束，双击任务或资源编辑。\n\n"
+            "先打开或新建工程。在项目菜单设置日历，在施工资源页维护资源，在业务管理中查看约束，双击任务或资源编辑。\n\n"
             "日期示例 2026-10-01，时刻示例 2026-10-01T08:30:15。班次用英文逗号分隔。"
             "项目日历优先于资源出勤设置。\n\n"
-            "自动排程只更新内存结果。Ctrl+S 保存工程，设为基准才会写入计划基线。"
-            "文件菜单中的结果与当前路径及输入绑定，结果历史菜单可归档输入快照。\n\n"
+            "自动排程只更新内存结果。Ctrl+S 保存工程，将当前排程设为计划基线会写入 PFL。数据日期（实绩截止日）在业务管理 → 现场设置。"
+            "排程菜单中的结果与当前路径及输入绑定，历史浏览器可归档输入快照。\n\n"
             "切换图表后用滚轮缩放，中键拖动。控制链表示本次排程的控制原因。");
     })->setShortcut(QKeySequence::HelpContents);
+    help->addAction("语言规范",this,[this]{source->showHelp();});
+    help->addAction("示例",this,[this]{source->showHelp(true);});
+    help->addAction("关于 Planforge",this,[this]{
+        QMessageBox::about(this,"关于 Planforge","Planforge · PFL 施工计划与排程");
+    })->setMenuRole(QAction::AboutRole);
     auto *projectBar=addToolBar("工程");
     projectBar->setMovable(false);
     projectBar->setIconSize(QSize(16,16));
@@ -378,9 +423,11 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         action->setIcon(actionIcon(icon));
         bar->addAction(action);
     };
-    files->addAction("新建",this,[this]{choose(true);})->setShortcut(QKeySequence::New);
-    files->addAction("打开",this,[this]{choose(false);})->setShortcut(QKeySequence::Open);
-    files->addAction("检查外部修改…",this,[this]{if(!editing)externalChange();});
+    auto *createFile=files->addAction("新建",this,[this]{choose(true);});
+    createFile->setShortcut(QKeySequence::New);
+    auto *openFile=files->addAction("打开",this,[this]{choose(false);});
+    openFile->setShortcut(QKeySequence::Open);
+    auto *external=files->addAction("检查外部修改…",this,[this]{if(!editing)externalChange();});
     auto *save=files->addAction("保存",this,[this]{
         if(!path.isEmpty() && applyDraft() && ok(doc.save())){
             watch();
@@ -389,13 +436,20 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     });
     save->setShortcut(QKeySequence::Save);
     source->changed=[this,save]{
+        validateDraft->setEnabled(source->findChild<QPushButton *>("sourceValidate")->isEnabled());
         title();
         if(!source->dirty() && pending==context() && !replan.isActive())replan.start();
         save->setText(source->dirty()?"应用并保存":"保存");
     };
-    files->addAction("另存为",this,[this]{saveCopy();})->setShortcut(QKeySequence::SaveAs);
+    auto *saveAs=files->addAction("另存为",this,[this]{saveCopy();});
+    saveAs->setShortcut(QKeySequence::SaveAs);
     auto *menu=new QMenu(this);
-    files->addAction("最近")->setMenu(menu);
+    menu->setTitle("最近");
+    files->insertMenu(save,menu);
+    files->addAction(external);
+    files->addAction("退出",this,&QWidget::close)->setShortcut(QKeySequence::Quit);
+    projectBar->addActions({createFile,openFile,save});
+    projectActions={save,saveAs,external};
     connect(menu,&QMenu::aboutToShow,this,[this,menu]{
         menu->clear();
         for(const auto &file:QSettings().value("recentPfl").toStringList())
@@ -404,18 +458,28 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     finishCard->setObjectName("projectFinish");
 
     auto projectHistory=[this](bool undo){
+        if(currentPageContent()==source && source->localSession()){
+            auto *editor=source->findChild<QPlainTextEdit *>("pflSource");
+            if(undo)editor->undo();else editor->redo();
+            return;
+        }
         if(!resolveDraft())return;
         if(source->localSession())source->sync(true);
         source->history(undo);
     };
     projectBar->addAction("撤销",this,[projectHistory]{projectHistory(true);})->setShortcut(QKeySequence::Undo);
     projectBar->addAction("重做",this,[projectHistory]{projectHistory(false);})->setShortcut(QKeySequence::Redo);
+    for(auto *a:projectBar->actions().mid(3)){
+        editingMenu->insertAction(preferences,a);
+        projectActions<<a;
+    }
     auto *bar=taskBar;
     depth->setRange(0,100);
     depth->setObjectName("taskDepth");
     depth->setSpecialValueText("全部层级");
     depth->setPrefix("层级 ");
     bar->addWidget(depth);
+    bar->addAction("重新应用当前层级",this,[this]{applyDepth();})->setObjectName("applyDepth");
     connect(depth,&QSpinBox::valueChanged,this,[this]{applyDepth();});
     bar->addAction(actionIcon("expand"),"展开",this,[this]{depth->setValue(0);applyDepth();});
     bar->addAction(actionIcon("collapse"),"收起",this,[this]{depth->setValue(1);applyDepth();});
@@ -423,7 +487,29 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     search->setObjectName("taskSearch");
     search->setMaximumWidth(320);
     search->setPlaceholderText("任务名称 · 回车定位");
-    bar->addWidget(search);
+    bar->insertWidget(bar->actions().first(),search);
+    auto *find=editingMenu->addAction("查找",this,[=,this]{
+        if(currentPageContent()==source){source->findChild<QPushButton *>("sourceSearch")->click();return;}
+        auto *field=search;
+        if(currentPageContent()==resourcesView){
+            resourceBar->show();
+            field=resourceBar->findChild<QLineEdit *>("resourceSearch");
+        }
+        else if(currentPageContent()==timePage)field=timelineFilter;
+        else {showPage(rows);taskBar->show();}
+        if(!field->isVisible()){
+            bool accepted=false;
+            auto query=QInputDialog::getText(this,"查找",field->placeholderText(),QLineEdit::Normal,field->text(),&accepted);
+            if(accepted){field->setText(query);field->returnPressed();}
+        }else{field->setFocus();field->selectAll();}
+    });
+    editingMenu->insertAction(preferences,find);
+    projectActions<<find;
+    auto findShortcut=[this,find]{
+        find->setShortcut(currentPageContent()==source?QKeySequence():QKeySequence(QKeySequence::Find));
+    };
+    connect(tabs,&QTabWidget::currentChanged,this,findShortcut);
+    findShortcut();
     connect(search,&QLineEdit::returnPressed,this,[=,this]{
         auto hits=rows->findItems(search->text(),Qt::MatchContains|Qt::MatchRecursive,1);
         if(!hits.isEmpty()){
@@ -434,15 +520,15 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             rows->scrollToItem(rows->currentItem());
         }
     });
-    bar->addAction(actionIcon("task_add"),"新增任务",this,[this]{
+    auto *sibling=bar->addAction(actionIcon("task_add"),"新增同级任务",this,[this]{
         auto *item=rows->currentItem();
         if(item && item->parent())editTask(0,item->parent()->data(0,Qt::UserRole).toInt());
         else editTask();
     });
-    auto *child=bar->addAction(actionIcon("subtask_add"),"新增子项",this,[this]{
+    auto *child=bar->addAction(actionIcon("subtask_add"),"新增子任务",this,[this]{
         if(auto *item=rows->currentItem())editTask(0,item->data(0,Qt::UserRole).toInt());
     });
-    auto *remove=bar->addAction(actionIcon("delete"),"删除子树",this,[this]{
+    auto *remove=bar->addAction(actionIcon("delete"),"删除任务及其子任务",this,[this]{
         if(!resolveDraft(true) || !rows->currentItem())return;
         auto before=context();
         auto recordsToRemove=doc.subtreeRecords(rows->currentItem()->data(0,Qt::UserRole).toInt());
@@ -458,8 +544,6 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
                 QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Yes &&
                 before==context() && ok(doc.applyChanges(before.revision,changes,"删除任务子树")))refresh();
     });
-    child->setEnabled(false);
-    remove->setEnabled(false);
     rows->moveRequested=[this](int id,auto parent,auto before){
         if(!resolveDraft(true))return;
         auto rev=doc.revision();
@@ -469,13 +553,8 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         auto *item=rows->currentItem();
         if(item && item->data(0,Qt::UserRole).isValid())editTask(item->data(0,Qt::UserRole).toInt());
     });
-    edit->setEnabled(false);
-    connect(rows,&QTreeWidget::currentItemChanged,this,[edit,child,remove](QTreeWidgetItem *item){
-        child->setEnabled(item && item->text(0).startsWith('T'));
-        remove->setEnabled(item!=nullptr);
-        edit->setEnabled(item && item->data(0,Qt::UserRole).isValid());
-    });
-    bar->addAction("新增资源",this,[=,this]{run([this]{manage(this,doc,"RESOURCES","+");});});
+    bar->insertActions(bar->actions().first(),{sibling,child,edit,remove});
+    setupResources(resourceBar);
 
     automatic=projectBar->addAction("自动排程");
     automatic->setCheckable(true);
@@ -495,49 +574,51 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     cancelAction=projectBar->addAction("取消排程",this,[this]{solver.cancel();setPending(false);cancelAction->setEnabled(false);state->setText(current?"已取消 · 保留有效方案":"已取消");});
     connect(cancelAction,&QAction::changed,busy,[this,busy]{busy->setVisible(cancelAction->isEnabled());});
     cancelAction->setEnabled(false);
-    approveAction=projectBar->addAction("设为基准",this,[this]{if(resolveDraft(true) && current && ok(doc.approve(*current)))refresh();});
+    approveAction=history->addAction("将当前排程设为计划基线",this,[this]{if(resolveDraft(true) && current && ok(doc.approve(*current)))refresh();});
+    approveAction->setToolTip("将当前排程写入 PFL 的 PREVIOUS_PLAN，可撤销");
+    approveAction->setStatusTip("将当前排程写入 PFL 的 PREVIOUS_PLAN，可撤销");
+    history->insertAction(history->actions()[1],approveAction);
     auto *stretch=new QWidget;
     stretch->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
-    projectBar->addWidget(stretch);
-    auto *solveAction=projectBar->addAction(actionIcon("hammer","#ffffff"),"排程",this,[this]{
+    projectBar->insertWidget(automatic,stretch);
+    auto *solveAction=projectBar->addAction(actionIcon("hammer","#ffffff"),"计算排程",this,[this]{
         QScopedValueRollback manual(manualSolve,true);
         if(resolveDraft())solve();
     });
+    projectBar->insertAction(automatic,solveAction);
     auto *button=qobject_cast<QToolButton *>(projectBar->widgetForAction(solveAction));
-    button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    history->insertActions(scheduleSettings,{solveAction,automatic,cancelAction});
     button->setAccessibleName(solveAction->text());
     button->setObjectName("primary");
     projectBar->addWidget(finishCard);
     tool(taskBar,"DEPENDENCIES","relations");
     tool(taskBar,"constraints","overview");
-    auto *split=bar->addAction(actionIcon("split"),"按作业面拆分",this,[=,this]{
+    auto *organize=new QMenu("施工组织",bar);
+    bar->addAction(organize->menuAction());
+    qobject_cast<QToolButton *>(bar->widgetForAction(organize->menuAction()))->setPopupMode(QToolButton::InstantPopup);
+    auto *split=organize->addAction(actionIcon("split"),"按作业面拆分",this,[=,this]{
         run([this]{if(auto item=rows->currentItem())splitFaces(this,doc,item->data(0,Qt::UserRole).toInt());},true);
     });
-    auto *flow=bar->addAction("作业面流水",this,[=,this]{
+    auto *flow=organize->addAction("作业面流水",this,[=,this]{
         run([this]{if(auto item=rows->currentItem())flowFaces(this,doc,item->data(0,Qt::UserRole).toInt());},true);
     });
-    split->setEnabled(false);
-    flow->setEnabled(false);
-    connect(rows,&QTreeWidget::currentItemChanged,this,[split,flow](QTreeWidgetItem *item){
-        split->setEnabled(item && item->text(0).startsWith('T'));
-        flow->setEnabled(item && item->childCount());
-    });
-    bar->addAction(actionIcon("template_add"),"应用模板",this,[=,this]{
+    organize->addAction(actionIcon("template_add"),"从工序或路线生成任务",this,[=,this]{
         if(!resolveDraft())return;
         auto input=doc.snapshot();
         if(!input)return;
         QMap<QString,QPair<int,bool>> choices;
         for(const auto &p:input->catalog.processes)choices[QString("作业 %1 %2").arg(p.id).arg(p.name)]={p.id,false};
         for(const auto &r:input->catalog.routes)choices[QString("路线 %1 %2").arg(r.id).arg(r.name)]={r.id,true};
-        if(choices.empty()){QMessageBox::information(this,"应用模板","请先在工序模板或路径与空间菜单定义作业或路线");return;}
+        if(choices.empty()){QMessageBox::information(this,"从工序或路线生成任务","请先在业务管理的工序模板或路径与空间中定义作业或路线");return;}
         auto before=context();
-        auto selected=QInputDialog::getItem(this,"应用模板","模板",choices.keys(),0,false);
+        auto selected=QInputDialog::getItem(this,"从工序或路线生成任务","模板",choices.keys(),0,false);
         if(selected.isEmpty() || before!=context())return;
         auto [id,route]=choices[selected];
         run([&]{instantiateTemplate(id,route);});
     });
-    files->addAction("新增记录",this,[this]{editRecord(-1);});
-    files->addAction("删除记录",this,[this]{
+    advanced->addAction("新增记录",this,[this]{editRecord(-1);});
+    auto *deleteRecord=advanced->addAction("删除记录",this,[this]{
         if(!resolveDraft(true))return;
         auto before=context();
         auto index=records->indexOfTopLevelItem(records->currentItem());
@@ -548,8 +629,8 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     connect(records,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item){
         editRecord(records->indexOfTopLevelItem(item));
     });
-    saveResult=files->addAction("保存结果",this,[this]{if(resolveDraft(true))resultDialog(true);});
-    files->addAction("打开结果",this,[this]{if(resolveDraft())resultDialog(false);});
+    saveResult=history->addAction("保存结果",this,[this]{if(resolveDraft(true))resultDialog(true);});
+    history->addAction("打开结果",this,[this]{if(resolveDraft())resultDialog(false);});
     exportAction=new QAction(actionIcon("export"),"导出 PNG",this);
     connect(exportAction,&QAction::triggered,this,[this]{
         if(!resolveDraft(true) || !current)return;
@@ -570,9 +651,19 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             return;
         }
     });
-    connect(resourcesView,&QTreeWidget::itemDoubleClicked,this,[=,this](QTreeWidgetItem *item){
-        run([this,key=item->text(0)]{manage(this,doc,"RESOURCES",key);},true);
-    });
+    auto recordState=[this,deleteRecord]{deleteRecord->setEnabled(currentPageContent()==records && records->currentItem());};
+    connect(records,&QTreeWidget::currentItemChanged,this,recordState);
+    connect(tabs,&QTabWidget::currentChanged,this,recordState);
+    recordState();
+    for(auto *menu:{settings,business,tools,history})for(auto *a:menu->actions())
+        if(a!=cancelAction && a!=approveAction && a!=saveResult && a!=archive && a->text()!="查看只读归档")
+            projectActions<<a;
+    projectActions<<sibling<<organize->menuAction()<<organize->actions().last();
+    for(auto *menu:{site,advanced,library})for(auto *a:menu->actions())
+        if(a!=deleteRecord && a!=production)projectActions<<a;
+    archive->setEnabled(false);
+    connect(saveResult,&QAction::changed,archive,[this,archive]{archive->setEnabled(saveResult->isEnabled());});
+    setupTaskMenu(edit,sibling,child,remove,production,split,flow);
     connect(tabs,&QTabWidget::currentChanged,this,[this]{
         chartPages.ensure(currentPageContent());
         updateActions();

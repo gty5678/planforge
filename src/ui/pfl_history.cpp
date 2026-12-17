@@ -273,7 +273,7 @@ void browseHistory(QWidget *parent,text::ProjectDocument &doc,QString path,const
         if(!QFile::remove(files.first()))throw std::runtime_error("删除失败");
         reload();
     });
-    action("批准为基准",1,[&](QStringList files){
+    action("设为计划基线",1,[&](QStringList files){
         auto rev=doc.revision();
         auto loaded=loadArchives(&dialog,files);
         if(loaded.isEmpty() || doc.revision()!=rev || doc.filePath()!=path)return;
@@ -282,7 +282,7 @@ void browseHistory(QWidget *parent,text::ProjectDocument &doc,QString path,const
         QStringList preview;
         auto errors=draft.importBaseline(record.source,record.input,record.result,preview);
         if(!errors.empty())throw std::runtime_error((errors.first().message+"\n"+preview.join("\n")).toStdString());
-        QMessageBox prompt(QMessageBox::Question,"批准基准",preview.first()+"\n确认更新稳定性基准？",
+        QMessageBox prompt(QMessageBox::Question,"设为计划基线",preview.first()+"\n确认将计划基线写入 PFL？",
                            QMessageBox::Yes|QMessageBox::Cancel,&dialog);
         prompt.setDefaultButton(QMessageBox::Cancel);
         previewDiff(prompt,doc.bytes(),draft.bytes(),preview);

@@ -74,7 +74,7 @@ SourceEditor::SourceEditor(text::ProjectDocument &document,QWidget *parent):QWid
     resetButton=button("放弃草稿","sourceDiscard");
     exportButton=button("导出源码草稿…","sourceExport");
     connect(button("查找引用","sourceReferences"),&QPushButton::clicked,this,&SourceEditor::findReferences);
-    connect(button("语言帮助","sourceHelp"),&QPushButton::clicked,this,&SourceEditor::showHelp);
+    connect(button("语言帮助","sourceHelp"),&QPushButton::clicked,this,[this]{showHelp();});
     connect(exportButton,&QPushButton::clicked,this,&SourceEditor::exportDraft);
     status=new QLabel;
     status->setObjectName("sourceState");

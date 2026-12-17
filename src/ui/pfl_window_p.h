@@ -60,8 +60,14 @@ private:
     QString path;
     QFileSystemWatcher watcher;
     QTimer debounce,replan;
+    QList<QAction *> projectActions;
+    std::function<void()> filterResources,updateTaskActions;
+    void setupTaskMenu(QAction *,QAction *,QAction *,QAction *,QAction *,QAction *,QAction *);
+    void setupResources(QToolBar *);
+    void contextActions(QTreeWidget *,QList<QAction *>);
     QTreeWidget *resourcesView=new QTreeWidget;
     NetworkWidget *single=new NetworkWidget(nullptr,NetworkWidget::Style::SingleNode);
+    QAction *validateDraft=nullptr;
     QAction *approveAction=nullptr,*exportAction=nullptr,*saveResult=nullptr;
     QLabel *finishCard=new QLabel("尚未排程");
     QLabel *state=new QLabel("未排程");
@@ -100,7 +106,7 @@ private:
     void refresh();
     void watch();
     void choose(bool create);
-    void editTask(int id=0,std::optional<int> parentId={});
+    void editTask(int id=0,std::optional<int> parentId={},QString focus={});
     void editRecord(int index);
     void externalChange();
     void reviewMerge(const QByteArray &local,const text::ProjectDocument &external);

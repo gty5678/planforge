@@ -11,7 +11,7 @@
 #include <QTextBlock>
 #include <QDialog>
 namespace pf::ui {
-void SourceEditor::showHelp(){
+void SourceEditor::showHelp(bool examples){
     QDialog dialog(this);
     dialog.setWindowTitle("PFL v1 · 离线帮助与只读示例");
     auto layout=new QVBoxLayout(&dialog);
@@ -50,6 +50,7 @@ void SourceEditor::showHelp(){
         search->setText(issue->text(0));
         view->moveCursor(QTextCursor::Start);find();
     }
+    if(examples){search->clear();topic->setCurrentIndex(2);}
     dialog.resize(850,620);dialog.exec();
 }
 

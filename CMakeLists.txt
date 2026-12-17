@@ -50,7 +50,7 @@ if(PLANFORGE_BUILD_GUI)
   target_link_libraries(planforge_task_form PUBLIC planforge_model Qt6::Widgets)
   add_library(planforge_pfl_ui
     src/ui/pfl_reference_view.cpp src/ui/pfl_language_help.cpp src/ui/pfl_merge_dialog.cpp
-    src/ui/pfl_window.cpp src/ui/pfl_window_p.h src/ui/pfl_layout.cpp src/ui/pfl_source_editor.cpp src/ui/pfl_tools.cpp src/ui/pfl_search.cpp src/ui/pfl_diff_view.cpp src/ui/pfl_results.cpp src/ui/pfl_solver_process.cpp src/ui/pfl_cli_process.cpp
+    src/ui/pfl_window.cpp src/ui/pfl_window_p.h src/ui/pfl_layout.cpp src/ui/pfl_actions.cpp src/ui/pfl_source_editor.cpp src/ui/pfl_tools.cpp src/ui/pfl_search.cpp src/ui/pfl_diff_view.cpp src/ui/pfl_results.cpp src/ui/pfl_solver_process.cpp src/ui/pfl_cli_process.cpp
     src/ui/pfl_compare_dialog.cpp src/ui/pfl_comparison.cpp
     src/ui/pfl_calendar.cpp src/ui/pfl_history.cpp src/ui/pfl_forms.cpp src/ui/pfl_managers.cpp src/ui/pfl_catalog.cpp src/ui/pfl_relations.cpp)
   qt_add_resources(planforge_pfl_ui pfl_help PREFIX "/pfl" FILES docs/LANGUAGE_SPEC.md examples/README.md

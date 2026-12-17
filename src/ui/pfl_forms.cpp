@@ -4,7 +4,7 @@
 
 namespace pf::ui {
 using namespace forms;
-void projectSettings(QWidget *parent,ProjectDocument &doc){
+void projectSettings(QWidget *parent,ProjectDocument &doc,SettingsPage page){
     auto input=doc.snapshot();
     if(!input)return;
     auto rev=doc.revision();
@@ -13,15 +13,38 @@ void projectSettings(QWidget *parent,ProjectDocument &doc){
     for(const auto &r:source)if(r.at.section=="PROJECT" || r.at.section=="CALENDAR")
         settings.fields.insert(r.fields);
 
-    Form form(parent,"项目设置");
-    form.line(settings,"name","工程名称",true);
-    auto *start=new QDateTimeEdit;
-    start->setTimeZone(input->model.projectStart.timeZone());
-    start->setDateTime(input->model.projectStart);
-    start->setObjectName("projectStart");
-    start->setDisplayFormat("yyyy-MM-dd HH:mm:ss.zzz");
-    start->setCalendarPopup(true);
-    form.row("开工时刻",start);
+    const auto original=settings;
+    Form form(parent,page==SettingsPage::Basic?"项目基本信息":page==SettingsPage::Progress?"现场进度设置":
+                     page==SettingsPage::Schedule?"排程设置":"项目日历");
+    auto changesForSettings=[&](QVector<Change> &changes){
+        auto remaining=settings.fields;
+        for(const auto &r:source)if(r.at.section=="PROJECT" || r.at.section=="CALENDAR"){
+            auto next=r;
+            bool modified=false;
+            for(auto key:r.fields.keys()){
+                modified|=!settings.fields.contains(key) || value(settings,key)!=value(r,key);
+                remaining.remove(key);
+                if(settings.fields.contains(key))next.fields[key]=settings.fields.value(key);
+                else next.fields.remove(key);
+            }
+            if(!modified)continue;
+            if(next.fields.empty())changes.append(Change{r,{}});
+            else changes.append(Change{r,next});
+        }
+        for(auto [key,f]:remaining.asKeyValueRange()){
+            Record r;
+            r.at.section=QStringList{"sessions","workdays","ignore_noise"}.contains(key)?"CALENDAR":"PROJECT";
+            r.fields[key]=f;
+            changes.append(Change{{},r});
+        }
+    };
+    auto save=[&]{
+        QVector<Change> changes;
+        changesForSettings(changes);
+        if(changes.empty() || checked(parent,doc.applyChanges(rev,changes)) || rev!=doc.revision())return true;
+        settings=original;
+        return false;
+    };
     auto dateField=[&](QString key,QString label){
         auto *date=new QDateEdit;
         date->setObjectName(key);
@@ -41,119 +64,128 @@ void projectSettings(QWidget *parent,ProjectDocument &doc){
         form.row(label,panel);
         return [=,&settings]{put(settings,key,check->isChecked()?date->date().toString(Qt::ISODate):QString());};
     };
-    auto finish=dateField("required_finish","要求完工");
-    auto baseline=dateField("data_date","基准日");
-    form.choice(settings,"objective","优化目标",{"stable","earliest","continuity"},"stable");
-    form.choice(settings,"resource_leveling","资源平衡",{"delay","allow_overload"},"delay");
-    auto *hours=new QDoubleSpinBox;
-    hours->setObjectName("crew_max_daily_hours");
-    hours->setDecimals(6);
-    hours->setRange(0,24);
-    hours->setSingleStep(0.5);
-    hours->setSpecialValueText("无限制");
-    hours->setValue(input->options.crewMaxDailyHours.value_or(0));
-    double originalHours=hours->value();
-    form.row("每日工时上限",hours);
-    auto *streak=new QSpinBox;
-    streak->setRange(0,INT_MAX);
-    streak->setSpecialValueText("无限制");
-    int originalDays=value(settings,"crew_max_consecutive_days").toInt();
-    streak->setValue(originalDays);
-    form.row("连续工作天数",streak);
-    QString weekdays="Mon,Tue,Wed,Thu,Fri";
-    form.choice(settings,"workdays","工作日",{weekdays,weekdays+",Sat,Sun"},weekdays);
-    QStringList sessions;
-    for(auto [a,b]:input->model.calendar.sessions)sessions<<a.toString("HH:mm")+"-"+b.toString("HH:mm");
-    auto *shifts=new QTableWidget(0,2);
-    shifts->setObjectName("sessions");
-    shifts->setHorizontalHeaderLabels({"开始","结束"});
-    shifts->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    shifts->setFixedHeight(136);
-    form.row("有效班次",shifts);
-    auto *total=new QLabel;
-    auto read=[&]{
-        QStringList parts;
-        for(int i=0;i<shifts->rowCount();++i){
-            auto time=[&](int c){return static_cast<QTimeEdit *>(shifts->cellWidget(i,c))->time().toString("HH:mm");};
-            parts<<time(0)+"-"+time(1);
+    if(page==SettingsPage::Basic){
+        form.line(settings,"name","工程名称",true);
+        auto *start=new QDateTimeEdit;
+        start->setTimeZone(input->model.projectStart.timeZone());
+        start->setDateTime(input->model.projectStart);
+        start->setObjectName("projectStart");
+        start->setDisplayFormat("yyyy-MM-dd HH:mm:ss.zzz");
+        start->setCalendarPopup(true);
+        form.row("开工时刻",start);
+        auto finish=dateField("required_finish","要求完工");
+        form.row("",new QLabel("用于评价完工偏差，不作为排程硬约束。"));
+        while(form.submit()){
+            finish();
+            if(start->dateTime()!=input->model.projectStart)put(settings,"start",timestamp(start->dateTime()));
+            if(save())break;
         }
-        parts.sort();
-        return parts;
-    };
-    auto validate=[&]{
-        int minutes=0;
-        QTime previous;
-        auto parts=read();
-        for(auto part:parts){
-            auto a=QTime::fromString(part.left(5),"HH:mm"),b=QTime::fromString(part.right(5),"HH:mm");
-            if(a>=b || a<previous){total->setText("班次重叠、逆序或跨午夜，请调整");return false;}
-            minutes+=a.secsTo(b)/60;
-            previous=b;
+    }else if(page==SettingsPage::Progress){
+        auto date=dateField("data_date","数据日期（实绩截止日）");
+        form.row("",new QLabel("记录实绩的截止日期。计划基线由排程菜单单独设置。"));
+        while(form.submit()){date();if(save())break;}
+    }else if(page==SettingsPage::Schedule){
+        form.choice(settings,"objective","优化目标",{"stable","earliest","continuity"},"stable");
+        form.choice(settings,"resource_leveling","资源平衡",{"delay","allow_overload"},"delay");
+        auto *hours=new QDoubleSpinBox;
+        hours->setObjectName("crew_max_daily_hours");
+        hours->setDecimals(6);
+        hours->setRange(0,24);
+        hours->setSingleStep(0.5);
+        hours->setSpecialValueText("无限制");
+        hours->setValue(input->options.crewMaxDailyHours.value_or(0));
+        double originalHours=hours->value();
+        form.row("班组每日工时上限（小时）",hours);
+        auto *streak=new QSpinBox;
+        streak->setObjectName("crew_max_consecutive_days");
+        streak->setRange(0,INT_MAX);
+        streak->setSpecialValueText("无限制");
+        int originalDays=value(settings,"crew_max_consecutive_days").toInt();
+        streak->setValue(originalDays);
+        form.row("连续工作天数",streak);
+        while(form.submit()){
+            if(hours->value()!=originalHours)put(settings,"crew_max_daily_hours",hours->value()==0?QString("none"):QString::number(hours->value(),'g',12));
+            if(streak->value()!=originalDays)put(settings,"crew_max_consecutive_days",QString::number(streak->value()));
+            if(save())break;
         }
-        total->setText(minutes?parts.join("，")+QString(" · 共 %1 分钟").arg(minutes):"至少需要一个班次");
-        return minutes>0;
-    };
-    auto append=[&](QTime a,QTime b){
-        int row=shifts->rowCount();
-        shifts->insertRow(row);
-        for(int c=0;c<2;++c){
-            auto *time=new QTimeEdit(c?b:a);
-            time->setDisplayFormat("HH:mm");
-            shifts->setCellWidget(row,c,time);
-            QObject::connect(time,&QTimeEdit::timeChanged,shifts,validate);
-        }
-        shifts->setCurrentCell(row,0);
-        validate();
-    };
-    for(auto [a,b]:input->model.calendar.sessions)append(a,b);
-    auto *controls=new QWidget;
-    auto *bar=new QHBoxLayout(controls);
-    bar->setContentsMargins(0,0,0,0);
-    auto action=[&](QString text,auto fn){
-        auto *b=new QPushButton(text);
-        bar->addWidget(b);
-        QObject::connect(b,&QPushButton::clicked,shifts,fn);
-    };
-    action("新增",[&]{append({8,0},{12,0});});
-    action("删除",[&]{shifts->removeRow(shifts->currentRow());validate();});
-    action("午间",[&]{append({12,0},{13,0});});
-    action("夜间",[&]{append({19,0},{21,0});});
-    action("排序",[&]{
-        auto parts=read();
-        shifts->setRowCount(0);
-        for(auto part:parts)append(QTime::fromString(part.left(5),"HH:mm"),QTime::fromString(part.right(5),"HH:mm"));
-    });
-    form.row("",controls);
-    total->setWordWrap(true);
-    form.row("生效预览",total);
-    form.resize(640,740);
-    form.flag(settings,"ignore_noise","忽略噪音限制");
-    while(form.submit()){
-        if(!validate())continue;
-        finish();baseline();
-        if(hours->value()!=originalHours)put(settings,"crew_max_daily_hours",hours->value()==0?QString("none"):QString::number(hours->value(),'g',12));
-        if(streak->value()!=originalDays)put(settings,"crew_max_consecutive_days",QString::number(streak->value()));
-        if(read()!=sessions)put(settings,"sessions",read().join(','));
-        if(start->dateTime()!=input->model.projectStart)put(settings,"start",timestamp(start->dateTime()));
-        QVector<Change> changes;
-        auto remaining=settings.fields;
-        for(const auto &r:source)if(r.at.section=="PROJECT" || r.at.section=="CALENDAR"){
-            auto next=r;
-            for(auto key:r.fields.keys()){
-                remaining.remove(key);
-                if(settings.fields.contains(key))next.fields[key]=settings.fields.value(key);
-                else next.fields.remove(key);
+    }else{
+        QString weekdays="Mon,Tue,Wed,Thu,Fri";
+        form.choice(settings,"workdays","工作日",{weekdays,weekdays+",Sat,Sun"},weekdays);
+        QStringList sessions;
+        for(auto [a,b]:input->model.calendar.sessions)sessions<<a.toString("HH:mm")+"-"+b.toString("HH:mm");
+        auto *shifts=new QTableWidget(0,2);
+        shifts->setObjectName("sessions");
+        shifts->setHorizontalHeaderLabels({"开始","结束"});
+        shifts->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        shifts->setFixedHeight(136);
+        form.row("有效班次",shifts);
+        auto *total=new QLabel;
+        auto read=[&]{
+            QStringList parts;
+            for(int i=0;i<shifts->rowCount();++i){
+                auto time=[&](int c){return static_cast<QTimeEdit *>(shifts->cellWidget(i,c))->time().toString("HH:mm");};
+                parts<<time(0)+"-"+time(1);
             }
-            if(next.fields.empty())changes.append(Change{r,{}});
-            else changes.append(Change{r,next});
-        }
-        for(auto [key,f]:remaining.asKeyValueRange()){
-            Record r;
-            r.at.section=QStringList{"sessions","workdays","ignore_noise"}.contains(key)?"CALENDAR":"PROJECT";
-            r.fields[key]=f;
-            changes.append(Change{{},r});
-        }
-        if(checked(parent,doc.applyChanges(rev,changes)) || rev!=doc.revision())break;
+            parts.sort();
+            return parts;
+        };
+        auto validate=[&]{
+            int minutes=0;
+            QTime previous;
+            auto parts=read();
+            for(auto part:parts){
+                auto a=QTime::fromString(part.left(5),"HH:mm"),b=QTime::fromString(part.right(5),"HH:mm");
+                if(a>=b || a<previous){total->setText("班次重叠、逆序或跨午夜，请调整");return false;}
+                minutes+=a.secsTo(b)/60;
+                previous=b;
+            }
+            total->setText(minutes?parts.join("，")+QString(" · 共 %1 分钟").arg(minutes):"至少需要一个班次");
+            return minutes>0;
+        };
+        auto append=[&](QTime a,QTime b){
+            int row=shifts->rowCount();
+            shifts->insertRow(row);
+            for(int c=0;c<2;++c){
+                auto *time=new QTimeEdit(c?b:a);
+                time->setDisplayFormat("HH:mm");
+                shifts->setCellWidget(row,c,time);
+                QObject::connect(time,&QTimeEdit::timeChanged,shifts,validate);
+            }
+            shifts->setCurrentCell(row,0);
+            validate();
+        };
+        for(auto [a,b]:input->model.calendar.sessions)append(a,b);
+        auto *controls=new QWidget;
+        auto *bar=new QHBoxLayout(controls);
+        bar->setContentsMargins(0,0,0,0);
+        auto action=[&](QString text,auto fn){
+            auto *b=new QPushButton(text);
+            bar->addWidget(b);
+            QObject::connect(b,&QPushButton::clicked,shifts,fn);
+        };
+        action("新增",[&]{append({8,0},{12,0});});
+        action("删除",[&]{shifts->removeRow(shifts->currentRow());validate();});
+        action("午间",[&]{append({12,0},{13,0});});
+        action("夜间",[&]{append({19,0},{21,0});});
+        action("排序",[&]{
+            auto parts=read();
+            shifts->setRowCount(0);
+            for(auto part:parts)append(QTime::fromString(part.left(5),"HH:mm"),QTime::fromString(part.right(5),"HH:mm"));
+        });
+        form.row("",controls);
+        total->setWordWrap(true);
+        form.row("生效预览",total);
+        form.resize(640,740);
+        form.flag(settings,"ignore_noise","忽略噪音限制");
+        auto *regular=form.findChild<QScrollArea *>();
+        calendarDialog(parent,doc,{},regular,[&](QVector<Change> &changes){
+            if(!validate())return false;
+            settings=original;
+            form.readFields();
+            if(read()!=sessions)put(settings,"sessions",read().join(','));
+            changesForSettings(changes);
+            return true;
+        });
     }
 }
 namespace forms {
@@ -162,7 +194,9 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
     auto source=doc.records();
     auto r=original.value_or(Record{});
     r.at.section=section;
-    if(!owner.isEmpty()){
+    if(!owner.isEmpty() && (section=="ACTUALS" || section=="DEPENDENCIES" || section=="MATERIAL_DEMANDS")){
+        put(r,"@id",owner);
+    }else if(!owner.isEmpty()){
         if(section=="STEP_LINKS")source.removeIf([&](const Record &step){
             return step.at.section=="WORK_STEPS" && value(step,"process")!=owner;
         });
@@ -361,6 +395,8 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
             else if(QStringList{"PROCESSES","WORK_STEPS","STEP_LINKS","PROCESS_LINKS","PATH_NODES","PATH_SEGMENTS","ROUTES","ROUTE_STEPS"}.contains(section))
                 put(r,"@id",id);
         }
+        if(section=="RESOURCES" && original && value(*original,"enabled")!="false" &&
+           value(r,"enabled")=="false" && !confirmDisable(parent,doc,r.at.entity))return;
         QVector<Change> changes{{original,r}};
         if(!access.fields.isEmpty()){
             if(!accessBefore)put(access,"name",value(r,"name"),true);
