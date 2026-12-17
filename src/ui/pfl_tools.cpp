@@ -172,10 +172,19 @@ SourceTools::SourceTools(QWidget *parent):QWidget(parent){
     side->addLayout(row);
     button("折叠 / 展开",[this]{
         auto item=tree->currentItem();
-        if(item && !debounce.isActive()){
-            int i=tree->indexOfTopLevelItem(item->parent()?item->parent():item);
-            if(i>=0)fold(i,!sections[i].folded);
+        if(!item)return;
+        int i=tree->indexOfTopLevelItem(item->parent()?item->parent():item);
+        if(i<0 || i>=sections.size())return;
+        if(debounce.isActive()){
+            // Rebuilding replaces tree items and syncs selection to the cursor.
+            const auto selected=sections[i];
+            rebuild();
+            if(!selected.block.isValid())return;
+            for(i=0;i<sections.size();++i)
+                if(sections[i].block==selected.block && sections[i].name==selected.name)break;
+            if(i==sections.size())return;
         }
+        fold(i,!sections[i].folded);
     })->setObjectName("sourceFold");
     button("全部展开",[this]{unfold();});
     split->addWidget(left);

@@ -123,7 +123,6 @@ private slots:
             QVERIFY(page.dirty());
             for(auto b=v->document()->begin();b.isValid();b=b.next())QVERIFY(b.isVisible());
             v->undo();QVERIFY(!page.dirty());QCOMPARE(doc.bytes(),raw);QCOMPARE(doc.revision(),rev);
-            QTest::qWait(260);
         }
     }
     void boundedSearch(){
