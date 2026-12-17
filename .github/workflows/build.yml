@@ -62,6 +62,17 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }} --parallel 3
       - name: Test
         run: ctest --preset ${{ matrix.preset }}
+      - name: High DPI GUI and civil time regression
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_SCALE_FACTOR: '2'
+        run: |
+          for zone in Asia/Shanghai America/New_York; do
+            TZ="$zone" build/${{ matrix.preset }}/pfl_ui_tests \
+              p111SpaceOwner p111RequirementSwitch p111ActualTimes p111ResourceLinks p1TaskCategories \
+              p11ActualTimestampOnly p11PendingRelatedCrud p11MaterialDemandConsumption
+          done
       - name: Build and test standalone CLI
         run: |
           cmake --preset ${{ matrix.preset }} -B build/standalone -DPLANFORGE_BUILD_GUI=OFF

@@ -3962,6 +3962,33 @@ private slots:
         QVERIFY(state("S1").isEmpty());
         QVERIFY(state("S2")=="true");
     }
+    void p111RequirementSwitch(){
+        QTemporaryDir dir;
+        ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("modes.pfl")).empty());
+        QByteArray source="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+            "[RESOURCES]\nE1 type=equipment name=\"泵\"\n[TASKS]\nT1 name=\"甲\"\n"
+            "[EVENTS]\nEV2 name=\"移交\"\n[REQUIREMENTS]\nT1 E1 occupancy=until_release release=EV2 # keep\n";
+        QVERIFY(doc.replaceText(doc.revision(),source).empty());
+        auto model=doc.snapshot()->model;
+        TaskDialog::Options options;
+        options.document=&doc;
+        options.dayStart=QTime(8,0);
+        options.resources=*model.availableResources;
+        TaskDialog dialog(options,model.tasks.first());
+        auto *table=dialog.findChild<QTableWidget *>("requirementTable");
+        QCOMPARE(table->rowCount(),1);
+        auto *mode=qobject_cast<QComboBox *>(table->cellWidget(0,2));
+        QCOMPARE(qobject_cast<QComboBox *>(table->cellWidget(0,4))->currentData().toString(),"EV2");
+        QVERIFY(dialog.relatedPlan(doc.records(),"T1").empty());
+        for(QString key:{"full","finish","start","productive"}){
+            mode->setCurrentIndex(mode->findData(key));
+            QVERIFY(doc.applyChanges(doc.revision(),dialog.relatedPlan(doc.records(),"T1")).empty());
+            QVERIFY(!doc.bytes().contains("release="));
+            QCOMPARE(doc.bytes().contains("phase_minutes=1"),key=="start" || key=="finish");
+            QVERIFY(doc.bytes().contains("# keep"));
+        }
+    }
     void p111ActualTimes(){
         QTemporaryDir dir;
         ProjectDocument doc;
