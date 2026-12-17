@@ -704,7 +704,6 @@ void TaskDialog::rebuildRequirementTable(){
         occupancyBox->setCurrentIndex(std::max(0,occupancyBox->findData(token(occupancy))));
         auto *phaseSpin=new QSpinBox;phaseSpin->setObjectName("requirementPhase");phaseSpin->setRange(1,INT_MAX);phaseSpin->setValue(phase);
         auto *releaseBox=new QComboBox;releaseBox->setObjectName("requirementRelease");
-        releaseBox->setPlaceholderText(releaseChoices.isEmpty()?"请先创建事件":"请选择事件（必填）");
         for(const auto &key:releaseChoices)releaseBox->addItem(key,key);
         releaseBox->setCurrentIndex(releaseBox->findData(release));
         requirementTable_->setCellWidget(row,1,demandEdit);
@@ -722,10 +721,14 @@ void TaskDialog::rebuildRequirementTable(){
         };
         auto syncApplicability=[occupancyBox,phaseSpin,releaseBox]{
             const auto mode=occupancyMode(occupancyBox->currentData().toString());
-            phaseSpin->setEnabled(mode==pf::OccupancyMode::StartPhase || mode==pf::OccupancyMode::FinishPhase);
-            releaseBox->setEnabled(mode==pf::OccupancyMode::UntilReleaseEvent);
-            if(mode!=pf::OccupancyMode::StartPhase && mode!=pf::OccupancyMode::FinishPhase)phaseSpin->setValue(1);
-            if(mode!=pf::OccupancyMode::UntilReleaseEvent)releaseBox->setCurrentIndex(-1);
+            const bool phaseRequired=mode==pf::OccupancyMode::StartPhase || mode==pf::OccupancyMode::FinishPhase;
+            const bool releaseRequired=mode==pf::OccupancyMode::UntilReleaseEvent;
+            phaseSpin->setEnabled(phaseRequired);
+            phaseSpin->setSpecialValueText(phaseRequired?"":"—");
+            if(!phaseRequired)phaseSpin->setValue(1);
+            releaseBox->setEnabled(releaseRequired);
+            releaseBox->setPlaceholderText(!releaseRequired?"—":releaseBox->count()?"请选择事件":"请先创建事件");
+            if(!releaseRequired)releaseBox->setCurrentIndex(-1);
         };
         connect(demandEdit,&QLineEdit::textChanged,this,[markDirty]{markDirty();});
         connect(occupancyBox,&QComboBox::currentIndexChanged,this,[markDirty,syncApplicability]{syncApplicability();markDirty();});

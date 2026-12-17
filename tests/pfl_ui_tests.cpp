@@ -4258,10 +4258,13 @@ private slots:
             release->setCurrentIndex(release->findData("EV9"));
             occ->setCurrentIndex(occ->findData("full"));
             QVERIFY(!release->isEnabled() && release->currentIndex()==-1);
+            QCOMPARE(release->placeholderText(),"—");
+            QCOMPARE(phase->text(),"—");
             for(auto key:{"start","finish"}){
                 occ->setCurrentIndex(occ->findData(key));
                 phase->setValue(0);
                 QCOMPARE(phase->value(),1);
+                QVERIFY(phase->specialValueText().isEmpty());
             }
             occ->setCurrentIndex(occ->findData("productive"));
             QVERIFY(!phase->isEnabled());
