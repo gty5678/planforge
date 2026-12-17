@@ -1,5 +1,8 @@
 #include "pfl_window_p.h"
 #include "task_dialog.h"
+#include "pfl_tools.h"
+#include <QPlainTextEdit>
+#include <QComboBox>
 #include <cstdio>
 #include <QScopeGuard>
 #include <QElapsedTimer>
@@ -374,12 +377,18 @@ void PflWindow::externalChange(){
     if(!doc.dirty() && !source->dirty()){
         auto errors=doc.open(path);
         if(!errors.empty()){statusBar()->showMessage("磁盘错误，保留有效版本 · "+errors.first().message);return;}
-        bindProject();return;
+        bindProject();
+        statusBar()->showMessage("已重载外部版本，工程撤销历史已重置",8000);
+        return;
     }
-    QMessageBox prompt(QMessageBox::Warning,"磁盘文件已修改","本地修改尚未保存。",QMessageBox::NoButton,this);
+    text::ProjectDocument external;
+    const auto errors=external.open(path);
+    QMessageBox prompt(QMessageBox::Warning,"磁盘文件已修改",
+        errors.isEmpty()?"本地修改尚未保存。":"保留本地，无法读取外部版本 · "+errors.first().message,QMessageBox::NoButton,this);
     auto *keep=prompt.addButton("保留本地",QMessageBox::RejectRole);
     keep->setObjectName("keepLocal");
-    auto *reload=prompt.addButton("放弃本地并重新加载",QMessageBox::DestructiveRole);
+    auto *review=prompt.addButton("比较与合并…",QMessageBox::ActionRole);
+    review->setEnabled(errors.isEmpty());
     auto *copy=prompt.addButton("另存副本",QMessageBox::ActionRole);
     auto exportButton=source->dirty()?prompt.addButton("导出源码草稿…",QMessageBox::ActionRole):nullptr;
     auto before=context();
@@ -388,8 +397,86 @@ void PflWindow::externalChange(){
     prompt.exec();
     if(before!=context() || serial!=source->editGeneration())return;
     if(exportButton && prompt.clickedButton()==exportButton)source->exportDraft();
-    else if(prompt.clickedButton()==reload){
-        if(ok(doc.open(path)))bindProject();
+    else if(prompt.clickedButton()==review){
+        const auto local=source->localBytes();
+        if(!local){QMessageBox::warning(this,"合并","无法无损读取草稿，请先导出或处理草稿");return;}
+        const auto base=doc.savedBytes(),remote=external.bytes();
+        auto merged=text::mergeLines(base,*local,remote);
+        QDialog dialog(this);
+        dialog.setWindowTitle("三方比较 · 应用后以此次外部版本为保存基线，尚不写盘");
+        auto layout=new QVBoxLayout(&dialog);
+        auto pages=new QTabWidget;
+        layout->addWidget(pages);
+        auto page=[&](QString name,QString value){
+            auto view=new QPlainTextEdit(value);
+            view->setReadOnly(true);
+            pages->addTab(view,name);
+            return view;
+        };
+        page("基线 → 本地",sourceDiff(base,*local));
+        page("基线 → 外部",sourceDiff(base,remote));
+        page("当前有效工程",QString::fromUtf8(doc.bytes()));
+        page("本地全文",QString::fromUtf8(*local));
+        page("外部全文",QString::fromUtf8(remote));
+        auto seed=merged.value_or(*local);
+        auto draft=page("合并草稿",QString::fromUtf8(seed));
+        draft->setReadOnly(false);
+        pages->setCurrentWidget(draft);
+        auto choice=new QComboBox;
+        choice->addItems({merged?"采用合并草稿（请审查）":"有冲突或无法自动合并，请手动编辑本地草稿",
+                          "采用本地全文","采用外部全文（放弃本地草稿）"});
+        layout->addWidget(choice);
+        if(!merged){
+            auto resolve=new QPushButton("逐处选择冲突版本…");
+            layout->addWidget(resolve);
+            connect(draft->document(),&QTextDocument::modificationChanged,resolve,&QPushButton::setDisabled);
+            connect(resolve,&QPushButton::clicked,&dialog,[&,resolve]{
+                bool cancelled=false;
+                auto choose=[&](int line,const QByteArray &ours,const QByteArray &theirs)->std::optional<QByteArray>{
+                    QMessageBox box(QMessageBox::Question,"冲突选择",QString("基线第 %1 行起，请核对两端内容").arg(line),
+                                    QMessageBox::Cancel,&dialog);
+                    box.setTextFormat(Qt::PlainText);
+                    box.setInformativeText("本地\n"+QString::fromUtf8(ours.left(400))+"\n外部\n"+QString::fromUtf8(theirs.left(400)));
+                    box.setDetailedText("本地\n"+QString::fromUtf8(ours)+"\n外部\n"+QString::fromUtf8(theirs));
+                    auto a=box.addButton("本处用本地",QMessageBox::ActionRole);
+                    auto b=box.addButton("本处用外部",QMessageBox::ActionRole);
+                    box.setDefaultButton(QMessageBox::Cancel);
+                    box.exec();
+                    if(box.clickedButton()==a)return ours;
+                    if(box.clickedButton()==b)return theirs;
+                    cancelled=true;return {};
+                };
+                merged=text::mergeLines(base,*local,remote,choose);
+                if(!merged){
+                    if(!cancelled)QMessageBox::information(&dialog,"手动合并","分区结构变化或差异超限，请参照全文编辑草稿");
+                    return;
+                }
+                seed=*merged;
+                draft->setPlainText(QString::fromUtf8(seed));
+                draft->document()->setModified(false);
+                choice->setItemText(0,"采用逐处选择后的草稿（请审查）");
+                choice->setCurrentIndex(0);pages->setCurrentWidget(draft);resolve->hide();
+            });
+        }
+        layout->addWidget(new QLabel("手动编辑合并草稿会统一为 LF。应用将替换当前草稿，工程撤销恢复上次有效版本。"));
+        auto buttons=new QDialogButtonBox(QDialogButtonBox::Apply|QDialogButtonBox::Cancel);
+        layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        connect(buttons->button(QDialogButtonBox::Apply),&QPushButton::clicked,&dialog,[&]{
+            if(context()!=before || serial!=source->editGeneration()){dialog.reject();return;}
+            auto result=seed;
+            if(choice->currentIndex()==1)result=*local;
+            else if(choice->currentIndex()==2)result=remote;
+            else if(draft->document()->isModified()){
+                result=draft->toPlainText().toUtf8();
+                if(seed.startsWith("\xef\xbb\xbf"))result.prepend("\xef\xbb\xbf");
+            }else if(!merged){QMessageBox::information(&dialog,"合并","请编辑草稿或明确选择一方");return;}
+            if(ok(doc.mergeExternal(doc.revision(),remote,result))){
+                source->sync(true);refresh();watch();dialog.accept();
+            }else if(external.changedOnDisk()){dialog.reject();debounce.start();}
+        });
+        dialog.resize(920,640);
+        dialog.exec();
     }
     else if(prompt.clickedButton()==copy)saveCopy();
     else statusBar()->showMessage("磁盘版本已变化，本地编辑尚未保存");

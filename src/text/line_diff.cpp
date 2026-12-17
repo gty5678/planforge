@@ -66,3 +66,62 @@ LineDiff lineDiff(const QByteArray &a,const QByteArray &b){
     return diff;
 }
 }
+
+namespace pf::text {
+std::optional<QByteArray> mergeLines(const QByteArray &base,const QByteArray &local,const QByteArray &remote,ResolveConflict resolve){
+    if(local==base)return remote;
+    if(remote==base || local==remote)return local;
+    struct Hunk {int start,end; QByteArray replacement; bool local;};
+    QList<Hunk> edits;
+    auto left=lineDiff(base,local),right=lineDiff(base,remote);
+    if(left.fallback || right.fallback)return {};
+    for(auto diff:{&left,&right}){
+        int pos=0;
+        bool active=false;
+        for(const auto &line:diff->lines){
+            if(line.oldLine && line.newLine){++pos;active=false;continue;}
+            // A changed header may reinterpret even untouched lines.
+            if(line.bytes.trimmed().startsWith('['))return {};
+            if(!active)edits.append({pos,pos,{},diff==&left});
+            active=true;
+            if(line.oldLine)edits.last().end=++pos;
+            else edits.last().replacement+=line.bytes;
+        }
+    }
+    std::sort(edits.begin(),edits.end(),[](auto &a,auto &b){return a.start<b.start;});
+    int cursor=0;
+    QByteArray out;
+    for(int i=0;i<edits.size();){
+        // Group overlapping edits in base coordinates, including simultaneous
+        // insertions. Reconstruct each side over the whole shared range.
+        const int start=edits[i].start;
+        int end=edits[i].end,j=i+1;
+        while(j<edits.size() && (edits[j].start<end || edits[j].start==start)){
+            end=std::max(end,edits[j].end);++j;
+        }
+        while(cursor<start)out+=left.before[cursor++];
+        if(j==i+1)out+=edits[i].replacement;
+        else{
+            if(!resolve)return {};
+            auto side=[&](bool localSide){
+                QByteArray bytes;
+                int pos=start;
+                for(int k=i;k<j;++k)if(edits[k].local==localSide){
+                    while(pos<edits[k].start)bytes+=left.before[pos++];
+                    bytes+=edits[k].replacement;
+                    pos=edits[k].end;
+                }
+                while(pos<end)bytes+=left.before[pos++];
+                return bytes;
+            };
+            auto choice=resolve(start+1,side(true),side(false));
+            if(!choice)return {};
+            out+=*choice;
+        }
+        cursor=end;
+        i=j;
+    }
+    while(cursor<left.before.size())out+=left.before[cursor++];
+    return out;
+}
+}

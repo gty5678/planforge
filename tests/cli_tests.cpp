@@ -30,6 +30,15 @@ class CliTests:public QObject {
         return businessResult(doc.object());
     }
 private slots:
+    void collaboration(){
+        QCOMPARE(call({"schema"}),languageSchema());
+        QCOMPARE(call({"schema"}),languageSchema());
+        auto raw=bytes(sample("minimal"));
+        auto a=save(path("原 工程.pfl"),raw),b=save(path("新 工程.pf"),QByteArray(raw).replace("2h","3h"));
+        QCOMPARE(call({"compare",a,a})["finish_delta_ms"].toInt(),0);
+        QCOMPARE(call({"compare",a,b})["finish_delta_ms"].toInt(),3600000);
+        QCOMPARE(bytes(a),raw);QCOMPARE(bytes(b),QByteArray(raw).replace("2h","3h"));
+    }
     void presentation(){
         QVERIFY(call({"--capabilities"})["engine_build"].toString().size()==64);
         for(auto name:{"minimal","coverage","blocked"}){

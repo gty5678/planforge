@@ -12,12 +12,13 @@ namespace pf::ui {
 class SourceEditor final:public QWidget {
 public:
     explicit SourceEditor(text::ProjectDocument &document,QWidget *parent=nullptr);
-    std::function<void()> changed,commit,discard;
+    std::function<void()> changed,commit,discard,renamed;
     std::function<void(bool)> history;
     bool dirty() const {return state!=Clean;}
     bool canApply() const;
     void sync(bool reset=false);
     void bind(quint64 epoch);
+    std::optional<QByteArray> localBytes() const {return stale() || converted ? std::nullopt : candidate();}
     void exportDraft();
     bool exportTo(const QString &target);
     static QThreadPool &validationPool();
@@ -32,6 +33,8 @@ public:
     bool locateRecord(const text::Record &r){return locate(target(r));}
 private:
     class SourceTools *tools;
+    void showHelp();
+    void findReferences();
     void formatDocument();
     void navigateLine(int line);
     enum State {Clean,Pending,Valid,Invalid,Conflict} state=Clean;
@@ -51,6 +54,9 @@ private:
     };
     Ticket ticket() const {return {epoch,revision,serial,path,repairing};}
     std::optional<Ticket> validated;
+    std::optional<Ticket> indexed;
+    text::ReferenceIndex symbols;
+    text::ForwardReferences outgoing;
     QByteArray checkedBytes;
     struct LineMap {
         struct Patch {int line; QByteArray before,after;};

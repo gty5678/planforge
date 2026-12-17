@@ -1,0 +1,15 @@
+{
+  "scopeName": "source.pfl",
+  "patterns": [
+    {"name":"comment.line.number-sign.pfl","match":"#.*$"},
+    {"name":"entity.name.section.pfl","match":"^\\s*\\[[A-Z_]+\\]"},
+    {"name":"string.quoted.double.pfl","begin":"\"","end":"\"|$","patterns":[
+      {"name":"constant.character.escape.pfl","match":"\\\\[\"\\\\nt]"}
+    ]},
+    {"name":"variable.other.property.pfl","match":"\\b[a-z][a-z_0-9]*(?==)"},
+    {"name":"keyword.operator.pfl","match":"->|="},
+    {"name":"constant.language.pfl","match":"\\b(?:true|false)\\b"},
+    {"name":"variable.other.entity.pfl","match":"\\b(?:EV|[TCESRM])[1-9][0-9]*\\b"},
+    {"name":"constant.numeric.pfl","match":"\\b[0-9]+(?:\\.[0-9]+)?(?:min|wd|h|d)?\\b"}
+  ]
+}

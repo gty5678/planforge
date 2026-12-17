@@ -57,6 +57,14 @@ static qint64 peak(){return 0;}
 class PflUiTests:public QObject {
     Q_OBJECT
 private slots:
+    void offlineHelp(){
+        QVERIFY(QFile::exists(":/pfl/docs/LANGUAGE_SPEC.md"));
+        for(auto file:{"minimal.pf","02-dependencies.pfl","03-crew-leveling.pfl","04-site-constraints.pfl","construction.pf","native.pfl","coverage.pf"}){
+            QFile f(":/pfl/examples/"+QString(file));
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QVERIFY(pf::text::parse(f.readAll(),file).input);
+        }
+    }
     void initTestCase(){
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     }
@@ -952,6 +960,78 @@ private slots:
             QVERIFY(cli.waitForFinished());
             QCOMPARE(cli.exitCode(),0);
         }
+    }
+    void externalWorkflow(){
+        QTemporaryDir dir;
+        QFile f(dir.filePath("协作 方案.pfl"));
+        QFile fixture(QString(EXAMPLES_DIR)+"minimal.pf");
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        auto base=fixture.readAll()+"[RESOURCES]\nE1 type=equipment name=\"设备\" capacity=1\n";
+        QVERIFY(ProjectDocument::writeNewFile(f.fileName(),base).empty());
+        pf::ui::PflWindow w(CLI_PATH);
+        QVERIFY(w.load(f.fileName(),false));
+        auto trigger=[&](QString name){
+            for(auto action:w.findChildren<QAction *>())if(action->text()==name){action->trigger();return;}
+            QFAIL("missing action");
+        };
+        auto editor=w.findChild<QPlainTextEdit *>("pflSource");
+        QVERIFY(editor->find("2h"));editor->insertPlainText("3h");
+        auto apply=w.findChild<QPushButton *>("sourceApply");
+        QTRY_VERIFY(apply->isEnabled());apply->click();
+        editor->moveCursor(QTextCursor::End);editor->insertPlainText("# 本地草稿\n");
+        auto remote=QByteArray(base).replace("capacity=1","capacity=2");
+        QSaveFile replacement(f.fileName());
+        QVERIFY(replacement.open(QIODevice::WriteOnly));replacement.write(remote);QVERIFY(replacement.commit());
+        bool accepted=false;
+        QTimer answer;
+        connect(&answer,&QTimer::timeout,&w,[&]{
+            auto dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            if(dialog->windowTitle().startsWith("三方比较")){
+                accepted=true;
+                dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Apply)->click();
+                return;
+            }
+            for(auto b:dialog->findChildren<QPushButton *>())if(b->text().contains("比较与合并")){b->click();return;}
+            dialog->reject();
+        });
+        answer.start(15);
+        QTRY_VERIFY(accepted);
+        answer.stop();
+        trigger("保存");
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        auto expected=QByteArray(remote).replace("2h","3h")+"# 本地草稿\n";
+        QCOMPARE(f.readAll(),expected);f.close();
+        QSignalSpy done(&w,SIGNAL(scheduleFinished()));
+        trigger("排程");QTRY_VERIFY(done.count()>0);
+        auto run=[&](QStringList args){
+            QProcess cli;cli.start(CLI_PATH,args+QStringList{"--json"});
+            if(!cli.waitForFinished() || cli.exitCode()!=0)return QJsonObject{};
+            return QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
+        };
+        QCOMPARE(run({"validate",f.fileName()})["status"].toString(),"valid");
+        auto finish=run({"solve",f.fileName()})["objectives"].toObject()["forecast_finish"].toString();
+        QVERIFY(!finish.isEmpty());
+        QVERIFY(w.findChild<QLabel *>("projectFinish")->text().contains(finish));
+        QCOMPARE(run({"compare",fixture.fileName(),f.fileName()})["finish_delta_ms"].toInt(),3600000);
+        ProjectDocument current;
+        QVERIFY(current.open(f.fileName()).empty());
+        QString displayed;
+        QTimer inspect;
+        connect(&inspect,&QTimer::timeout,&w,[&]{
+            auto dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if(!dialog || dialog->windowTitle().startsWith("正在比较"))return;
+            if(auto table=dialog->findChild<QTableWidget *>()){
+                for(int i=0;i<table->rowCount();++i)
+                    if(table->item(i,0)->text()=="forecast_finish")displayed=table->item(i,1)->text();
+            }
+            dialog->reject();
+        });
+        inspect.start(15);
+        pf::ui::compareProject(&w,current,fixture.fileName());
+        inspect.stop();
+        QCOMPARE(displayed,finish);
+        QVERIFY(f.open(QIODevice::ReadOnly));QCOMPARE(f.readAll(),expected);
     }
     void sourceScheduleAndReload(){
         QTemporaryDir dir;

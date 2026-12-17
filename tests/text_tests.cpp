@@ -66,6 +66,100 @@ void sameInput(const Input &a,const Input &b){
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void chooseConflicts(){
+        QByteArray base="a\nb\nc\nd\ne\nf\ng\n",local="A\nb\nC\nd\ne\nf\nG\n",remote="b\nX\nd\nE\nf\ng\n";
+        int count=0;
+        auto result=mergeLines(base,local,remote,[&](int line,QByteArray a,QByteArray b){
+            ++count;
+            return line==1?b:a;
+        });
+        QCOMPARE(count,2);
+        QVERIFY(result);QCOMPARE(*result,"b\nC\nd\nE\nf\nG\n");
+        QVERIFY(!mergeLines(base,local,remote,[](int,QByteArray,QByteArray){return std::optional<QByteArray>{};}));
+    }
+    void mergeAndRename(){
+        QTemporaryDir dir;
+        auto file=dir.filePath("合并 测试.pfl");
+        auto base=QByteArray("\xef\xbb\xbf")+header+
+            "[TASKS]\n  T1 name=\"T1 # 中文\" type=wait # T1\r\n[TASKS]\nT10 name=\"B\" type=wait\n"
+            "[EVENTS]\nEV3 name=\"移交\"\n[DEPENDENCIES]\nT1 -> EV3\nEV3 -> T10\n";
+        QVERIFY(ProjectDocument::writeNewFile(file,base).empty());
+        ProjectDocument d;
+        QVERIFY(d.open(file).empty());
+        auto local=QByteArray(base).replace("中文","本地");
+        auto remote=QByteArray(base).replace("\"B\"","\"外部\"");
+        auto merged=mergeLines(base,local,remote);
+        QVERIFY(merged);
+        QCOMPARE(*merged,QByteArray(local).replace("\"B\"","\"外部\""));
+        QVERIFY(!mergeLines(base,local,QByteArray(base).replace("中文","其他")));
+        QVERIFY(!mergeLines(base,local,QByteArray(base).replace("中文\"","中文\" priority=2")));
+        QVERIFY(!mergeLines(base,local,QByteArray(base).replace(base.split('\n')[5]+"\n","")));
+        QVERIFY(d.replaceText(d.revision(),local).empty());
+        QVERIFY(!d.mergeExternal(d.revision(),remote,*merged).empty());
+        QCOMPARE(d.bytes(),local);
+        QFile f(file);QVERIFY(f.open(QIODevice::WriteOnly));f.write(remote);f.close();
+        QVERIFY(!d.save().empty());
+        QVERIFY(!d.mergeExternal(d.revision(),remote,"bad").empty());
+        QVERIFY(d.mergeExternal(d.revision(),remote,*merged).empty());
+        QVERIFY(d.undo());QCOMPARE(d.bytes(),local);QVERIFY(!d.changedOnDisk());
+        QVERIFY(d.redo());QVERIFY(d.save().empty());
+        auto rev=d.revision();
+        for(auto bad:{"T10","T3","T01","EV5","T2147483648"})
+            QVERIFY(!d.renameSymbol(rev,{"TASKS","T1"},bad).empty());
+        QVERIFY(d.renameSymbol(rev,{"TASKS","T1"},"T22").empty());
+        QCOMPARE(d.bytes(),QByteArray(*merged).replace("T1 name","T22 name").replace("T1 ->","T22 ->"));
+        QVERIFY(!d.renameSymbol(rev,{"TASKS","T22"},"T4").empty());
+        QVERIFY(d.undo());QCOMPARE(d.bytes(),*merged);QVERIFY(d.redo());
+    }
+    void typedIndex(){
+        Document rows;
+        auto record=scanRecord(u"  C3 skills=\"工 种,安装\" name=\"EV3\" type=crew # T1",{{},"RESOURCES",{},5});
+        QVERIFY(record);rows<<*record;
+        auto step=scanRecord(u"1 process=1 name=\"1\"",{{},"WORK_STEPS",{},7});
+        QVERIFY(step);rows<<*step;
+        ForwardReferences forward;
+        auto idx=references(rows,&forward);
+        QCOMPARE(forward.value(5).size(),2);
+        QCOMPARE(idx.value({"TRADES","安装"}).first().at.column,18);
+        QVERIFY(!idx.contains({"EVENTS","EV3"}));
+        QVERIFY(!idx.contains({"TASKS","T1"}));
+        QVERIFY(idx.value({"WORK_STEPS","1"}).first().definition);
+        QVERIFY(!idx.value({"PROCESSES","1"}).first().definition);
+        QVERIFY(!scanRecord(u"T1 name=\"unfinished",{{},"TASKS",{},9}));
+    }
+    void schemaFixtures(){
+        auto sections=languageSchema()["sections"].toObject();
+        QCOMPARE(sections.keys(),sectionArguments().keys());
+        for(auto [section,args]:sectionArguments().asKeyValueRange())
+            QCOMPARE(sections[section].toObject()["arguments"].toArray(),QJsonArray::fromStringList(args));
+        for(auto file:QDir(EXAMPLES_DIR).entryList({"*.pf","*.pfl"},QDir::Files)){
+            ProjectDocument d;
+            auto errors=d.open(QString(EXAMPLES_DIR)+file);
+            if(file=="invalid.pf"){QVERIFY(!errors.empty());continue;}
+            QVERIFY2(errors.empty(),qPrintable(file));
+            for(auto &row:d.records()){
+                auto fields=sections[row.at.section].toObject()["fields"].toObject();
+                for(auto [k,f]:row.fields.asKeyValueRange()){
+                    QVERIFY2(fields.contains(k),qPrintable(row.at.section+"."+k));
+                    auto values=fields[k].toObject()["enum"].toArray();
+                    QVERIFY2(values.empty() || values.contains(f.value),qPrintable(k+"="+f.value));
+                }
+            }
+            if(file!="coverage.pf" && file!="native.pfl")continue;
+            auto index=references(d.records());
+            for(auto [key,hits]:index.asKeyValueRange()){
+                if(key.first=="TRADES")continue;
+                auto copy=d;
+                QString next=key.second;
+                while(!next.isEmpty() && next.back().isDigit())next.chop(1);
+                next+="888";
+                auto e=copy.renameSymbol(copy.revision(),key,next);
+                QVERIFY2(e.empty(),qPrintable(key.first+" "+key.second+" "+e.value(0).message));
+                QCOMPARE(references(copy.records()).value({key.first,next}).size(),hits.size());
+                QVERIFY(copy.undo());QCOMPARE(copy.bytes(),d.bytes());
+            }
+        }
+    }
     void structuredDiff(){
         auto check=[](QByteArray a,QByteArray b){
             auto result=lineDiff(a,b);

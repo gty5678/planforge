@@ -206,3 +206,7 @@ pfl_ui_tests 使用 Qt 离屏平台和临时 PFL 工程验证窗口行为。
 ## 开源协议
 
 本项目沿用 Python 版本的 GNU General Public License v3.0（GPL v3），协议全文见 [LICENSE](LICENSE)。
+
+### PFL 外部协作
+
+使用 `planforge-cli schema --json` 查询 v1 元数据。源码页提供离线帮助、查找引用和编号重命名。外部修改可先比较两端差异，再审查合并草稿。结果历史菜单可比较当前工程与另一方案。参见[操作流程](docs/AI_WORKFLOW.md)、[编辑与引用范围](docs/PFL_SOURCE_EDITOR.md)、[VS Code 本地扩展](tools/vscode-pfl/README.md)、[LSP 评估](docs/adr/PFL_LSP.md)及[P2 验收记录](docs/PFL_SOURCE_EDITOR_P2_REPORT.md)。

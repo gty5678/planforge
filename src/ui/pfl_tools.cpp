@@ -34,7 +34,11 @@ public:
             int i=m.capturedStart(),n=m.capturedLength();
             QTextCharFormat f;
             if(v.front()=='#')f.setForeground(view->palette().placeholderText());
-            else if(v.front()=='['){f.setForeground(view->palette().link());f.setFontWeight(QFont::Bold);}
+            else if(v.front()=='['){
+                f.setForeground(view->palette().link());
+                if(v.endsWith(']') && text::sectionArguments().contains(v.mid(1,v.size()-2).toString()))
+                    f.setFontWeight(QFont::Bold);
+            }
             else if(v.front()=='"')f.setForeground(color("#227044","#98dba2"));
             else if(i+n<s.size() && s[i+n]=='=')f.setForeground(color("#165a99","#87cfff"));
             else if(v==u"->"){f.setFontWeight(QFont::Bold);f.setForeground(view->palette().link());}

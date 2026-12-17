@@ -62,3 +62,24 @@ Ctrl+F 查找，Ctrl+H 替换。回车、F3 向后找，Shift+F3 向前找，Esc
 “格式化文档”只处理合法全文，使用 CLI format 的 encode，检查重解析、再次编码与排程指纹。它会将注释按顺序移到开头、重排记录并显式写出默认值。默认取消。确认后生成草稿，沿用本地 BOM 和换行表，仍需单独应用。保存和求解不会触发格式化。
 
 新增记录优先插在最后一个同名分区的最后一条记录之后，空分区紧跟标题，保留尾部独立注释和空行。仅在缺少分区时新建。新旧布局的规范输出无法确认等价时回退到末尾追加。
+
+## 外部合并与编号重构
+
+“文件 → 检查外部修改”可主动触发比较。无本地改动时，合法外部版本自动重载，会重置工程撤销历史。有本地改动时，可保留、导出、另存或比较。基线为上次保存或接受的磁盘字节，本地包含未应用草稿，另有当前有效工程全文。比较页提供差异摘要和两端全文。自动合并复用行差异，重叠时可在编辑前逐处选择冲突版本。分区标题修改或规模超限时回退到手工编辑。可明确选择一端，或参照外部全文逐处编辑合并草稿。手工编辑会统一换行为 LF。应用会结束原草稿会话，需要保留原草稿时请先导出。取消不改变基线。校验通过并再次核对外部字节后，应用为一次工程事务。撤销恢复上次有效内容，保留已接受的磁盘基线。保存前仍校验磁盘，非协作写入最后瞬间的竞争窗口仍存在。
+
+将光标放在定义或引用上点“查找引用”，也可从列表选择实体。双击跳转，位置按 UTF-16 从 1 计数。草稿中的损坏行可能缺失。编号重命名仅对已应用、可无损映射的源码开放。预览显示引用数及差异，提交会更新 PREVIOUS_PLAN，拒绝校验失败或有效依赖图变化的候选。工种使用已有工种管理器。编号影响排序和等价解选择，历史 JSON、外部方案和归档不变。
+
+|目标|显式来源和字段|测试样本|
+|---|---|---|
+|任务与事件|TASKS/EVENTS.parent、instance，DEPENDENCIES 两端，SPACE_EFFECTS/CONDITIONS 首参数，PREVIOUS_PLAN 首参数|native、coverage、mergeAndRename|
+|事件|RESOURCES.activation/deactivation，REQUIREMENTS.release，DELIVERIES.source|coverage、schemaFixtures|
+|任务|REQUIREMENTS、ACTUALS、ACTUAL_WORK、ACTUAL_OCCUPANCY、MATERIAL_DEMANDS、ACTUAL_CONSUMPTION 首参数|coverage、construction|
+|资源|RESOURCE_AVAILABILITY/CAPACITY、SPACE_STATE 首参数，空间条件和效果、REQUIREMENTS、ACTUAL_OCCUPANCY 第二参数，ACTUALS/PREVIOUS_PLAN.crew，PATH_SEGMENTS.resource|coverage、native|
+|材料|DELIVERIES 首参数，MATERIAL_DEMANDS、ACTUAL_CONSUMPTION 第二参数|construction、coverage|
+|工序与步骤|TASKS/EVENTS.process、step，WORK_STEPS.process，PROCESS_LINKS/STEP_LINKS.from、to|native、schemaFixtures|
+|路线、节点与路段|TASKS/EVENTS.route，ROUTES.alternative，ROUTE_STEPS.route、segment，PATH_SEGMENTS.from、to|native、schemaFixtures|
+|工种|任务、事件、工序、步骤、路线的 trade 及 RESOURCES.skills 各项|typedIndex、coverage|
+
+各编号定义及规则、路线步骤自身的编号可重命名。模板展开的实体保留显式字段，派生边从有效模型定位到唯一规则，不能直接改写生成边。无唯一定义的标签仅供查询。计算结果属于历史快照，不作为待编辑源码。
+
+“语言帮助”按光标所在分区或选中诊断定位，输入关键词后回车查找下一处。选择 README.md 查看学习顺序，示例只读。复制到源码页后依照草稿流程校验和应用。

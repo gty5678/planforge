@@ -50,11 +50,12 @@ void checkTarget(QString input,QString output){
 }
 int run(QStringList args,bool machine){
     args.removeFirst();
+    if(args==QStringList{"schema","--json"}){print(json(languageSchema()));return 0;}
     if(args==QStringList{"--capabilities","--json"}){print(json(capabilities()));return 0;}
     if(machine && args.size()==2 && (args.contains("--help") || args.contains("--version")))args.removeOne("--json");
     if(args==QStringList{"--help"} || args==QStringList{"--version"}){
         QString message=args.first()=="--version"?"planforge-cli 0.1.0 (PFL v1)":
-            "planforge-cli --capabilities --json\nplanforge-cli present FILE --result FILE --view FILE --json [--progress]\nplanforge-cli validate|solve FILE [--json] [solve: --result FILE [--view FILE] [--progress]] [--output FILE]\n"
+            "planforge-cli schema --json\nplanforge-cli --capabilities --json\nplanforge-cli present FILE --result FILE --view FILE --json [--progress]\nplanforge-cli validate|solve FILE [--json] [solve: --result FILE [--view FILE] [--progress]] [--output FILE]\n"
             "planforge-cli compare BASELINE ALTERNATIVE [--json] [--output FILE]\n"
             "planforge-cli format FILE [--output FILE] [--json]\n"
             "planforge-cli explain FILE --task T1|EV1 [--json] [--output FILE]";

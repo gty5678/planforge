@@ -1,3 +1,4 @@
+#include <QJsonArray>
 #include "common.h"
 #include <QRegularExpression>
 
@@ -13,7 +14,7 @@ QMap<QString,QString> fieldHints(const QString &section){
         {"RESOURCE_CAPACITY","capacity:int"},
         {"ACTUAL_WORK","start:datetime finish:datetime"},
         {"ACTUAL_OCCUPANCY","start:datetime finish:datetime demand:number"},
-        {"PREVIOUS_PLAN","start:datetime finish:datetime crew:crew"},
+        {"PREVIOUS_PLAN","start:datetime finish:datetime crew:crew intervals:intervals"},
         {"DELIVERIES","quantity:number unit:string status:pending/expected/received source:EVENTS time:datetime"},
         {"MATERIAL_DEMANDS","quantity:number unit:string"},
         {"ACTUAL_CONSUMPTION","quantity:number unit:string time:datetime"},
@@ -46,7 +47,9 @@ QMap<QString,QString> fieldHints(const QString &section){
         result["lag_days"]="number";result["calendar"]="calendar_day/workday";
         result["category"]=fieldHints("DEPENDENCIES").value("category");
     }
-    if(section=="TASKS")result["mode"]=modes.join('/');
+    if(section=="RESOURCES")result["crew_demand"]="number";
+    if(section=="TASKS"){result["mode"]=modes.join('/');result["quantity"]="number";result["productivity"]="number";}
+    if(section=="TASKS" || section=="PROCESSES"){result["unit"]="string";result["efficiency"]="number";}
     if(section=="REQUIREMENTS")result["occupancy"]=occupations.join('/');
     if(section=="ACTUALS")result["status"]=executions.join('/');
     if(section=="DELIVERIES")result["status"]=deliveries.join('/');
@@ -56,6 +59,7 @@ QMap<QString,QString> fieldHints(const QString &section){
 
 namespace {
 QString positional(QString section,QString key){
+    if(key=="@date" || key=="@arrow")return {};
     if(key=="@material" || section=="DELIVERIES")return "MATERIALS";
     if(key=="@resource" || section=="SPACE_STATE" || (section.startsWith("RESOURCE_") && key=="@id"))return "RESOURCES";
     if(section=="DEPENDENCIES" || section=="PREVIOUS_PLAN" || section.startsWith("SPACE_"))return "activity";
@@ -70,12 +74,13 @@ void conditions(QMap<QString,QString> &fields,QString section,const QMap<QString
             seen.value("independent_crew")!="true";
         if(!shared)fields["mode"]="fixed/physical";
     }
-    if(section=="RESOURCES" && seen.value("type")=="crew")fields["crew_demand"]="number";
-    if(section=="TASKS" && seen.value("mode")=="quantity" && fields["mode"].contains("quantity")){
-        fields["quantity"]="number";fields["productivity"]="number";
+    if(section=="RESOURCES" && seen.value("type")!="crew")fields.remove("crew_demand");
+    if(section=="TASKS" && (seen.value("mode")!="quantity" || !fields["mode"].contains("quantity"))){
+        fields.remove("quantity");fields.remove("productivity");
+        fields.remove("unit");fields.remove("efficiency");
     }
-    if((section=="TASKS" && fields.contains("quantity")) || (section=="PROCESSES" && seen.contains("productivity"))){
-        fields["unit"]="string";fields["efficiency"]="number";
+    if(section=="PROCESSES" && !seen.contains("productivity")){
+        fields.remove("unit");fields.remove("efficiency");
     }
     if(section=="EVENTS" && status!="planned" && status!="occurred")fields.remove("time");
     if(section=="DELIVERIES"){
@@ -238,5 +243,144 @@ Completion completions(const Document &rows,QString section,QString line,int cur
         }
     }
     return out;
+}
+}
+
+namespace pf::text {
+namespace {
+QString targetType(QString section,QString key,QString hint){
+    if(key.startsWith('@'))return positional(section,key);
+    if(hint=="crew" || hint=="access")return "RESOURCES";
+    return sectionArguments().contains(hint)?hint:QString();
+}
+bool defines(QString s,QString k){
+    return (s=="TRADES" && k=="name") || (k=="@id" && positional(s,k).isEmpty());
+}
+}
+ReferenceIndex references(const Document &rows,ForwardReferences *outgoing){
+    if(outgoing)outgoing->clear();
+    ReferenceIndex index;
+    auto add=[&](Symbol key,Reference hit){
+        index[key].append(hit);
+        if(outgoing && !hit.definition)(*outgoing)[hit.at.line].append({key,hit});
+    };
+    QMap<QString,QMap<QString,QString>> hints;
+    for(const auto &row:rows){
+        const auto &s=row.at.section;
+        if(!hints.contains(s))hints[s]=fieldHints(s);
+        for(auto [k,f]:row.fields.asKeyValueRange()){
+            if(s=="RESOURCES" && k=="skills" && f.value!="[]"){
+                auto at=f.at;
+                at.column+=int(f.quoted);
+                int i=0;
+                for(const auto &name:f.value.split(',')){
+                    at.length=row.skillWidths.value(i++,int(name.size()));
+                    add({"TRADES",name},{at,k,false});
+                    at.column+=at.length+1;
+                }
+                continue;
+            }
+            bool def=defines(s,k);
+            QString type=def?s:targetType(s,k,hints[s].value(k));
+            if(type.isEmpty())continue;
+            if(type=="activity")type=f.value.startsWith("EV")?"EVENTS":"TASKS";
+            auto id=f.value;
+            if(type!="TRADES" && id.toInt()>0)id=QString::number(id.toInt());
+            add({type,id},{f.at,k,def});
+        }
+    }
+    return index;
+}
+QJsonObject languageSchema(){
+    static const QMap<QString,QString> defaults{
+        {"objective","stable"},{"resource_leveling","delay"},{"crew_max_daily_hours","8"},
+        {"crew_max_consecutive_days","0"},{"pool","explicit"},{"workdays",weekdays},
+        {"sessions","08:00-12:00,13:00-17:00"},{"ignore_noise","false"},{"capacity","1"},
+        {"crew_demand","1"},{"enabled","true"},{"skills","[]"},{"is_workface","false"},
+        {"notes",""},{"type","work"},{"duration","480min"},{"mode","fixed"},{"efficiency","1"},
+        {"calendar","working"},{"trade","杂工"},{"crew_required","type in [work,logistics]"},
+        {"independent_crew","false"},{"crew_occupancy","productive"},{"noisy","false"},
+        {"priority","50"},{"sort_order","0"},{"manual_order","false"},{"spatial","reduce"},
+        {"traffic_reduction","1"},{"status","derived"},{"lag_days","0"},{"category","process"},
+        {"source","manual"},{"demand","1"},{"occupancy","full"},{"role","execution"},
+        {"duration_minutes","480"},{"direction","two_way"},{"travel_minutes","10"},{"reverse","false"}
+    };
+    static const QMap<QString,QString> conditions{
+        {"TASKS.quantity","mode=quantity"},{"TASKS.productivity","mode=quantity"},
+        {"TASKS.unit","mode=quantity"},{"TASKS.efficiency","mode=quantity"},
+        {"PROCESSES.unit","productivity present"},{"PROCESSES.efficiency","productivity present"},
+        {"RESOURCES.crew_demand","type=crew"},{"EVENTS.time","status=planned|occurred"},
+        {"REQUIREMENTS.phase_minutes","occupancy=start|finish"},{"REQUIREMENTS.release","occupancy=until_release"},
+        {"DELIVERIES.time","received required, expected xor source"}
+    };
+    static const QMap<QString,QString> descriptions{
+        {"FORMAT","语言版本"},{"PROJECT","工程设置"},{"CALENDAR","周历与工作时段"},
+        {"CALENDAR_EXCEPTIONS","指定日期出勤"},{"RESOURCE_AVAILABILITY","资源出勤例外"},
+        {"RESOURCE_CAPACITY","每日容量"},{"RESOURCES","资源池"},{"TASKS","任务定义"},
+        {"EVENTS","零工期事件"},{"DEPENDENCIES","完成到开始关系"},{"REQUIREMENTS","固定资源需求"},
+        {"ACTUALS","执行状态"},{"ACTUAL_WORK","实际工作区间"},{"ACTUAL_OCCUPANCY","实际资源占用"},
+        {"MATERIALS","期初库存"},{"DELIVERIES","材料到货"},{"MATERIAL_DEMANDS","材料需求"},
+        {"ACTUAL_CONSUMPTION","实际消耗"},{"PREVIOUS_PLAN","工程内历史基准"},{"TRADES","工种名称与颜色"},
+        {"PROCESSES","工序模板"},{"WORK_STEPS","工序步骤"},{"PROCESS_LINKS","工序生成关系规则"},
+        {"STEP_LINKS","步骤生成关系规则"},{"PATH_NODES","路径节点"},{"PATH_SEGMENTS","通道路段"},
+        {"ROUTES","物流路线"},{"ROUTE_STEPS","路线分段"}
+    };
+    QJsonObject sections;
+    for(auto [s,args]:sectionArguments().asKeyValueRange()){
+        auto fields=fieldHints(s);
+        for(auto k:args)fields[k]=k=="@date"?"date":k=="@arrow"?"->":"id";
+        QJsonObject props;
+        for(auto [k,t]:fields.asKeyValueRange()){
+            bool mandatory=k.startsWith('@') || required(s,k);
+            auto when=conditions.value(s+"."+k);
+            QJsonObject p{{"type",t.contains('/')?"enum":t},{"required",mandatory && when.isEmpty()}};
+            if(!when.isEmpty()){p["condition"]=when;p["requiredWhenActive"]=mandatory;}
+            if(t.contains('/'))p["enum"]=QJsonArray::fromStringList(t.split('/'));
+            if(defines(s,k))p["defines"]=s;
+            if(k=="skills"){p["references"]="TRADES";p["separator"]=",";}
+            if(k=="name" || k=="color" || k=="notes")p["quoted"]=true;
+            if(k=="version"){p["type"]="int";p["enum"]=QJsonArray{"1"};}
+            if(k=="@arrow"){p["type"]="literal";p["literal"]="->";}
+            if(t=="bool")p["enum"]=QJsonArray{"false","true"};
+            if(t=="number" && k!="opening")p["minimum"]=0;
+            if(k=="quantity" || k=="productivity" || k=="crew_demand" || k=="demand"){
+                p.remove("minimum");p["exclusiveMinimum"]=0;
+            }
+            if(k=="phase_minutes" || k=="remaining_minutes" || (s=="RESOURCE_CAPACITY" && k=="capacity"))p["minimum"]=1;
+            if(k=="crew_max_consecutive_days" || (s=="WORK_STEPS" && k=="duration_minutes"))p["minimum"]=0;
+            if(k=="crew_max_daily_hours"){p.remove("minimum");p["unit"]="h";p["special"]="none";}
+            if(k=="productivity")p["unit"]="unit/h";
+            auto target=targetType(s,k,t);
+            if(!target.isEmpty()){
+                p["references"]=target;
+                p["type"]=target=="TRADES"?"label":"id";
+                if(t=="access" || t=="crew")p["resourceType"]=t;
+            }
+            if(!mandatory && defaults.contains(k) && !(s=="DELIVERIES" && k=="source")){
+                auto d=defaults[k];
+                if(k=="type" && s=="PATH_NODES")d="junction";
+                if(k=="calendar" && fields.contains("lag_days"))d="calendar_day";
+                p["default"]=d;
+            }
+            if(s=="TASKS" && k=="unit")p["default"]="";
+            if(s=="PROJECT" && k=="name")p["default"]="";
+            if(k.endsWith("_minutes"))p["unit"]="min";
+            if(k=="duration")p["units"]=QJsonArray{"min","h","wd","d"};
+            if(k=="lag_days"){p["unit"]="day";p["range"]="[0,3650000]";}
+            if(k=="efficiency")p["range"]="(0,1]";
+            if(k=="travel_minutes" || (k=="duration_minutes" && s=="ROUTE_STEPS"))p["minimum"]=5;
+            if(k=="crew_max_daily_hours")p["range"]="(0,24] | none";
+            if(k=="priority")p["minimum"]=-2147483647;
+            if(k=="workdays")p["enum"]=QJsonArray{weekdays,allDays};
+            props[k]=p;
+        }
+        sections[s]=QJsonObject{{"arguments",QJsonArray::fromStringList(args)},{"fields",props},
+            {"singletonKeys",s=="PROJECT" || s=="CALENDAR" || s=="FORMAT"},
+            {"description",s.startsWith("SPACE_")?"每行恰选一个空间属性":descriptions.value(s)}};
+    }
+    return {{"schema_version",1},{"pfl_version",1},{"repeatSections",true},{"sections",sections},
+        {"validation","planforge-cli validate FILE --json (PFL100..PFL500)"},
+        {"namespaces",QJsonArray{"T|EV","C|E|S|R","M"}},{"activity",QJsonArray{"TASKS","EVENTS"}},
+        {"prefixes",QJsonObject{{"TASKS","T"},{"EVENTS","EV"},{"RESOURCES","C|E|S|R"},{"MATERIALS","M"}}},{"idRange","1..2147483647"}};
 }
 }

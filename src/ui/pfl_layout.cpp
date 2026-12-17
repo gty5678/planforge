@@ -246,6 +246,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         });
     }
     source->commit=[this]{applyDraft();};
+    source->renamed=[this]{refresh();};
     source->discard=[this]{source->sync(true);};
     analysis->setObjectName("scheduleAnalysis");
     connect(analysis,&QTreeWidget::itemActivated,this,[this](QTreeWidgetItem *item,int column){
@@ -310,6 +311,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         if(accepted)QSettings().setValue("solver/runtimeMinutes",minutes);
     });
     auto *history=menuBar()->addMenu("结果历史");
+    history->addAction("方案比较…",this,[=,this]{run([this]{compareProject(this,doc);});});
     history->addAction("历史浏览器",this,[=,this]{run([&]{browseHistory(this,doc,path,current);});});
     auto *archive=history->addAction("归档当前快照",this,[this]{
         if(!resolveDraft(true))return;
@@ -346,6 +348,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     };
     files->addAction("新建",this,[this]{choose(true);})->setShortcut(QKeySequence::New);
     files->addAction("打开",this,[this]{choose(false);})->setShortcut(QKeySequence::Open);
+    files->addAction("检查外部修改…",this,[this]{if(!editing)externalChange();});
     auto *save=files->addAction("保存",this,[this]{
         if(!path.isEmpty() && applyDraft() && ok(doc.save())){
             watch();

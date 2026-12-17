@@ -1,0 +1,13 @@
+{
+  "name": "planforge-pfl",
+  "displayName": "Planforge PFL",
+  "version": "0.1.0",
+  "publisher": "planforge-local",
+  "description": "Offline syntax highlighting for Planforge PFL v1",
+  "engines": {"vscode": "^1.85.0"},
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [{"id": "pfl", "aliases": ["PFL"], "extensions": [".pfl"], "configuration": "./language-configuration.json"}],
+    "grammars": [{"language": "pfl", "scopeName": "source.pfl", "path": "./pfl.tmLanguage.json"}]
+  }
+}

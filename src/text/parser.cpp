@@ -70,6 +70,10 @@ Record scan(QStringView line,Location at) {
         }
         if(more())fail("字段须以空白分隔");
         at.column=begin+1;at.length=i-begin;
+        if(key=="skills" && at.section=="RESOURCES" && word!="[]"){
+            auto raw=line.mid(begin+int(quoted),i-begin-2*int(quoted));
+            for(auto part:raw.tokenize(u','))row.skillWidths.append(int(part.size()));
+        }
         row.fields.insert(key,{at,word,quoted});
         while(i<line.size() && blank(line[i]))++i;
     }

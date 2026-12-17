@@ -53,6 +53,9 @@ public:
     ProjectDocument validationSnapshot() const;
     static QVector<Diagnostic> writeNewFile(const QString &path,const QByteArray &bytes);
     QVector<Diagnostic> saveAs(const QString &path);
+    const QByteArray &savedBytes() const {return saved_;}
+    QVector<Diagnostic> renameSymbol(quint64 expected,const Symbol &symbol,const QString &replacement);
+    QVector<Diagnostic> mergeExternal(quint64 expected,const QByteArray &remote,const QByteArray &candidate);
     bool changedOnDisk() const;
     const Document &records() const {return syntax_;}
     QVector<Diagnostic> updateRecord(int index,const Record &record);

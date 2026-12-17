@@ -41,3 +41,12 @@ $text.Replace('status=planned time=2026-12-16T08:00','status=planned time=2026-1
 先读取 status、termination_reason 和 search.selected_candidate。对于已排任务，沿 driving_constraints[].blocking_tasks 及 event_id 回溯。例如 `planforge-cli explain tests/fixtures/engine/release.pf --task T4 --json` 返回占用者 T1 和释放事件 EV3。需要区分早已满足的限制时看 constraints。对于未排任务，先查 pending_roots 和 conflicts，再按 downstream 确认影响范围。不要把 search.attempt_conflicts 混入当前预测。
 
 比较两份方案时先检查 comparison_limits 和 objective_limits。工期相同也可能存在不同的班组变更、基准偏差、空闲时间和转场代价。location_proxy 为真时说明代理口径。finish_cost_ms 只比较一次搜索里观察到的完整方案。耗时不用于重现性断言。
+
+## 在外部编辑器协作
+
+1. 在副本上运行 `planforge-cli schema --json` 查询字段和引用。它不读取用户工程。修改后依次执行 validate、solve、compare，检查业务状态、待排原因与 comparison_limits。
+2. 将确认过的副本替换到工作路径。若原生窗口有草稿或未保存修改，选择“比较与合并”。未收到文件通知时用“文件 → 检查外部修改”。外部异常时先导出草稿或另存工程，再修复磁盘文件。
+3. 核对基线到两端的差异。应用只更新有效工程及磁盘基线，保存仍需显式操作。外部再次改动时重新比较。归档不会随改名更新。
+4. “结果历史 → 方案比较”用当前有效版本和选择的另一份文件各自的配置运行同包 CLI。对照 SHA-256、搜索预算、策略、目标适用性及资源使用量。v1 同号不能证明身份相同。
+
+[VS Code 扩展与安装](../tools/vscode-pfl/README.md)仅提供本地着色。外部 AI 工具由用户自行选择与运行。

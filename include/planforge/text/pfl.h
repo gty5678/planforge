@@ -4,6 +4,7 @@
 #include "planforge/templates.h"
 #include "planforge/project_settings.h"
 #include <QJsonObject>
+#include <functional>
 
 namespace pf::text {
 constexpr qint64 resultLimit=96LL<<20,archiveLimit=120LL<<20,viewLimit=32LL<<20,reportLimit=128LL<<20;
@@ -30,6 +31,7 @@ struct Field {
 struct Record {
     Location at;
     QMap<QString,Field> fields;
+    QList<int> skillWidths={}; // raw UTF-16 widths before quoted escape decoding
 };
 using Document=QVector<Record>;
 struct Catalog {
@@ -59,6 +61,15 @@ struct ParseResult {
 };
 const QMap<QString,QStringList> &sectionArguments();
 // Field hints are advisory. Conversion remains authoritative.
+QJsonObject languageSchema();
+struct Reference { Location at; QString field; bool definition; };
+using Symbol=QPair<QString,QString>;
+using ReferenceIndex=QMap<Symbol,QList<Reference>>;
+using ForwardReferences=QMap<int,QList<QPair<Symbol,Reference>>>;
+ReferenceIndex references(const Document &rows,ForwardReferences *outgoing=nullptr);
+using ResolveConflict=std::function<std::optional<QByteArray>(int,const QByteArray &,const QByteArray &)>;
+std::optional<QByteArray> mergeLines(const QByteArray &base,const QByteArray &local,const QByteArray &remote,
+                                     ResolveConflict resolve={});
 QMap<QString,QString> fieldHints(const QString &section);
 // One-based source coordinates. Zero denotes absence on that side.
 struct DiffLine {int oldLine,newLine;QByteArray bytes;};
