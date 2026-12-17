@@ -74,6 +74,7 @@ public:
     bool commitPreview(ProjectDocument &&candidate);
     std::optional<QByteArray> previousBytes() const;
     qsizetype undoDepth() const {return cursor_;}
+    bool canRedo() const {return cursor_<edits_.size();}
     bool undo();
     bool redo();
     QString filePath() const {return path_;}

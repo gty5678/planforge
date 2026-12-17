@@ -32,7 +32,9 @@ void PflWindow::applyDepth(){
 void PflWindow::updateActions(){
     for(auto *action:projectActions)action->setEnabled(!path.isEmpty());
     validateDraft->setEnabled(source->findChild<QPushButton *>("sourceValidate")->isEnabled());
-    if(updateTaskActions)updateTaskActions();
+    updateHistory();
+    updateResourceActions();
+    updateTaskActions();
     approveAction->setEnabled(current.has_value());
     saveResult->setEnabled(current.has_value());
     exportAction->setEnabled(current && qobject_cast<ChartView *>(currentPageContent()));
@@ -83,11 +85,12 @@ bool PflWindow::resolveDraft(bool targeted){
     }
     return result!=Guard::Cancel;
 }
-PflWindow::Guard PflWindow::guardDraft(){
+PflWindow::Guard PflWindow::guardDraft(QString advice){
     if(!source->dirty())return Guard::Continue;
     auto before=context();
     auto serial=source->editGeneration();
     QMessageBox box(QMessageBox::Question,"源码未应用","继续前如何处理源码草稿？",QMessageBox::Cancel,this);
+    if(!advice.isEmpty())box.setText(box.text()+"\n"+advice);
     auto apply=box.addButton("应用并继续",QMessageBox::AcceptRole);
     apply->setEnabled(source->canApply());
     if(!source->canApply())box.setInformativeText("草稿尚未通过校验。可取消后查看诊断，校验通过后再试。");
@@ -273,7 +276,11 @@ void PflWindow::choose(bool create){
     if(!selected.isEmpty() && leave())load(selected,create);
 }
 void PflWindow::editTask(int id,std::optional<int> parentId,QString focus){
-    if(!resolveDraft(id!=0 || parentId.has_value()))return;
+    if(currentPageContent()!=rows || editing)return;
+    const auto target=rows->currentItem()?rows->currentItem()->data(0,Qt::UserRole):QVariant();
+    if(!resolveDraft(target.isValid()) || currentPageContent()!=rows)return;
+    if(target.isValid() && (!rows->currentItem() || rows->currentItem()->data(0,Qt::UserRole)!=target))return;
+    if(id && target.toInt()!=id)return;
     const auto input=doc.snapshot();
     if(!input)return;
     TaskDialog::Options options;

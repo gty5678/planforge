@@ -2,6 +2,7 @@
 #include "pfl_form_p.h"
 #include <QContextMenuEvent>
 #include <QMenu>
+#include <QStatusBar>
 #include <QScopedValueRollback>
 #include <QScrollBar>
 
@@ -24,12 +25,15 @@ void PflWindow::contextActions(QTreeWidget *tree,QList<QAction *> actions){
     tree->setContextMenuPolicy(Qt::DefaultContextMenu);
     auto *handler=new RowMenu(tree);
     handler->open=[this,tree,actions](QContextMenuEvent *event){
+        if(currentPageContent()!=tree)return;
         bool keyboard=event->reason()==QContextMenuEvent::Keyboard;
         if(!keyboard)tree->setCurrentItem(tree->itemAt(event->pos()));
-        if(!tree->currentItem())return;
+        if(!tree->currentItem() || tree->currentItem()->isHidden())return;
         const auto key=tree->currentItem()->data(0,Qt::UserRole);
         const auto before=context();
         QMenu menu(this);
+        connect(tabs,&QTabWidget::currentChanged,&menu,&QMenu::close);
+        connect(tree,&QTreeWidget::currentItemChanged,&menu,&QMenu::close);
         QHash<QAction *,QAction *> commands;
         for(auto *a:actions){
             if(!a){menu.addSeparator();continue;}
@@ -64,9 +68,10 @@ void PflWindow::setupResources(QToolBar *bar){
     for(auto token:{"crew","equipment","inspector","workface","access","resource"})
         type->addItem(displayValue(token),token);
     bar->insertWidget(toggle,type);
-    auto update=[=,this]{
+    updateResourceActions=[=,this]{
         auto *item=resourcesView->currentItem();
-        bool explicitPool=resourcesView->property("explicitPool").toBool();
+        if(currentPageContent()!=resourcesView || (item && item->isHidden()))item=nullptr;
+        bool explicitPool=currentPageContent()==resourcesView && resourcesView->property("explicitPool").toBool();
         add->setEnabled(explicitPool);
         for(auto *action:{edit,remove,calendar,toggle})action->setEnabled(explicitPool && item);
         tasks->setEnabled(item!=nullptr);
@@ -81,18 +86,24 @@ void PflWindow::setupResources(QToolBar *bar){
                             !fields.join(" ").contains(search->text(),Qt::CaseInsensitive));
         }
         if(resourcesView->currentItem() && resourcesView->currentItem()->isHidden())resourcesView->setCurrentItem(nullptr);
-        update();
+        updateResourceActions();
     };
     connect(search,&QLineEdit::textChanged,this,filterResources);
     connect(type,&QComboBox::currentIndexChanged,this,filterResources);
-    connect(resourcesView,&QTreeWidget::currentItemChanged,this,update);
+    connect(resourcesView,&QTreeWidget::currentItemChanged,this,updateResourceActions);
     connect(resourcesView,&QTreeWidget::itemDoubleClicked,this,[this,edit](QTreeWidgetItem *item){
+        if(currentPageContent()!=resourcesView || item->isHidden())return;
         resourcesView->setCurrentItem(item);
         if(edit->isEnabled())edit->trigger();
     });
     for(auto *action:{add,edit,remove,calendar,toggle,tasks})connect(action,&QAction::triggered,this,[=,this]{
         const QString id=resourcesView->currentItem()?resourcesView->currentItem()->text(0):QString();
-        if(editing || !resolveDraft(true) || (action!=add && id.isEmpty()))return;
+        auto valid=[&]{
+            return currentPageContent()==resourcesView && action->isEnabled() &&
+                (action==add || (resourcesView->currentItem() && !resourcesView->currentItem()->isHidden() &&
+                                resourcesView->currentItem()->text(0)==id));
+        };
+        if(editing || !valid() || !resolveDraft(true) || !valid())return;
         QScopedValueRollback lock(editing,true);
         auto before=context();
         if(action==tasks){
@@ -125,12 +136,12 @@ void PflWindow::setupResources(QToolBar *bar){
                 put(next,"enabled",disable?"false":"true");
                 change.after=next;
             }
-            if(before==context())ok(doc.applyChanges(before.revision,{change}));
+            if(before==context() && valid())ok(doc.applyChanges(before.revision,{change}));
             break;
         }
         if(before!=context())refresh();
     });
-    update();
+    updateResourceActions();
     contextActions(resourcesView,{add,edit,remove,calendar,toggle,tasks});
 }
 
@@ -141,9 +152,9 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
     });
     auto scoped=[this](QString label,QString section){
         return rows->addAction(label,this,[this,section]{
-            if(editing || !rows->currentItem())return;
+            if(editing || currentPageContent()!=rows || !rows->currentItem())return;
             auto key=rows->currentItem()->text(0);
-            if(!resolveDraft(true))return;
+            if(!resolveDraft(true) || currentPageContent()!=rows || !rows->currentItem() || rows->currentItem()->text(0)!=key)return;
             QScopedValueRollback lock(editing,true);
             auto before=context();
             manage(this,doc,section,{},0,{},key);
@@ -155,7 +166,7 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
     auto *actual=scoped("填报实绩","ACTUALS");
     auto *locate=rows->addAction("定位横道图",this,[this]{
         auto *item=rows->currentItem();
-        if(!item || !current)return;
+        if(currentPageContent()!=rows || !item || !current || !taskRows.contains(item->data(0,Qt::UserRole).toInt()))return;
         int id=item->data(0,Qt::UserRole).toInt();
         QList<int> ancestors;
         for(auto *p=item->parent();p;p=p->parent())ancestors<<p->data(0,Qt::UserRole).toInt();
@@ -170,13 +181,15 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
                 gantt->verticalScrollBar()->setValue(index*GanttWidget::RowHeight);
                 auto bars=gantt->barRects(id);
                 if(!bars.empty())gantt->horizontalScrollBar()->setValue(int(bars.first().left())-GanttWidget::LabelWidth-20);
-                break;
+                return;
             }
             ++index;
         }
+        statusBar()->showMessage("当前横道图中无法定位该任务",5000);
     });
     updateTaskActions=[=,this]{
-        auto *item=rows->currentItem();
+        auto *item=currentPageContent()==rows?rows->currentItem():nullptr;
+        sibling->setEnabled(currentPageContent()==rows && !path.isEmpty());
         edit->setEnabled(item!=nullptr);
         remove->setEnabled(item!=nullptr);
         bool task=item && item->text(0).startsWith('T');
@@ -186,7 +199,7 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
         links->setEnabled(item && !item->childCount());
         split->setEnabled(task && resourcesView->property("explicitPool").toBool());
         flow->setEnabled(task && item->childCount() && resourcesView->property("explicitPool").toBool());
-        locate->setEnabled(item && current.has_value());
+        locate->setEnabled(item && current && taskRows.contains(item->data(0,Qt::UserRole).toInt()));
     };
     connect(rows,&QTreeWidget::currentItemChanged,this,updateTaskActions);
     contextActions(rows,{edit,sibling,child,remove,nullptr,production,resources,links,materials,actual,

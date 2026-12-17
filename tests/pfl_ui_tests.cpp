@@ -73,6 +73,127 @@ private slots:
     void initTestCase(){
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     }
+    void p01HistoryCommands(){
+        QTemporaryDir dir;
+        ProjectDocument original;
+        QVERIFY(original.create(dir.filePath("history.pfl")).empty());
+        pf::ui::PflWindow w;
+        QVERIFY(w.load(original.filePath(),false));
+        w.show();
+        auto *tabs=w.findChild<QTabWidget *>("contentTabs");
+        tabs->setCurrentIndex(tabs->count()-1);
+        auto *e=w.findChild<QPlainTextEdit *>("pflSource");
+        auto *apply=w.findChild<QPushButton *>("sourceApply");
+        auto *undo=w.findChild<QAction *>("projectUndo");
+        auto *redo=w.findChild<QAction *>("projectRedo");
+        auto *localUndo=w.findChild<QAction *>("menuUndo");
+        auto *localRedo=w.findChild<QAction *>("menuRedo");
+        QVERIFY(!undo->isEnabled() && !redo->isEnabled());
+        auto base=e->toPlainText();
+        e->moveCursor(QTextCursor::End);
+        e->insertPlainText("# first\n");
+        QTRY_VERIFY(apply->isEnabled());
+        apply->click();
+        auto first=e->toPlainText();
+        QVERIFY(undo->isEnabled() && !redo->isEnabled());
+        e->moveCursor(QTextCursor::End);
+        e->insertPlainText("# draft");
+        auto draft=e->toPlainText();
+        QVERIFY(localUndo->isEnabled());
+        QTest::keySequence(e,QKeySequence(QKeySequence::Undo));
+        QCOMPARE(e->toPlainText(),first);
+        QVERIFY(!localUndo->isEnabled() && localRedo->isEnabled());
+        QTest::keySequence(e,QKeySequence(QKeySequence::Undo));
+        QCOMPARE(e->toPlainText(),first);
+        localRedo->trigger();
+        QCOMPARE(e->toPlainText(),draft);
+        QTimer::singleShot(0,[]{QApplication::activeModalWidget()->close();});
+        undo->trigger();
+        QCOMPARE(e->toPlainText(),draft);
+        QVERIFY(undo->isEnabled() && !redo->isEnabled() && localUndo->isEnabled());
+        auto choose=[](QString label){
+            QTimer::singleShot(0,[label]{
+                auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                for(auto *b:box->buttons())if(b->text()==label){b->click();return;}
+                box->reject();
+                QFAIL("missing draft option");
+            });
+        };
+        choose("放弃并继续");
+        undo->trigger();
+        QCOMPARE(e->toPlainText(),base);
+        QVERIFY(!undo->isEnabled() && redo->isEnabled());
+        redo->trigger();
+        QCOMPARE(e->toPlainText(),first);
+        e->moveCursor(QTextCursor::End);
+        e->insertPlainText("# draft");
+        QTRY_VERIFY(apply->isEnabled());
+        choose("应用并继续");
+        undo->trigger();
+        QCOMPARE(e->toPlainText(),first);
+        QVERIFY(undo->isEnabled() && redo->isEnabled());
+        redo->trigger();
+        QCOMPARE(e->toPlainText(),draft);
+        QVERIFY(!original.changedOnDisk());
+        QVERIFY(w.load(original.filePath(),false));
+        QVERIFY(!redo->isEnabled() && !undo->isEnabled());
+        QCOMPARE(e->toPlainText(),base);
+    }
+    void p01CommandContext(){
+        QTemporaryDir dir;
+        QFile f(dir.filePath("pages.pfl"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                "[TASKS]\nT5 name=\"施工\"\n[EVENTS]\nEV7 name=\"移交\"\n"
+                "[RESOURCES]\nE1 name=\"吊车\" type=equipment\n[REQUIREMENTS]\nT5 E1 demand=1\n");
+        f.close();
+        pf::ui::PflWindow w;
+        auto *work=w.findChild<QAction *>("taskWorkload");
+        auto *toggle=w.findChild<QAction *>("toggleResource");
+        auto *add=w.findChild<QAction *>("addResource");
+        auto *tabs=w.findChild<QTabWidget *>("contentTabs");
+        auto *rows=w.findChild<QTreeWidget *>("taskTree");
+        auto *pool=w.findChild<QTreeWidget *>("resourceTree");
+        QVERIFY(!work->isEnabled() && !add->isEnabled());
+        QVERIFY(w.load(f.fileName(),false,false));
+        rows->setCurrentItem(rows->findItems("EV7",Qt::MatchExactly).first());
+        QVERIFY(!work->isEnabled());
+        rows->setCurrentItem(rows->findItems("T5",Qt::MatchExactly).first());
+        QVERIFY(work->isEnabled() && !add->isEnabled());
+        tabs->setCurrentWidget(pool->parentWidget());
+        QVERIFY(!work->isEnabled() && add->isEnabled());
+        work->trigger();
+        pool->setCurrentItem(pool->topLevelItem(0));
+        QVERIFY(toggle->isEnabled());
+        auto *search=w.findChild<QLineEdit *>("resourceSearch");
+        search->setText("无匹配");
+        QVERIFY(!toggle->isEnabled() && !pool->currentItem());
+        search->clear();
+        pool->setCurrentItem(pool->topLevelItem(0));
+        QVERIFY(toggle->isEnabled());
+        for(int i:{1,tabs->count()-1}){
+            tabs->setCurrentIndex(i);
+            QVERIFY(!work->isEnabled() && !toggle->isEnabled() && !add->isEnabled());
+        }
+        tabs->setCurrentIndex(0);
+        QVERIFY(work->isEnabled());
+        w.show();
+        QTimer::singleShot(0,&w,[&]{tabs->setCurrentIndex(1);});
+        QContextMenuEvent menu(QContextMenuEvent::Keyboard,QPoint(),QPoint());
+        QApplication::sendEvent(rows->viewport(),&menu);
+        QCOMPARE(tabs->currentIndex(),1);
+        QVERIFY(!work->isEnabled());
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        auto bytes=f.readAll();
+        f.close();
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(bytes.replace("[PROJECT]\n","[PROJECT]\npool=inferred\n"));
+        f.close();
+        QVERIFY(w.load(f.fileName(),false,false));
+        tabs->setCurrentWidget(pool->parentWidget());
+        pool->setCurrentItem(pool->topLevelItem(0));
+        QVERIFY(!toggle->isEnabled() && !add->isEnabled());
+    }
     void p0Commands(){
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -936,7 +1057,13 @@ private slots:
         page.startRepair(dir.filePath("broken.pfl"),"broken");
         int calls=0;
         page.history=[&](bool){++calls;};
+        e->moveCursor(QTextCursor::End);
+        e->insertPlainText("!");
         QTest::keySequence(e,QKeySequence(QKeySequence::Undo));
+        QCOMPARE(e->toPlainText(),"broken");
+        QTest::keySequence(e,QKeySequence(QKeySequence::Undo));
+        QTest::keySequence(e,QKeySequence(QKeySequence::Redo));
+        QCOMPARE(e->toPlainText(),"broken!");
         QCOMPARE(calls,0);
         QCOMPARE(doc.bytes(),original);
     }
@@ -977,7 +1104,8 @@ private slots:
             }else{
                 bool found=false;
                 for(auto a:w.findChildren<QAction *>())if(a->text()==name){
-                    QTimer::singleShot(0,&w,checkGuard);
+                    if(name=="撤销" || name=="重做")QVERIFY(!a->isEnabled());
+                    else QTimer::singleShot(0,&w,checkGuard);
                     a->trigger();
                     found=true;
                     break;
@@ -1024,6 +1152,9 @@ private slots:
             for(auto b:box->buttons())if(b->text()=="应用并继续"){b->click();return;}
             box->reject();
         };
+        QVERIFY(!action("编辑任务")->isEnabled());
+        w.findChild<QTabWidget *>("contentTabs")->setCurrentIndex(0);
+        QVERIFY(action("编辑任务")->isEnabled());
         QTimer::singleShot(0,&w,accept);
         action("编辑任务")->trigger();
         QCOMPARE(tree->topLevelItem(0)->text(1),"new");
@@ -2190,6 +2321,7 @@ private slots:
                 });
                 trigger(action);
             };
+            tabs->setCurrentIndex(0);
             tree->setCurrentItem(tree->topLevelItem(0)->child(0));
             modal("编辑任务","task-editor");
             modal("项目基本信息","project");
@@ -2395,6 +2527,7 @@ private slots:
             QVERIFY(window->windowTitle().contains('*'));
             QVERIFY(!doc.changedOnDisk());
         }
+        trigger("施工资源");
         auto equipment=resourceTree->findItems("E5",Qt::MatchExactly);
         QCOMPARE(equipment.size(),1);
         QTimer::singleShot(0,[]{
@@ -2406,6 +2539,7 @@ private slots:
             dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
         });
         resourceTree->itemDoubleClicked(equipment.first(),1);
+        tabs->setCurrentIndex(0);
         trigger("保存");
         QVERIFY(doc.open(path).isEmpty());
         QCOMPARE(doc.snapshot()->model.availableResources->first().name,"新吊车");

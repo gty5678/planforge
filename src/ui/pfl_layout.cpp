@@ -436,6 +436,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     });
     save->setShortcut(QKeySequence::Save);
     source->changed=[this,save]{
+        if(updateHistory)updateHistory();
         validateDraft->setEnabled(source->findChild<QPushButton *>("sourceValidate")->isEnabled());
         title();
         if(!source->dirty() && pending==context() && !replan.isActive())replan.start();
@@ -457,21 +458,45 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     });
     finishCard->setObjectName("projectFinish");
 
-    auto projectHistory=[this](bool undo){
-        if(currentPageContent()==source && source->localSession()){
-            auto *editor=source->findChild<QPlainTextEdit *>("pflSource");
-            if(undo)editor->undo();else editor->redo();
-            return;
-        }
-        if(!resolveDraft())return;
-        if(source->localSession())source->sync(true);
-        source->history(undo);
+    auto *editor=source->findChild<QPlainTextEdit *>("pflSource");
+    auto *undo=projectBar->addAction("撤销");
+    auto *redo=projectBar->addAction("重做");
+    undo->setObjectName("projectUndo");
+    redo->setObjectName("projectRedo");
+    undo->setToolTip("撤销工程操作");
+    redo->setToolTip("重做工程操作");
+    auto *menuUndo=new QAction(this);
+    auto *menuRedo=new QAction(this);
+    menuUndo->setObjectName("menuUndo");
+    menuRedo->setObjectName("menuRedo");
+    menuUndo->setShortcuts(QKeySequence::Undo);
+    menuRedo->setShortcuts(QKeySequence::Redo);
+    editingMenu->insertActions(preferences,{menuUndo,menuRedo});
+    auto local=[this]{return currentPageContent()==source && source->localSession();};
+    updateHistory=[=,this]{
+        undo->setEnabled(doc.undoDepth()>0);
+        redo->setEnabled(doc.canRedo());
+        menuUndo->setText(local()?"撤销源码编辑":"撤销工程操作");
+        menuRedo->setText(local()?"重做源码编辑":"重做工程操作");
+        menuUndo->setEnabled(local()?editor->document()->isUndoAvailable():undo->isEnabled());
+        menuRedo->setEnabled(local()?editor->document()->isRedoAvailable():redo->isEnabled());
     };
-    projectBar->addAction("撤销",this,[projectHistory]{projectHistory(true);})->setShortcut(QKeySequence::Undo);
-    projectBar->addAction("重做",this,[projectHistory]{projectHistory(false);})->setShortcut(QKeySequence::Redo);
-    for(auto *a:projectBar->actions().mid(3)){
-        editingMenu->insertAction(preferences,a);
-        projectActions<<a;
+    connect(editor,&QPlainTextEdit::undoAvailable,this,updateHistory);
+    connect(editor,&QPlainTextEdit::redoAvailable,this,updateHistory);
+    for(bool back:{true,false}){
+        auto *project=back?undo:redo;
+        connect(project,&QAction::triggered,this,[this,back]{
+            if(editing || (back?!doc.undoDepth():!doc.canRedo()))return;
+            auto result=guardDraft(back?"应用并继续将立即撤销刚应用的源码事务。":"应用新事务将清除工程重做分支。");
+            if(result==Guard::Cancel || (!back && result==Guard::Applied))return;
+            if(source->localSession())source->sync(true);
+            source->history(back);
+        });
+        connect(back?menuUndo:menuRedo,&QAction::triggered,this,[=]{
+            if(!local())project->trigger();
+            else if(back)editor->undo();
+            else editor->redo();
+        });
     }
     auto *bar=taskBar;
     depth->setRange(0,100);
@@ -529,7 +554,9 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         if(auto *item=rows->currentItem())editTask(0,item->data(0,Qt::UserRole).toInt());
     });
     auto *remove=bar->addAction(actionIcon("delete"),"删除任务及其子任务",this,[this]{
-        if(!resolveDraft(true) || !rows->currentItem())return;
+        if(currentPageContent()!=rows || !rows->currentItem())return;
+        auto key=rows->currentItem()->data(0,Qt::UserRole);
+        if(!resolveDraft(true) || currentPageContent()!=rows || !rows->currentItem() || rows->currentItem()->data(0,Qt::UserRole)!=key)return;
         auto before=context();
         auto recordsToRemove=doc.subtreeRecords(rows->currentItem()->data(0,Qt::UserRole).toInt());
         QVector<text::ProjectDocument::Change> changes;
@@ -542,7 +569,8 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         for(auto [section,count]:counts.asKeyValueRange())preview<<section+" × "+QString::number(count);
         if(QMessageBox::warning(this,"删除任务及关联记录",rows->currentItem()->text(1)+"\n"+preview.join("\n"),
                 QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Yes &&
-                before==context() && ok(doc.applyChanges(before.revision,changes,"删除任务子树")))refresh();
+                before==context() && currentPageContent()==rows && rows->currentItem() &&
+                rows->currentItem()->data(0,Qt::UserRole)==key && ok(doc.applyChanges(before.revision,changes,"删除任务子树")))refresh();
     });
     rows->moveRequested=[this](int id,auto parent,auto before){
         if(!resolveDraft(true))return;
@@ -598,13 +626,17 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     bar->addAction(organize->menuAction());
     qobject_cast<QToolButton *>(bar->widgetForAction(organize->menuAction()))->setPopupMode(QToolButton::InstantPopup);
     auto *split=organize->addAction(actionIcon("split"),"按作业面拆分",this,[=,this]{
-        run([this]{if(auto item=rows->currentItem())splitFaces(this,doc,item->data(0,Qt::UserRole).toInt());},true);
+        if(currentPageContent()!=rows || !rows->currentItem())return;
+        auto id=rows->currentItem()->data(0,Qt::UserRole).toInt();
+        run([this,id]{if(currentPageContent()==rows && rows->currentItem()==taskRows.value(id))splitFaces(this,doc,id);},true);
     });
     auto *flow=organize->addAction("作业面流水",this,[=,this]{
-        run([this]{if(auto item=rows->currentItem())flowFaces(this,doc,item->data(0,Qt::UserRole).toInt());},true);
+        if(currentPageContent()!=rows || !rows->currentItem())return;
+        auto id=rows->currentItem()->data(0,Qt::UserRole).toInt();
+        run([this,id]{if(currentPageContent()==rows && rows->currentItem()==taskRows.value(id))flowFaces(this,doc,id);},true);
     });
-    organize->addAction(actionIcon("template_add"),"从工序或路线生成任务",this,[=,this]{
-        if(!resolveDraft())return;
+    auto *generate=organize->addAction(actionIcon("template_add"),"从工序或路线生成任务",this,[=,this]{
+        if(currentPageContent()!=rows || !resolveDraft() || currentPageContent()!=rows)return;
         auto input=doc.snapshot();
         if(!input)return;
         QMap<QString,QPair<int,bool>> choices;
@@ -646,7 +678,8 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         }catch(const std::exception &e){QMessageBox::warning(this,"导出失败",QString::fromUtf8(e.what()));}
     });
     connect(rows,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item){
-        if(item->data(0,Qt::UserRole).isValid()){
+        if(currentPageContent()==rows && item->data(0,Qt::UserRole).isValid()){
+            rows->setCurrentItem(item);
             editTask(item->data(0,Qt::UserRole).toInt());
             return;
         }
@@ -656,9 +689,14 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     connect(tabs,&QTabWidget::currentChanged,this,recordState);
     recordState();
     for(auto *menu:{settings,business,tools,history})for(auto *a:menu->actions())
-        if(a!=cancelAction && a!=approveAction && a!=saveResult && a!=archive && a->text()!="查看只读归档")
+        if(a!=validateDraft && a!=cancelAction && a!=approveAction && a!=saveResult && a!=archive && a->text()!="查看只读归档")
             projectActions<<a;
-    projectActions<<sibling<<organize->menuAction()<<organize->actions().last();
+    auto organizationState=[sibling,organize,generate]{
+        organize->menuAction()->setEnabled(sibling->isEnabled());
+        generate->setEnabled(sibling->isEnabled());
+    };
+    connect(sibling,&QAction::changed,this,organizationState);
+    organizationState();
     for(auto *menu:{site,advanced,library})for(auto *a:menu->actions())
         if(a!=deleteRecord && a!=production)projectActions<<a;
     archive->setEnabled(false);

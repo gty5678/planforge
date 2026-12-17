@@ -48,7 +48,7 @@ private:
     quint64 epoch=0;
     Context context() const {return {epoch,doc.revision(),path};}
     enum class Guard {Cancel,Continue,Applied};
-    Guard guardDraft();
+    Guard guardDraft(QString advice={});
     bool resolveDraft(bool targeted=false);
     void bindProject();
     void setPending(bool needed);
@@ -61,7 +61,7 @@ private:
     QFileSystemWatcher watcher;
     QTimer debounce,replan;
     QList<QAction *> projectActions;
-    std::function<void()> filterResources,updateTaskActions;
+    std::function<void()> filterResources,updateTaskActions,updateResourceActions,updateHistory;
     void setupTaskMenu(QAction *,QAction *,QAction *,QAction *,QAction *,QAction *,QAction *);
     void setupResources(QToolBar *);
     void contextActions(QTreeWidget *,QList<QAction *>);
