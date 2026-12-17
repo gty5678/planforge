@@ -1,7 +1,3 @@
-#include <QHeaderView>
-#include <QTableWidget>
-#include <QPlainTextEdit>
-#include <QFileDialog>
 #include "pfl_history.h"
 #include "pfl_tools.h"
 #include "pfl_analysis.h"
@@ -298,93 +294,6 @@ void browseHistory(QWidget *parent,text::ProjectDocument &doc,QString path,const
     });
     reload();dialog.resize(980,520);dialog.exec();
     stopScan();
-}
-
-void compareProject(QWidget *parent,const text::ProjectDocument &doc,QString file){
-    const auto rev=doc.revision();
-    const auto base=doc.bytes();
-    if(file.isEmpty())file=QFileDialog::getOpenFileName(parent,"与当前有效工程比较",{},"PFL (*.pf *.pfl)");
-    if(file.isEmpty() || rev!=doc.revision())return;
-    try{
-        auto alt=text::readBounded(file,text::maxBytes);
-        QTemporaryDir dir;
-        if(!dir.isValid())throw std::runtime_error("无法创建临时目录");
-        auto a=dir.filePath("baseline.pfl"),b=dir.filePath("alternative.pfl"),out=dir.filePath("compare.json");
-        for(auto pair:{qMakePair(a,base),qMakePair(b,alt)})
-            if(!text::ProjectDocument::writeNewFile(pair.first,pair.second).empty())throw std::runtime_error("无法创建比较快照");
-        QProcess process;
-        auto program=QCoreApplication::applicationDirPath()+"/planforge-cli";
-#ifdef Q_OS_WIN
-        program+=".exe";
-#endif
-        process.setStandardOutputFile(out);
-        process.setStandardErrorFile(QProcess::nullDevice());
-        QDialog wait(parent);
-        wait.setWindowTitle("正在比较两个输入快照…");
-        auto cancel=new QPushButton("取消");
-        (new QVBoxLayout(&wait))->addWidget(cancel);
-        QObject::connect(cancel,&QPushButton::clicked,&wait,&QDialog::reject);
-        wait.setWindowModality(Qt::WindowModal);
-        QObject::connect(&process,&QProcess::finished,&wait,&QDialog::accept);
-        QObject::connect(&process,&QProcess::errorOccurred,&wait,&QDialog::accept);
-        QTimer timeout;
-        timeout.setSingleShot(true);
-        QObject::connect(&timeout,&QTimer::timeout,&wait,&QDialog::reject);
-        if(int minutes=SolverProcess::runtimeMinutes())timeout.start(minutes*60000);
-        process.start(program,{"compare",a,b,"--json"});
-        if(process.state()!=QProcess::NotRunning && wait.exec()!=QDialog::Accepted){
-            process.kill();process.waitForFinished();
-            if(!timeout.isActive() && timeout.interval())throw std::runtime_error("比较超时");
-            return;
-        }
-        if(process.state()!=QProcess::NotRunning || process.exitStatus()!=QProcess::NormalExit ||
-           process.error()==QProcess::FailedToStart)throw std::runtime_error("同包 CLI 启动或运行失败");
-        if(doc.revision()!=rev || base!=doc.bytes() || alt!=text::readBounded(file,text::maxBytes) ||
-           base!=text::readBounded(a,text::maxBytes,true) || alt!=text::readBounded(b,text::maxBytes,true))
-            throw std::runtime_error("输入已改变，请重新比较");
-        auto raw=text::readBounded(out,text::reportLimit,true);
-        auto data=QJsonDocument::fromJson(raw).object();
-        auto left=data["baseline"].toObject(),right=data["alternative"].toObject();
-        if(process.exitCode()!=0 || data["status"]!="compared" || data["result_schema_version"]!=1 ||
-           !left["objectives"].isObject() || !right["objectives"].isObject()){
-            QMessageBox::warning(parent,"比较失败","CLI 错误或不兼容的结果\n"+QString::fromUtf8(raw.left(2000)));return;
-        }
-        QDialog dialog(parent);
-        dialog.setWindowTitle("只读方案比较 · 当前 → "+file);
-        auto layout=new QVBoxLayout(&dialog);
-
-        auto label=new QLabel("PFL v1 按编号匹配，无法确认删除重建。两侧保留各自配置，请核对策略、搜索预算及部分可排状态。\n"
-            "当前 SHA-256  "+text::sha256(base)+"\n外部 SHA-256  "+text::sha256(alt));
-        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        layout->addWidget(label);
-        auto pages=new QTabWidget;
-        layout->addWidget(pages);
-        auto table=new QTableWidget(0,3);
-        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        table->setHorizontalHeaderLabels({"指标","当前","外部"});
-        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-        pages->addTab(table,"计算结果");
-        auto row=[&](QString k,QJsonValue l,QJsonValue r){
-            int i=table->rowCount();table->insertRow(i);
-            int j=0;
-            for(auto value:{QJsonValue(k),l,r})table->setItem(i,j++,new QTableWidgetItem(
-                value.isNull() || value.isUndefined()?"不可用":value.toVariant().toString()));
-        };
-        row("状态",left["status"],right["status"]);
-        for(auto group:{"objectives","search"}){
-            auto x=left[group].toObject(),y=right[group].toObject();
-            for(auto k:x.keys())if(!x[k].isArray() && !x[k].isObject())row(k,x[k],y[k]);
-        }
-        auto page=[&](QString title,QString body){
-            auto view=new QPlainTextEdit(body);view->setReadOnly(true);pages->addTab(view,title);
-        };
-        page("限制与任务变化",QString::fromUtf8(QJsonDocument(QJsonObject{
-            {"limits",data["comparison_limits"]},{"warning",data["warning"]},{"objective_limits",data["objective_limits"]},
-            {"added",data["added"]},{"removed",data["removed"]},{"changes",data["task_changes"]}}).toJson()));
-        page("输入差异",sourceDiff(base,alt));
-        page("资源与完整 CLI JSON",QString::fromUtf8(raw));
-        dialog.resize(950,650);dialog.exec();
-    }catch(const std::exception &e){QMessageBox::warning(parent,"比较失败",QString::fromUtf8(e.what()));}
 }
 }
 #include "pfl_history.moc"

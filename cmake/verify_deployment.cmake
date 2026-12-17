@@ -85,6 +85,15 @@ foreach(option IN ITEMS --version --help --check-engine)
   endif()
   message(STATUS "Deployed application ${option}: passed")
 endforeach()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=QT_PLUGIN_PATH --unset=QTDIR
+  --unset=LD_LIBRARY_PATH --unset=DYLD_LIBRARY_PATH "${runtime_path}" "${cli}" schema --json
+  OUTPUT_VARIABLE schema TIMEOUT 30 COMMAND_ERROR_IS_FATAL ANY ENCODING UTF-8)
+string(JSON schema_version GET "${schema}" schema_version)
+string(JSON pfl_version GET "${schema}" pfl_version)
+if(NOT schema_version EQUAL 1 OR NOT pfl_version EQUAL 1)
+  message(FATAL_ERROR "Deployed schema version mismatch")
+endif()
+message(STATUS "Deployed schema: passed")
 # Only mutate an independent disposable copy, never the installation.
 if(PLANFORGE_CHECK_FAILURES)
   string(RANDOM LENGTH 16 token)

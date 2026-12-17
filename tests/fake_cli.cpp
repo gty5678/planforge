@@ -1,3 +1,4 @@
+#include <QFileInfo>
 #include <cstdlib>
 #include <QCoreApplication>
 #include <QFile>
@@ -21,6 +22,11 @@ int main(int argc,char **argv){
     QFile input(args.at(1));
     if(!input.open(QIODevice::ReadOnly))return 3;
     auto raw=input.readAll();
+    if(args.first()=="compare" && raw.contains("stderrFlood")){
+        auto bytes=QByteArray(1100000,'x');
+        fwrite(bytes.constData(),1,bytes.size(),stderr);fflush(stderr);
+        QThread::sleep(10);return 0;
+    }
     if(raw.contains("events")){
         fputs("noise\nPF_PROGRESS {\"v\":1,",stderr);
         fflush(stderr);
@@ -42,6 +48,26 @@ int main(int argc,char **argv){
     cli.start(CLI_PATH,args);
     if(!cli.waitForFinished(10000))return 5;
     auto out=cli.readAllStandardOutput();
+    if(args.first()=="compare"){
+        if(raw.contains("badVersion") || raw.contains("badMetric") || raw.contains("badStatus")){
+            auto object=QJsonDocument::fromJson(out).object();
+            if(raw.contains("badVersion"))object["result_schema_version"]=100;
+            if(raw.contains("badMetric"))object["finish_delta_ms"]="invalid";
+            if(raw.contains("badStatus"))object["status"]="feasible";
+            out=QJsonDocument(object).toJson();
+        }
+        if(raw.contains("snapshotEdit")){
+            input.close();if(!input.open(QIODevice::Append))return 6;
+            input.write("# corrupt");input.close();
+        }
+        if(raw.contains("# signal=")){
+            auto path=QString::fromUtf8(raw.mid(raw.indexOf("# signal=")+9));
+            QFile ready(path);
+            if(!ready.open(QIODevice::NewOnly|QIODevice::WriteOnly))return 6;
+            ready.write(QFileInfo(input).absolutePath().toUtf8());ready.close();
+            for(int i=0;i<800 && !QFile::exists(path+".go");++i)QThread::msleep(10);
+        }
+    }
     if(raw.contains("garbage"))out.prepend("log");
     for(auto key:{"--result","--view"}){
         QString field;

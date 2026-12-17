@@ -1,6 +1,13 @@
 #pragma once
 #include "planforge/text/pfl.h"
 namespace pf::text {
+struct FieldCondition {QString key;QStringList values;};
+FieldCondition fieldCondition(const QString &section,const QString &key);
+QString positional(QString section,QString key);
+QString targetType(QString section,QString key,QString hint);
+bool defines(QString section,QString key);
+bool required(QString section,QString key);
+bool sameExpandedEdges(const Input &original,const Input &candidate,const QString &section,int oldId,int newId);
 // Canonical planning fields without ledger values, used only for scenario diffs.
 QByteArray planningRecords(const Input &input);
 using CatalogLocations=QMap<QPair<QString,int>,Location>;

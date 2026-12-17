@@ -21,7 +21,7 @@ UTF-8，可有首 BOM，LF 或 CRLF。最多 16 MiB、每行 65536 个 UTF-16 �
 |RESOURCES ID|name! 字符串，type! crew/equipment/workface/access/inspector/resource，capacity=1 非负，班组 crew_demand=1 正数，enabled=true，skills=[]，available_from? available_until? 日期，activation? deactivation? EV，is_workface=false，notes=""*|
 |RESOURCE_AVAILABILITY 资源 日期|available! 布尔|
 |RESOURCE_CAPACITY 资源 日期|capacity! 正整数，不隐式更改占用|
-|TASKS T|name! 字符串，parent? T，type=work/logistics/inspection/wait，duration=480min，mode=fixed/quantity/physical，quantity=0，unit=""，productivity=0 每小时，efficiency=1，calendar=working/elapsed，trade=杂工，crew_required 默认 work 和 logistics 为 true，其余 false，independent_crew=false，crew_occupancy=productive/full，noisy=false，earliest? 时刻，priority=50 整数，sort_order=0 整数，manual_order=false*，spatial=reduce/normal/close，traffic_reduction=1 非负，notes=""*|
+|TASKS T|name! 字符串，parent? T，type=work/logistics/inspection/wait，duration=480min，mode=fixed/quantity/physical，仅 quantity 模式填写 quantity! 正数、unit! 非空、productivity! 正数（每小时）、efficiency=1，calendar=working/elapsed，trade=杂工，crew_required 默认 work 和 logistics 为 true，其余 false，independent_crew=false，crew_occupancy=productive/full，noisy=false，earliest? 时刻，priority=50 整数，sort_order=0 整数，manual_order=false*，spatial=reduce/normal/close，traffic_reduction=1 非负，notes=""*|
 |EVENTS EV|name、parent、earliest、priority、sort_order、manual_order、notes、calendar、trade 同任务；status=derived/pending/planned/occurred，time? 时刻，仅后两者必填。工期恒零|
 |DEPENDENCIES 活动 -> 活动|仅 FS，lag_days=0 非负且至多 3650000，calendar=calendar_day/workday，category=process/material/drawing/inspection/handover/legal/logistics*，source=manual/process_template/work_template/workface_flow/route_template*|
 |REQUIREMENTS T 资源|demand=1 正数，occupancy=full/productive/start/finish/until_release，首尾模式须 phase_minutes 正整数，释放模式须 release EV|
@@ -30,7 +30,7 @@ UTF-8，可有首 BOM，LF 或 CRLF。最多 16 MiB、每行 65536 个 UTF-16 �
 |SPACE_STATE 空间|at! 确认时刻，handed_over/accessible/restricted/protected/closed/accepted 中恰一个布尔属性|
 |SPACE_EFFECTS 活动 空间 / SPACE_CONDITIONS 活动 空间|同上布尔属性，分别为完成触发和前置条件，无 at|
 |MATERIALS M|name! 字符串，unit! 标签，opening! 实盘余额，opening_at! 时刻|
-|DELIVERIES M|quantity! 正数，unit! 标签，status! pending/expected/received，source? EV，time? 时刻。预计时间与事件二选一，实收必填时间，待到货无时间|
+|DELIVERIES M|quantity! 正数，unit! 标签，status! pending/expected/received，source? EV，time? 时刻。预计时间与事件二选一，实收必填时间，待到货无时间。v1 允许后两种状态附带有效来源事件|
 |MATERIAL_DEMANDS T M / ACTUAL_CONSUMPTION T M|quantity! 正数，unit! 严格同材料，实耗另须 time!|
 |PREVIOUS_PLAN 活动|start? finish? 成对，crew? C，intervals? 逗号分隔的 开始/结束 时刻对，[] 表示已知空。仅日期和班组参与当前稳定性计算，区间用于追溯|
 
@@ -89,3 +89,19 @@ PROJECT 可选 required_finish=2026-12-31，仅用于完整方案的自然日延
 运行 `planforge-cli schema --json` 可离线导出共享元数据。顶层的 schema_version=1 表示导出结构，pfl_version=1 表示输入语言。sections 按分区名组织，arguments 是位置参数的有序键，fields 包含位置参数和命名字段。required 表示无条件必填，condition 描述适用条件，requiredWhenActive 表示条件成立时必填。default 与 enum 使用源码词值字符串，字符串默认值不带引号。crew_required 的默认表达式取决于任务类型。未提供 default 时请参照分区规范，不能推断为零。references 与 defines 的值标明目标分区，activity 表示 TASKS 或 EVENTS。skills 中的工种名称可没有 TRADES 定义。
 
 导出用于发现语法、补全与提示。日期顺序、图连通性、空间属性互斥、实绩、历史区间、工期与资源适用性等仍须运行 validate。模板类纯数字键使用现有整数读取器，读取时允许 01 与 1 表示同一个编号，带前缀的 ID 仍禁止前导零。重命名只生成规范正整数。WORK_STEPS.type 额外支持 milestone，TASKS 不接受它。duration 的 d 单位也允许 physical 模式。这些行为沿用 v1。
+
+### Schema v1 条件字段
+
+P2.1 保持 `schema_version=1` 和已有的字符串默认值表示。读取方应忽略未知属性。普通 `default` 为源码词值。标为 `defaultKind=expression` 时请按条件计算，不能将表达式直接写入工程。任务的 crew_required 在未显式填写时，仅对 defaultTrueForTypes 列出的任务类型为真。类型本身默认为 work。
+
+|元数据|生成和校验方式|
+|---|---|
+|activeWhen.field、values|控制字段必须出现。非空 values 表示控制值须在列表内，空列表表示只要求出现。适用后参考 requiredWhenActive。|
+|TASKS.mode.requiresByValue|quantity 要求 crew_required 生效值为 true 且 independent_crew 为 false。必须有正工程量、非空单位、正生产率。旧提示表将 unit 写成空默认，完整校验一直拒绝空单位。|
+|DELIVERIES.byStatus|按状态解释 required、forbidden、exactlyOne 数组。pending 禁止 time，expected 要求 time、source 恰有一个，received 要求 time。pending 和 received 允许 source。字段上的 condition、requiredWhen 提供文字解释，生成器应优先使用 byStatus。|
+|exactlyOne|三种 SPACE 分区每条记录必须出现一个且仅一个列出的布尔键，false 也算出现。|
+|resourceTypes、excludedResourceTypes、resourceType|允许类型、禁止类型、指定类型。空间只接受 workface 和 access，固定需求禁止 crew。|
+|leadingZerosAllowed|目录数字编号及其引用允许前导零。带前缀编号禁止前导零，任务和事件共享编号空间，各资源前缀共享另一个空间。|
+|quoted、quoting|quoted 为 true 时必须加双引号。quoting 为 optional 时允许不含空白的裸标签。skills 的空列表写作未加引号的 []。|
+
+PROCESSES 出现 productivity 时要求 unit，允许 efficiency。RESOURCES 的 crew_demand 仅适用于 crew。REQUIREMENTS 的 start 和 finish 要求 phase_minutes，until_release 要求 release。EVENTS 的 planned 和 occurred 必须有 time，其他状态禁用 time。完整的引用解析、时间顺序和领域校验以 `planforge-cli validate FILE --json` 为准。

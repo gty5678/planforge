@@ -1,3 +1,4 @@
+#include "pfl_compare_dialog.h"
 #include <QScopedValueRollback>
 #include "pfl_window_p.h"
 #include "pfl_forms.h"
@@ -306,12 +307,12 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         {"到货","DELIVERIES"},{"实际消耗","ACTUAL_CONSUMPTION"}});
     settings->addAction("外部进程时限…",this,[this]{
         bool accepted=false;
-        int minutes=QInputDialog::getInt(this,"应用偏好","排程与展示运行上限（分钟，0 不限制，下次启动生效）",
+        int minutes=QInputDialog::getInt(this,"应用偏好","排程、展示或比较的单次进程时限（分钟，比较两侧共用，0 不限制）",
             SolverProcess::runtimeMinutes(),0,35791,1,&accepted);
         if(accepted)QSettings().setValue("solver/runtimeMinutes",minutes);
     });
     auto *history=menuBar()->addMenu("结果历史");
-    history->addAction("方案比较…",this,[=,this]{run([this]{compareProject(this,doc);});});
+    history->addAction("方案比较…",this,[=,this]{run([this]{compareProject(this,doc,{},solver.options());});});
     history->addAction("历史浏览器",this,[=,this]{run([&]{browseHistory(this,doc,path,current);});});
     auto *archive=history->addAction("归档当前快照",this,[this]{
         if(!resolveDraft(true))return;

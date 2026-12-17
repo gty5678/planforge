@@ -1,3 +1,4 @@
+#include "../src/text/common.h"
 #include "report_test.h"
 #include "planforge/text/pfl.h"
 #include "planforge/text/project_document.h"
@@ -18,7 +19,7 @@ QByteArray header="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-10-01T08:00\n";
 namespace {
 auto resourceFields(const Resource &v){
     return std::tie(v.id,v.name,v.type,v.capacity,v.demand,v.enabled,v.skills,v.availabilityExceptions,
-        v.activationEventId,v.deactivationEventId,v.availableFrom,v.availableUntil,v.isWorkface,v.notes,
+        v.activationEventId,v.deactivationEventId,v.pathSegmentId,v.availableFrom,v.availableUntil,v.isWorkface,v.notes,
         v.dailyCapacity,v.occupancy,v.phaseMinutes,v.releaseEventId);
 }
 auto activityFields(const Activity &a){
@@ -26,7 +27,7 @@ auto activityFields(const Activity &a){
     return std::tie(a.id,a.name,a.durationMinutes,a.parentId,a.calendar,a.type,a.eventStatus,a.eventTime,
         a.earliestStart,a.noisy,a.trade,a.notes,a.priority,a.sortOrder,a.spatialOccupancy,a.trafficReduction,
         a.crewRequired,a.previousDates,a.previousCrewId,a.previousProductiveIntervals,a.manualOrder,
-        a.independentCrew,a.crewOccupancy,p.mode,p.quantity,p.unit,p.unitsPerCrewHour,p.efficiency,
+        a.independentCrew,a.crewOccupancy,a.processTemplateId,a.workTemplateStepId,a.templateInstanceId,a.routeTemplateId,p.mode,p.quantity,p.unit,p.unitsPerCrewHour,p.efficiency,
         x.status,x.actualStart,x.actualFinish,x.resumeAt,x.remainingDurationMinutes,x.completedQuantity,
         x.actualWorkIntervals,x.actualCrewId,x.actualOccupancy,x.actualDemand);
 }
@@ -50,7 +51,7 @@ void sameInput(const Input &a,const Input &b){
     }));
     for(int i=0;i<l.tasks.size();++i)QVERIFY(sameRows(l.tasks[i].resources,r.tasks[i].resources,resourceFields));
     QVERIFY(sameRows(l.dependencies,r.dependencies,[](auto &d){
-        return std::tie(d.predecessor,d.successor,d.lagDays,d.calendar,d.category,d.sourceType);
+        return std::tie(d.predecessor,d.successor,d.lagDays,d.calendar,d.category,d.sourceType,d.templateRelationId,d.workTemplateStepRelationId);
     }));
     auto space=[](auto &s){return std::tie(s.spaceId,s.flag,s.value,s.taskId,s.confirmedAt);};
     QVERIFY(sameRows(l.site.spaceChanges,r.site.spaceChanges,space));
@@ -62,10 +63,146 @@ void sameInput(const Input &a,const Input &b){
         return std::tie(s.materialId,s.kind,s.quantity,s.unit,s.time,s.taskId);
     }));
 }
+// Inverse-map the typed model, independently of source offsets and references().
+void sameAfterRename(const Input &original,Input renamed,Symbol symbol,int next){
+    auto type=symbol.first;
+    if(type=="TASKS" || type=="EVENTS")type="activity";
+    auto id=symbol.second;
+    while(id.front().isLetter())id.remove(0,1);
+    int old=id.toInt();
+    auto map=[&](QString group,auto &value){if(type==group && value==next)value=old;};
+    auto rekey=[&](QString group,auto &values){
+        if(type==group && values.contains(next)){
+            auto v=values.take(next);
+            values.insert(old,v);
+        }
+    };
+    auto sort=[](auto &items){
+        std::sort(items.begin(),items.end(),[](auto &a,auto &b){return a.id<b.id;});
+    };
+    auto resource=[&](Resource &r){
+        map("RESOURCES",r.id);map("activity",r.activationEventId);map("activity",r.deactivationEventId);
+        map("activity",r.releaseEventId);map("PATH_SEGMENTS",r.pathSegmentId);
+    };
+    auto &m=renamed.model;
+    if(m.availableResources){
+        for(auto &r:*m.availableResources)resource(r);
+        sort(*m.availableResources);
+    }
+    for(auto &a:m.tasks){
+        map("activity",a.id);map("activity",a.parentId);map("activity",a.templateInstanceId);
+        map("PROCESSES",a.processTemplateId);map("WORK_STEPS",a.workTemplateStepId);map("ROUTES",a.routeTemplateId);
+        map("RESOURCES",a.previousCrewId);map("RESOURCES",a.execution.actualCrewId);
+        rekey("RESOURCES",a.execution.actualOccupancy);rekey("RESOURCES",a.execution.actualDemand);
+        for(auto &q:a.requirements){map("RESOURCES",q.resourceId);map("activity",q.releaseEventId);}
+        std::sort(a.requirements.begin(),a.requirements.end(),[](auto &x,auto &y){return x.resourceId<y.resourceId;});
+        for(auto &r:a.resources)resource(r);
+        sort(a.resources);
+    }
+    sort(m.tasks);
+    for(auto &d:m.dependencies){
+        map("activity",d.predecessor);map("activity",d.successor);
+        map("PROCESS_LINKS",d.templateRelationId);map("STEP_LINKS",d.workTemplateStepRelationId);
+    }
+    std::sort(m.dependencies.begin(),m.dependencies.end(),[](auto &x,auto &y){
+        return std::tie(x.predecessor,x.successor)<std::tie(y.predecessor,y.successor);
+    });
+    for(auto rules:{&m.site.spaceRequirements,&m.site.spaceChanges})
+        for(auto &r:*rules){map("activity",r.taskId);map("RESOURCES",r.spaceId);}
+    for(auto &r:m.site.materials)map("MATERIALS",r.id);
+    sort(m.site.materials);
+    for(auto &r:m.site.stock){map("MATERIALS",r.materialId);map("activity",r.taskId);}
+    auto &c=renamed.catalog;
+    auto catalog=[&](QString group,auto &values){
+        rekey(group,values);
+        for(auto &v:values)map(group,v.id);
+    };
+    catalog("PROCESSES",c.processes);rekey("PROCESSES",c.standards);
+    catalog("WORK_STEPS",c.steps);catalog("PROCESS_LINKS",c.processLinks);catalog("STEP_LINKS",c.stepLinks);
+    catalog("PATH_NODES",c.nodes);catalog("PATH_SEGMENTS",c.segments);
+    catalog("ROUTES",c.routes);catalog("ROUTE_STEPS",c.routeSteps);
+    for(auto &step:c.steps)map("PROCESSES",step.templateId);
+    for(auto &link:c.processLinks){map("PROCESSES",link.predecessor);map("PROCESSES",link.successor);}
+    for(auto &link:c.stepLinks){map("WORK_STEPS",link.predecessor);map("WORK_STEPS",link.successor);}
+    for(auto &seg:c.segments){
+        map("PATH_NODES",seg.fromNodeId);map("PATH_NODES",seg.toNodeId);map("RESOURCES",seg.resourceId);
+        map("activity",seg.activationEventId);map("activity",seg.deactivationEventId);
+    }
+    for(auto &route:c.routes)map("ROUTES",route.alternativeRouteId);
+    for(auto &step:c.routeSteps){map("ROUTES",step.routeId);map("PATH_SEGMENTS",step.segmentId);}
+    auto exceptions=c.exceptions;c.exceptions.clear();
+    for(auto key:exceptions.keys()){
+        auto value=exceptions[key];map("RESOURCES",key.first);c.exceptions[key]=value;
+    }
+    sameInput(original,renamed);
+    QCOMPARE(encode(original),encode(renamed));
+}
 }
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void mergeBoundaries(){
+        QByteArray a="a\nb\nc\nd\ne\n",l="A\nb\nc\nd\nE\n",r="A\nb\nC\nd\ne\n";
+        QCOMPARE(*mergeLines(a,a,r),r);QCOMPARE(*mergeLines(a,l,a),l);QCOMPARE(*mergeLines(a,l,l),l);
+        QCOMPARE(*mergeLines(a,l,r),"A\nb\nC\nd\nE\n");
+        QCOMPARE(*mergeLines(a,"a\nx\nb\nc\nd\ne\n","a\nx\nb\nc\nd\nE\n"),"a\nx\nb\nc\nd\nE\n");
+        QVERIFY(!mergeLines(a,"a\nx\nb\nc\nd\ne\n","a\ny\nb\nc\nd\ne\n"));
+        QVERIFY(!mergeLines(a,"a\nd\ne\n","a\nb\ne\n"));
+        QCOMPARE(*mergeLines(a,"a\nc\nd\ne\n","a\nb\nx\nc\nd\ne\n"),"a\nx\nc\nd\ne\n");
+        QVERIFY(!mergeLines(a,"[TASKS]\nb\nc\nd\ne\n",r));
+        QVERIFY(!mergeLines(a,QByteArray(8*1024*1024,'x'),r));
+        QByteArray raw="\xef\xbb\xbf[TASKS]\r\n甲\n#\n#\n[TASKS]\r\n乙";
+        QCOMPARE(*mergeLines(raw,QByteArray(raw).replace("甲","一"),QByteArray(raw).replace("乙","二")),
+                 QByteArray(raw).replace("甲","一").replace("乙","二"));
+        QTemporaryDir dir;
+        auto file=dir.filePath("merge.pfl");
+        auto base=sample("minimal"),external=QByteArray(base).replace("2h","4h"),local=QByteArray(base).replace("2h","3h");
+        QVERIFY(ProjectDocument::writeNewFile(file,base).empty());
+        ProjectDocument doc;QVERIFY(doc.open(file).empty());
+        auto old=doc.revision();
+        QVERIFY(doc.replaceText(old,local).empty());
+        auto rev=doc.revision();
+        QSaveFile f(file);QVERIFY(f.open(QIODevice::WriteOnly));f.write(external);QVERIFY(f.commit());
+        QVERIFY(!doc.mergeExternal(old,external,external).empty());
+        QVERIFY(!doc.mergeExternal(rev,base,base).empty());
+        QCOMPARE(doc.savedBytes(),base);QCOMPARE(doc.bytes(),local);QCOMPARE(doc.revision(),rev);
+        QVERIFY(doc.mergeExternal(rev,external,local).empty());
+        QCOMPARE(doc.savedBytes(),external);QVERIFY(doc.dirty());QCOMPARE(doc.revision(),rev);
+        QVERIFY(doc.undo());QCOMPARE(doc.bytes(),base);QCOMPARE(doc.savedBytes(),external);
+        QVERIFY(doc.redo());QCOMPARE(doc.bytes(),local);
+        QVERIFY(doc.mergeExternal(doc.revision(),external,external).empty());QVERIFY(!doc.dirty());
+        QVERIFY(doc.undo());QVERIFY(doc.dirty());QVERIFY(!doc.changedOnDisk());
+        QVERIFY(doc.redo());QVERIFY(!doc.dirty());
+    }
+    void catalogRename(){
+        auto raw=QByteArray("\xef\xbb\xbf")+header+
+            "[PROCESSES]\r\n01 name=\"工序 01\"\n2 name=\"二\"\n[PROCESS_LINKS]\n01 from=001 to=2\n"
+            "[TASKS]\nT1 name=\"🌿施工 \\\"01\\\"\" process=01 crew_required=false # 01\r\n"
+            "T10 name=\"十\" process=2 crew_required=false\n[RESOURCES]\nC1 name=\"班\" type=crew\nE2 name=\"机\" type=equipment\n"
+            "[MATERIALS]\nM1 name=\"砂\" opening=0 opening_at=2026-10-01T08:00 unit=t\nM2 name=\"石\" opening=0 opening_at=2026-10-01T08:00 unit=t\n";
+        QTemporaryDir dir;auto path=dir.filePath("catalog.pfl");
+        QVERIFY(ProjectDocument::writeNewFile(path,raw).empty());
+        ProjectDocument doc;QVERIFY(doc.open(path).empty());
+        auto rev=doc.revision();
+        QVERIFY(!doc.renameSymbol(rev,{"PROCESSES","1"},"2").empty());
+        QVERIFY(!doc.renameSymbol(rev,{"RESOURCES","C1"},"C2").empty());
+        QVERIFY(!doc.renameSymbol(rev,{"MATERIALS","M1"},"M2").empty());
+        auto preview=doc;
+        QVERIFY(preview.renameSymbol(rev,{"PROCESS_LINKS","1"},"9").empty());
+        sameAfterRename(*doc.snapshot(),*preview.snapshot(),{"PROCESS_LINKS","1"},9);
+        auto wrong=*preview.snapshot();
+        QCOMPARE(wrong.model.dependencies.size(),1);
+        wrong.model.dependencies.first().templateRelationId=8;
+        QVERIFY(!sameExpandedEdges(*doc.snapshot(),wrong,"PROCESS_LINKS",1,9));
+        wrong.model.dependencies.first().templateRelationId.reset();
+        wrong.model.dependencies.first().workTemplateStepRelationId=9;
+        QVERIFY(!sameExpandedEdges(*doc.snapshot(),wrong,"PROCESS_LINKS",1,9));
+        QVERIFY(doc.renameSymbol(rev,{"PROCESSES","1"},"9").empty());
+        QVERIFY(!doc.commitPreview(std::move(preview)));
+        QCOMPARE(doc.bytes(),QByteArray(raw).replace("01 name","9 name").replace("from=001","from=9").replace("process=01","process=9"));
+        QCOMPARE(doc.savedBytes(),raw);QVERIFY(!doc.changedOnDisk());
+        QVERIFY(doc.undo());QCOMPARE(doc.bytes(),raw);
+    }
     void chooseConflicts(){
         QByteArray base="a\nb\nc\nd\ne\nf\ng\n",local="A\nb\nC\nd\ne\nf\nG\n",remote="b\nX\nd\nE\nf\ng\n";
         int count=0;
@@ -127,6 +264,86 @@ private slots:
         QVERIFY(!idx.value({"PROCESSES","1"}).first().definition);
         QVERIFY(!scanRecord(u"T1 name=\"unfinished",{{},"TASKS",{},9}));
     }
+    void schemaConditions(){
+        const auto sections=languageSchema()["sections"].toObject();
+        auto field=[&](QString s,QString k){return sections[s]["fields"][k].toObject();};
+        auto valid=[](QByteArray body){return parse(header+body).input.has_value();};
+        for(auto s:sections.keys()){
+            auto expected=fieldHints(s);
+            for(auto key:sectionArguments()[s])expected[key]="positional";
+            QCOMPARE(sections[s]["fields"].toObject().keys(),expected.keys());
+            for(auto [k,t]:expected.asKeyValueRange()){
+                const auto p=field(s,k);
+                QVERIFY(p["required"].isBool());
+                if(p.contains("default")){QVERIFY(p["default"].isString());QVERIFY(!p["required"].toBool());}
+                if(t.contains('/'))QCOMPARE(p["enum"].toArray(),QJsonArray::fromStringList(t.split('/')));
+                if(!p.contains("enum"))continue;
+                const auto options=p["enum"].toArray();
+                if(p["defaultKind"]=="expression"){
+                    QCOMPARE(s,"TASKS");QCOMPARE(k,"crew_required");
+                    for(auto job:field("TASKS","type").value("enum").toArray()){
+                        auto parsed=parse(header+"[TASKS]\nT1 name=\"a\" type="+job.toString().toUtf8());
+                        QVERIFY(parsed.input);
+                        QCOMPARE(parsed.input->model.tasks.first().crewRequired,p["defaultTrueForTypes"].toArray().contains(job));
+                    }
+                }else if(p.contains("default"))QVERIFY(options.contains(p["default"]));
+                for(auto item:options){
+                    auto v=item.toString();
+                    if(k=="objective")QCOMPARE(token(optimizationGoal(v)),v);
+                    if(k=="resource_leveling")QCOMPARE(token(resourceLevelingMode(v)),v);
+                    if(k=="role")QCOMPARE(token(stepRole(v)),v);
+                    if(k=="direction")QCOMPARE(token(pathDirection(v)),v);
+                    if(k=="spatial")QCOMPARE(token(spatialOccupancy(v)),v);
+                    if(k=="type"){
+                        if(s=="PATH_NODES")QCOMPARE(token(pathNodeType(v)),v);
+                        else if(s=="RESOURCES")QCOMPARE(token(resourceType(v)),v);
+                        else QCOMPARE(token(activityType(v)),v);
+                    }
+                    if(k=="calendar"){
+                        if(expected.contains("lag_days"))QCOMPARE(token(lagCalendar(v)),v);
+                        else QCOMPARE(token(calendarType(v)),v);
+                    }
+                    if(k=="status" && (s=="EVENTS" || s=="WORK_STEPS"))QCOMPARE(token(eventStatus(v)),v);
+                }
+            }
+        }
+        QCOMPARE(field("DEPENDENCIES","@arrow")["literal"].toString(),"->");
+        QCOMPARE(field("RESOURCE_CAPACITY","@date")["type"].toString(),"date");
+        QVERIFY(!field("RESOURCE_CAPACITY","@date").contains("references"));
+        QVERIFY(field("PROCESSES","@id")["leadingZerosAllowed"].toBool());
+        QVERIFY(!field("TASKS","@id")["leadingZerosAllowed"].toBool());
+        QCOMPARE(field("TASKS","mode")["requiresByValue"].toObject().value("quantity").toObject().value("independent_crew"),false);
+        for(auto k:{"quantity","unit","productivity"})QVERIFY(field("TASKS",k)["requiredWhenActive"].toBool());
+        auto quantity=QByteArray("[TASKS]\nT1 name=\"A\" mode=quantity quantity=2 productivity=1 unit=t");
+        QVERIFY(valid(quantity));QVERIFY(valid(quantity+" efficiency=0.5"));
+        for(auto suffix:{" independent_crew=true"," crew_required=false"," efficiency=2"})QVERIFY(!valid(quantity+suffix));
+        for(auto token:{" quantity=2"," productivity=1"," unit=t"})QVERIFY(!valid(QByteArray(quantity).replace(token,"")));
+        QVERIFY(!valid("[TASKS]\nT1 name=\"a\" mode=fixed unit=m"));
+        auto process=QByteArray("[PROCESSES]\n01 name=\"p\"");
+        QVERIFY(valid(process+" productivity=1 unit=m efficiency=1"));
+        for(auto suffix:{" efficiency=1"," unit=m"," productivity=2"})QVERIFY(!valid(process+suffix));
+        QVERIFY(field("PROCESSES","unit")["requiredWhenActive"].toBool());
+        QByteArray resources="[RESOURCES]\nC1 name=\"c\" type=crew crew_demand=1\nE2 name=\"e\" type=equipment\nS3 name=\"s\" type=workface\n";
+        QVERIFY(valid(resources));QVERIFY(!valid(QByteArray(resources).replace("equipment","equipment crew_demand=1")));
+        QVERIFY(!valid(QByteArray(resources).replace("crew_demand=1","crew_demand=0")));
+        auto events=resources+"[TASKS]\nT1 name=\"a\"\n[EVENTS]\nEV2 name=\"e\"";
+        QVERIFY(valid(events+" status=planned time=2026-10-01T08:00"));
+        QVERIFY(!valid(events+" status=planned"));QVERIFY(!valid(events+" status=pending time=2026-10-01T08:00"));
+        auto req=events+"\n[REQUIREMENTS]\nT1 ";
+        QVERIFY(!valid(req+"C1"));QVERIFY(valid(req+"E2 occupancy=start phase_minutes=5"));
+        QVERIFY(valid(req+"E2 occupancy=until_release release=EV2"));
+        for(auto suffix:{"E2 occupancy=finish","E2 occupancy=until_release","E2 release=EV2","E2 phase_minutes=5"})
+            QVERIFY(!valid(req+suffix));
+        QCOMPARE(field("REQUIREMENTS","@resource")["excludedResourceTypes"].toArray(),QJsonArray{"crew"});
+        for(QString section:{"SPACE_STATE","SPACE_EFFECTS","SPACE_CONDITIONS"}){
+            auto flags=sections[section]["exactlyOne"].toArray();
+            QCOMPARE(flags.size(),6);
+            auto start=events+"\n["+section.toUtf8()+"]\n"+(section=="SPACE_STATE"?"S3 at=2026-10-01T08:00":"T1 S3");
+            QVERIFY(!valid(start));QVERIFY(!valid(start+" accessible=true closed=false"));
+            QVERIFY(!valid(QByteArray(start).replace("T1 S3","T1 E2").replace("S3 at=","E2 at=")+" accessible=true"));
+            for(auto flag:flags)QVERIFY(valid(start+" "+flag.toString().toUtf8()+"=true"));
+        }
+    }
     void schemaFixtures(){
         auto sections=languageSchema()["sections"].toObject();
         QCOMPARE(sections.keys(),sectionArguments().keys());
@@ -145,7 +362,7 @@ private slots:
                     QVERIFY2(values.empty() || values.contains(f.value),qPrintable(k+"="+f.value));
                 }
             }
-            if(file!="coverage.pf" && file!="native.pfl")continue;
+            if(file!="coverage.pf" && file!="native.pfl" && file!="construction.pf")continue;
             auto index=references(d.records());
             for(auto [key,hits]:index.asKeyValueRange()){
                 if(key.first=="TRADES")continue;
@@ -156,7 +373,10 @@ private slots:
                 auto e=copy.renameSymbol(copy.revision(),key,next);
                 QVERIFY2(e.empty(),qPrintable(key.first+" "+key.second+" "+e.value(0).message));
                 QCOMPARE(references(copy.records()).value({key.first,next}).size(),hits.size());
+                sameAfterRename(*d.snapshot(),*copy.snapshot(),key,888);
+                auto changed=copy.bytes();
                 QVERIFY(copy.undo());QCOMPARE(copy.bytes(),d.bytes());
+                QVERIFY(copy.redo());QCOMPARE(copy.bytes(),changed);
             }
         }
     }

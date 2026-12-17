@@ -50,3 +50,9 @@ $text.Replace('status=planned time=2026-12-16T08:00','status=planned time=2026-1
 4. “结果历史 → 方案比较”用当前有效版本和选择的另一份文件各自的配置运行同包 CLI。对照 SHA-256、搜索预算、策略、目标适用性及资源使用量。v1 同号不能证明身份相同。
 
 [VS Code 扩展与安装](../tools/vscode-pfl/README.md)仅提供本地着色。外部 AI 工具由用户自行选择与运行。
+
+### 使用 P2.1 条件与方案比较
+
+先查 [Schema v1 条件字段](LANGUAGE_SPEC.md#schema-v1-条件字段)，用 byStatus、exactlyOne、activeWhen 和 requiresByValue 选择适用字段。不要把默认表达式当成布尔字面量。生成后必须执行 `planforge-cli validate FILE --json`，并检查退出码和 diagnostics。通过校验后仍可能部分可排。
+
+桌面比较使用两份私有输入快照，外部文件变更后应重新比较。差值方向为外部减当前。只引用 CLI 返回的差值，保留 null 和限制原因。现场事实、数据日期或任务范围有变化时，不能将完工差直接解释为优化收益。大文件比较可取消，取消不会应用另一方案或改写历史。

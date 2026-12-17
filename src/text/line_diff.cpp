@@ -102,7 +102,6 @@ std::optional<QByteArray> mergeLines(const QByteArray &base,const QByteArray &lo
         while(cursor<start)out+=left.before[cursor++];
         if(j==i+1)out+=edits[i].replacement;
         else{
-            if(!resolve)return {};
             auto side=[&](bool localSide){
                 QByteArray bytes;
                 int pos=start;
@@ -114,7 +113,10 @@ std::optional<QByteArray> mergeLines(const QByteArray &base,const QByteArray &lo
                 while(pos<end)bytes+=left.before[pos++];
                 return bytes;
             };
-            auto choice=resolve(start+1,side(true),side(false));
+            auto ours=side(true),theirs=side(false);
+            if(ours==theirs){out+=ours;cursor=end;i=j;continue;}
+            if(!resolve)return {};
+            auto choice=resolve(start+1,ours,theirs);
             if(!choice)return {};
             out+=*choice;
         }

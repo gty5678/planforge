@@ -97,6 +97,7 @@ private:
     void editTask(int id=0,std::optional<int> parentId={});
     void editRecord(int index);
     void externalChange();
+    void reviewMerge(const QByteArray &local,const text::ProjectDocument &external);
     void saveCopy();
     void publish(const text::Input &input,const ScheduleResult &result,const text::Presentation &view);
     void resultDialog(bool save);

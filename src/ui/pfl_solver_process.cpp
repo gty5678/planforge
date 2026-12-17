@@ -1,66 +1,21 @@
 #include "pfl_solver_process.h"
-#include <QCoreApplication>
-#include <QFile>
-#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <utility>
-#include <QSettings>
 #include <stdexcept>
 
 namespace pf::ui {
-namespace {
-void create(QString path,const QByteArray &bytes){
-    QFile file(path);
-    if(!file.open(QIODevice::NewOnly|QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.flush())
-        throw std::runtime_error(file.errorString().toStdString());
-}
-}
-int SolverProcess::runtimeMinutes(){
-    bool ok=false;
-    int value=QSettings().value("solver/runtimeMinutes",60).toInt(&ok);
-    return ok && value>=0 && value<=35791?value:60;
-}
 SolverProcess::SolverProcess(QString program,int watchdogMs,qint64 maxOutput)
-    :executable(program),timeout(watchdogMs),limit(maxOutput){
-    if(executable.isEmpty()){
-        executable=QCoreApplication::applicationDirPath()+"/planforge-cli";
-#ifdef Q_OS_WIN
-        executable+=".exe";
-#endif
-    }
-    timer.setSingleShot(true);
-    timer.setTimerType(Qt::PreciseTimer);
-    connect(&timer,&QTimer::timeout,this,[this]{abort(phase==State::Starting?"CLI 启动超时":"外部进程运行超时");});
-    connect(&child,&QProcess::started,this,[this]{
-        if(phase==State::Cancelling)child.kill();
-        else{
-            timer.stop();
-            const int ms=timeout<0?runtimeMinutes()*60000:timeout;
-            if(ms>0)timer.start(ms);
-            phase=State::Running;
-            if(active && !active->request.existing && solveStarted)solveStarted();
-        }
-    });
-    connect(&child,&QProcess::readyReadStandardOutput,this,&SolverProcess::drain);
-    connect(&child,&QProcess::readyReadStandardError,this,&SolverProcess::drain);
-    connect(&child,&QProcess::errorOccurred,this,[this](QProcess::ProcessError code){
-        if(code==QProcess::FailedToStart){
-            if(error.isEmpty())error="无法启动同包 planforge-cli，请检查安装、权限和依赖 "+child.errorString();
-            finish();
-        }else if(code!=QProcess::Crashed)abort(child.errorString());
-    });
-    connect(&child,&QProcess::finished,this,&SolverProcess::finish);
+    :cli({program,watchdogMs,maxOutput}){
+    cli.started=[this]{
+        phase=State::Running;
+        if(active && !active->request.existing && solveStarted)solveStarted();
+    };
+    cli.stderrChunk=[this](QByteArray err){progressBytes(err);};
+    cli.completed=[this](CliReply reply){finish(std::move(reply));};
 }
 SolverProcess::~SolverProcess(){
-    child.disconnect(this);
     cancel();
-    // Reap the child before releasing its snapshot, including a pending start.
-    if(child.state()==QProcess::Starting)child.waitForStarted(1000);
-    if(child.state()!=QProcess::NotRunning){
-        child.kill();
-        child.waitForFinished(2000);
-    }
     if(worker)worker->wait();
 }
 void SolverProcess::cancel(State reason){
@@ -69,8 +24,7 @@ void SolverProcess::cancel(State reason){
     if(worker)worker->requestInterruption();
     discard=reason;
     phase=State::Cancelling;
-    timer.stop();
-    if(child.state()==QProcess::Running)child.kill();
+    cli.cancel();
 }
 void SolverProcess::submit(Request request,Callback done){
     cancel(State::Stale);
@@ -85,18 +39,14 @@ void SolverProcess::launch(){
     phase=State::Starting;
     discard=State::Idle;
     snapshot.clear();expectedResult.clear();
-    output.clear();errors.clear();error.clear();line.clear();stderrBytes=0;
+    errors.clear();error.clear();line.clear();
     try{
         r.hash=text::sha256(r.bytes);
         r.digest=text::fingerprint(r.input);
         directory=std::make_unique<QTemporaryDir>();
-        if(!directory->isValid())throw std::runtime_error("无法创建排程临时目录");
-        snapshot=directory->filePath("input.pfl");
+        snapshot=writeSnapshot(*directory,"input.pfl",r.bytes);
         resultPath=directory->filePath("result.json");
         viewPath=directory->filePath("view.json");
-        create(snapshot,r.bytes);
-        snapshot=QFileInfo(snapshot).canonicalFilePath();
-        if(snapshot.isEmpty())throw std::runtime_error("无法定位排程快照");
         if(!r.existing && r.importPath.isEmpty()){
             startChild();
             return;
@@ -137,33 +87,14 @@ void SolverProcess::startChild(){
     const auto &r=active->request;
     phase=State::Starting;
     try{
-        if(r.existing)create(resultPath,expectedResult);
-        if(!QFileInfo(executable).isAbsolute() || !QFileInfo(executable).isExecutable())
-            throw std::runtime_error("请恢复同包 planforge-cli 并检查执行权限");
-        child.setProgram(executable);
-        child.setArguments({r.existing?"present":"solve",snapshot,"--progress","--json","--result",resultPath,"--view",viewPath});
-        timer.start(15000);
-        child.start(QIODevice::ReadOnly);
+        if(r.existing)writeSnapshot(*directory,"result.json",expectedResult);
+        cli.start({r.existing?"present":"solve",snapshot,"--progress","--json","--result",resultPath,"--view",viewPath});
     }catch(const std::exception &e){
         error=QString::fromUtf8(e.what());
         complete({},-1);
     }
 }
-void SolverProcess::abort(QString message){
-    if(!active || phase==State::Cancelling)return;
-    error=message;
-    phase=State::Cancelling;
-    if(child.state()==QProcess::Running)child.kill();
-}
-void SolverProcess::drain(){
-    auto out=child.readAllStandardOutput(),err=child.readAllStandardError();
-    if(!active || phase==State::Cancelling)return;
-    if(output.size()+out.size()>limit || stderrBytes+err.size()>(1<<20)){
-        abort("CLI 输出超过限制");
-        return;
-    }
-    output+=out;
-    stderrBytes+=err.size();
+void SolverProcess::progressBytes(QByteArray err){
     static const QMap<QString,QString> labels{{"parse","读取与校验"},{"present","读取历史结果"},
         {"solve","构建约束"},{"candidate","搜索候选"},{"verified","候选已校验"},{"report","生成分析"},{"output","写入结果"}};
     for(char ch:err){
@@ -185,12 +116,11 @@ void SolverProcess::drain(){
         progress(label);
     }
 }
-void SolverProcess::finish(){
+void SolverProcess::finish(CliReply reply){
     if(!active || worker)return;
-    timer.stop();
-    if(child.isOpen())drain();
+    error=reply.error;
     if(!line.startsWith("PF_PROGRESS "))errors+=line.left(512);
-    int code=child.exitCode();
+    int code=reply.code;
     if(discard!=State::Idle || !error.isEmpty()){
         complete({},code);
         return;
@@ -199,10 +129,9 @@ void SolverProcess::finish(){
     auto checked=std::make_shared<Validation>();
     const auto id=active->request.id;
     worker.reset(QThread::create([checked,r=active->request,snapshot=snapshot,resultPath=resultPath,
-                                  viewPath=viewPath,limit=limit,output=std::move(output),expected=std::move(expectedResult),
-                                  normal=child.exitStatus()==QProcess::NormalExit,code]{
+                                  viewPath=viewPath,limit=options().maxOutput,output=std::move(reply.output),expected=std::move(expectedResult),
+                                  code]{
         try{
-            if(!normal)throw std::runtime_error("CLI 异常退出");
             if(code!=0 && code!=10){
                 auto report=QJsonDocument::fromJson(output).object();
                 auto status=report["status"].toString();

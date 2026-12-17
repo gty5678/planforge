@@ -1,3 +1,4 @@
+#include "ui/pfl_compare_dialog.h"
 #include <QDialog>
 #include "ui/pfl_tools.h"
 #include <QTextLayout>
@@ -961,6 +962,110 @@ private slots:
             QCOMPARE(cli.exitCode(),0);
         }
     }
+    void compareFailures(){
+        using namespace pf::ui;
+        QTemporaryDir dir;
+        auto path=dir.filePath("外部 方案.pfl");
+        QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-01T08:00\n[TASKS]\nT1 name=\"测试\" type=wait duration=1h\n";
+        QVERIFY(ProjectDocument::writeNewFile(path,base).empty());
+        auto failure=[&](QByteArray mode,CliOptions config){
+            try{compareSnapshots(base+"# "+mode,path,config);}
+            catch(const std::exception &e){return QString::fromUtf8(e.what());}
+            return QString();
+        };
+        QVERIFY(failure("",{dir.filePath("missing")}).contains("planforge-cli"));
+#ifndef Q_OS_WIN
+        auto broken=dir.filePath("bad-cli");
+        QVERIFY(ProjectDocument::writeNewFile(broken,"#!/no/such/planforge-interpreter\n").empty());
+        QVERIFY(QFile::setPermissions(broken,QFileDevice::ReadOwner|QFileDevice::ExeOwner));
+        QVERIFY(!failure("",{broken}).isEmpty());
+#endif
+        for(auto mode:{"crash","garbage","mismatch","badVersion","badMetric","badStatus","snapshotEdit","stderrFlood","flood"}){
+            auto message=failure(mode,{FAKE_CLI,5000,QByteArray(mode)=="flood"?1024:pf::text::reportLimit});
+            QVERIFY2(!message.isEmpty(),mode);
+            if(QByteArray(mode).endsWith("lood"))QVERIFY(message.contains("超过限制"));
+            if(QByteArray(mode).startsWith("bad"))QVERIFY(message.contains("不兼容"));
+        }
+        QVERIFY(failure("stall",{FAKE_CLI,100}).contains("超时"));
+        auto compare=[&](QString name){
+            return compareSnapshots(base,QString(EXAMPLES_DIR)+name,{CLI_PATH,10000});
+        };
+        auto equal=compareSnapshots(base,path,{FAKE_CLI,5000});
+        QCOMPARE(equal.data["finish_delta_ms"].toInteger(),0);
+        auto partial=compare("blocked.pf");
+        QVERIFY(partial.data["finish_delta_ms"].isNull());
+        QVERIFY(partial.data["comparison_limits"].toArray().contains("scope_changed"));
+        QVERIFY(!partial.tasks.empty());
+        auto facts=compare("coverage.pf");
+        QVERIFY(!facts.facts.empty());QVERIFY(!facts.assumptions.empty());
+        QVERIFY(facts.data["comparison_limits"].toArray().contains("facts_changed"));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,compare("invalid.pf"));
+        QCOMPARE(pf::text::readBounded(path,2048),base);
+        // The fake child announces completion of its first output fragment.
+        // Replace the external input before allowing it to return.
+        auto signal=dir.filePath("ready");
+        auto marker=base+"# signal="+signal.toUtf8();
+        QString error;
+        std::unique_ptr<QThread> job(QThread::create([&]{
+            try{compareSnapshots(marker,path,{FAKE_CLI,5000});}
+            catch(const std::exception &e){error=QString::fromUtf8(e.what());}
+        }));
+        job->start();
+        QTRY_VERIFY(QFile::exists(signal));
+        auto temp=QString::fromUtf8(pf::text::readBounded(signal,4096));
+        QSaveFile replacement(path);QVERIFY(replacement.open(QIODevice::WriteOnly));
+        replacement.write(base+"# changed");QVERIFY(replacement.commit());
+        QVERIFY(ProjectDocument::writeNewFile(signal+".go","ok").empty());
+        QVERIFY(job->wait(6000));QVERIFY(error.contains("输入已改变"));QVERIFY(!QFile::exists(temp));
+        // Close the live dialog while the child is waiting.
+        auto marker2=dir.filePath("cancel");
+        auto source=dir.filePath("current.pfl");
+        QVERIFY(ProjectDocument::writeNewFile(source,base+"# signal="+marker2.toUtf8()).empty());
+        ProjectDocument doc;QVERIFY(doc.open(source).empty());
+        QTimer timer;
+        bool cancelled=false,unexpected=false;
+        connect(&timer,&QTimer::timeout,&timer,[&]{
+            auto dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            if(!dialog->windowTitle().startsWith("正在")){unexpected=true;dialog->reject();return;}
+            if(QFile::exists(marker2)){cancelled=true;dialog->reject();}
+        });
+        timer.start(10);
+        compareProject(nullptr,doc,path,{FAKE_CLI,5000});
+        timer.stop();
+        QVERIFY(cancelled && !unexpected);
+        QVERIFY(!QFile::exists(QString::fromUtf8(pf::text::readBounded(marker2,4096))));
+        QVERIFY(!doc.dirty() && !doc.changedOnDisk());
+        QCOMPARE(pf::text::readBounded(path,2048),base+"# changed");
+    }
+    void collaborationPerformance(){
+        if(!qEnvironmentVariableIsSet("PFL_P21_MEASURE"))return;
+        int count=qEnvironmentVariableIntValue("PFL_P21_MEASURE");
+        QTemporaryDir dir;
+        QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-01T08:00\n[TASKS]\n";
+        for(int i=1;i<=count;++i)base+="T"+QByteArray::number(i)+" name=\"等待\" type=wait duration=30min\n";
+        auto alt=QByteArray(base).replace("30min","60min");
+        auto a=dir.filePath("a.pfl"),b=dir.filePath("b.pfl");
+        QVERIFY(ProjectDocument::writeNewFile(a,base).empty());QVERIFY(ProjectDocument::writeNewFile(b,alt).empty());
+        ProjectDocument doc;QVERIFY(doc.open(a).empty());
+        QElapsedTimer clock;clock.start();
+        pf::text::ForwardReferences forward;
+        auto index=pf::text::references(doc.records(),&forward);
+        auto indexUs=clock.nsecsElapsed()/1000;
+        QCOMPARE(index.size(),count);
+        pf::ui::SourceEditor page(doc);page.sync();page.show();QCoreApplication::processEvents();
+        auto button=page.findChild<QPushButton *>("sourceReferences");
+        QVERIFY(button);
+        QTimer::singleShot(0,&page,[]{if(auto d=qobject_cast<QDialog *>(QApplication::activeModalWidget()))d->reject();});
+        clock.restart();button->click();auto panelUs=clock.nsecsElapsed()/1000;
+        auto local=QByteArray(base).replace("T1 name","T1 priority=5 name");
+        auto remote=base+"# 现场\n";
+        clock.restart();auto merged=pf::text::mergeLines(base,local,remote);auto mergeUs=clock.nsecsElapsed()/1000;
+        QVERIFY(merged);QCOMPARE(*merged,local+"# 现场\n");
+        clock.restart();auto result=pf::ui::compareSnapshots(base,b,{CLI_PATH,120000});auto compareMs=clock.elapsed();
+        qInfo()<<"P21 rows"<<count<<"bytes"<<base.size()<<"index_us"<<indexUs<<"panel_us"<<panelUs
+               <<"merge_us"<<mergeUs<<"compare_ms"<<compareMs<<"json_bytes"<<result.raw.size()<<"changes"<<result.tasks.size();
+    }
     void externalWorkflow(){
         QTemporaryDir dir;
         QFile f(dir.filePath("协作 方案.pfl"));
@@ -1016,21 +1121,28 @@ private slots:
         QCOMPARE(run({"compare",fixture.fileName(),f.fileName()})["finish_delta_ms"].toInt(),3600000);
         ProjectDocument current;
         QVERIFY(current.open(f.fileName()).empty());
-        QString displayed;
+        QString displayed,delta;
         QTimer inspect;
         connect(&inspect,&QTimer::timeout,&w,[&]{
             auto dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
             if(!dialog || dialog->windowTitle().startsWith("正在比较"))return;
             if(auto table=dialog->findChild<QTableWidget *>()){
                 for(int i=0;i<table->rowCount();++i)
-                    if(table->item(i,0)->text()=="forecast_finish")displayed=table->item(i,1)->text();
+                    if(table->item(i,0)->data(Qt::UserRole).toString()=="forecast_finish"){
+                        displayed=table->item(i,1)->text();delta=table->item(i,3)->text();
+                    }
             }
             dialog->reject();
         });
         inspect.start(15);
         pf::ui::compareProject(&w,current,fixture.fileName());
-        inspect.stop();
         QCOMPARE(displayed,finish);
+        QCOMPARE(delta,"-1 小时");
+        pf::ui::compareProject(&w,current,f.fileName());
+        QCOMPARE(delta,"0");
+        pf::ui::compareProject(&w,current,QString(EXAMPLES_DIR)+"blocked.pf");
+        QCOMPARE(delta,"不可比较");
+        inspect.stop();
         QVERIFY(f.open(QIODevice::ReadOnly));QCOMPARE(f.readAll(),expected);
     }
     void sourceScheduleAndReload(){

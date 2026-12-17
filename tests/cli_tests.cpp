@@ -30,6 +30,25 @@ class CliTests:public QObject {
         return businessResult(doc.object());
     }
 private slots:
+    void deliveryContract(){
+        auto schema=call({"schema"});
+        auto deliveries=schema["sections"].toObject().value("DELIVERIES").toObject();
+        const auto rules=deliveries["byStatus"].toObject();
+        const auto fields=deliveries["fields"].toObject();
+        QVERIFY(fields["time"]["requiredWhenActive"].toBool());
+        QCOMPARE(fields["source"]["references"].toString(),"EVENTS");
+        QCOMPARE(rules["expected"]["exactlyOne"].toArray(),(QJsonArray{"time","source"}));
+        QCOMPARE(rules["received"]["required"].toArray(),QJsonArray{"time"});
+        QCOMPARE(rules["pending"]["forbidden"].toArray(),QJsonArray{"time"});
+        QByteArray fixture="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-10-01T08:00\n[EVENTS]\nEV1 name=\"e\"\n"
+            "[MATERIALS]\nM1 name=\"m\" unit=t opening=1 opening_at=2026-10-01T08:00\n[DELIVERIES]\nM1 unit=t quantity=1 status=";
+        for(QByteArray status:{"pending","expected","received"})for(bool time:{false,true})for(bool event:{false,true}){
+            bool valid=status=="received"?time:status=="expected"?time!=event:!time;
+            auto body=fixture+status+(time?" time=2026-10-01T08:00":"")+(event?" source=EV1":"");
+            auto file=save(path("到货 条件.pfl"),body);
+            QCOMPARE(call({"validate",file},valid?0:4)["status"].toString(),valid?"valid":"error");
+        }
+    }
     void collaboration(){
         QCOMPARE(call({"schema"}),languageSchema());
         QCOMPARE(call({"schema"}),languageSchema());
