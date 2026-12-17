@@ -185,6 +185,7 @@ public:
     void readFields(){for(auto &f:collect)f();}
     bool submit(){
         if(exec()!=Accepted)return false;
+        if(auto *ok=findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);ok && !ok->isEnabled())return false;
         readFields();
         return true;
     }

@@ -189,6 +189,50 @@ void projectSettings(QWidget *parent,ProjectDocument &doc,SettingsPage page){
     }
 }
 namespace forms {
+// A displayed date is only a suggestion until the user checks “记录”.
+static void actualTimeRules(Form &form){
+    auto *ok=form.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+    auto *hint=new QLabel;
+    hint->setWordWrap(true);
+    form.row("",hint);
+    auto *status=form.findChild<QComboBox *>("status");
+    auto *start=form.findChild<QCheckBox *>("startEnabled");
+    auto *finish=form.findChild<QCheckBox *>("finishEnabled");
+    auto *resume=form.findChild<QCheckBox *>("resumeEnabled");
+    auto *time=form.findChild<QCheckBox *>("timeEnabled");
+    auto *begin=form.findChild<QDateTimeEdit *>("start");
+    auto *end=form.findChild<QDateTimeEdit *>("finish");
+    auto update=[=]{
+        QString error;
+        if(time){
+            time->setText("记录（必填）");
+            if(!time->isChecked())error="请记录实际消耗时刻。";
+        }else{
+            const auto state=status?status->currentData().toString():QString();
+            const bool completed=state=="completed";
+            const bool requireStart=!status || completed || state=="in_progress" || state=="suspended";
+            const bool requireFinish=!status || completed;
+            auto configure=[](QCheckBox *box,bool allowed,bool required){
+                box->setEnabled(allowed);
+                box->setText(required?"记录（必填）":"记录");
+                if(!allowed)box->setChecked(false);
+            };
+            configure(start,requireStart || state=="cancelled",requireStart);
+            configure(finish,requireFinish,requireFinish);
+            if(resume)configure(resume,state=="suspended",false);
+            if(requireStart && !start->isChecked())error="请记录实际开始时间。";
+            else if(requireFinish && !finish->isChecked())error="请记录实际结束时间。";
+            else if(requireFinish && end->dateTime()<begin->dateTime())error="实际结束不能早于实际开始。";
+            else if(!status && end->dateTime()==begin->dateTime())error="实际区间的结束时间必须晚于开始时间。";
+        }
+        hint->setText(error);
+        ok->setEnabled(error.isEmpty());
+    };
+    if(status)QObject::connect(status,&QComboBox::currentIndexChanged,&form,update);
+    for(auto *box:{start,finish,time})if(box)QObject::connect(box,&QCheckBox::toggled,&form,update);
+    for(auto *edit:{begin,end})if(edit)QObject::connect(edit,&QDateTimeEdit::dateTimeChanged,&form,update);
+    update();
+}
 void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::optional<Record> original,QVector<Change> *batch,QString owner,bool incoming,bool readOnly){
     auto rev=doc.revision();
     auto source=doc.records();
@@ -438,6 +482,7 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
             }
         }
     }
+    if(section.startsWith("ACTUAL"))actualTimeRules(f);
     if(readOnly){
         f.setWindowTitle(f.windowTitle()+" · "+r.at.entity+"（只读）");
         f.findChild<QScrollArea *>()->widget()->setEnabled(false);

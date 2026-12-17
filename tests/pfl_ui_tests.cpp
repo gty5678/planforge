@@ -3962,6 +3962,48 @@ private slots:
         QVERIFY(state("S1").isEmpty());
         QVERIFY(state("S2")=="true");
     }
+    void p111ActualTimes(){
+        QTemporaryDir dir;
+        ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("actual.pfl")).empty());
+        for(QString section:{"ACTUAL_WORK","ACTUAL_OCCUPANCY","ACTUAL_CONSUMPTION","ACTUALS"}){
+            QTimer::singleShot(0,[&]{
+                auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                form->reject();
+                auto *ok=form->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+                if(section=="ACTUAL_CONSUMPTION"){
+                    QVERIFY(!ok->isEnabled());
+                    form->findChild<QCheckBox *>("timeEnabled")->click();
+                    QVERIFY(ok->isEnabled());
+                    return;
+                }
+                auto *start=form->findChild<QCheckBox *>("startEnabled");
+                auto *finish=form->findChild<QCheckBox *>("finishEnabled");
+                if(section=="ACTUALS"){
+                    auto *status=form->findChild<QComboBox *>("status");
+                    for(auto key:{"unknown","not_started","in_progress","suspended","completed"}){
+                        status->setCurrentIndex(status->findData(key));
+                        bool active=status->currentIndex()>=status->findData("in_progress");
+                        QCOMPARE(start->isEnabled(),active);
+                        QCOMPARE(finish->isEnabled(),status->currentData()=="completed");
+                        QCOMPARE(ok->isEnabled(),!active);
+                        if(active && !finish->isEnabled()){
+                            start->click();QVERIFY(ok->isEnabled());start->click();
+                        }
+                    }
+                }
+                QVERIFY(!ok->isEnabled());
+                start->click();QVERIFY(!ok->isEnabled());
+                finish->click();
+                form->findChild<QDateTimeEdit *>("finish")->setTime(QTime(7,0));
+                QVERIFY(!ok->isEnabled());
+                form->findChild<QDateTimeEdit *>("finish")->setTime(QTime(9,0));
+                QVERIFY(ok->isEnabled());
+                start->click();QVERIFY(!ok->isEnabled());
+            });
+            pf::ui::forms::editBusiness(nullptr,doc,section,{});
+        }
+    }
     void p11SpatialStateDisplay(){
         QTemporaryDir dir;
         ProjectDocument doc;
