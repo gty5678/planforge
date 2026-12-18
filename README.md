@@ -10,7 +10,7 @@
   </p>
 </div>
 
-Planforge 用于编制和更新本地施工计划，核心是一套纯文本的工程语言 **PFL**（Planforge Language）。**工程的唯一事实来源是 PFL 文本**：任务、里程碑、施工日历、现场资源、约束、实绩与计划假设全部写在 `.pfl` / `.pf` 文件中。求解、校验、比较、格式化都由 `planforge-cli` 直接读取 PFL 完成。
+Planforge 用于编制和更新本地施工计划，核心是一套纯文本的工程语言 **PFL**（Planforge Language）。**工程的唯一事实来源是 PFL 文本**：任务、里程碑、施工日历、现场资源、约束、实绩与计划假设全部写在 `.pfl` 文件中。求解、校验、比较、格式化都由 `planforge-cli` 直接读取 PFL 完成。
 
 - **PFL 是工程本体**：不依赖数据库或私有二进制格式，可用任意文本编辑器、Git 和 AI 工具读写。
 - **GUI 是修改 PFL 的便捷入口**：桌面版把表单编辑、源码编辑、校验、合并和撤销统一落到同一份 PFL 文档上，最终仍以 PFL 文本保存。
@@ -20,7 +20,7 @@ Planforge 用于编制和更新本地施工计划，核心是一套纯文本的�
 ```text
   ┌─────────────┐   编辑/校验/应用   ┌──────────────────┐   solve/validate   ┌───────────────┐
   │  GUI 表单 /  │ ───────────────▶ │  PFL 文本（唯一源）│ ────────────────▶ │ planforge-cli │
-  │  PFL 源码页  │ ◀─────────────── │   .pfl / .pf      │ ◀──────────────── │  求解 / 校验   │
+  │  PFL 源码页  │ ◀─────────────── │   .pfl            │ ◀──────────────── │  求解 / 校验   │
   └─────────────┘   草稿 / 定位/合并 └──────────────────┘   结果 JSON / view  └───────────────┘
         │                                      ▲                                       │
         │ 横道图 / 网络图 / PNG 导出             │ 直接读写同一份 PFL                      │
@@ -34,7 +34,7 @@ Planforge 用于编制和更新本地施工计划，核心是一套纯文本的�
 
 ### 桌面版
 
-构建并运行 planforge，打开 [住宅装修](examples/construction.pf) 或 [模板与通道](examples/native.pfl)。建议先另存为新的 `.pfl` 文件再修改。
+构建并运行 planforge，打开 [住宅装修](examples/construction.pfl) 或 [模板与通道](examples/native.pfl)。建议先另存为新的 `.pfl` 文件再修改。
 
 - **PFL 源码页**：直接编辑工程原文。左侧大纲按分区跳转与折叠，支持 Ctrl+F 查找、Ctrl+H 替换、Ctrl+Space 补全；输入后自动校验，点击“应用修改”生成一笔工程事务并刷新任务、资源与图表，Ctrl+S 应用并保存。非法工程会进入独立的修复窗口。详见[源码编辑与恢复](docs/PFL_SOURCE_EDITOR.md)。
 - **工程设置**可在“项目”修改基本信息、日历与工种。要求完工用于评价偏差。优化目标、资源平衡和班组工时在“排程 → 排程设置”。单次计算运行时限在应用偏好中按分钟设置，0 表示不限，不写入工程。
@@ -55,9 +55,9 @@ Planforge 用于编制和更新本地施工计划，核心是一套纯文本的�
 从项目根目录运行。以下使用 macOS Release 构建。Linux 将程序路径换为 `./build/linux/planforge-cli`，Windows 换为 `.\build\msvc-release\planforge-cli.exe`。
 
 ```sh
-./build/macos/planforge-cli validate examples/construction.pf --json
-./build/macos/planforge-cli solve examples/construction.pf --output build/result.json
-./build/macos/planforge-cli explain examples/construction.pf --task T103 --json
+./build/macos/planforge-cli validate examples/construction.pfl --json
+./build/macos/planforge-cli solve examples/construction.pfl --output build/result.json
+./build/macos/planforge-cli explain examples/construction.pfl --task T103 --json
 ```
 
 `planforge-cli` 提供 `schema`、`validate`、`solve`、`present`、`compare`、`format`、`explain` 子命令。`compare` 比较两份 PFL 方案，`format` 生成规范文本。退出码 `10` 表示部分任务待排，JSON 仍包含已排任务和阻塞原因。命令参数和完整工作流见 [CLI 使用步骤](docs/AI_WORKFLOW.md)、[PFL v1 规范](docs/LANGUAGE_SPEC.md) 和 [JSON 契约](docs/RESULT_SCHEMA.md)。
@@ -74,7 +74,7 @@ AI 或外部工具直接操作 PFL 文本，再通过 CLI 验证，流程与[文
 
 ## 工程文件
 
-工程文件为 UTF-8 的 `.pfl` 或 `.pf` 纯文本。默认桌面程序直接读写 PFL，命令行可用 `planforge examples/native.pfl`。窗口通过同包 CLI 对私有输入快照求解，结果默认保存在内存，不写回工程文件；求解结果不会成为工程事实。
+工程文件为 UTF-8 的 `.pfl` 纯文本。默认桌面程序直接读写 PFL，命令行可用 `planforge examples/native.pfl`。窗口通过同包 CLI 对私有输入快照求解，结果默认保存在内存，不写回工程文件；求解结果不会成为工程事实。
 
 ## 项目范围与排程模型
 
@@ -101,7 +101,7 @@ CLI 的 `solve` 和 `explain` 可查看限制、待排根因与控制链。预�
 
 Windows 与 macOS 统一使用 Qt Fusion 控件样式、固定浅色调色板、14 逻辑像素基础字体及同一份应用级样式表，覆盖主窗口与对话框。系统深色模式不改变应用主题；字体仍按本机可用中文字体回退，字形、系统标题栏和屏幕缩放下的像素渲染可能存在差异。
 
-通过“文件”菜单打开或保存工程，点击“排程”或“重新排程”取回 CLI 结果并生成可视化。直接启动或从 VS Code 启动时，优先恢复最近打开且仍存在的 `.pfl` 工程。如果没有可用的 `.pfl`，则回退到最近的 `.pf` 工程。文件无法解析时以空窗口启动并在状态栏提示，不弹出修复对话框。命令行传入工程路径时以传入的为准。
+通过“文件”菜单打开或保存工程，点击“排程”或“重新排程”取回 CLI 结果并生成可视化。直接启动或从 VS Code 启动时，优先恢复最近打开且仍存在的 `.pfl` 工程。文件无法解析时以空窗口启动并在状态栏提示，不弹出修复对话框。命令行传入工程路径时以传入的为准。
 
 主窗口由八个工作区组成：任务、进度图、资源、工序库、空间与路径、现场、分析、PFL 源码。进度图内部以三个子页分别承载横道图、双代号时标网络图和单代号时标网络图，各自带页内控制栏和独立缩放、筛选、导出；任务表默认只显示六列核心信息，其他列通过“列设置…”开启。横道图可单独展开/收起和筛选层级。滚轮缩放、Ctrl＋滚轮纵向滚动、Shift＋滚轮横向滚动，中键拖动平移，缩放滑块同步更新。横道图固定任务名称栏和日期栏，班组工作时段显示午休、休息日和每日工时限制留下的空档，汇总及自然连续活动保持连续跨度。两种网络图使用同一排程结果，显示 FS 关系与间隔。双代号用事件圆圈和工作箭线，单代号用活动方框。详见[网络图样式](docs/NETWORK_STYLE.md)与 [GUI P2 报告](docs/GUI_P2_REPORT.md)。
 
@@ -143,7 +143,7 @@ Qt 默认查找 `C:/Qt/6.12.0/msvc2022_64`。若安装在其他位置，在启�
 cmake --preset msvc-debug
 cmake --build --preset msvc-debug
 ctest --preset msvc-debug
-build\msvc-debug\planforge.exe examples\construction.pf
+build\msvc-debug\planforge.exe examples\construction.pfl
 ```
 
 Qt 套件也可在命令行首次配置时通过 `-DCMAKE_PREFIX_PATH="你的Qt套件绝对路径"` 指定。
@@ -158,7 +158,7 @@ Windows 构建后会自动调用对应 Qt 套件的 windeployqt，将匹配 Debu
 cmake --preset macos-debug
 cmake --build --preset macos-debug
 ctest --preset macos-debug
-open build/macos-debug/planforge.app --args "$PWD/examples/construction.pf"
+open build/macos-debug/planforge.app --args "$PWD/examples/construction.pfl"
 ```
 
 用 VS Code 打开项目根目录，安装工作区推荐的 CMake Tools、C/C++ 和 CodeLLDB 扩展。在“运行和调试”选择 **Planforge: macOS Debug**，按 F5。启动前会自动配置并构建 Debug 版本，可在 `src/pfl_main.cpp` 等 C++ 源文件设置断点；Shift+F5 停止调试。通过“任务: 运行任务”选择 **Planforge: test macOS Debug** 可运行测试。
@@ -175,12 +175,12 @@ Linux 使用 `linux` Release preset。从项目根目录运行以下命令。Qt 
 cmake --preset linux
 cmake --build --preset linux
 ctest --preset linux
-./build/linux/planforge "$PWD/examples/construction.pf"
+./build/linux/planforge "$PWD/examples/construction.pfl"
 ```
 
 ### 示例工程
 
-VS Code 默认打开 examples/construction.pf。
+VS Code 默认恢复最近的工程。首次启动可打开 `examples/construction.pfl`。
 
 ### Windows 与 macOS 发布包
 
@@ -241,3 +241,26 @@ MM 的日历、任务结构、资源平衡、预计排班和主要图表已有�
 ## 开源协议
 
 本项目沿用 Python 版本的 GNU General Public License v3.0（GPL v3），协议全文见 [LICENSE](LICENSE)。
+
+
+
+# 产品认知
+
+| 层级 | 新引入的能力 | 认知复杂度估计 |
+|---|---|---:|
+| L0.1 | 任务名称、固定工期 | 1.0 |
+| L0.2 | 任务分组、汇总、工程量估算 | 1.5 |
+| L1.1 | 基本 FS、一键串联 | 2.0 |
+| L1.2 | 多前置、间隔、里程碑 | 2.5 |
+| L2.1 | 项目日历、工作时间 | 3.0 |
+| L2.2 | 例外日期、时间窗口、特殊任务 | 3.5 |
+| L3.1 | 单一共享资源互斥 | 4.0 |
+| L3.2 | 资源容量与需求数量 | 4.5 |
+| L3.3 | 班组能力与自动分配 | 5.5 |
+| L3.4 | 资源日历、生产率、连续施工 | 6.0 |
+| L4.1 | 作业面状态、移交条件 | 6.5 |
+| L4.2 | 材料库存与供应 | 7.0 |
+| L4.3 | 阶段占用、释放、运输路径 | 7.5 |
+| L5.1 | 实际开始、实际完成 | 8.0 |
+| L5.2 | 在施任务、剩余工作、动态重排 | 8.5 |
+| L5.3 | 历史占用、冻结计划、稳定性 | 9.0 |

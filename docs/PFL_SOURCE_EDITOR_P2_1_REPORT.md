@@ -19,7 +19,7 @@
 - 保留 schema_version=1 和 pfl_version=1。初轮通用断言把 crew_required 条件默认值当成布尔字面量，导致两套配置的 text_tests 各失败一项。增加 defaultKind 和 defaultTrueForTypes 后逐种验证实际解析值。quantity 模式的单位在 Reader 可缺省，但后续 forecastMinutes 拒绝空单位，因此按完整校验声明为条件必填。pending、received 都允许额外的有效来源事件。未更改转换器规则。
 - 比较使用与主窗口相同的进程配置，启动上限 15 秒，运行时限对一次 compare 整体生效。标准输出默认上限 128 MiB，标准错误上限 1 MiB。进程退出后在后台检查版本、字段类型、输入副本及外部字节，显示前核对工程路径、revision 和有效内容。界面仅转换单位，直接使用 CLI 差值和限制。
 - 通过测试 CLI 注入程序缺失、无效解释器（Unix）、运行超时、崩溃、错误退出码、非法 JSON、错误版本或状态、错误字段类型、过大输出及快照改变。用临时文件同步测试外部替换与关闭弹窗，并核对临时目录已清理。启动超时保护与运行超时共用停止路径，未独立制造操作系统启动挂起。
-- 对 coverage.pf、native.pfl、construction.pf 的可改号实体及带前导零的工序规则夹具，检查层级、实例、派生来源、资源与例外、需求、路径与路线、库存及账本、实绩与占用、空间和工程内基准。检查 UTF-16 位置、中文、转义、注释、BOM、混合行尾及同前缀编号。历史文件不改写。ID 仍可能影响引擎等价候选排序。
+- 对 coverage.pfl、native.pfl、construction.pfl 的可改号实体及带前导零的工序规则夹具，检查层级、实例、派生来源、资源与例外、需求、路径与路线、库存及账本、实绩与占用、空间和工程内基准。检查 UTF-16 位置、中文、转义、注释、BOM、混合行尾及同前缀编号。历史文件不改写。ID 仍可能影响引擎等价候选排序。
 - 合并保留 QLockFile、QSaveFile 和写入前二次检查。选取本地内容且字节未变时只接受外部基线，不产生空事务。标题改变、预算超限或无法无损取出草稿时保守处理。非协作程序仍可能在最后一次检查和原子提交之间写入。
 
 ## 持续集成
@@ -54,7 +54,7 @@ macOS 原生 Cocoa 平台的离线帮助、外部协作、比较故障和进程�
 
 四份 Schema 逐字节相同，SHA-256 为 `1bff5de0912cb21008f5f8b885acd3979d7f6f0ecd0877e6abb3507c88dcf18b`。部署检查通过 --version、--help、--check-engine（读取离线帮助与示例并实际启动同包程序）、schema。独立安装副本移除、替换为不兼容 CLI、恢复后分别得到退出码 7、7、0。
 
-使用部署后的 CLI，在临时目录复制 examples/03-crew-leveling.pfl 为“现状 A.pfl”，另建“方案 B.pfl”仅将 capacity=1 改为 capacity=2。两者 validate --json 均为 0/valid，solve --json 均为 0/feasible，完工分别为 2026-12-08T11:00、2026-12-07T16:00。compare A B --json 返回 0/compared、-68400000 ms，自比为 0 ms。对 blocked.pf 的差值为 null，限制为范围、起点及缺少完整完工时间。对 invalid.pf 返回 4/error。运行前后两个 SHA-256 均不变。
+使用部署后的 CLI，在临时目录复制 examples/03-crew-leveling.pfl 为“现状 A.pfl”，另建“方案 B.pfl”仅将 capacity=1 改为 capacity=2。两者 validate --json 均为 0/valid，solve --json 均为 0/feasible，完工分别为 2026-12-08T11:00、2026-12-07T16:00。compare A B --json 返回 0/compared、-68400000 ms，自比为 0 ms。对 blocked.pfl 的差值为 null，限制为范围、起点及缺少完整完工时间。对 invalid.pfl 返回 4/error。运行前后两个 SHA-256 均不变。
 
 - A `10d4bd1cd7ad1c17b7960448b3de6ca045621f00cd315b99cbcc4171092c7ab2`
 - B `e0a134fd437432b999e73a4f8ac226ce70344fda1c039997c8571bcdf0f653c2`

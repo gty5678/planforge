@@ -8,7 +8,7 @@ using namespace pf;
 using namespace pf::text;
 namespace {
 QByteArray sample(QString file){
-    QFile f(QString(EXAMPLES_DIR)+file+".pf");
+    QFile f(QString(EXAMPLES_DIR)+file+".pfl");
     if(!f.open(QIODevice::ReadOnly))return {};
     return f.readAll();
 }
@@ -614,10 +614,10 @@ private slots:
         QCOMPARE(sections.keys(),sectionArguments().keys());
         for(auto [section,args]:sectionArguments().asKeyValueRange())
             QCOMPARE(sections[section].toObject()["arguments"].toArray(),QJsonArray::fromStringList(args));
-        for(auto file:QDir(EXAMPLES_DIR).entryList({"*.pf","*.pfl"},QDir::Files)){
+        for(auto file:QDir(EXAMPLES_DIR).entryList({"*.pfl"},QDir::Files)){
             ProjectDocument d;
             auto errors=d.open(QString(EXAMPLES_DIR)+file);
-            if(file=="invalid.pf"){QVERIFY(!errors.empty());continue;}
+            if(file=="invalid.pfl"){QVERIFY(!errors.empty());continue;}
             QVERIFY2(errors.empty(),qPrintable(file));
             for(auto &row:d.records()){
                 auto fields=sections[row.at.section].toObject()["fields"].toObject();
@@ -627,7 +627,7 @@ private slots:
                     QVERIFY2(values.empty() || values.contains(f.value),qPrintable(k+"="+f.value));
                 }
             }
-            if(file!="coverage.pf" && file!="native.pfl" && file!="construction.pf")continue;
+            if(file!="coverage.pfl" && file!="native.pfl" && file!="construction.pfl")continue;
             auto index=references(d.records());
             for(auto [key,hits]:index.asKeyValueRange()){
                 if(key.first=="TRADES")continue;
@@ -1192,7 +1192,7 @@ private:
 private slots:
     void splitWholeConstraints(){
         QTemporaryDir dir;
-        QFile file(dir.filePath("split-whole.pf"));
+        QFile file(dir.filePath("split-whole.pfl"));
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write(header+R"(
 [RESOURCES]
@@ -1313,7 +1313,7 @@ T2 -> T7 lag_days=1 calendar=calendar_day category=inspection source=manual
     }
     void splitEventAndRejections(){
         QTemporaryDir dir;
-        QFile file(dir.filePath("split-event.pf"));
+        QFile file(dir.filePath("split-event.pfl"));
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write(header+R"(
 [EVENTS]
@@ -1353,7 +1353,7 @@ T2 -> T3 lag_days=1 calendar=workday category=inspection source=manual
         QCOMPARE(doc.bytes(),original);
         auto rejectCase=[&](QString extra,const QString &message){
             QTemporaryDir local;
-            QFile f(local.filePath("reject.pf"));
+            QFile f(local.filePath("reject.pfl"));
             QVERIFY(f.open(QIODevice::WriteOnly));
             f.write(header+extra.toUtf8());
             f.close();
@@ -1409,7 +1409,7 @@ T2 name="施工" duration=4h mode=quantity quantity=10 unit=m2 productivity=1
     }
     void splitSupplementNeedsChoice(){
         QTemporaryDir dir;
-        QFile file(dir.filePath("one-face.pf"));
+        QFile file(dir.filePath("one-face.pfl"));
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write("\xef\xbb\xbf"+QByteArray(header).replace("\n","\r\n")+
                    "# local FS\r\n[RESOURCES]\r\nS1 type=workface name=\"东\"\r\nS2 type=workface name=\"西\"\r\n"
@@ -1442,7 +1442,7 @@ T2 name="施工" duration=4h mode=quantity quantity=10 unit=m2 productivity=1
     }
     void splitSupplementConflict(){
         QTemporaryDir dir;
-        QFile file(dir.filePath("split-conflict.pf"));
+        QFile file(dir.filePath("split-conflict.pfl"));
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write(header+R"(
 [RESOURCES]
@@ -1488,7 +1488,7 @@ T6 -> T3 lag_days=0 calendar=calendar_day category=process source=manual
     }
     void detachProcessKeepsEffectiveEdges(){
         QTemporaryDir dir;
-        QFile file(dir.filePath("process.pf"));
+        QFile file(dir.filePath("process.pfl"));
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write(header+R"(
 [RESOURCES]
@@ -1601,7 +1601,7 @@ T2 status=completed start=2026-10-01T08:00 finish=2026-10-01T09:00
         QVERIFY(doc.undo());
         QCOMPARE(doc.bytes(),raw);
         // Explicit edge wins and prevents duplicate solidification.
-        QFile overrideFile(dir.filePath("override.pf"));
+        QFile overrideFile(dir.filePath("override.pfl"));
         QVERIFY(overrideFile.open(QIODevice::WriteOnly));
         QByteArray withOverride=raw+QByteArray("[DEPENDENCIES]\nT2 -> T3 lag_days=5 calendar=calendar_day category=legal source=manual\n");
         overrideFile.write(withOverride);
@@ -1623,7 +1623,7 @@ T2 status=completed start=2026-10-01T08:00 finish=2026-10-01T09:00
         QCOMPARE(explicitCount,1);
         QCOMPARE(overrideAfter->model.dependencies.size(),3);
         // Destructive mode simply drops the derived relations.
-        const QString destructivePath=dir.filePath("destructive.pf");
+        const QString destructivePath=dir.filePath("destructive.pfl");
         QFile destructiveFile(destructivePath);
         QVERIFY(destructiveFile.open(QIODevice::WriteOnly));
         destructiveFile.write(raw);

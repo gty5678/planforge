@@ -14,7 +14,7 @@ try {
     [IO.File]::WriteAllText($large, ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
     $log = Join-Path $dir.FullName 'measure.txt'
     for ($i=1; $i -le $Rounds; $i++) {
-        foreach ($file in 'examples/native.pfl','examples/coverage.pf','examples/blocked.pf','examples/03-crew-leveling.pfl','examples/海润装修.pfl',$large) {
+        foreach ($file in 'examples/native.pfl','examples/coverage.pfl','examples/blocked.pfl','examples/03-crew-leveling.pfl','examples/海润装修.pfl',$large) {
             $env:BENCH = (Resolve-Path $file).Path
             $digest = (Get-FileHash $file).Hash
             & (Join-Path $Build 'pfl_ui_tests.exe') timing -o "$log,txt"

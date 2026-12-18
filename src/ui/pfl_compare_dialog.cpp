@@ -169,7 +169,7 @@ void compareProject(QWidget *parent,const text::ProjectDocument &doc,QString fil
     const auto base=doc.bytes();
     auto source=doc.filePath();
     auto stale=[&]{return rev!=doc.revision() || source!=doc.filePath() || base!=doc.bytes();};
-    if(file.isEmpty())file=QFileDialog::getOpenFileName(parent,"与当前有效工程比较",{},"PFL (*.pf *.pfl)");
+    if(file.isEmpty())file=QFileDialog::getOpenFileName(parent,"与当前有效工程比较",{},"PFL (*.pfl)");
     if(file.isEmpty() || stale())return;
     Progress wait(parent);
     wait.setWindowTitle("正在比较两个输入快照…");

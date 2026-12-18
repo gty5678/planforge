@@ -318,7 +318,7 @@ void PflWindow::watch(){
     settings.setValue("recentPfl",recent.mid(0,10));
 }
 void PflWindow::choose(bool create){
-    const QString filter="PFL 工程 (*.pfl *.pf)";
+    const QString filter="PFL 工程 (*.pfl)";
     auto selected=create?QFileDialog::getSaveFileName(this,"新建工程","工程.pfl",filter):
                          QFileDialog::getOpenFileName(this,"打开工程",{},filter);
     if(create && !selected.isEmpty() && QFileInfo(selected).suffix().isEmpty())selected+=".pfl";
@@ -589,12 +589,12 @@ void PflWindow::externalChange(){
 void PflWindow::saveCopy(){
     if(editing || path.isEmpty() || !resolveDraft())return;
     auto before=context();
-    auto target=QFileDialog::getSaveFileName(this,"另存为新文件","副本.pfl","PFL (*.pfl *.pf)");
+    auto target=QFileDialog::getSaveFileName(this,"另存为新文件","副本.pfl","PFL (*.pfl)");
     if(target.isEmpty() || context()!=before || source->dirty())return;
     if(QFileInfo(target).suffix().isEmpty())target+=".pfl";
     const auto suffix=QFileInfo(target).suffix().toLower();
-    if(suffix!="pf" && suffix!="pfl"){
-        QMessageBox::warning(this,"另存为","请使用 .pfl 或 .pf 文件名");
+    if(suffix!="pfl"){
+        QMessageBox::warning(this,"另存为","请使用 .pfl 文件名");
         return;
     }
     if(ok(doc.saveAs(target))){
@@ -605,8 +605,8 @@ void PflWindow::saveCopy(){
 bool PflWindow::load(const QString &selected,bool create,bool allowRepair){
     if(editing)return false;
     const auto suffix=QFileInfo(selected).suffix().toLower();
-    if(suffix!="pfl" && suffix!="pf"){
-        QMessageBox::warning(this,"工程文件","请使用 .pfl 或 .pf 文件名");
+    if(suffix!="pfl"){
+        QMessageBox::warning(this,"工程文件","请使用 .pfl 文件名");
         return false;
     }
     if(!resolveDraft())return false;
@@ -654,13 +654,11 @@ QString lastProjectPath(){
     if(!last.isEmpty())candidates<<last;
     for(const auto &file:settings.value("recentPfl").toStringList())
         if(!file.isEmpty() && !candidates.contains(file))candidates<<file;
-    QString fallback;
     for(const auto &file:candidates){
         if(!QFileInfo(file).isFile())continue;
         if(file.endsWith(".pfl",Qt::CaseInsensitive))return file;
-        if(fallback.isEmpty() && file.endsWith(".pf",Qt::CaseInsensitive))fallback=file;
     }
-    return fallback;
+    return {};
 }
 }
 QMainWindow *createPflWindow(const QString &path){
@@ -676,7 +674,7 @@ QMainWindow *createPflWindow(const QString &path){
     return window.release();
 }
 int PflWindow::checkEngine(){
-    for(auto path:{":/pfl/docs/LANGUAGE_SPEC.md",":/pfl/examples/README.md",":/pfl/examples/minimal.pf"}){
+    for(auto path:{":/pfl/docs/LANGUAGE_SPEC.md",":/pfl/examples/README.md",":/pfl/examples/minimal.pfl"}){
         QFile help(path);
         if(!help.open(QIODevice::ReadOnly) || help.size()==0)return 8;
     }

@@ -590,7 +590,7 @@ QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::fun
     QObject::connect(list,&QListWidget::currentRowChanged,&dialog,update);
     QObject::connect(tabs,&QTabBar::currentChanged,&dialog,update);
     if(!site)button(footer,"从 PFL 复制",[&]{
-        auto file=QFileDialog::getOpenFileName(&dialog,"选择来源",{},"PFL (*.pfl *.pf)");
+        auto file=QFileDialog::getOpenFileName(&dialog,"选择来源",{},"PFL (*.pfl)");
         ProjectDocument source;
         if(!file.isEmpty() && checked(&dialog,source.open(file)))transfer(&dialog,doc,source);
         refresh();

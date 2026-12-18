@@ -9,8 +9,8 @@ Windows 11 x64，MSVC 2022、Qt 6.12.0、Ninja Release。使用临时工程和�
 - 原生 GUI 9/9、纯 CLI 7/7、兼容构建 13/13。日志在 `build/p1-native.log`、`build/p1-cli.log`、`build/p1-legacy.log`。原生程序的 dumpbin 直接依赖中 Qt 模块为 Widgets、Gui、Core，见 `build/p1-deps.log`，原生目录未找到 QSQLITE。
 - `catalogAndCalendar` 覆盖工序搜索、切换关系、排序和重开、实例定位、路段耗时与通道容量同事务撤销、路线断点拒绝及反向后一次提交和撤销、夜间班次重开求解。日历字段独立性和跨月修改仍由 crewBatch 和 calendarIndependentFields 验证。
 - `publicLibraryTransfer` 在两个独立文档间双向复制并撤销。`selectedLibraryAndMappedHistory` 检查选择范围、编号重映射、颜色冲突、移除库后独立求解、工期变化后的基准导入和撤销。
-- `partialAnalysis` 使用 blocked.pf 对照共享报告的末级计数和部分状态。`nativeGallery` 创建两份历史并打开对比。`nativeEditing` 核对 GUI 和 CLI 结果、归档拒绝覆盖、来源检查、只读打开及批准撤销。
-- `build/p1-smoke.log` 记录三份示例临时副本。native.pfl 和海润装修.pfl 得到完整方案，coverage.pf 得到部分方案，退出码为 10。三份 validate 均返回 0，运行后副本与示例哈希一致。单次校验加求解含命令启动及 JSON 输出分别用时 71、543、62 毫秒，只作本机样本。
+- `partialAnalysis` 使用 blocked.pfl 对照共享报告的末级计数和部分状态。`nativeGallery` 创建两份历史并打开对比。`nativeEditing` 核对 GUI 和 CLI 结果、归档拒绝覆盖、来源检查、只读打开及批准撤销。
+- `build/p1-smoke.log` 记录三份示例临时副本。native.pfl 和海润装修.pfl 得到完整方案，coverage.pfl 得到部分方案，退出码为 10。三份 validate 均返回 0，运行后副本与示例哈希一致。单次校验加求解含命令启动及 JSON 输出分别用时 71、543、62 毫秒，只作本机样本。
 - 100% 和 150% 的离屏图分别在 `build/native-parity/ui-renders/native/` 和 `native-hidpi/`。重点文件为 templates、site、project、calendar、analysis、history、library 的 PNG。150% 用 QT_SCALE_FACTOR=1.5 和 PF_TEST_HIDPI=1 运行 pfl_ui_tests，15 项通过，日志为 `build/p1-hidpi.log`。
 - 850×600 大项目连续撤销重做仍合并为一次求解请求，1320×820 示例可切换图表与分析页。未做对照版本性能基准，未完成人工键盘、复杂网络密集布局或 macOS、Linux 验收。离屏图只作布局证据。
 
@@ -145,7 +145,7 @@ cmake --install build/native-parity --prefix build/isopack
 cmake -S . -B build/native-parity --graphviz=build/after.dot
 ~~~
 
-首次全量发现 coverage.pf 应为 partial，修正了新增用例的预期。兼容版一次拆分预览测试因 10 ms 定时器提前触发而超时，已改在表单确认后排队检查预览，原断言保留。新增 processFailures、windowIsolation 覆盖故障进程、超时、异常退出、输出超限、来源和协议损坏、连续提交、切换、关闭与恢复。nativeEditing 在保存前核验 93 分钟工期、脏标志和磁盘未变。largeProjectDebounce 的编辑、撤销、重做合并为一次启动，crewBatch 保留一次初始求解和一次批量提交后的重排。
+首次全量发现 coverage.pfl 应为 partial，修正了新增用例的预期。兼容版一次拆分预览测试因 10 ms 定时器提前触发而超时，已改在表单确认后排队检查预览，原断言保留。新增 processFailures、windowIsolation 覆盖故障进程、超时、异常退出、输出超限、来源和协议损坏、连续提交、切换、关闭与恢复。nativeEditing 在保存前核验 93 分钟工期、脏标志和磁盘未变。largeProjectDebounce 的编辑、撤销、重做合并为一次启动，crewBatch 保留一次初始求解和一次批量提交后的重排。
 
 在临时安装目录内以系统目录为唯一 PATH，移除 Qt 插件环境变量，使用海润装修临时副本和自动排程偏好启动 GUI。Windows 进程记录显示 GUI PID 12028，子进程 PID 20476，程序为 build/isopack/bin/planforge-cli.exe。命令如下，D 代表本次临时目录 %TEMP%/Planforge-SglOJP/Planforge-KjaIeh。
 
@@ -155,17 +155,17 @@ planforge-cli.exe solve D/input.pfl --json --result D/result.json --view D/view.
 
 观察到独立输入、903175 字节结果和展示文件，随后目录消失，GUI 仍运行并可正常退出。默认安装树未发现 QtSql 或 qsqlite，Ninja 原生链接行无 planforge_core、planforge_text、legacy 图表库或 QtConcurrent。CLI 是构建依赖。Windows 原生设置使用 Software/Planforge/Planforge，避免无组织名造成的 AccessError。
 
-同机编译 2cbc845，逐一比较 native.pfl、coverage.pf、blocked.pf、海润装修.pfl。四份新旧 solve 报告去除 search.elapsed_ms 后一致。对四份旧版结果执行新版 present 也一致。分别为完整、部分、部分、完整。GUI 对直接 CLI 的对照见 nativeEditing。macOS、Linux 本轮未运行。未进行人工逐项交互验收，也未覆盖全部长路径与平台特有信号组合。
+同机编译 2cbc845，逐一比较 native.pfl、coverage.pfl、blocked.pfl、海润装修.pfl。四份新旧 solve 报告去除 search.elapsed_ms 后一致。对四份旧版结果执行新版 present 也一致。分别为完整、部分、部分、完整。GUI 对直接 CLI 的对照见 nativeEditing。macOS、Linux 本轮未运行。未进行人工逐项交互验收，也未覆盖全部长路径与平台特有信号组合。
 
 ### 性能采样
 
-同机临时副本，旧版 2cbc845 和本轮进程实现分别加入临时计时点，交替启动新测试进程，每个样本每版 10 次。海润装修用原文字节副本，合成样本取 minimal.pf 头部加 1000 个独立的 2 小时 elapsed 等待活动。窗口 1200×800，离屏显示。未清空系统文件缓存。下表为 P50/P95，最近秩第 5、10 项。耗时单位 ms，内存为各进程峰值工作集 MiB，两个峰值未必同时出现。端到端从触发重算到 scheduleFinished，不含打开窗口及后续抓图。采样用于观察量级，不设 CI 阈值。
+同机临时副本，旧版 2cbc845 和本轮进程实现分别加入临时计时点，交替启动新测试进程，每个样本每版 10 次。海润装修用原文字节副本，合成样本取 minimal.pfl 头部加 1000 个独立的 2 小时 elapsed 等待活动。窗口 1200×800，离屏显示。未清空系统文件缓存。下表为 P50/P95，最近秩第 5、10 项。耗时单位 ms，内存为各进程峰值工作集 MiB，两个峰值未必同时出现。端到端从触发重算到 scheduleFinished，不含打开窗口及后续抓图。采样用于观察量级，不设 CI 阈值。
 
 | 样本 | 旧版端到端 | 新版端到端 | 旧 GUI MiB | 新 GUI MiB | CLI MiB |
 |---|---|---|---|---|---|
 | native.pfl | 5.91/7.04 | 39.61/59.12 | 53.75/53.87 | 53.76/53.93 | 11.46/11.51 |
-| coverage.pf | 6.75/8.64 | 43.45/45.61 | 53.55/53.68 | 53.60/53.71 | 11.75/11.76 |
-| blocked.pf | 5.72/7.83 | 39.42/65.32 | 53.20/53.35 | 53.31/53.38 | 11.33/11.39 |
+| coverage.pfl | 6.75/8.64 | 43.45/45.61 | 53.55/53.68 | 53.60/53.71 | 11.75/11.76 |
+| blocked.pfl | 5.72/7.83 | 39.42/65.32 | 53.20/53.35 | 53.31/53.38 | 11.33/11.39 |
 | 海润装修.pfl | 208.67/260.75 | 483.37/515.43 | 79.71/80.08 | 84.25/84.49 | 38.19/38.33 |
 | 合成 1000 项 | 1270.83/1440.80 | 1493.37/1549.92 | 70.82/71.17 | 75.07/75.35 | 24.45/24.63 |
 
@@ -174,16 +174,16 @@ planforge-cli.exe solve D/input.pfl --json --result D/result.json --view D/view.
 | 样本 | 启动 | 快照 | 解析 | 求解 | 输出 | 校验 |
 |---|---|---|---|---|---|---|
 | native.pfl | 3.86/21.46 | 0.26/0.32 | 0.82/1.10 | 0.24/0.32 | 6.87/7.16 | 0.82/1.31 |
-| coverage.pf | 3.71/4.04 | 0.25/0.37 | 1.08/1.51 | 0.75/1.04 | 7.68/10.97 | 1.44/1.74 |
-| blocked.pf | 3.79/4.26 | 0.24/0.34 | 0.76/0.95 | 0.20/0.29 | 6.81/31.85 | 0.76/1.42 |
+| coverage.pfl | 3.71/4.04 | 0.25/0.37 | 1.08/1.51 | 0.75/1.04 | 7.68/10.97 | 1.44/1.74 |
+| blocked.pfl | 3.79/4.26 | 0.24/0.34 | 0.76/0.95 | 0.20/0.29 | 6.81/31.85 | 0.76/1.42 |
 | 海润装修.pfl | 3.89/4.21 | 0.30/0.41 | 27.96/32.01 | 78.33/82.91 | 170.28/192.72 | 83.15/84.78 |
 | 合成 1000 项 | 3.86/4.02 | 0.25/0.32 | 12.32/16.11 | 84.04/113.10 | 87.87/93.17 | 48.84/69.70 |
 
 | 样本 | 旧版填充 | 新版填充 | 旧版绘制 | 新版绘制 |
 |---|---|---|---|---|
 | native.pfl | 2.22/2.72 | 1.98/2.34 | 7.00/7.72 | 7.01/8.12 |
-| coverage.pf | 2.82/3.98 | 2.58/3.73 | 7.04/8.85 | 7.13/8.13 |
-| blocked.pf | 1.99/2.51 | 2.34/2.91 | 6.18/6.75 | 6.59/7.81 |
+| coverage.pfl | 2.82/3.98 | 2.58/3.73 | 7.04/8.85 | 7.13/8.13 |
+| blocked.pfl | 1.99/2.51 | 2.34/2.91 | 6.18/6.75 | 6.59/7.81 |
 | 海润装修.pfl | 128.26/179.64 | 60.85/70.66 | 9.91/13.91 | 9.92/10.63 |
 | 合成 1000 项 | 1184.76/1352.90 | 1207.71/1228.90 | 7.10/11.24 | 7.21/7.81 |
 
@@ -236,11 +236,11 @@ macOS 与 Linux 仅更新 CI，尚无本轮真实运行结果。需复核 bundle
 |样本|退出码|SHA-256|
 |---|---|---|
 |native.pfl|0|b8f21483dd3b27d68ad9525c183015ae406bc398735bb92e90c65be1c213ccb1|
-|coverage.pf|10|1ebd4f0064cf8bd520bba9f8dde0bc29ab352fa0258dc762104b071f89d94de8|
-|blocked.pf|10|656161614012eceec8ebec00531440604cca4f7c05b27a70ab2903f2a155fd62|
+|coverage.pfl|10|1ebd4f0064cf8bd520bba9f8dde0bc29ab352fa0258dc762104b071f89d94de8|
+|blocked.pfl|10|656161614012eceec8ebec00531440604cca4f7c05b27a70ab2903f2a155fd62|
 |海润装修.pfl|0|9b7b29b735868d883d58708b2530bcc77a35fd67d20058a9e9a0e2169fc335a6|
 |1000 项|0|dadf8147097cff6a3d413ed7226f96a0571fd32db1799be7ad1e624ad09fa504|
-|invalid.pf|4|377adbae83474409825e56c50195adf91a051c42f327ee5c7e0213c93f52b822|
+|invalid.pfl|4|377adbae83474409825e56c50195adf91a051c42f327ee5c7e0213c93f52b822|
 
 ## 2026-12-16 发布准备复核
 

@@ -6,7 +6,7 @@ namespace pf::ui {
 using namespace forms;
 void importProcesses(QWidget *parent,ProjectDocument &doc){
     auto rev=doc.revision();
-    auto file=QFileDialog::getOpenFileName(parent,"复制其他工程的工序库",{},"PFL (*.pfl *.pf)");
+    auto file=QFileDialog::getOpenFileName(parent,"复制其他工程的工序库",{},"PFL (*.pfl)");
     if(file.isEmpty())return;
     ProjectDocument source;
     if(!checked(parent,source.open(file)))return;

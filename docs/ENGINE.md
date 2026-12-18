@@ -11,7 +11,7 @@ cmake -S . -B build/headless -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DPLANFORGE_BUILD_GUI=OFF -DBUILD_TESTING=ON
 cmake --build build/headless
 ctest --test-dir build/headless --output-on-failure
-build/headless/planforge-cli solve examples/construction.pf --json
+build/headless/planforge-cli solve examples/construction.pfl --json
 build/headless/planforge_engine_benchmark
 ```
 

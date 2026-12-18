@@ -254,7 +254,8 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     connect(menu,&QMenu::aboutToShow,this,[this,menu]{
         menu->clear();
         for(const auto &file:QSettings().value("recentPfl").toStringList())
-            menu->addAction(file,this,[this,file]{if(leave())load(file,false);});
+            if(file.endsWith(".pfl",Qt::CaseInsensitive))
+                menu->addAction(file,this,[this,file]{if(leave())load(file,false);});
     });
     finishCard->setObjectName("projectFinish");
     finishCard->setFixedWidth(310);

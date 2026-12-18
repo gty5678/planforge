@@ -460,7 +460,7 @@ bool SourceEditor::apply(){
 void SourceEditor::exportDraft(){
     auto id=ticket();
     auto target=QFileDialog::getSaveFileName(this,"导出草稿（可能无效，仅限新文件）",
-        QFileInfo(path).completeBaseName()+".draft.pfl","PFL (*.pfl *.pf);;所有文件 (*)",nullptr,
+        QFileInfo(path).completeBaseName()+".draft.pfl","PFL (*.pfl);;所有文件 (*)",nullptr,
         QFileDialog::DontConfirmOverwrite);
     if(target.isEmpty() || ticket()!=id)return;
     if(!exportTo(target))QMessageBox::warning(this,"未导出","请选择可写的新文件，不能覆盖工程或已有文件。");

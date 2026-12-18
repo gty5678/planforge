@@ -60,8 +60,8 @@ if(PLANFORGE_BUILD_GUI)
     src/ui/pfl_display.cpp src/ui/pfl_workspaces.cpp src/ui/pfl_navigation.cpp)
   qt_add_resources(planforge_pfl_ui pfl_help PREFIX "/pfl" FILES docs/LANGUAGE_SPEC.md examples/README.md
     examples/progressive-03.pfl examples/progressive-04.pfl examples/progressive-05.pfl
-    examples/minimal.pf examples/02-dependencies.pfl examples/03-crew-leveling.pfl
-    examples/04-site-constraints.pfl examples/05-concrete-pour.pfl examples/construction.pf examples/native.pfl examples/coverage.pf)
+    examples/minimal.pfl examples/02-dependencies.pfl examples/03-crew-leveling.pfl
+    examples/04-site-constraints.pfl examples/05-concrete-pour.pfl examples/construction.pfl examples/native.pfl examples/coverage.pfl)
   target_include_directories(planforge_pfl_ui PUBLIC src)
   target_link_libraries(planforge_pfl_ui PUBLIC planforge_charts planforge_document PRIVATE planforge_task_form)
   qt_add_executable(planforge WIN32 MACOSX_BUNDLE src/pfl_main.cpp)

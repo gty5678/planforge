@@ -10,10 +10,10 @@
 cmake --preset macos
 cmake --build --preset macos -j8
 ctest --preset macos --output-on-failure
-build/macos/planforge-cli solve tests/fixtures/engine/window.pf --json
-build/macos/planforge-cli explain tests/fixtures/engine/phase.pf --task T2 --json
-build/macos/planforge-cli solve tests/fixtures/engine/release.pf --json
-build/macos/planforge-cli import-db tests/fixtures/engine/quantity.pf --output build/macos/quantity.db --dry-run --json
+build/macos/planforge-cli solve tests/fixtures/engine/window.pfl --json
+build/macos/planforge-cli explain tests/fixtures/engine/phase.pfl --task T2 --json
+build/macos/planforge-cli solve tests/fixtures/engine/release.pfl --json
+build/macos/planforge-cli import-db tests/fixtures/engine/quantity.pfl --output build/macos/quantity.db --dry-run --json
 ```
 
 - 运行 core_tests、calendar_tests、scheduler_parity_tests、text_tests、cli_tests、database_tests、database_contract_tests、project_tests、network_tests、chart_tests 和 ui_tests。案例及搜索边界见 [P0 验收清单](ACCEPTANCE.md)。

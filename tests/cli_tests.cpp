@@ -7,7 +7,7 @@ using namespace pf;
 using namespace pf::text;
 
 namespace {
-QString sample(QString name){return QString(EXAMPLES_DIR)+name+".pf";}
+QString sample(QString name){return QString(EXAMPLES_DIR)+name+".pfl";}
 QByteArray bytes(QString path){QFile f(path);if(!f.open(QIODevice::ReadOnly))return {};return f.readAll();}
 QString save(QString path,QByteArray body){
     QFile file(path);
@@ -193,7 +193,7 @@ private slots:
         QCOMPARE(call({"schema"}),languageSchema());
         QCOMPARE(call({"schema"}),languageSchema());
         auto raw=bytes(sample("minimal"));
-        auto a=save(path("原 工程.pfl"),raw),b=save(path("新 工程.pf"),QByteArray(raw).replace("2h","3h"));
+        auto a=save(path("原 工程.pfl"),raw),b=save(path("新 工程.pfl"),QByteArray(raw).replace("2h","3h"));
         QCOMPARE(call({"compare",a,a})["finish_delta_ms"].toInt(),0);
         QCOMPARE(call({"compare",a,b})["finish_delta_ms"].toInt(),3600000);
         QCOMPARE(bytes(a),raw);QCOMPARE(bytes(b),QByteArray(raw).replace("2h","3h"));
@@ -227,7 +227,7 @@ private slots:
         }
     }
     void engineRegressions(){
-        auto engine=[](QString name){return QString(EXAMPLES_DIR)+"../tests/fixtures/engine/"+name+".pf";};
+        auto engine=[](QString name){return QString(EXAMPLES_DIR)+"../tests/fixtures/engine/"+name+".pfl";};
         const QMap<QString,QPair<QString,QString>> starts{
             {"phase",{"T2","2026-11-02T09:00"}},{"release",{"T4","2026-11-02T10:00"}},{"window",{"T2","2026-11-02T08:00"}}};
         for(auto [fixture,expected]:starts.asKeyValueRange()){
@@ -268,7 +268,7 @@ private slots:
         QCOMPARE(call({"validate",src})["status"].toString(),"valid");
         auto one=call({"explain",src,"--task","T103"})["tasks"].toArray();
         QCOMPARE(one.size(),1);QCOMPARE(one.first().toObject()["id"].toString(),"T103");
-        auto output=path("normal.pf");
+        auto output=path("normal.pfl");
         call({"format",src,"--output",output});
         QCOMPARE(bytes(output),encode(input));QCOMPARE(call({"solve",output}),result);
         call({"solve",src,"--output",path("result.json")});
@@ -304,8 +304,8 @@ private slots:
     void deadlineAndIncomparableMetrics(){
         auto bytes1=bytes(sample("minimal"));
         bytes1.replace("[PROJECT]","[PROJECT]\nrequired_finish=2026-11-29");
-        auto src=save(path("deadline.pf"),bytes1);
-        auto other=save(path("later.pf"),bytes1.replace("2026-11-29","2026-12-01"));
+        auto src=save(path("deadline.pfl"),bytes1);
+        auto other=save(path("later.pfl"),bytes1.replace("2026-11-29","2026-12-01"));
         auto comparison=call({"compare",src,other});
         QCOMPARE(comparison["baseline"].toObject()["objectives"].toObject()["late_days"].toInt(),2);
         QVERIFY(comparison["objective_deltas"].toObject()["late_days"].isNull());
@@ -319,12 +319,12 @@ private slots:
             QVERIFY(equal[key].toArray().isEmpty());
         QCOMPARE(equal["objective_deltas"].toObject()["crew_idle_ms"].toInteger(-1),0);
         QCOMPARE(equal["finish_delta_ms"].toInteger(),0);
-        auto alt=save(path("alt.pf"),QByteArray(original).replace("2026-12-16T08:00","2026-12-23T08:00"));
+        auto alt=save(path("alt.pfl"),QByteArray(original).replace("2026-12-16T08:00","2026-12-23T08:00"));
         auto diff=call({"compare",src,alt});
         QVERIFY(diff["fact_changes"].toArray().isEmpty());
         QVERIFY(!diff["assumption_changes"].toArray().isEmpty());
         QVERIFY(!diff["task_changes"].toArray().isEmpty());
-        auto fact=save(path("facts.pf"),QByteArray(original).replace("opening=80","opening=81").replace("completed=30","completed=31"));
+        auto fact=save(path("facts.pfl"),QByteArray(original).replace("opening=80","opening=81").replace("completed=30","completed=31"));
         diff=call({"compare",src,fact});
         QCOMPARE(diff["fact_changes"].toArray().size(),2);
         QVERIFY(diff["assumption_changes"].toArray().isEmpty());
@@ -332,7 +332,7 @@ private slots:
         QVERIFY(diff["objective_deltas"].toObject()["crew_idle_ms"].isNull());
         QVERIFY(call({"compare",src,sample("blocked")})["finish_delta_ms"].isNull());
         call({"compare",src,alt,"--output",alt},3);
-        auto changed=save(path("confirmed.pf"),QByteArray(original).replace("2026-12-13T17:00","2026-12-13T16:00"));
+        auto changed=save(path("confirmed.pfl"),QByteArray(original).replace("2026-12-13T17:00","2026-12-13T16:00"));
         auto actual=call({"compare",src,changed})["fact_changes"].toArray();
         QSet<QString> categories;
         for(auto item:actual)categories.insert(item.toObject()["entity"].toString());

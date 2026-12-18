@@ -6,7 +6,7 @@
 
 | 条目 | 文件及行为 |
 | --- | --- |
-| P0-01 | tests/fixtures/legacy-work.pfl 复现旧文件。保留 examples/minimal.pf 的连续养护和原解析、模板生成、求解规则。 |
+| P0-01 | tests/fixtures/legacy-work.pfl 复现旧文件。保留 examples/minimal.pfl 的连续养护和原解析、模板生成、求解规则。 |
 | P0-02 | include/planforge/model.h、include/planforge/text/project_document.h、src/text/project_document.cpp、src/text/language_schema.cpp 统一班组选择，修复固定工期写入及同名拆分任务的联动。旧 work 和 logistics 缺省仍要求共享班组。无新增 PFL 或结果字段。schema 增加 newFixedWorkValue 字符串提示。 |
 | P0-03 | src/ui/task_dialog.h、task_dialog.cpp、pfl_window.cpp 提供常驻名称和工期、可选前置、高级属性、关联入口及工程时段。保留应用、独立资源提交和撤销流程。 |
 | P0-04 | src/ui/pfl_form_p.h、pfl_layout.cpp、pfl_relations.cpp 和文档事务提供可见末级任务串联、逐边解除、并行组及预览。解除仅识别明确写出的 source=manual，来源不明的旧边仍可在关系页单独编辑。 |

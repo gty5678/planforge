@@ -59,7 +59,7 @@ PFL_MEASURE=1 QT_QPA_PLATFORM=offscreen build/macos/pfl_ui_tests p2InteractionPe
 - **纯 CLI CTest：7/7 通过**（`engine_tests`、`core_tests`、`scheduler_parity_tests`、`calendar_tests`、`network_tests`、`text_tests`、`cli_tests`）。
 - **process_boundary：Passed**；`chart_tests` 新增 `hitTestingRejectsChromeAndAmbiguousNodes`，覆盖表头/空白返回 0、Gantt 命中与 `revealTask` 展开、最低缩放下同层重叠里程碑返回歧义 0。
 - **2 倍缩放离屏：8 passed, 0 failed**（6 个 P2 功能用例加 init/cleanup）。
-- **真实示例走查**：`p2ConstructionWalkthrough` 复制 `examples/construction.pf` 到临时目录，经界面修改 T101 生产率/新增 T102 前置/新增 M302 材料需求/修改完成量 45、修改 T105 养护工期为 36 小时、资源页改名设备 E204、应用保持窗口再“应用并关闭”、验证磁盘字节未变、CLI 计算排程、分析树定位回任务、材料需求与实耗查询、归档快照并打开只读归档查看、保存、CLI `validate`、关闭后重开检查持久化，同时断言仓库示例原文件字节未变。另一既有 `p1ConcretePourWorkflow` 继续使用 `05-concrete-pour.pfl` 临时副本回归。
+- **真实示例走查**：`p2ConstructionWalkthrough` 复制 `examples/construction.pfl` 到临时目录，经界面修改 T101 生产率/新增 T102 前置/新增 M302 材料需求/修改完成量 45、修改 T105 养护工期为 36 小时、资源页改名设备 E204、应用保持窗口再“应用并关闭”、验证磁盘字节未变、CLI 计算排程、分析树定位回任务、材料需求与实耗查询、归档快照并打开只读归档查看、保存、CLI `validate`、关闭后重开检查持久化，同时断言仓库示例原文件字节未变。另一既有 `p1ConcretePourWorkflow` 继续使用 `05-concrete-pour.pfl` 临时副本回归。
 - **2 倍缩放 / 小窗口**：`p2Workspaces` 在 900×600 窗口下检查八个工作区页签和视图菜单可达，中文任务/资源/材料名称在各列表与图表中正常显示或省略。未在 Windows/Linux 本地运行，未在物理高 DPI 屏幕上人工检查；macOS 系统菜单实际外观、键盘焦点遍历与中文输入法未做人工验收。
 
 ### 性能前后对照（同一基准样本、同一操作）

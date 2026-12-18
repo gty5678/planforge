@@ -27,8 +27,8 @@ void SourceEditor::showHelp(bool examples){
     help+="\nPFL100 检查分区、字段和引号\nPFL200 检查重复定义和单例键\nPFL300 核对前缀与定义\nPFL400 核对类型、范围和单位\nPFL500 按诊断检查跨记录约束\nPFL700 检查 UTF-8、大小和文件权限\n";
     for(auto s:schema.keys())help+="\n["+s+"]\n"+QString::fromUtf8(QJsonDocument(schema[s].toObject()).toJson());
     topic->addItem("语言规范与字段");
-    topic->addItems({"README.md","minimal.pf","02-dependencies.pfl","03-crew-leveling.pfl",
-                     "04-site-constraints.pfl","05-concrete-pour.pfl","construction.pf","native.pfl","coverage.pf",
+    topic->addItems({"README.md","minimal.pfl","02-dependencies.pfl","03-crew-leveling.pfl",
+                     "04-site-constraints.pfl","05-concrete-pour.pfl","construction.pfl","native.pfl","coverage.pfl",
                      "progressive-03.pfl","progressive-04.pfl","progressive-05.pfl"});
     connect(topic,&QComboBox::currentIndexChanged,&dialog,[&](int i){
         view->setPlainText(i?read("examples/"+topic->currentText()):help);

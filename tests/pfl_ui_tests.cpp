@@ -447,7 +447,7 @@ private slots:
     }
     void offlineHelp(){
         QVERIFY(QFile::exists(":/pfl/docs/LANGUAGE_SPEC.md"));
-        for(auto file:{"minimal.pf","02-dependencies.pfl","03-crew-leveling.pfl","04-site-constraints.pfl","05-concrete-pour.pfl","construction.pf","native.pfl","coverage.pf"}){
+        for(auto file:{"minimal.pfl","02-dependencies.pfl","03-crew-leveling.pfl","04-site-constraints.pfl","05-concrete-pour.pfl","construction.pfl","native.pfl","coverage.pfl"}){
             QFile f(":/pfl/examples/"+QString(file));
             QVERIFY(f.open(QIODevice::ReadOnly));
             QVERIFY(pf::text::parse(f.readAll(),file).input);
@@ -2016,14 +2016,14 @@ private slots:
         };
         auto equal=compareSnapshots(base,path,{FAKE_CLI,5000});
         QCOMPARE(equal.data["finish_delta_ms"].toInteger(),0);
-        auto partial=compare("blocked.pf");
+        auto partial=compare("blocked.pfl");
         QVERIFY(partial.data["finish_delta_ms"].isNull());
         QVERIFY(partial.data["comparison_limits"].toArray().contains("scope_changed"));
         QVERIFY(!partial.tasks.empty());
-        auto facts=compare("coverage.pf");
+        auto facts=compare("coverage.pfl");
         QVERIFY(!facts.facts.empty());QVERIFY(!facts.assumptions.empty());
         QVERIFY(facts.data["comparison_limits"].toArray().contains("facts_changed"));
-        QVERIFY_THROWS_EXCEPTION(std::runtime_error,compare("invalid.pf"));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,compare("invalid.pfl"));
         QCOMPARE(pf::text::readBounded(path,2048),base);
         // The fake child announces completion of its first output fragment.
         // Replace the external input before allowing it to return.
@@ -2093,7 +2093,7 @@ private slots:
     void externalWorkflow(){
         QTemporaryDir dir;
         QFile f(dir.filePath("协作 方案.pfl"));
-        QFile fixture(QString(EXAMPLES_DIR)+"minimal.pf");
+        QFile fixture(QString(EXAMPLES_DIR)+"minimal.pfl");
         QVERIFY(fixture.open(QIODevice::ReadOnly));
         auto base=fixture.readAll()+"[RESOURCES]\nE1 type=equipment name=\"设备\" capacity=1\n";
         QVERIFY(ProjectDocument::writeNewFile(f.fileName(),base).empty());
@@ -2164,7 +2164,7 @@ private slots:
         QCOMPARE(delta,"-1 小时");
         pf::ui::compareProject(&w,current,f.fileName());
         QCOMPARE(delta,"0");
-        pf::ui::compareProject(&w,current,QString(EXAMPLES_DIR)+"blocked.pf");
+        pf::ui::compareProject(&w,current,QString(EXAMPLES_DIR)+"blocked.pfl");
         QCOMPARE(delta,"不可比较");
         inspect.stop();
         QVERIFY(f.open(QIODevice::ReadOnly));QCOMPARE(f.readAll(),expected);
@@ -2543,13 +2543,10 @@ private slots:
             std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(first));
             remembered(w,"first");
         }
-        const auto legacy=dir.filePath("example.pf");
-        QVERIFY(QFile::copy(second,legacy));
-        {
-            std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(legacy));
-            QVERIFY(w && w->windowTitle().contains("example.pf"));
-        }
-        // Existing settings may only have the mixed .pf/.pfl history.
+        // Ignore unrelated files in existing project history.
+        const auto unrelated=dir.filePath("example.txt");
+        QVERIFY(QFile::copy(second,unrelated));
+        QSettings().setValue("lastPfl",unrelated);
         QSettings().remove("lastPflFile");
         {
             std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(QString()));
@@ -2959,8 +2956,8 @@ private slots:
     }
     void partialAnalysis(){
         QTemporaryDir dir;
-        auto path=dir.filePath("blocked.pf");
-        QVERIFY(QFile::copy(QString(EXAMPLES_DIR)+"blocked.pf",path));
+        auto path=dir.filePath("blocked.pfl");
+        QVERIFY(QFile::copy(QString(EXAMPLES_DIR)+"blocked.pfl",path));
         ProjectDocument doc;
         QVERIFY(doc.open(path).empty());
         auto input=*doc.snapshot();
@@ -2979,7 +2976,7 @@ private slots:
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
-        for(QString file:{"coverage.pf","海润装修.pfl","native.pfl"}){
+        for(QString file:{"coverage.pfl","海润装修.pfl","native.pfl"}){
             auto path=dir.filePath(file);
             QVERIFY(QFile::copy(QString(EXAMPLES_DIR)+file,path));
             std::unique_ptr<QMainWindow> window(pf::ui::createPflWindow(path));
@@ -3897,7 +3894,7 @@ private slots:
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
-        const auto path=dir.filePath("calendar-fields.pf");
+        const auto path=dir.filePath("calendar-fields.pfl");
         {
             QFile f(path);
             QVERIFY(f.open(QIODevice::WriteOnly));
@@ -3962,7 +3959,7 @@ private slots:
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
-        const auto path=dir.filePath("calendar-fields.pf");
+        const auto path=dir.filePath("calendar-fields.pfl");
         {
             QFile f(path);
             QVERIFY(f.open(QIODevice::WriteOnly));
@@ -4275,7 +4272,7 @@ private slots:
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
-        const auto path=dir.filePath("project-calendar.pf");
+        const auto path=dir.filePath("project-calendar.pfl");
         {
             QFile f(path);
             QVERIFY(f.open(QIODevice::WriteOnly));
@@ -4321,7 +4318,7 @@ private slots:
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
-        const auto path=dir.filePath("split-ui.pf");
+        const auto path=dir.filePath("split-ui.pfl");
         {
             QFile f(path);
             QVERIFY(f.open(QIODevice::WriteOnly));
@@ -4441,7 +4438,7 @@ private slots:
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
-        const auto path=dir.filePath("delete-process.pf");
+        const auto path=dir.filePath("delete-process.pfl");
         {
             QFile f(path);
             QVERIFY(f.open(QIODevice::WriteOnly));
@@ -6321,9 +6318,9 @@ private slots:
         QTemporaryDir dir;
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
-        auto path=dir.filePath("construction-walkthrough.pf");
-        QVERIFY(QFile::copy(QString(EXAMPLES_DIR)+"construction.pf",path));
-        QFile example(QString(EXAMPLES_DIR)+"construction.pf");
+        auto path=dir.filePath("construction-walkthrough.pfl");
+        QVERIFY(QFile::copy(QString(EXAMPLES_DIR)+"construction.pfl",path));
+        QFile example(QString(EXAMPLES_DIR)+"construction.pfl");
         QVERIFY(example.open(QIODevice::ReadOnly));const auto exampleBytes=example.readAll();example.close();
         QFile disk(path);QVERIFY(disk.open(QIODevice::ReadOnly));const auto originalBytes=disk.readAll();disk.close();
 
@@ -6556,7 +6553,7 @@ private slots:
         QVERIFY(!reopenedT101.isEmpty());
         QVERIFY(reopenedT101.first()->text(2).contains("小时"));
         // Example in the repository remains untouched.
-        QFile finalExample(QString(EXAMPLES_DIR)+"construction.pf");
+        QFile finalExample(QString(EXAMPLES_DIR)+"construction.pfl");
         QVERIFY(finalExample.open(QIODevice::ReadOnly));
         QCOMPARE(finalExample.readAll(),exampleBytes);
     }

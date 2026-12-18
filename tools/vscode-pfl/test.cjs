@@ -12,7 +12,7 @@ async function test() {
     loadGrammar:async () => require(config.grammars[0].path)});
   const grammar = await registry.loadGrammar('source.pfl');
   const tokens = line => grammar.tokenizeLine(line,tm.INITIAL).tokens.map(t=>[line.slice(t.startIndex,t.endIndex),t.scopes.at(-1)]);
-  for(const file of ['minimal.pf','native.pfl']){
+  for(const file of ['minimal.pfl','native.pfl']){
     const lines=fs.readFileSync(__dirname+'/../../examples/'+file,'utf8').split('\n');
     assert(lines.flatMap(tokens).some(([v,s])=>v==='[TASKS]' && s==='entity.name.section.pfl'));
   }

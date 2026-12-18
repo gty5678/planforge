@@ -30,7 +30,7 @@
 | 图表联动 | `GanttWidget::hitTaskAt/rowIndex/revealTask` 与 `NetworkWidget::hitTaskAt/revealTask`；图表双击/右键经 `eventFilter` 处理；重叠节点返回歧义且不猜测；`locateTaskInChart()` 在三个图表间定位并保留各自缩放。 |
 | 统一实体选择器与跨页定位 | “视图 → 定位对象…”（Ctrl+Shift+L）/ `openEntitySelector()` 提供任务、事件、资源、材料、工序、空间类型过滤与编号/名称/详情搜索；`navigateTo(NavigationTarget)` 校验工程、草稿、只读来源和对象存在/可见后导航。分析→任务/资源/材料、资源→关联任务→属性/横道图/日历、材料→需求与实耗、工序→实例→任务、源码↔业务对象均可闭环；历史/归档 `sourceTag` 或 `readOnly` 被拒绝，不会修改 PFL 或触发求解。 |
 
-新增自动化覆盖见 [GUI P2 报告](GUI_P2_REPORT.md)：`p2Workspaces`、`p2TaskColumnsAndUnits`、`p2ChartLinkage`、`p2Transactions`、`p2EntityNavigation`、`p2ConstructionWalkthrough`（真实 `construction.pf` 临时副本，覆盖工期/生产率/设备/前置/材料/实绩、排程、分析定位、材料查询、归档只读与保存重开）以及 `chart_tests` 的图表命中/重叠用例。性能对照同样记录在报告中。
+新增自动化覆盖见 [GUI P2 报告](GUI_P2_REPORT.md)：`p2Workspaces`、`p2TaskColumnsAndUnits`、`p2ChartLinkage`、`p2Transactions`、`p2EntityNavigation`、`p2ConstructionWalkthrough`（真实 `construction.pfl` 临时副本，覆盖工期/生产率/设备/前置/材料/实绩、排程、分析定位、材料查询、归档只读与保存重开）以及 `chart_tests` 的图表命中/重叠用例。性能对照同样记录在报告中。
 
 ## 2026-12-17 任务事务与对象编辑（GUI P1.1）
 
@@ -110,7 +110,7 @@ P1-09 | 业务管理 → 现场 → 施工实绩、实际工作区间、工期�
 P1-10 | 现场、路径与空间、现场时间线与冲突 | REQUIREMENTS、ACTUAL_OCCUPANCY、SPACE_STATE、SPACE_CONDITIONS、SPACE_EFFECTS、MATERIALS、DELIVERIES、MATERIAL_DEMANDS、ACTUAL_CONSUMPTION | nativeBusinessForms、roundtrip | 分数需求和首段已测试。支持跨类别批量新增，材料定义单独维护。未覆盖全部库存边界
 P1-11 | 横道图、双代号、单代号、班组工作区间 | ScheduleResult、WorkCalendar | nativeGallery、chart_tests | 图种独立控制。实际工作来自实绩，排程区间单独标识。横道图有工种图例。旧历史无精确区间时不推算
 P2-01 | 排程 → 保存结果、打开结果、归档、查看 | resultFile/readResult、独立 history.json | nativeEditing、history | 归档只读，旧库历史不重放
-P2-02 | 任务层级、自动排程、图表控制、最近、启动时默认打开上次工程 | QSettings（recentPfl / lastPfl / lastPflFile） | nativeGallery 部分 | 旧偏好不自动导入。验证不同网络图缩放独立、重开恢复。显式路径优先。无参数启动优先恢复最近仍存在的 .pfl 工程，没有时回退到 .pf 工程，无法解析时空白启动并提示
+P2-02 | 任务层级、自动排程、图表控制、最近、启动时默认打开上次工程 | QSettings（recentPfl / lastPfl / lastPflFile） | nativeGallery 部分 | 旧偏好不自动导入。验证不同网络图缩放独立、重开恢复。显式路径优先。无参数启动优先恢复最近仍存在的 .pfl 工程，无法解析时空白启动并提示
 P2-03 | 下表及 ACCEPTANCE.md | 测试临时副本 | Windows Release | 150% 离屏复测通过。macOS/Linux、人工高 DPI、小窗口和全量性能未验收
 
 ## P0 正确性修复：拆分、工序解除继承与批量日历
@@ -126,7 +126,7 @@ P2-03 | 下表及 ACCEPTANCE.md | 测试临时副本 | Windows Release | 150% �
 - 文档事务、作业面和实例命令见 [project_document.cpp](../src/text/project_document.cpp)。跨工程复制、解除引用和串联命令见 [document_catalog.cpp](../src/text/document_catalog.cpp)。
 - [窗口](../src/ui/pfl_window.cpp)、[布局](../src/ui/pfl_layout.cpp)、[发布](../src/ui/pfl_results.cpp)、[图表](../src/ui/pfl_charts.h)、[历史](../src/ui/pfl_history.h) 通过文档和共享求解入口通信。
 - [业务表单](../src/ui/pfl_forms.cpp)、[管理器](../src/ui/pfl_managers.cpp) 和 [关系与作业面](../src/ui/pfl_relations.cpp) 只接收 PFL 数据。工序库复制保留目标同名工种的颜色，重分配所有导入工序、步骤和规则的编号。
-- [原生交互测试](../tests/pfl_ui_tests.cpp) 和 [文档测试](../tests/text_tests.cpp) 使用临时副本。窗口实际导出的结果经 readResult 还原，和 CLI 报告用 businessResult 对比。示例覆盖 native.pfl、coverage.pf 和海润装修.pfl。
+- [原生交互测试](../tests/pfl_ui_tests.cpp) 和 [文档测试](../tests/text_tests.cpp) 使用临时副本。窗口实际导出的结果经 readResult 还原，和 CLI 报告用 businessResult 对比。示例覆盖 native.pfl、coverage.pfl 和海润装修.pfl。
 
 ## 旧测试逐项追踪
 

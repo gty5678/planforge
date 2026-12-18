@@ -71,7 +71,7 @@ finish_delta_ms 为备选减基准的自然毫秒，正值代表较晚。任一�
 - timeline 按时间、实体编号、任务编号、种类稳定排列，未定时间在前。材料种类为 opening、received、consumed、expected、pending、demand、reserved。quantity 是该行原始数量，正负方向由 kind 决定。demand 只记录需求，不重复扣减预留。space 行记录 flag、state。task_id 表示来源任务或事件。预计到货仍属预测。
 - resource_usage 以每个资源首段至末段预测占用为窗口，含实绩延续至未来的占用。peak 为同时占用量峰值。load_hours 和 capacity_hours 分别是需求量与名义容量对自然小时的积分，按逐日容量切分。utilization 为前者除以后者，无窗口或分母为零返回 null。这个口径含非工作时段，不能当作工人出勤率。binding_count 是该资源绑定条件的出现次数，供筛查瓶颈。
 
-例如执行 `planforge-cli explain tests/fixtures/engine/phase.pf --task T2 --json`，下列字段来自 driving_constraints 第一项。T2 只在末尾一小时需要吊车，09:00 即可开始准备。
+例如执行 `planforge-cli explain tests/fixtures/engine/phase.pfl --task T2 --json`，下列字段来自 driving_constraints 第一项。T2 只在末尾一小时需要吊车，09:00 即可开始准备。
 
 ```json
 {
