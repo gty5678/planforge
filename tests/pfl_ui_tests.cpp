@@ -62,6 +62,39 @@ static qint64 peak(){
 #else
 static qint64 peak(){return 0;}
 #endif
+struct ProgressiveSettings {
+    QTemporaryDir dir;
+    ProgressiveSettings(){
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+    }
+};
+struct ProgressiveWindow:ProgressiveSettings {
+    QString path=dir.filePath("progressive.pfl");
+    pf::ui::PflWindow window{CLI_PATH};
+    bool open(QByteArray data={}){
+        if(data.isEmpty()){
+            if(!QFile::copy(QString(EXAMPLES_DIR)+"progressive-00.pfl",path))return false;
+        }else if(!ProjectDocument::writeNewFile(path,data).empty())return false;
+        if(!window.load(path,false))return false;
+        window.show();
+        return true;
+    }
+    void trigger(QString name){
+        for(auto *action:window.findChildren<QAction *>())if(action->text()==name){action->trigger();return;}
+        QFAIL(qPrintable(name));
+    }
+    void edit(std::function<void(QDialog *)> inspect){
+        auto *tree=window.findChild<QTreeWidget *>("taskTree");
+        tree->setCurrentItem(tree->findItems("T1",Qt::MatchExactly).first());
+        QTimer::singleShot(0,&window,[&]{
+            auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            inspect(form);
+            form->reject();
+        });
+        trigger("编辑任务");
+    }
+};
 class PflUiTests:public QObject {
     Q_OBJECT
 private slots:
@@ -336,7 +369,8 @@ private slots:
         QCOMPARE(reopened.snapshot()->model.dependencies.size(),2);
     }
     void p01InlineResourceCreation(){
-        QTemporaryDir dir;
+        ProgressiveSettings settings;
+        auto &dir=settings.dir;
         QFile file(dir.filePath("inline.pfl"));
         QVERIFY(file.open(QIODevice::WriteOnly));
         const QByteArray initial="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
@@ -402,7 +436,10 @@ private slots:
             add(d,"错误");
             QVERIFY(!undo->isEnabled());
             QCOMPARE(list->count(),1);
+            QCOMPARE(d->findChild<QLabel *>("scheduleResultState")->text(),"有效");
             add(d,"新设备");
+            QCOMPARE(d->findChild<QLabel *>("scheduleResultState")->text(),"已过期");
+            QVERIFY(!d->findChild<QPlainTextEdit *>("scheduleResultDetails")->toPlainText().contains("有效"));
             QCOMPARE(list->count(),2);
             QCOMPARE(name->text(),"未提交名称");
             QCOMPARE(mode->currentData().toString(),"quantity");
@@ -410,7 +447,10 @@ private slots:
             QCOMPARE(rate->text(),"1.5");
             QCOMPARE(list->item(0)->checkState(),Qt::Checked);
             QCOMPARE(list->item(1)->checkState(),Qt::Unchecked);
+            auto *summary=d->findChild<QPushButton *>("resourceSummary");
+            QCOMPARE(summary->text(),"资源 1");
             list->item(1)->setCheckState(Qt::Checked);
+            QCOMPARE(summary->text(),"资源 2");
             d->findChild<QPushButton *>("saveTask")->click();
         });
         command("编辑任务");
@@ -2783,6 +2823,306 @@ private slots:
             QCOMPARE(window->findChild<NetworkWidget *>("doubleArrow")->dayWidth(),width);
         }
     }
+    void progressiveSnapshot(){
+        ProgressiveWindow p;
+        QVERIFY(p.open());
+        QSignalSpy finished(&p.window,SIGNAL(scheduleFinished()));
+        p.trigger("计算排程");
+        QTRY_COMPARE(finished.count(),1);
+        QString initial,unchanged,failed,state,details,recalculated;
+        p.edit([&](QDialog *form){
+            auto *label=form->findChild<QLabel *>("scheduleResultState");
+            auto *body=form->findChild<QPlainTextEdit *>("scheduleResultDetails");
+            auto *apply=form->findChild<QPushButton *>("applyTask");
+            initial=body->toPlainText();
+            apply->click();
+            unchanged=label->text();
+            auto *duration=form->findChild<QDoubleSpinBox *>("durationValue");
+            duration->setValue(0);
+            QTimer::singleShot(0,[]{QApplication::activeModalWidget()->close();});
+            apply->click();
+            failed=label->text();
+            duration->setValue(8);
+            apply->click();
+            form->findChild<QTabWidget *>("taskCategories")->setCurrentIndex(7);
+            state=label->text();details=body->toPlainText();
+        });
+        QVERIFY(initial.contains("2026-12-07T12:00"));
+        QCOMPARE(unchanged,"有效");QCOMPARE(failed,"有效");
+        QCOMPARE(state,"已过期");
+        QVERIFY(!details.contains("有效") && !details.contains("12:00"));
+        p.trigger("保存");
+        ProjectDocument saved;QVERIFY(saved.open(p.path).empty());
+        QCOMPARE(saved.snapshot()->model.tasks.first().durationMinutes,480);
+        p.trigger("计算排程");
+        QTRY_COMPARE(finished.count(),2);
+        p.edit([&](QDialog *form){recalculated=form->findChild<QPlainTextEdit *>("scheduleResultDetails")->toPlainText();});
+        QVERIFY(recalculated.contains("2026-12-07T17:00"));
+        p.trigger("保存");
+        ProjectDocument again;QVERIFY(again.open(p.path).empty());QCOMPARE(again.bytes(),saved.bytes());
+    }
+    void progressiveParallel_data(){
+        QTest::addColumn<bool>("reverse");
+        QTest::newRow("common successor")<<true;
+        QTest::newRow("common predecessor")<<false;
+    }
+    void progressiveParallel(){
+        QFETCH(bool,reverse);
+        ProgressiveWindow p;
+        QVERIFY(p.open());
+        ProjectDocument doc;QVERIFY(doc.open(p.path).empty());
+        const auto original=doc.bytes();
+        QString preview,count,removed;
+        auto run=[&](bool cancel){
+            QTimer::singleShot(0,[&]{
+                auto *f=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                auto *list=f->findChild<QListWidget *>();
+                auto *anchor=f->findChild<QComboBox *>();
+                auto *filter=f->findChild<QLineEdit *>();
+                anchor->setCurrentIndex(anchor->findData(3));
+                for(int i=0;i<2;++i){
+                    filter->setText(i?"二层":"一层");
+                    list->item(i)->setCheckState(Qt::Checked);
+                }
+                if(cancel){
+                    for(auto *button:f->findChildren<QPushButton *>())if(button->text()=="清空选择")button->click();
+                    const bool cleared=list->item(0)->checkState()==Qt::Unchecked && list->item(1)->checkState()==Qt::Unchecked;
+                    for(int i=0;i<2;++i)list->item(i)->setCheckState(Qt::Checked);
+                    if(!cleared){f->reject();QFAIL("hidden selection was not cleared");}
+                }
+                for(auto *label:f->findChildren<QLabel *>())count+=label->text();
+                if(cancel){
+                    anchor->setCurrentIndex(anchor->findData(1));
+                    for(auto *label:f->findChildren<QLabel *>())removed+=label->text();
+                }
+                QTimer::singleShot(0,[&]{
+                    auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                    if(!box)return;
+                    preview=box->text();
+                    box->button(cancel?QMessageBox::Cancel:QMessageBox::Ok)->click();
+                });
+                f->accept();
+            });
+            p.trigger(reverse?"并行组 → 共同后继":"共同前置 → 并行组");
+            p.trigger("保存");
+            QVERIFY(doc.open(p.path).empty());
+        };
+        run(true);QCOMPARE(doc.bytes(),original);
+        run(false);
+        auto input=doc.snapshot();
+        QCOMPARE(input->model.dependencies.size(),2);
+        QVERIFY(count.contains("已选 2") && count.contains("筛选外 1"));
+        QVERIFY(removed.contains("移除") && removed.contains("T1"));
+        for(int i:{1,2}){
+            auto edge=input->model.dependencies[i-1];
+            QCOMPARE(edge.predecessor,reverse?i:3);
+            QCOMPARE(edge.successor,reverse?3:i);
+            QVERIFY(preview.contains(QString("T%1 → T%2").arg(edge.predecessor).arg(edge.successor)));
+        }
+        if(reverse){
+            QProcess cli;cli.start(CLI_PATH,{"solve",p.path,"--json"});
+            QVERIFY(cli.waitForFinished());QCOMPARE(cli.exitCode(),0);
+            const auto result=QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
+            QCOMPARE(result["tasks"][2]["forecast"]["start"].toString(),"2026-12-07T13:00");
+            QCOMPARE(result["tasks"][2]["forecast"]["finish"].toString(),"2026-12-07T15:00");
+        }
+        p.trigger("撤销");p.trigger("保存");QVERIFY(doc.open(p.path).empty());QCOMPARE(doc.bytes(),original);
+    }
+    void progressiveConversion(){
+        ProgressiveWindow p;
+        QVERIFY(p.open("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\nT1 name=\"验收\" type=inspection\n"));
+        p.edit([](QDialog *form){
+            auto *type=form->findChild<QComboBox *>("taskType");
+            type->setCurrentIndex(type->findData("logistics"));
+            form->findChild<QPushButton *>("applyTask")->click();
+            auto *crew=form->findChild<QComboBox *>("crewPolicy");
+            QCOMPARE(crew->currentIndex(),2);
+            type->setCurrentIndex(type->findData("work"));
+            QCOMPARE(crew->currentIndex(),2);
+            form->findChild<QPushButton *>("applyTask")->click();
+        });
+        p.trigger("保存");
+        ProjectDocument doc;QVERIFY(doc.open(p.path).empty());
+        const auto saved=doc.snapshot()->model.tasks.first();
+        QCOMPARE(saved.type,pf::ActivityType::Construction);QVERIFY(saved.needsSharedCrew());
+        p.edit([](QDialog *form){
+            QCOMPARE(form->findChild<QComboBox *>("crewPolicy")->currentIndex(),2);
+            auto *advanced=form->findChild<QCheckBox *>("taskAdvanced");
+            advanced->setChecked(false);
+            auto *trade=form->findChild<QComboBox *>("taskTrade");
+            QVERIFY(!trade->isVisible());
+            static_cast<TaskDialog *>(form)->focusError({{},"PFL500","工种无效"});
+            QVERIFY(trade->isVisible());
+            auto *tabs=form->findChild<QTabWidget *>("taskCategories");
+            advanced->setChecked(false);
+            tabs->setCurrentIndex(1);
+            QVERIFY(form->findChild<QComboBox *>("taskCrewOccupancy")->isVisible());
+        });
+        QTimer::singleShot(0,[]{
+            auto *form=QApplication::activeModalWidget();
+            form->findChild<QLineEdit *>("taskName")->setText("物流");
+            auto *type=form->findChild<QComboBox *>("taskType");
+            type->setCurrentIndex(type->findData("logistics"));
+            form->findChild<QPushButton *>("saveTask")->click();
+        });
+        p.trigger("新增同级任务");p.trigger("保存");QVERIFY(doc.open(p.path).empty());
+        const auto added=doc.snapshot()->model.tasks.last();
+        QCOMPARE(added.type,pf::ActivityType::Logistics);QVERIFY(added.needsSharedCrew());
+    }
+    void progressivePolicies(){
+        ProgressiveSettings settings;
+        using Policy=pf::Activity::CrewPolicy;
+        TaskDialog::Options options;options.dayStart=QTime(8,0);
+        for(auto policy:{Policy::None,Policy::Independent,Policy::Shared}){
+            pf::Activity task;task.id=1;task.name="施工";task.setCrewPolicy(policy);
+            TaskDialog d(options,task);
+            auto *type=d.findChild<QComboBox *>("taskType");
+            auto *mode=d.findChild<QComboBox *>("taskMode");
+            auto *crew=d.findChild<QComboBox *>("crewPolicy");
+            type->setCurrentIndex(type->findData("logistics"));
+            QCOMPARE(d.task().crewPolicy(),policy);
+            type->setCurrentIndex(type->findData("work"));
+            mode->setCurrentIndex(mode->findData("quantity"));
+            QVERIFY(!crew->isEnabled());QVERIFY(d.task().needsSharedCrew());
+            mode->setCurrentIndex(mode->findData("fixed"));
+            QCOMPARE(d.task().crewPolicy(),policy);
+        }
+        for(auto source:{pf::ActivityType::Waiting,pf::ActivityType::Inspection,pf::ActivityType::Milestone}){
+            pf::Activity task;task.id=1;task.name="转换";task.type=source;
+            TaskDialog d(options,task);
+            auto *type=d.findChild<QComboBox *>("taskType");
+            type->setCurrentIndex(type->findData("logistics"));
+            QVERIFY(d.task().needsSharedCrew());
+            type->setCurrentIndex(type->findData("work"));
+            QCOMPARE(d.task().crewPolicy(),Policy::None);
+        }
+    }
+    void progressiveQuantity_data(){
+        QTest::addColumn<int>("policy");
+        for(int i:{0,1,2})QTest::newRow(qPrintable(QString::number(i)))<<i;
+    }
+    void progressiveQuantity(){
+        QFETCH(int,policy);
+        ProgressiveWindow p;QVERIFY(p.open());
+        ProjectDocument doc;QVERIFY(doc.open(p.path).empty());
+        const auto original=doc.bytes();
+        auto quantity=[&](QDialog *form){
+            form->findChild<QComboBox *>("crewPolicy")->setCurrentIndex(policy);
+            auto *mode=form->findChild<QComboBox *>("taskMode");
+            mode->setCurrentIndex(mode->findData("quantity"));
+            form->findChild<QLineEdit *>("taskQuantity")->setText("8");
+            form->findChild<QLineEdit *>("taskUnit")->setText("t");
+            form->findChild<QLineEdit *>("taskProductivity")->setText("2");
+        };
+        p.edit(quantity);p.trigger("保存");QVERIFY(doc.open(p.path).empty());QCOMPARE(doc.bytes(),original);
+        p.edit([&](QDialog *form){
+            quantity(form);
+            form->findChild<QPushButton *>("applyTask")->click();
+            auto *mode=form->findChild<QComboBox *>("taskMode");
+            mode->setCurrentIndex(mode->findData("fixed"));
+            QCOMPARE(form->findChild<QComboBox *>("crewPolicy")->currentIndex(),2);
+        });
+        p.trigger("保存");QVERIFY(doc.open(p.path).empty());
+        const auto task=doc.snapshot()->model.tasks.first();
+        QVERIFY(task.needsSharedCrew());QCOMPARE(task.production.mode,pf::DurationMode::QuantityDriven);
+        p.edit([](QDialog *form){
+            QCOMPARE(form->findChild<QComboBox *>("taskMode")->currentData().toString(),"quantity");
+            QCOMPARE(form->findChild<QComboBox *>("crewPolicy")->currentIndex(),2);
+        });
+    }
+    void progressiveDerivedLinks(){
+        ProgressiveSettings settings;
+        const auto path=settings.dir.filePath("rules.pfl");
+        const QByteArray source="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n"
+            "[PROCESSES]\n1 name=\"甲\"\n2 name=\"乙\"\n[PROCESS_LINKS]\n7 from=1 to=2\n"
+            "[TASKS]\nT1 name=\"A\" process=1\nT2 name=\"B\" process=2\nT3 name=\"C\"\nT4 name=\"D\"\n";
+        QVERIFY(ProjectDocument::writeNewFile(path,source).empty());
+        ProjectDocument doc;QVERIFY(doc.open(path).empty());
+        const auto rev=doc.revision();
+        QCOMPARE(doc.snapshot()->model.dependencies.first().templateRelationId.value_or(0),7);
+        const auto errors=doc.chainTasks(rev,{2,3,1});
+        QVERIFY(!errors.empty());
+        for(auto key:{"T1","T2","T3"})QVERIFY(errors.first().message.contains(key));
+        QCOMPARE(doc.bytes(),source);QCOMPARE(doc.revision(),rev);QVERIFY(!doc.dirty());QCOMPARE(doc.undoDepth(),0);
+        const auto linked=source+"[DEPENDENCIES]\nT1 -> T3 source=manual\nT2 -> T3\nT1 -> T4 source=manual\n";
+        QVERIFY(doc.replaceText(rev,linked).empty());
+        QString prompt;
+        int choices=-1;
+        QTimer::singleShot(0,[&]{
+            auto *f=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            auto *list=f->findChild<QListWidget *>();
+            for(int i=0;i<3;++i)list->item(i)->setCheckState(Qt::Checked);
+            f->accept();
+            QTimer::singleShot(0,[&]{
+                auto *edges=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                auto *list=edges->findChild<QListWidget *>();
+                choices=list->count();
+                list->item(0)->setCheckState(Qt::Checked);
+                edges->accept();
+                QTimer::singleShot(0,[&]{
+                    auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                    prompt=box->text();box->button(QMessageBox::Ok)->click();
+                });
+            });
+        });
+        pf::ui::forms::orderedLinks(nullptr,doc,{1,2,3,4},true);
+        QCOMPARE(choices,1);QVERIFY(prompt.contains("T1 → T3 仍有间接或派生关系"));
+        QVERIFY(!doc.bytes().contains("T1 -> T3"));
+        QVERIFY(doc.bytes().contains("T2 -> T3\nT1 -> T4 source=manual\n"));
+        QVERIFY(doc.bytes().startsWith(source));
+        QCOMPARE(doc.snapshot()->model.dependencies.size(),3);
+        QVERIFY(doc.undo());QCOMPARE(doc.bytes(),linked);
+    }
+    void progressiveChild(){
+        ProgressiveWindow p;QVERIFY(p.open());
+        auto *tree=p.window.findChild<QTreeWidget *>("taskTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        QTimer::singleShot(0,[]{
+            auto *form=QApplication::activeModalWidget();
+            form->findChild<QLineEdit *>("taskName")->setText("子项");
+            form->findChild<QPushButton *>("saveTask")->click();
+        });
+        p.trigger("新增子任务");p.trigger("保存");
+        ProjectDocument doc;QVERIFY(doc.open(p.path).empty());
+        const auto child=doc.snapshot()->model.tasks.last();
+        QCOMPARE(child.parentId.value_or(0),1);QVERIFY(!child.independentCrew && !child.crewRequired);
+        QCOMPARE(doc.bytes().count("crew_required=false"),4);QCOMPARE(doc.bytes().count("independent_crew=false"),4);
+        p.edit([](QDialog *form){
+            auto *advanced=form->findChild<QCheckBox *>("taskAdvanced");
+            auto *sync=form->findChild<QCheckBox *>("applyTrade");
+            QVERIFY(advanced && sync);
+            QVERIFY(!sync->isVisible());
+            advanced->click();QVERIFY(sync->isVisible());
+            advanced->click();QVERIFY(!sync->isVisible());
+        });
+    }
+    void progressiveShortcuts(){
+        ProgressiveSettings settings;
+        TaskDialog::Options options;options.dayStart=QTime(8,0);
+        pf::Resource device;device.id=1;device.type=pf::ResourceType::Equipment;device.name="设备";
+        auto space=device;space.id=2;space.type=pf::ResourceType::Workface;
+        pf::Activity task;task.name="施工";task.id=1;
+        TaskDialog d(options,task);d.show();
+        d.appendResourceCandidates({device,space});
+        auto *tabs=d.findChild<QTabWidget *>("taskCategories");
+        auto *type=d.findChild<QComboBox *>("taskType");
+        for(int i:{2,3}){
+            auto *button=d.findChild<QPushButton *>(i==2?"resourceSummary":"spaceSummary");
+            QVERIFY(button && !button->isVisible());
+            auto *list=d.findChild<QListWidget *>(i==2?"operationalResources":"spatialResources");
+            list->item(0)->setCheckState(Qt::Checked);
+            QVERIFY(button->isVisible() && button->text().contains("1"));
+            button->click();QCOMPARE(tabs->currentIndex(),i);
+            type->setCurrentIndex(type->findData("milestone"));QVERIFY(!button->isVisible());
+            type->setCurrentIndex(type->findData("work"));QVERIFY(button->isVisible());
+            list->item(0)->setCheckState(Qt::Unchecked);QVERIFY(!button->isVisible());
+        }
+        auto *actual=d.findChild<QPushButton *>("actualSummary");
+        QVERIFY(actual && !actual->isVisible());
+        d.findChild<QLineEdit *>("actualRemaining")->setText("45");
+        QVERIFY(actual->isVisible());actual->click();QCOMPARE(tabs->currentIndex(),6);
+        d.findChild<QLineEdit *>("actualRemaining")->clear();QVERIFY(!actual->isVisible());
+    }
     void progressiveCreation(){
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -2824,7 +3164,12 @@ private slots:
         QVERIFY(doc.snapshot()->model.dependencies.empty());
         auto *tree=window->findChild<QTreeWidget *>("taskTree");
         tree->sortItems(0,Qt::AscendingOrder);
+        QCOMPARE(tree->topLevelItem(0)->text(0),"T1");
+        tree->sortItems(0,Qt::DescendingOrder);
+        QCOMPARE(tree->topLevelItem(0)->text(0),"T3");
         const auto parallel=doc.bytes();
+        save->trigger();QVERIFY(doc.open(path).empty());QCOMPARE(doc.bytes(),parallel);
+        tree->sortItems(0,Qt::AscendingOrder);
         auto links=[&](bool remove,bool cancel){
             QTimer::singleShot(0,[=]{
                 auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
@@ -4043,6 +4388,15 @@ private slots:
             int index=tree->topLevelItemCount();
             button(add)->click();
             QCOMPARE(tree->topLevelItemCount(),index+1);
+            auto *summary=d.findChild<QPushButton *>("materialSummary");
+            if(treeName=="materialDemandTree"){
+                QVERIFY(summary && !summary->isHidden() && summary->text().contains("1"));
+                summary->click();QCOMPARE(d.findChild<QTabWidget *>("taskCategories")->currentIndex(),5);
+                auto *filter=d.findChild<QLineEdit *>("materialSearch");
+                filter->setText("不存在的材料");
+                QVERIFY(tree->topLevelItem(0)->isHidden());QVERIFY(summary->text().contains("1"));
+                filter->clear();
+            }
             auto before=tree->topLevelItem(index)->text(column);
             tree->setCurrentItem(tree->topLevelItem(index));
             QVERIFY(button(edit)->isEnabled());
@@ -4053,6 +4407,7 @@ private slots:
             QTimer::singleShot(0,[]{qobject_cast<QMessageBox *>(QApplication::activeModalWidget())->button(QMessageBox::Yes)->click();});
             button(remove)->click();
             QCOMPARE(tree->topLevelItemCount(),index);
+            if(treeName=="materialDemandTree")QVERIFY(summary->isHidden());
             button(add)->click();
             QCOMPARE(tree->topLevelItemCount(),index+1);
         };

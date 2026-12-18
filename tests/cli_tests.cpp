@@ -31,6 +31,33 @@ class CliTests:public QObject {
         return businessResult(doc.object());
     }
 private slots:
+    void progressiveRoundtrip(){
+        auto file=save(path("policies.pfl"),bytes(QString(EXAMPLES_DIR)+"../tests/fixtures/legacy-work.pfl")+
+            "T2 name=\"普通\" crew_required=false independent_crew=false\n"
+            "T3 name=\"独立\" crew_required=true independent_crew=true\n"
+            "T4 name=\"共享\" crew_required=true independent_crew=false\n"
+            "T5 name=\"旧独立\" crew_required=false independent_crew=true\n"
+            "T6 name=\"物流\" type=logistics\n");
+        ProjectDocument doc;QVERIFY(doc.open(file).empty());
+        const auto input=doc.snapshot();
+        for(auto task:input->model.tasks){
+            task.name+="改";task.notes="备注";
+            task.earliestStart=civil(QDate(2026,12,7),QTime(8,0));
+            QVERIFY(doc.editTask(task,{}).empty());
+        }
+        QVERIFY(doc.save().empty());QVERIFY(doc.open(file).empty());
+        for(auto line:doc.bytes().split('\n'))if(line.startsWith("T1 ") || line.startsWith("T6 ")){
+            QVERIFY(!line.contains("crew_required"));QVERIFY(!line.contains("independent_crew"));
+        }
+        const auto normalized=save(path("normalized.pfl"),encode(*doc.snapshot()));
+        for(const auto &project:{file,normalized}){
+            const auto original=bytes(project);
+            const auto result=call({"solve",project},10);
+            QCOMPARE(result["pending_task_ids"].toArray(),(QJsonArray{"T1","T4","T6"}));
+            QCOMPARE(result["summary"]["scheduled_leaf_count"].toInt(),3);
+            QCOMPARE(bytes(project),original);
+        }
+    }
     void progressive(){
         const QString root=QString(EXAMPLES_DIR);
         const auto legacy=root+"../tests/fixtures/legacy-work.pfl";

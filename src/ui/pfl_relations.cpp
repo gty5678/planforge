@@ -108,7 +108,41 @@ void forms::batchLinks(QWidget *parent,ProjectDocument &doc,bool reverse){
     f.row("筛选",search);
     f.row("选择新关系",choices);
     f.row("",new QLabel("并行组允许重叠，仍受已有关系、资源和现场条件限制。"));
+    auto *counts=new QLabel;
+    auto *removed=new QLabel;
+    removed->setWordWrap(true);
+    auto *clear=new QPushButton("清空选择");
+    f.row("选择统计",counts);
+    f.row("",clear);
+    f.row("",removed);
+    auto selected=[&]{
+        QSet<int> result;
+        for(int i=0;i<choices->count();++i){
+            auto *item=choices->item(i);
+            if(item->flags().testFlag(Qt::ItemIsEnabled) && item->checkState()==Qt::Checked)
+                result.insert(item->data(Qt::UserRole).toInt());
+        }
+        return result;
+    };
+    auto updateCounts=[&]{
+        int total=0,hidden=0;
+        for(int i=0;i<choices->count();++i){
+            auto *item=choices->item(i);
+            if(item->checkState()!=Qt::Checked)continue;
+            ++total;
+            if(item->isHidden())++hidden;
+        }
+        counts->setText(QString("已选 %1，筛选外 %2").arg(total).arg(hidden));
+        clear->setEnabled(total>0);
+    };
+    auto filter=[&]{
+        for(int i=0;i<choices->count();++i)
+            choices->item(i)->setHidden(!choices->item(i)->text().contains(search->text(),Qt::CaseInsensitive));
+        updateCounts();
+    };
     auto show=[&]{
+        QSignalBlocker block(choices);
+        auto previous=selected();
         choices->clear();
         int fixed=anchor->currentData().toInt();
         const auto &adjacent=reverse?graph:back;
@@ -129,13 +163,22 @@ void forms::batchLinks(QWidget *parent,ProjectDocument &doc,bool reverse){
             if(existing.contains(id) || cycle.contains(id)){
                 item->setText(item->text()+(cycle.contains(id)?"（成环）":"（已有）"));
                 item->setFlags(Qt::NoItemFlags);
-            }else item->setCheckState(Qt::Unchecked);
+            }else item->setCheckState(previous.remove(id)?Qt::Checked:Qt::Unchecked);
         }
-        search->clear();
+        QStringList discarded;
+        for(int id:previous)discarded<<ids[id];
+        removed->setVisible(!discarded.empty());
+        removed->setText("更换端点后已移除自身、已有或成环的选择："+discarded.join("、"));
+        filter();
     };
     QObject::connect(anchor,&QComboBox::currentIndexChanged,&f,show);
-    QObject::connect(search,&QLineEdit::textChanged,&f,[&](QString query){
-        for(int i=0;i<choices->count();++i)choices->item(i)->setHidden(!choices->item(i)->text().contains(query,Qt::CaseInsensitive));
+    QObject::connect(search,&QLineEdit::textChanged,&f,filter);
+    QObject::connect(choices,&QListWidget::itemChanged,&f,updateCounts);
+    QObject::connect(clear,&QPushButton::clicked,&f,[&]{
+        QSignalBlocker block(choices);
+        for(int i=0;i<choices->count();++i)
+            if(choices->item(i)->checkState()==Qt::Checked)choices->item(i)->setCheckState(Qt::Unchecked);
+        updateCounts();
     });
     show();
     Record base;
@@ -145,15 +188,19 @@ void forms::batchLinks(QWidget *parent,ProjectDocument &doc,bool reverse){
     f.choice(base,"calendar","日历",{"calendar_day","workday"},"calendar_day");
     f.choice(base,"category","类别",{"process","material","drawing","inspection","handover","legal","logistics"},"process");
     if(!f.submit())return;
-    QSet<int> group;
+    const auto group=selected();
     QVector<Change> changes;
-    for(int i=0;i<choices->count();++i)if(choices->item(i)->checkState()==Qt::Checked){
-        if(choices->item(i)->isHidden())continue;
-        group.insert(choices->item(i)->data(Qt::UserRole).toInt());
+    QStringList endpoints;
+    for(int i=0;i<choices->count();++i){
+        const int id=choices->item(i)->data(Qt::UserRole).toInt();
+        if(!group.contains(id))continue;
+        const int fixed=anchor->currentData().toInt();
+        const auto from=ids.value(reverse?id:fixed),to=ids.value(reverse?fixed:id);
         auto r=base;
         put(r,"source","manual");
-        put(r,reverse?"@to":"@id",ids.value(anchor->currentData().toInt()));
-        put(r,reverse?"@id":"@to",ids.value(choices->item(i)->data(Qt::UserRole).toInt()));
+        put(r,"@id",from);
+        put(r,"@to",to);
+        endpoints<<from+" → "+to;
         changes.append(Change{{},r});
     }
     if(changes.empty())return;
@@ -162,7 +209,7 @@ void forms::batchLinks(QWidget *parent,ProjectDocument &doc,bool reverse){
     for(const auto &edge:input->model.dependencies)
         if(group.contains(edge.predecessor) && group.contains(edge.successor))
             internal<<ids[edge.predecessor]+" → "+ids[edge.successor];
-    QString message="应用这些关系？";
+    QString message="应用这些关系？\n"+endpoints.join("\n");
     if(!internal.empty())message+="\n保留组内已有依赖：\n"+internal.join("\n");
     QMessageBox confirm(QMessageBox::Question,"批量关系",message,QMessageBox::Ok|QMessageBox::Cancel,parent);
     previewDiff(confirm,doc.bytes(),draft.bytes());

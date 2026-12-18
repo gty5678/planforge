@@ -34,14 +34,13 @@ public:
         bool splitSummary=false;
         const pf::text::ProjectDocument *document=nullptr;
         int provisionalTaskId=0;
-        QString scheduleState;
-        QStringList scheduleDetails;
         // Related-record editors reuse the shared business form in the owning window.
         std::function<bool(QWidget *,const pf::text::ProjectDocument &,const QString &,std::optional<pf::text::Record>,QVector<pf::text::ProjectDocument::Change> &,const QString &,bool)> batchRelated;
         std::function<void(QWidget *,const QString &,const QString &)> locateRelated;
     };
     TaskDialog(const Options &options,pf::Activity task,QWidget *parent=nullptr,bool lockParent=false);
     void enableResourceCreation(std::function<void()> create);
+    void setSchedule(const QString &state,const QStringList &details);
     void appendResourceCandidates(const QVector<pf::Resource> &resources);
     pf::Activity task() const;
     QVector<int> resourceIds() const;
@@ -95,13 +94,16 @@ private:
     QTime dayStart_;
     QSpinBox *priority_;
     QDoubleSpinBox *duration_,*traffic_;
-    QLabel *crewRequirement_;
+    QLabel *resultState_,*crewRequirement_;
+    QPlainTextEdit *resultDetails_;
     int durationFactor_=480;
     double initialTraffic_=1;
     QCheckBox *noisy_,*earliestEnabled_,*applyTrade_,*advanced_;
     QFormLayout *quickForm_;
     QComboBox *crewPolicy_;
-    QPushButton *crewLink_=nullptr;
+    QPushButton *crewLink_=nullptr,*relationLink_=nullptr,*resourceLink_=nullptr;
+    QPushButton *spaceLink_=nullptr,*materialLink_=nullptr,*actualLink_=nullptr;
+    void refreshSummaries();
     QLabel *quantityHint_=nullptr;
     int priorPolicy_=-1;
     bool policyChosen_=false;

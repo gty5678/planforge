@@ -186,9 +186,10 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     connect(crewPolicy_,&QComboBox::activated,this,[this]{policyChosen_=true;});
     connect(crewPolicy_,&QComboBox::currentIndexChanged,this,[this]{updateProduction();});
     advanced_=new QCheckBox("高级属性（工序、工种和班组）");
+    advanced_->setObjectName("taskAdvanced");
     advanced_->setChecked(task.needsSharedCrew() || task.processTemplateId.has_value());
     connect(advanced_,&QCheckBox::toggled,this,[this]{updateProduction();});
-    applyTrade_=new QCheckBox("同步修改全部下级任务工种");applyTrade_->setVisible(summary_ && !splitSummary_);
+    applyTrade_=new QCheckBox("同步修改全部下级任务工种");applyTrade_->setObjectName("applyTrade");
     calendar_=new QComboBox;calendar_->setObjectName("taskCalendar");
     calendar_->addItem("按工作日历累计","working");calendar_->addItem("自然连续时间","elapsed");
     calendar_->setCurrentIndex(std::max(0,calendar_->findData(pf::token(task.calendar))));
@@ -271,31 +272,34 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     name_->setFocus();
     if(!summary_){
         auto *shortcuts=new QHBoxLayout;
-        auto link=[&](QString title,int index){
-            auto *button=new QPushButton(title);button->setAutoDefault(false);
+        auto link=[&](QString name,int index){
+            auto *button=new QPushButton;
+            button->setObjectName(name);
+            button->setAutoDefault(false);
             shortcuts->addWidget(button);
             connect(button,&QPushButton::clicked,this,[this,index]{
                 categoryTabs_->setCurrentIndex(index);
-                if(index==0)advanced_->setChecked(true);
+                if(index==0){
+                    advanced_->setChecked(true);
+                    crewPolicy_->setFocus();
+                }
             });
             return button;
         };
-        auto *relations=link("",4);
-        auto updateLinks=[this,relations]{
-            relations->setText(QString("前置 / 后继（%1）").arg(dependencyTree_->topLevelItemCount()));
-        };
-        connect(dependencyTree_->model(),&QAbstractItemModel::rowsInserted,relations,updateLinks);
-        connect(dependencyTree_->model(),&QAbstractItemModel::modelReset,relations,updateLinks);
-        updateLinks();
-        if(task.type!=pf::ActivityType::Milestone){
-            crewLink_=link(crewPolicy_->currentText(),0);
-            int spaces=0;
-            for(const auto &resource:task.resources)if(resource.servesAsWorkface())++spaces;
-            if(task.resources.size()>spaces)link(QString("资源 %1").arg(task.resources.size()-spaces),2);
-            if(spaces || conditionTree_->topLevelItemCount() || effectTree_->topLevelItemCount())link("作业面",3);
-            if(materialTree_->topLevelItemCount())link(QString("材料 %1").arg(materialTree_->topLevelItemCount()),5);
-            if(task.execution.status!=pf::ExecutionStatus::Unknown || task.execution.actualStart.isValid() || task.execution.actualFinish.isValid() || task.execution.remainingDurationMinutes)link("施工实绩",6);
-        }
+        relationLink_=link("relationSummary",4);
+        crewLink_=link("crewSummary",0);
+        resourceLink_=link("resourceSummary",2);
+        spaceLink_=link("spaceSummary",3);
+        materialLink_=link("materialSummary",5);
+        actualLink_=link("actualSummary",6);
+        for(auto *check:{actualStartEnabled_,actualFinishEnabled_,actualResumeEnabled_})
+            connect(check,&QCheckBox::toggled,this,&TaskDialog::refreshSummaries);
+        for(auto *edit:{actualRemaining_,actualCompleted_})
+            connect(edit,&QLineEdit::textChanged,this,&TaskDialog::refreshSummaries);
+        for(auto *combo:{actualStatus_,actualCrew_})
+            connect(combo,&QComboBox::currentTextChanged,this,&TaskDialog::refreshSummaries);
+        connect(actualWorkTable_->model(),&QAbstractItemModel::rowsInserted,this,&TaskDialog::refreshSummaries);
+        connect(actualWorkTable_->model(),&QAbstractItemModel::rowsRemoved,this,&TaskDialog::refreshSummaries);
         shortcuts->addStretch();
         layout->addLayout(shortcuts);
     }
@@ -308,7 +312,8 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     connect(process_,&QComboBox::currentIndexChanged,this,[this]{updateProduction();});
     connect(calendar_,&QComboBox::currentIndexChanged,this,[this]{updateProduction();});
     connect(type_,&QComboBox::currentIndexChanged,this,[this]{
-        if(!original_.id && !policyChosen_ && mode_->currentData()!="quantity")
+        const bool originalCrew=TaskCapabilities::forType(original_.type,summary_).crew;
+        if((!original_.id || !originalCrew) && !policyChosen_ && mode_->currentData()!="quantity")
             crewPolicy_->setCurrentIndex(int(type_->currentData()=="logistics"?
                 pf::Activity::CrewPolicy::Shared:pf::Activity::CrewPolicy::None));
         updateType();
@@ -326,6 +331,30 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
 QString TaskDialog::ownerKey() const {
     return original_.id?pf::text::activityId(original_):provisionalOwner_;
 }
+void TaskDialog::refreshSummaries(){
+    if(!relationLink_)return;
+    const auto caps=TaskCapabilities::forType(pf::activityType(type_->currentData().toString()),summary_);
+    relationLink_->setText(QString("前置 / 后继（%1）").arg(dependencyTree_->topLevelItemCount()));
+    crewLink_->setVisible(caps.crew);
+    crewLink_->setText(crewPolicy_->currentText());
+    auto checked=[](QListWidget *list){
+        int count=0;
+        for(int i=0;i<list->count();++i)if(list->item(i)->checkState()==Qt::Checked)++count;
+        return count;
+    };
+    auto showCount=[](QPushButton *button,QString title,int count){
+        button->setVisible(count>0);
+        button->setText(title+" "+QString::number(count));
+    };
+    showCount(resourceLink_,"资源",caps.execution()?checked(resources_):0);
+    showCount(spaceLink_,"作业面与条件",(caps.event?0:checked(spaces_))+conditionTree_->topLevelItemCount()+effectTree_->topLevelItemCount());
+    showCount(materialLink_,"材料",caps.execution()?materialTree_->topLevelItemCount():0);
+    const bool actual=actualStatus_->currentData()!="unknown" || actualStartEnabled_->isChecked() ||
+        actualFinishEnabled_->isChecked() || actualResumeEnabled_->isChecked() ||
+        !actualRemaining_->text().trimmed().isEmpty() || !actualCompleted_->text().trimmed().isEmpty() ||
+        (!actualCrew_->currentText().trimmed().isEmpty() && actualCrew_->currentText()!="—");
+    showCount(actualLink_,"施工实绩",caps.execution()?int(actual)+actualWorkTable_->rowCount()+occupancyTree_->topLevelItemCount():0);
+}
 void TaskDialog::refreshTaskContext(){
     const auto id=original_.id?pf::text::activityId(original_):provisionalOwner_;
     const auto text=name_->text().trimmed();
@@ -340,7 +369,8 @@ void TaskDialog::noteRelatedPending(){
 }
 void TaskDialog::selectCategory(const QString &focus){
     int index=0;
-    if(focus=="duration" || focus=="durationValue")index=1;
+    if(focus=="taskTrade" || focus=="processTemplate" || focus=="crewPolicy")advanced_->setChecked(true);
+    if(focus=="duration" || focus=="durationValue" || focus=="taskCrewOccupancy")index=1;
     else if(focus=="resources" || focus=="operationalResources")index=2;
     else if(focus=="spatial" || focus=="spatialResources" || focus=="spaces")index=3;
     else if(focus=="dependencies" || focus=="relations")index=4;
@@ -385,7 +415,7 @@ void TaskDialog::buildDurationPage(){
     form_->addRow("单位",unit_);
     form_->addRow("单位 / 班组小时",productivity_);
     form_->addRow("效率",efficiency_);
-    form_->addRow("班组占用",crewOccupancy_);
+    form_->addRow("共享班组占用",crewOccupancy_);
     form_->addRow(forecast_);
     form_->addRow(QString(),syncProcess_);
     syncPreview_=new QLabel;syncPreview_->setObjectName("syncProcessPreview");syncPreview_->setWordWrap(true);syncPreview_->setTextFormat(Qt::PlainText);
@@ -686,16 +716,20 @@ void TaskDialog::appendActualWorkRow(const QDateTime &start,const QDateTime &fin
     actualWorkTable_->setCellWidget(index,1,row.finish);
     actualWorkRows_.append(row);
 }
+void TaskDialog::setSchedule(const QString &state,const QStringList &details){
+    resultState_->setText(state);
+    resultDetails_->setPlainText(details.join("\n"));
+}
 void TaskDialog::buildResultPage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
     resultForm_=addTaskForm(layout);
-    auto *stateLabel=new QLabel;stateLabel->setObjectName("scheduleResultState");stateLabel->setWordWrap(true);stateLabel->setTextFormat(Qt::PlainText);
-    stateLabel->setText(options_.scheduleState.isEmpty()?"未计算":options_.scheduleState);
-    auto *details=new QPlainTextEdit;details->setObjectName("scheduleResultDetails");details->setReadOnly(true);
-    details->setPlainText(options_.scheduleDetails.join("\n"));
-    details->setMinimumHeight(220);
-    resultForm_->addRow("排程状态",stateLabel);
-    resultForm_->addRow("预测与约束",details);
+    resultState_=new QLabel;resultState_->setObjectName("scheduleResultState");
+    resultDetails_=new QPlainTextEdit;resultDetails_->setObjectName("scheduleResultDetails");
+    resultDetails_->setReadOnly(true);
+    resultDetails_->setMinimumHeight(220);
+    setSchedule("未计算",{});
+    resultForm_->addRow("排程状态",resultState_);
+    resultForm_->addRow("预测与约束",resultDetails_);
     auto *note=new QLabel("排程结果为只读预测，不修改模型；待排原因、约束和班组分配以最近一次有效排程为准。");
     note->setWordWrap(true);note->setTextFormat(Qt::PlainText);layout->addWidget(note);
     categoryTabs_->addTab(page,"排程结果");
@@ -742,6 +776,7 @@ void TaskDialog::appendResourceCandidates(const QVector<pf::Resource> &resources
     QSet<int> known;
     for(auto *list:{spaces_,resources_})for(int i=0;i<list->count();++i)
         known.insert(list->item(i)->data(Qt::UserRole).toInt());
+    buildingRequirements_=true;
     for(const auto &r:resources){
         if(known.contains(r.id))continue;
         if(r.type==pf::ResourceType::Crew)continue;
@@ -753,6 +788,7 @@ void TaskDialog::appendResourceCandidates(const QVector<pf::Resource> &resources
         item->setCheckState(selected.contains(r.id)?Qt::Checked:Qt::Unchecked);
         if(splitSummary_ && r.servesAsWorkface())item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
     }
+    buildingRequirements_=false;
     rebuildRequirementTable();
 }
 void TaskDialog::rebuildRequirementTable(){
@@ -819,6 +855,7 @@ void TaskDialog::rebuildRequirementTable(){
         Q_UNUSED(hasExisting);
     }
     buildingRequirements_=false;
+    refreshSummaries();
 }
 // The opening syntax is immutable. Positive line numbers identify its records,
 // negative numbers identify additions. Resource insertions cannot shift either key.
@@ -862,6 +899,7 @@ void TaskDialog::stage(const QString &section,std::optional<pf::text::Record> or
     else if(section=="MATERIAL_DEMANDS")refreshMaterials();
     else if(section=="ACTUAL_OCCUPANCY")refreshActualOccupancy();
     else refreshSpaceRelated();
+    refreshSummaries();
     if(!original)index=int(relatedRows(section).size())-1;
     if(auto *item=tree->topLevelItem(std::min(index,tree->topLevelItemCount()-1));item && !item->isHidden())
         tree->setCurrentItem(item);
@@ -1042,14 +1080,12 @@ void TaskDialog::updateProduction() {
         crewPolicy_->setCurrentIndex(priorPolicy_);
         priorPolicy_=-1;
     }
-    if(crewLink_){
-        crewLink_->setVisible(usesCrew);
-        crewLink_->setText(crewPolicy_->currentText());
-    }
+    refreshSummaries();
     const bool shared=quantityMode || crewPolicy_->currentIndex()==int(pf::Activity::CrewPolicy::Shared);
     const bool expanded=advanced_->isChecked();
     basicForm_->setRowVisible(process_,expanded);
-    basicForm_->setRowVisible(trade_,expanded);
+    basicForm_->setRowVisible(trade_,expanded && usesCrew);
+    basicForm_->setRowVisible(applyTrade_,expanded && usesCrew && summary_ && !splitSummary_ && trade_->isEnabled());
     basicForm_->setRowVisible(crewRequirement_,expanded && usesCrew);
     basicForm_->setRowVisible(crewPolicy_,expanded && usesCrew && (!summary_ || splitSummary_));
     crewPolicy_->setEnabled(!quantityMode);
@@ -1336,6 +1372,12 @@ void TaskDialog::focusError(const pf::text::Diagnostic &error){
     else if(error.at.section=="DEPENDENCIES")selectCategory("dependencies");
     else if(error.at.section=="MATERIAL_DEMANDS")selectCategory("materials");
     else if(error.at.section=="REQUIREMENTS")selectCategory("resources");
+    else if(message.contains("工种") || message.contains("班组") || message.contains("工序")){
+        selectCategory("basic");
+        advanced_->setChecked(true);
+        auto *field=message.contains("工种")?trade_:message.contains("工序")?process_:crewPolicy_;
+        field->setFocus();
+    }
 }
 void TaskDialog::save(){commitEdits(true);}
 void TaskDialog::applyOnly(){commitEdits(false);}
@@ -1413,6 +1455,7 @@ void TaskDialog::adoptCommit(int assignedId){
     if(const auto input=options_.document?options_.document->snapshot():std::nullopt)
         for(const auto &saved:input->model.tasks)if(saved.id==current.id)current=saved;
     original_=current;
+    policyChosen_=false;
     if(current.production.mode==pf::DurationMode::QuantityDriven)priorPolicy_=int(current.crewPolicy());
     crewPolicy_->setCurrentIndex(int(current.crewPolicy()));
     provisionalOwner_=pf::text::activityId(current);
@@ -1436,6 +1479,7 @@ void TaskDialog::adoptCommit(int assignedId){
         }
     }
     refreshDependencies();refreshMaterials();refreshSpaceRelated();refreshActualOccupancy();
+    refreshSummaries();
     refreshTaskContext();
     if(applyStatus_)applyStatus_->setText(QStringLiteral("已应用到内存工程（尚未保存到磁盘）"));
 }

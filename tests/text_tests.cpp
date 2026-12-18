@@ -141,6 +141,35 @@ void sameAfterRename(const Input &original,Input renamed,Symbol symbol,int next)
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void progressiveSplit(){
+        QTemporaryDir dir;
+        ProjectDocument doc;
+        auto path=dir.filePath("split.pfl");
+        const QByteArray original="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"施工\" crew_required=false\nT2 name=\"施工\" parent=T1\n"
+            "T3 name=\"施工\" parent=T1 crew_required=false independent_crew=true\n";
+        QVERIFY(ProjectDocument::writeNewFile(path,original).empty());QVERIFY(doc.open(path).empty());
+        auto parent=doc.snapshot()->model.tasks.first();
+        parent.trade="安装工";
+        QVERIFY(doc.editTask(parent,{},true).empty());
+        auto edited=doc.snapshot();
+        QCOMPARE(edited->model.tasks[1].trade,"安装工");
+        QVERIFY(edited->model.tasks[1].needsSharedCrew());
+        QVERIFY(!edited->model.tasks[2].crewRequired && edited->model.tasks[2].independentCrew);
+        QVERIFY(doc.undo());QCOMPARE(doc.bytes(),original);
+        parent.setCrewPolicy(Activity::CrewPolicy::Shared);
+        QVERIFY(doc.editTask(parent,{}).empty());
+        QCOMPARE(doc.bytes().count("independent_crew=false"),2);
+        QCOMPARE(doc.bytes().count("crew_required=true"),3);
+        QVERIFY(doc.undo());QCOMPARE(doc.bytes(),original);
+        const auto quantity=original+"T4 name=\"施工\" parent=T1 mode=quantity quantity=8 unit=t productivity=2\n";
+        QVERIFY(doc.replaceText(doc.revision(),quantity).empty());
+        parent.setCrewPolicy(Activity::CrewPolicy::Independent);
+        const auto rev=doc.revision();
+        auto errors=doc.editTask(parent,{});
+        QVERIFY(!errors.empty());QCOMPARE(doc.revision(),rev);QCOMPARE(doc.bytes(),quantity);
+        QVERIFY(errors.first().at.entity=="T4" || errors.first().message.contains("T4"));
+    }
     void progressiveEdits(){
         QTemporaryDir dir;
         ProjectDocument doc;

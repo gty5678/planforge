@@ -136,6 +136,7 @@ void PflWindow::refresh(){
     analysis->setHeaderLabels({"未计算 · 请查看状态栏"});
     updateActions();
     bool same=displayedPath==path;
+    expiredSchedule=same && (previous.has_value() || expiredSchedule);
     displayedPath=path;
     if(!same){
         QSignalBlocker block(automatic);
@@ -296,7 +297,7 @@ void PflWindow::refresh(){
     }
     finishCard->setText("暂无有效完工日期");
     finishCard->setToolTip({});
-    state->setText(previous && same?"结果已过期":"未排程");
+    state->setText(expiredSchedule?"结果已过期":"未排程");
     for(auto *chart:QList<ChartView *>{gantt,network,single})chart->setEnabled(false);
     statusBar()->showMessage("双击任务或事件编辑设置。排程结果待更新");
     if(previous && same && previous->inputDigest==text::fingerprint(*input))request(previous);
@@ -354,32 +355,6 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
     options.descendants=descendants;
     options.document=&doc;
     options.provisionalTaskId=id?0:doc.nextId("TASKS");
-    if(!current){
-        options.scheduleState="未计算";
-        options.scheduleDetails<<QStringLiteral("尚未计算排程。点击“计算排程”后可查看预测日期、班组、约束与待排原因。");
-    }else{
-        options.scheduleState=current->stale?"过期":current->inputDigest==text::fingerprint(*input)?"有效":"过期";
-        options.scheduleDetails<<QStringLiteral("排程结果状态：")+options.scheduleState;
-        if(id){
-            if(current->dates.contains(id)){
-                const auto span=current->dates[id];
-                options.scheduleDetails<<QStringLiteral("预测日期：%1 → %2").arg(text::timestamp(span.start),text::timestamp(span.finish));
-            }else options.scheduleDetails<<QStringLiteral("预测日期：尚未排定");
-            if(current->crewAssignments.contains(id))
-                options.scheduleDetails<<QStringLiteral("班组：C%1").arg(current->crewAssignments[id]);
-            if(current->pending.contains(id))options.scheduleDetails<<QStringLiteral("待排原因：")+current->pending[id];
-            if(current->reasons.contains(id))options.scheduleDetails<<QStringLiteral("原因：")+current->reasons[id];
-            for(const auto &conflict:current->conflicts.value(id)){
-                QStringList blockers;for(int other:conflict.blockers)blockers<<QString::number(other);
-                options.scheduleDetails<<QStringLiteral("约束 %1：%2%3").arg(conflict.code,text::timestamp(conflict.window.start),
-                    blockers.isEmpty()?QString():QStringLiteral("，阻塞任务 ")+blockers.join("、"));
-            }
-        }else{
-            options.scheduleDetails<<QStringLiteral("新任务尚未参与排程；保存并计算后显示预测。");
-        }
-        if(options.scheduleState=="过期")
-            options.scheduleDetails<<QStringLiteral("结果基于旧输入，仅作参考；保存后重新计算以更新。");
-    }
     options.batchRelated=[](QWidget *owner,const text::ProjectDocument &stage,const QString &section,
                                 std::optional<text::Record> original,QVector<text::ProjectDocument::Change> &batch,
                                 const QString &ownerKey,bool incoming){
@@ -404,12 +379,45 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
         if(total>INT_MAX)options.splitSummary=false;
     }
     TaskDialog dialog(options,task,this);
+    auto showSchedule=[this,&dialog,&id]{
+        if(!current && !expiredSchedule){
+            dialog.setSchedule("未计算",{"尚未计算排程。点击“计算排程”后可查看预测日期、班组和待排原因。"});
+            return;
+        }
+        const auto latest=doc.snapshot();
+        if(!current || current->stale || !latest || current->inputDigest!=text::fingerprint(*latest)){
+            dialog.setSchedule("已过期",{"工程已修改，原排程已过期。请重新计算排程。"});
+            return;
+        }
+        QStringList details{"排程结果状态：有效"};
+        if(id){
+            if(current->dates.contains(id)){
+                const auto span=current->dates[id];
+                details<<QStringLiteral("预测日期：%1 → %2").arg(text::timestamp(span.start),text::timestamp(span.finish));
+            }else details<<QStringLiteral("预测日期：尚未排定");
+            if(current->crewAssignments.contains(id))
+                details<<QStringLiteral("班组：C%1").arg(current->crewAssignments[id]);
+            if(current->pending.contains(id))details<<QStringLiteral("待排原因：")+current->pending[id];
+            if(current->reasons.contains(id))details<<QStringLiteral("原因：")+current->reasons[id];
+            for(const auto &conflict:current->conflicts.value(id)){
+                QStringList blockers;for(int other:conflict.blockers)blockers<<QString::number(other);
+                details<<QStringLiteral("约束 %1：%2%3").arg(conflict.code,text::timestamp(conflict.window.start),
+                    blockers.isEmpty()?QString():QStringLiteral("，阻塞任务 ")+blockers.join("、"));
+            }
+        }else{
+            details<<QStringLiteral("新任务尚未参与排程；保存并计算后显示预测。");
+        }
+        dialog.setSchedule("有效",details);
+    };
+    showSchedule();
+    connect(this,&PflWindow::scheduleFinished,&dialog,showSchedule);
     auto expected=context();
     auto valid=[&]{
         if(context()==expected && !source->dirty() && !doc.changedOnDisk())return true;
         QMessageBox::warning(&dialog,"任务表单已过期","任务表单已过期：工程、磁盘文件或源码已变化。未提交本次修改，请关闭表单并重新选择任务。");
         return false;
     };
+    quint64 refreshedRevision=expected.revision;
     if(input->model.availableResources && options.descendants.empty() && task.type!=ActivityType::Milestone){
         dialog.enableResourceCreation([&]{
             if(!valid())return;
@@ -424,8 +432,10 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             }
             expected=context();
             const auto latest=doc.snapshot();
-            dialog.appendResourceCandidates(*latest->model.availableResources);
+            refreshedRevision=expected.revision;
             refresh();
+            dialog.appendResourceCandidates(*latest->model.availableResources);
+            showSchedule();
         });
     }
     dialog.selectCategory(focus);
@@ -435,8 +445,6 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             if(auto *scroll=dialog.findChild<QScrollArea *>("taskFormScroll"))scroll->ensureWidgetVisible(field);
         }
     });
-    auto beforeExec=context();
-    quint64 refreshedRevision=beforeExec.revision;
     dialog.commit=[&]{
         if(!valid())return false;
         auto edited=dialog.task();
@@ -455,8 +463,9 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
         if(!commitErrors.isEmpty())return ok(commitErrors);
         id=edited.id;
         expected=context();
-        dialog.adoptCommit(id);
         if(doc.revision()!=refreshedRevision){refreshedRevision=doc.revision();refresh();}
+        dialog.adoptCommit(id);
+        showSchedule();
         return true;
     };
     if(dialog.exec()==QDialog::Accepted && doc.revision()!=expected.revision){

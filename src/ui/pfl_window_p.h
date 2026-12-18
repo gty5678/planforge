@@ -136,6 +136,7 @@ private:
     void request(std::optional<ScheduleResult> existing,QString importPath={});
     ChartPages chartPages;
     std::optional<ScheduleResult> current;
+    bool expiredSchedule=false;
     QMap<int,TaskItem *> taskRows;
     TaskTree *rows=new TaskTree;
     GanttWidget *gantt=new GanttWidget;
