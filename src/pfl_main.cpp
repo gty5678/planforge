@@ -1,5 +1,8 @@
 #include "ui/pfl_window_p.h"
 #include <QApplication>
+#include <QDir>
+#include <QMessageBox>
+#include <QTemporaryFile>
 #include <QSettings>
 #include <QCommandLineParser>
 int main(int argc,char **argv){
@@ -17,7 +20,26 @@ int main(int argc,char **argv){
     parser.addPositionalArgument("project","PFL 工程","[project]");
     parser.process(app);
     if(parser.positionalArguments().size()>1)parser.showHelp(2);
-    if(parser.isSet("check-engine")){
+#ifdef Q_OS_MACOS
+    const QDir package(QDir::cleanPath(app.applicationDirPath()+"/../../.."));
+#else
+    const QDir package(QDir::cleanPath(app.applicationDirPath()+"/.."));
+#endif
+    if(QFileInfo(package.filePath("planforge.portable")).isFile()){
+        const auto data=package.filePath("data");
+        QTemporaryFile probe(data+"/.write-XXXXXX");
+        if(!QDir().mkpath(data+"/libraries") || !probe.open()){
+            if(!parser.isSet("check-engine"))
+                QMessageBox::critical(nullptr,"Planforge","请将绿色版完整解压到可写目录。无法写入："+data);
+            return 2;
+        }
+        app.setOrganizationName("Planforge");
+        app.setProperty("portableData",data);
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,data);
+        QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,data);
+        if(parser.isSet("check-engine"))return pf::ui::PflWindow().checkEngine();
+    }else if(parser.isSet("check-engine")){
         QTemporaryDir root;
         if(!root.isValid())return 2;
         app.setOrganizationName("Planforge");

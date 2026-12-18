@@ -129,6 +129,20 @@ Windows 与 macOS 统一使用 Qt Fusion 控件样式、固定浅色调色板、
 
 关闭 `PLANFORGE_BUILD_GUI` 可构建无界面的 CLI。构建、测试与基准命令见[无界面构建说明](docs/ENGINE.md#构建与复现)。
 
+### 跨平台绿色版打包与收集
+
+三个平台都生成免安装的 `-portable` 包。完整解压至可写目录，Windows 运行 `bin/planforge.exe`，Linux 运行 `bin/planforge`，macOS 打开 `planforge.app`。保留根目录的 `planforge.portable` 标记。偏好设置保存在包内 `data/`，公共库默认保存在 `data/libraries/`。迁移时复制整个目录，升级时将旧版的 `data/` 复制到新版。另存到外部的工程需要单独迁移，路径变化后请重新打开工程。
+
+在各平台安装上述工具链和 Python 3.9+，执行 `python tools/package.py`。Windows 自动加载 MSVC x64 环境，Linux 无显示器时还需 xvfb 和 xauth。脚本构建本机 Release 版，在临时目录安装 GUI、CLI 和 Qt 运行库，通过部署检查后将未签名的压缩包及其 SHA-256 文件写入 `dist/packages/`。Windows 使用 ZIP，Linux 和 macOS 使用 tar.gz。已有本机 Release 构建时可加 `--build-dir build/msvc-release`（按平台换成对应目录），跳过配置和编译。
+
+GitHub Actions 的 Qt desktop build 会分别在三个系统构建，并上传汇总产物 `planforge-all`。手动收集时，将各平台压缩包和配套的 `.sha256` 放进 `incoming/` 下，保留原文件名，执行以下命令。
+
+```sh
+python tools/package.py --collect incoming --require-all --output dist/release
+```
+
+结果在 `dist/release/planforge-<版本>-portable/`，包含各平台包和 `SHA256SUMS`。去掉 `--require-all` 可只收集部分平台。重复收集请指定新的输出目录，避免混入旧包。
+
 ### Windows 本地开发与 VS Code 调试
 
 安装 VS Code 的 Microsoft C/C++ 扩展，以及 Visual Studio 2022 或 Build Tools 中的 MSVC x64 工具链、Windows SDK 和 C++ CMake 工具（含 Ninja）。用 VS Code 直接打开项目根目录即可。Windows 任务通过 `.vscode/msvc.cmd` 加载 x64 编译环境，无需从开发者命令提示符启动。需要在 VS Code 中切换预设时，可另装 CMake Tools 扩展。

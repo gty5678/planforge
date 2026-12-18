@@ -85,14 +85,11 @@ jobs:
           echo '// incremental check' >> src/cli/main.cpp
           cmake --build build/macos --target planforge
           cmp build/macos/planforge-cli build/macos/planforge.app/Contents/MacOS/planforge-cli
-      - name: Deploy
-        run: cmake --install build/${{ matrix.preset }} --prefix out
-      - name: Validate deployed application
-        if: runner.os != 'Linux'
-        run: cmake "-DPLANFORGE_INSTALL_PREFIX=${{ github.workspace }}/out" -DPLANFORGE_CHECK_FAILURES=ON -P cmake/verify_deployment.cmake
-      - name: Validate deployed application under X11
-        if: runner.os == 'Linux'
-        run: xvfb-run -a cmake "-DPLANFORGE_INSTALL_PREFIX=${{ github.workspace }}/out" -DPLANFORGE_CHECK_FAILURES=ON -P cmake/verify_deployment.cmake
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Package and verify native application
+        run: python tools/package.py --build-dir build/${{ matrix.preset }}
       - name: Keep test diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -105,7 +102,25 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: planforge-${{ matrix.os }}
-          path: out/
+          path: dist/packages/
+          if-no-files-found: error
+          compression-level: 0
+  collect:
+    needs: desktop
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: planforge-*
+          path: incoming
+      - run: python3 tools/package.py --collect incoming --require-all --output dist/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: planforge-all
+          path: dist/release/
+          if-no-files-found: error
+          compression-level: 0
   headless:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

@@ -3,6 +3,7 @@
 #include <QTabWidget>
 #include <QStandardPaths>
 #include <QDir>
+#include <QCoreApplication>
 #include <QGraphicsView>
 #include <QGraphicsItem>
 #include <cmath>
@@ -99,7 +100,9 @@ static void transfer(QWidget *parent,ProjectDocument &doc,const ProjectDocument 
 }
 
 void libraryDialog(QWidget *parent,ProjectDocument &project,bool create){
-    auto base=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/libraries";
+    auto base=QCoreApplication::instance()->property("portableData").toString();
+    if(base.isEmpty())base=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    base+="/libraries";
     QDir().mkpath(base);
     auto file=create?QFileDialog::getSaveFileName(parent,"新建公共库",base+"/公共库.pfl","PFL (*.pfl)"):
         QFileDialog::getOpenFileName(parent,"打开公共库",base,"PFL (*.pfl)");
