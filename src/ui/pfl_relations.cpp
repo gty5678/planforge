@@ -13,8 +13,9 @@ void forms::shareEquipment(QWidget *parent,ProjectDocument &doc,int current){
     auto draft=doc;
     const QString title="共用设备或作业面";
     Form form(parent,title);
+    form.setObjectName("bindingEditor");
     auto *resource=new QComboBox;
-    auto *name=new QLineEdit;
+    auto *name=new QLineEdit;name->setObjectName("equipmentName");
     auto *demand=new QLineEdit("1");
     auto *list=new QListWidget;
     auto *calendar=new QPushButton("资源日历与例外…");
@@ -133,6 +134,7 @@ void forms::shareEquipment(QWidget *parent,ProjectDocument &doc,int current){
     if(!selected || changes.empty()){QMessageBox::information(parent,title,notes.join("\n")+"\n没有变更");return;}
     if(!checked(parent,draft.applyChanges(draft.revision(),changes,title)))return;
     QMessageBox confirm(QMessageBox::Question,title,id+"\n"+notes.join("\n"),QMessageBox::Ok|QMessageBox::Cancel,parent);
+    confirm.setObjectName("bindingPreview");
     previewDiff(confirm,doc.bytes(),draft.bytes());
     confirm.setDefaultButton(QMessageBox::Cancel);
     if(confirm.exec()==QMessageBox::Ok){
@@ -146,6 +148,7 @@ void forms::refineTask(QWidget *parent,ProjectDocument &doc,int id){
     if(!input)return;
     const QString title="细化普通任务";
     Form form(parent,title);
+    form.setObjectName("refinementEditor");
     auto *parts=new QPlainTextEdit;
     auto *serial=new QCheckBox("按序执行（不勾选则并行）");
     int original=0;
@@ -256,6 +259,7 @@ void forms::refineTask(QWidget *parent,ProjectDocument &doc,int id){
     if(!checked(parent,draft.refine(id,rows,serial->isChecked())))return;
     QString span="尚无可用排程";
     QProgressDialog progress("正在重算汇总跨度…","取消",0,0,parent);
+    progress.setObjectName("refinementProgress");
     progress.setWindowModality(Qt::WindowModal);
     bool done=false;
     SolverProcess process;
@@ -267,12 +271,18 @@ void forms::refineTask(QWidget *parent,ProjectDocument &doc,int id){
             }else if(!error.isEmpty())span=error;
             done=true;progress.accept();
         });
+    process.progress=[&](QString phase){
+        progress.setProperty("cliPid",process.pid());
+        progress.setProperty("cliState",phase);
+    };
+    progress.setProperty("cliState",int(process.state()));
     if(!done && progress.exec()!=QDialog::Accepted)return;
     QMessageBox confirm(QMessageBox::Question,title,
         QString("T%1 保留原工期参考 %2 分钟，子项合计 %3 分钟。\n重算汇总跨度 %4\n子项继承班组、工种、日历及其他任务设置。资源按填写分配，外部关系移到子项。")
         .arg(id).arg(original).arg(total).arg(span),QMessageBox::Ok|QMessageBox::Cancel,parent);
     previewDiff(confirm,doc.bytes(),draft.bytes());
     confirm.setDefaultButton(QMessageBox::Cancel);
+    confirm.setObjectName("refinementPreview");
     if(confirm.exec()==QMessageBox::Ok)acceptPreview(parent,doc,std::move(draft));
 }
 void forms::orderedLinks(QWidget *parent,ProjectDocument &doc,const QVector<int> &visible,bool remove){

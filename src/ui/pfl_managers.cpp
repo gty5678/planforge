@@ -406,6 +406,12 @@ QString manage(QWidget *parent,ProjectDocument &doc,QString section,QString sele
         button("实例查询",[&](int i){
             if(i>=0)showInstances(&dialog,doc,section=="PROCESSES"?"process":section=="ROUTES"?"route":"step",entries[i].at.entity);
         });
+    if(section=="DELIVERIES")button("转为实收",[&](int i){
+        if(i<0 || list->selectedItems().size()!=1 || value(entries[i],"status")!="expected"){
+            QMessageBox::information(&dialog,"转为实收","请选中一条预计到货记录。");return;
+        }
+        editBusiness(&dialog,doc,section,entries[i],nullptr,taskKey,false,false,true);
+    })->setObjectName("receiveDelivery");
     auto *edit=button("编辑",[&](int i){if(i>=0 && list->selectedItems().size()==1)editBusiness(&dialog,doc,section,entries[i],nullptr,taskKey);});
     QObject::connect(list,&QTreeWidget::itemDoubleClicked,edit,&QPushButton::click);
     if(section=="RESOURCES")button("资源日历",[&](int i){if(i>=0)calendarEditor(&dialog,doc,entries[i].at.entity);});
@@ -438,6 +444,9 @@ QString manage(QWidget *parent,ProjectDocument &doc,QString section,QString sele
         if(section=="ROUTES" || section=="PROCESSES"){removeTemplate(dialog,doc,r);return;}
         const auto refs=section=="RESOURCES"?resourceReferences(doc,r.at.entity):QStringList{};
         if(!refs.empty()){QMessageBox::information(&dialog,"请先处理资源引用",refs.join("\n"));return;}
+        if(section=="ACTUALS" || section=="ACTUAL_WORK" || section=="ACTUAL_OCCUPANCY"){
+            submitRecords(&dialog,doc,rev,{{r,{}}});return;
+        }
         if(QMessageBox::question(&dialog,"删除确认","删除"+titles.value(section)+" "+r.at.entity+" "+value(r,"name")+"？")!=QMessageBox::Yes)return;
         checked(&dialog,section=="TRADES"?doc.changeTrade(rev,value(r,"name"),{},{},0):doc.applyChanges(rev,{{r,{}}}));
     });

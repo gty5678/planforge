@@ -1,5 +1,6 @@
 #include "pfl_window_p.h"
 #include "pfl_display.h"
+#include "pfl_analysis.h"
 #include "pfl_form_p.h"
 #include "task_dialog.h"
 #include "pfl_tools.h"
@@ -369,6 +370,7 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
     };
     if(!descendants.isEmpty())options.summary=doc.summaryInfo(id);
     TaskDialog dialog(options,task,this);
+    dialog.setObjectName("taskEditor");
     auto showSchedule=[this,&dialog,&id]{
         QMap<int,QString> resourceNames,taskKeys;
         QStringList bound;
@@ -399,6 +401,12 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
         if(id){
             const auto evidenceRow=taskRows.value(id)?taskRows.value(id)->data(0,Qt::UserRole+20).toJsonObject():QJsonObject{};
             dialog.showFieldEvidence(evidenceRow);
+            if(evidenceRow["kind"]=="activity"){
+                QStringList coverage;
+                for(auto [family,title]:scopeNames.asKeyValueRange())
+                    coverage<<title+" "+scopeStates.value(evidenceRow["scope"][family].toString(),"该版本未提供");
+                details<<coverage.join(" · ");
+            }
             if(!evidenceRow.contains("space_requirements"))details<<"空间前提：该版本未提供";
             for(QJsonValue rule:evidenceRow["space_requirements"].toArray())
                 details<<QString("%1 %2 %3=%4").arg(rule["implicit"].toBool()?"默认限制":"空间前提",
@@ -489,17 +497,7 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             dialog.focusError(errors.first());
             return ok(errors);
         }
-        if(reporting && !draft.snapshot()->options.statusDate.isValid()){
-            QMessageBox::warning(&dialog,"请确认工程数据日期","请在施工实绩中填写工程数据日期。全工程从当天第一工作时段开始预测。");
-            return false;
-        }
-        if(reporting && draft.bytes()!=doc.bytes()){
-            QMessageBox confirm(QMessageBox::Question,"核对施工实绩","请核对实际时间、完成量、剩余分钟和实际资源。应用后需重新计算全工程预测。",
-                                QMessageBox::Ok|QMessageBox::Cancel,&dialog);
-            previewDiff(confirm,doc.bytes(),draft.bytes());
-            confirm.setDefaultButton(QMessageBox::Cancel);
-            if(confirm.exec()!=QMessageBox::Ok || !valid())return false;
-        }
+        if(!forms::confirmExecution(&dialog,doc,draft) || !valid())return false;
         if(dialog.isSummary() && draft.bytes()!=doc.bytes() && (dialog.editsSplitTotal() ||
            dialog.applyTradeToChildren() || dialog.syncCrew() || dialog.syncResources())){
             QMessageBox confirm(QMessageBox::Question,"预览下级任务变更","请核对下级任务变更后再应用。",

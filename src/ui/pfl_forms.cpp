@@ -1,4 +1,5 @@
 #include "pfl_form_p.h"
+#include "pfl_tools.h"
 #include <QCloseEvent>
 #include <QIntValidator>
 #include <QRegularExpression>
@@ -190,6 +191,68 @@ void projectSettings(QWidget *parent,ProjectDocument &doc,SettingsPage page){
     }
 }
 namespace forms {
+static QStringList executionRows(const ProjectDocument &doc){
+    QStringList rows;
+    for(const auto &r:doc.records()){
+        if(r.at.section!="ACTUALS" && r.at.section!="ACTUAL_WORK" && r.at.section!="ACTUAL_OCCUPANCY")continue;
+        QStringList fields{r.at.section};
+        for(auto [key,field]:r.fields.asKeyValueRange())fields<<key+"="+field.value;
+        rows<<fields.join(" ");
+    }
+    return rows;
+}
+bool confirmExecution(QWidget *parent,const ProjectDocument &doc,const ProjectDocument &draft){
+    const auto prior=doc.snapshot()->options.statusDate,date=draft.snapshot()->options.statusDate;
+    auto before=executionRows(doc),after=executionRows(draft);
+    if(before==after && prior==date)return true;
+    if(!date.isValid()){
+        QMessageBox::warning(parent,"请确认工程数据日期","请在施工实绩中设置数据日期。全工程从当天第一工作时段开始预测，休息日不顺移。");
+        return false;
+    }
+    QMessageBox confirm(QMessageBox::Question,"核对施工实绩",
+        QString("工程数据日期 %1 → %2，按当日 %3 分界。应用后需重新计算全工程预测。\n核对实际起止、完成量、实际班组及资源占用。人工剩余分钟优先于工程量推算。")
+        .arg(prior.isValid()?prior.toString(Qt::ISODate):"未设置",date.toString(Qt::ISODate),
+             draft.snapshot()->model.calendar.sessions.first().first.toString("HH:mm")),
+        QMessageBox::Ok|QMessageBox::Cancel,parent);
+    confirm.setObjectName("executionPreview");
+    QStringList details;
+    QMap<QString,int> counts;
+    for(const auto &row:after)++counts[row];
+    for(const auto &row:before)--counts[row];
+    for(auto [row,count]:counts.asKeyValueRange())if(count)details<<(count>0?"提交 ":"原记录 ")+row;
+    previewDiff(confirm,doc.bytes(),draft.bytes(),details);
+    confirm.setDefaultButton(QMessageBox::Cancel);
+    return confirm.exec()==QMessageBox::Ok;
+}
+bool submitRecords(QWidget *parent,ProjectDocument &doc,quint64 rev,QVector<Change> changes){
+    const bool actual=std::any_of(changes.cbegin(),changes.cend(),[](const Change &c){
+        const auto &s=(c.after?c.after:c.before)->at.section;
+        return s=="ACTUALS" || s=="ACTUAL_WORK" || s=="ACTUAL_OCCUPANCY";
+    });
+    if(!actual)return checked(parent,doc.applyChanges(rev,changes));
+    auto draft=doc.candidate();
+    if(!doc.snapshot()->options.statusDate.isValid()){
+        Form f(parent,"确认工程数据日期");
+        f.setObjectName("executionDate");
+        auto *date=new QDateEdit(doc.snapshot()->model.projectStart.date());
+        date->setCalendarPopup(true);date->setDisplayFormat("yyyy-MM-dd");
+        f.row("当日首班开始为界，休息日不顺移",date);
+        if(!f.submit())return false;
+        Record r;r.at.section="PROJECT";put(r,"data_date",date->date().toString(Qt::ISODate));
+        changes.append(Change{{},r});
+    }
+    if(doc.revision()!=rev || doc.changedOnDisk()){
+        QMessageBox::warning(parent,"提交已取消","工程已变化，请重新核对。");
+        return false;
+    }
+    if(!checked(parent,draft.applyChanges(rev,changes)))return false;
+    if(!confirmExecution(parent,doc,draft))return false;
+    if(doc.changedOnDisk() || rev!=doc.revision()){
+        QMessageBox::warning(parent,"提交已取消","工程已变化，请重新核对。");
+        return false;
+    }
+    return checked(parent,doc.commitCandidate(rev,draft,"施工实绩"));
+}
 // A displayed date is only a suggestion until the user checks “记录”.
 static void actualTimeRules(Form &form){
     auto *ok=form.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
@@ -238,11 +301,16 @@ static void actualTimeRules(Form &form){
     for(auto *edit:{begin,end})if(edit)QObject::connect(edit,&QDateTimeEdit::dateTimeChanged,&form,update);
     update();
 }
-void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::optional<Record> original,QVector<Change> *batch,QString owner,bool incoming,bool readOnly){
+void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::optional<Record> original,QVector<Change> *batch,QString owner,bool incoming,bool readOnly,bool receive){
     auto rev=doc.revision();
     auto source=doc.records();
     auto r=original.value_or(Record{});
     r.at.section=section;
+    if(receive){
+        if(!original || section!="DELIVERIES" || value(r,"status")!="expected")return;
+        put(r,"status","received");
+        r.fields.remove("time");
+    }
     const bool idOwned=QStringList{"SPACE_STATE","DELIVERIES","ACTUALS","ACTUAL_WORK","ACTUAL_OCCUPANCY","MATERIAL_DEMANDS",
         "ACTUAL_CONSUMPTION","SPACE_EFFECTS","SPACE_CONDITIONS"}.contains(section);
     if(!owner.isEmpty() && section=="DEPENDENCIES"){
@@ -491,6 +559,10 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
                 if(!original)put(r,"status","pending");
                 f.choice(r,"status","到货状态",{"pending","expected","received"});
                 auto *event=ref("source","来源事件","EVENTS");
+                if(receive){
+                    f.setWindowTitle("转为实收");
+                    for(auto *box:{event,material,f.findChild<QComboBox *>("status")})box->setEnabled(false);
+                }
                 auto *preview=new QLabel;
                 preview->setWordWrap(true);
                 preview->setTextFormat(Qt::PlainText);
@@ -540,12 +612,56 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
         }
         if(section=="RESOURCES" && original && value(*original,"enabled")!="false" &&
            value(r,"enabled")=="false" && !confirmDisable(parent,doc,r.at.entity))return;
-        QVector<Change> changes{{original,r}};
+        auto target=original;
+        if(section=="DELIVERIES"){
+            const auto event=value(r,"source"),material=value(r,"@id");
+            QStringList successors;
+            QVector<Record> matches;
+            for(const auto &row:source){
+                if(event.isEmpty())break;
+                if(row.at.section=="DEPENDENCIES" && value(row,"@id")==event)successors<<value(row,"@to");
+                if(row.at.section=="DELIVERIES" && value(row,"source")==event && value(row,"@id")==material)
+                    matches.append(row);
+            }
+            if(!original && !matches.empty()){
+                Form choice(parent,"同材料、同来源事件的到货记录");
+                choice.setObjectName("deliveryChoice");
+                auto *options=new QComboBox;
+                options->setObjectName("deliveryMatches");
+                options->addItem("新增独立批次，数量另计");
+                for(const auto &row:matches)options->addItem(QString("更新第 %1 行 · %2 %3 %4 %5 %6")
+                    .arg(row.at.line).arg(material,event,displayValue(value(row,"status")),value(row,"quantity")+value(row,"unit"),value(row,"time")));
+                options->setCurrentIndex(-1);
+                choice.row("请明确选择",options);
+                if(!choice.submit() || options->currentIndex()<0)return;
+                if(options->currentIndex()>0)target=matches.at(options->currentIndex()-1);
+            }
+            if(value(r,"status")=="received"){
+                QMessageBox box(QMessageBox::Question,"核对实收",
+                    QString("%1 %2 · 实收 %3 %4，时刻 %5\n来源 %6。保留所有 FS 后继 %7。\n%8")
+                    .arg(material,target?QString("更新第 %1 行").arg(target->at.line):"独立新增",
+                        value(r,"quantity"),value(r,"unit"),value(r,"time"),
+                        event.isEmpty()?"无事件，无法匹配原预计批次":event,successors.join("、"),
+                        target?"替换原数量 "+value(*target,"quantity")+"，不叠加原记录。":"此批单独入账，盘点时刻及以前的实收不重复增加余额。"),
+                    QMessageBox::Ok|QMessageBox::Cancel,parent);
+                box.setObjectName("receiptPreview");
+                box.setDefaultButton(QMessageBox::Cancel);
+                if(box.exec()!=QMessageBox::Ok)return;
+            }
+            if(doc.revision()!=rev || doc.changedOnDisk()){
+                QMessageBox::warning(parent,"提交已取消","输入已变化，请重新核对到货记录。");return;
+            }
+        }
+        QVector<Change> changes{{target,r}};
         if(!access.fields.isEmpty()){
             if(!accessBefore)put(access,"name",value(r,"name"),true);
             changes.append(Change{accessBefore,access});
         }
         if(batch){*batch+=changes;return;}
+        if(section=="ACTUALS" || section=="ACTUAL_WORK" || section=="ACTUAL_OCCUPANCY"){
+            submitRecords(parent,doc,rev,changes);
+            return;
+        }
         if(checked(parent,doc.applyChanges(rev,changes)) || rev!=doc.revision())break;
     }
 }
@@ -594,7 +710,7 @@ void batchSite(QWidget *parent,ProjectDocument &doc,QString first){
     });
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
-        if(checked(&dialog,doc.applyChanges(rev,pending)))dialog.accept();
+        if(submitRecords(&dialog,doc,rev,pending))dialog.accept();
     });
     dialog.resize(760,480);
     dialog.exec();

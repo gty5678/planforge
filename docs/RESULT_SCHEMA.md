@@ -123,3 +123,11 @@ compare 的 objective_deltas 与 finish_delta_ms 方向相同。全局比较受�
 - 有基线时 tasks[].previous_plan 含 start、finish，start_delta_ms 和 finish_delta_ms 为预测减旧计划的自然毫秒数。无预测时为 null。变更检查不锁定未来日期。
 - compare.retained 为两侧都有的 ID。task_changes.changes 可增加 driving_constraints 的 before / after。ID 相同不保证业务含义相同，绑定变化也不单独证明因果。
 - summary.sessions 为工程工作时段字符串数组，resource_leveling 为容量处理模式，generated_dependency_count 统计模板生成关系，material_activity_count 为有预测材料需求的末级任务数。explain 的 predecessors 增加 source 和 generated，后者标识模板关系。
+
+## 渐进排程 P2.1 的范围证据
+
+summary.scope 和非事件末级任务的 tasks[].scope 采用相同的六个键。crew 表示按工种选择的共享班组，resource 表示固定资源（作业面单列），space 表示作业面及空间前提，material 表示材料需求，event 表示直接前置、启停、释放、移交或到货事件，time 表示日历、数据日期、任务最早开工和复工时间。
+
+- 每组 objects 为已声明对象数。时间按工程日历、数据日期和各任务的时间条件分别计数。linked、binding、blocked 是有关联、有绑定证据、有直接冲突的非事件末级任务数，各自按任务去重，可重叠。unused_ids 列出未直接关联的对象，动态匹配的 crew 不报告此字段。
+- 任务组值 absent 表示未建模，unlinked 表示已声明但未关联，linked 表示已关联，binding 表示本次有绑定证据，blocked 表示有直接冲突，unknown 表示有链接但驱动未知。发生重叠时冲突先于绑定。绑定仅表示可开工时刻与本次计划一致，不能据此估算移除此条件可节省多少时间。核对具体对象请读 driving_constraints、conflicts、pending_roots 和 downstream。
+- 历史报告缺少 scope 时显示“该版本未提供”。计数范围与 activity_count 一致，汇总与事件另列。部分计划的 forecast_finish 仍为空，float_calculated=false 仍表示未计算 CPM 时差。

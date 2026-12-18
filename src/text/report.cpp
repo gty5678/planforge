@@ -78,6 +78,88 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
         spaceRules[rule.taskId].append(Object{{"space_id",resources.value(rule.spaceId)},
             {"flag",flags.value(int(rule.flag))},{"required",rule.value},{"implicit",i>=m.site.spaceRequirements.size()}});
     }
+    // One count per activity and family. A link alone is never a binding cause.
+    struct Coverage {
+        QSet<QString> objects,used;
+        int linked=0,binding=0,blocked=0;
+    };
+    QMap<QString,Coverage> coverage;
+    const QStringList families{"crew","resource","space","material","event","time"};
+    for(const auto &key:families)coverage.insert(key,{});
+    auto resourceFamily=[](QString id)->QString{
+        if(id.startsWith('C'))return "crew";
+        if(id.startsWith('S'))return "space";
+        return "resource";
+    };
+    for(const auto &key:resources)coverage[resourceFamily(key)].objects.insert(key);
+    for(const auto &mat:site.materials)coverage["material"].objects.insert("M"+QString::number(mat.id));
+    for(const auto &key:ids)if(key.startsWith("EV"))coverage["event"].objects.insert(key);
+    QMap<int,QSet<QString>> gates;
+    for(const auto &edge:m.dependencies)if(ids.value(edge.predecessor).startsWith("EV"))
+        gates[edge.successor].insert(ids.value(edge.predecessor));
+    QMap<QPair<int,SpaceFlag>,QSet<int>> effects;
+    for(const auto &rule:site.spaceChanges)if(rule.taskId && ids.value(rule.taskId).startsWith("EV"))
+        effects[{rule.spaceId,rule.flag}].insert(rule.taskId);
+    for(const auto &rule:site.spaceRequirements)
+        for(int event:effects.value({rule.spaceId,rule.flag}))gates[rule.taskId].insert(ids.value(event));
+    QMap<int,QSet<int>> deliveryEvents;
+    for(const auto &entry:site.stock)if(entry.kind==StockKind::Expected && entry.taskId)
+        deliveryEvents[entry.materialId].insert(entry.taskId);
+    auto classify=[&](const Activity &a){
+        const int id=a.id;
+        QSet<QString> links{"time"},binding,blocked;
+        auto use=[&](QString key,QString object){
+            links.insert(key);
+            if(!object.isEmpty())coverage[key].used.insert(object);
+        };
+        auto time=[&](QString key){coverage["time"].objects.insert(key);use("time",key);};
+        time("calendar");
+        if(input.options.statusDate.isValid())time("data_date");
+        if(a.earliestStart.isValid())time(ids[id]+".earliest");
+        if(a.execution.resumeAt.isValid())time(ids[id]+".resume");
+        if(a.needsSharedCrew())use("crew",resources.value(result.crewAssignments.value(id)));
+        for(const auto &q:a.requirements)use(resourceFamily(resources.value(q.resourceId)),resources.value(q.resourceId));
+        for(const auto &r:a.resources){
+            use(resourceFamily(resources.value(r.id)),resources.value(r.id));
+            for(auto event:{r.activationEventId,r.deactivationEventId,r.releaseEventId})if(event)use("event",ids.value(*event));
+        }
+        for(QJsonValue rule:spaceRules.value(id))use("space",rule["space_id"].toString());
+        for(const auto &gate:gates.value(id))use("event",gate);
+        const auto stock=usage.value(id);
+        for(auto [mid,u]:stock.asKeyValueRange())if(u.demand>0){
+            use("material","M"+QString::number(mid));
+            for(int ev:deliveryEvents.value(mid))use("event",ids.value(ev));
+        }
+        auto evidence=[&](const ScheduleConflict &c,QSet<QString> &dest){
+            if(c.materialId)dest.insert("material");
+            if(c.spaceId)dest.insert("space");
+            if(c.resourceId && !c.spaceId)dest.insert(resourceFamily(resources.value(c.resourceId)));
+            if(c.code=="NO_SKILLED_CREW" || c.code.startsWith("CREW_"))dest.insert("crew");
+            if(c.eventId){use("event",ids.value(c.eventId));dest.insert("event");}
+            for(int other:c.blockers)if(ids.value(other).startsWith("EV")){
+                use("event",ids.value(other));dest.insert("event");
+            }
+            if(c.code=="WORK_CALENDAR" || c.code=="DATA_DATE" || c.code=="EARLIEST_START" || c.code=="RESUME" ||
+               c.code=="RESUME_UNKNOWN" || c.code=="PROJECT_START")dest.insert("time");
+        };
+        bool unknown=false;
+        for(const auto &c:result.causes.value(id)){
+            if(c.code=="DRIVER_UNKNOWN")unknown=true;
+            else if(c.binding)evidence(c,binding);
+        }
+        for(const auto &c:result.conflicts.value(id))evidence(c,blocked);
+        Object states;
+        for(const auto &key:families){
+            auto &stats=coverage[key];
+            bool linked=links.contains(key) || binding.contains(key) || blocked.contains(key);
+            if(linked)++stats.linked;
+            if(binding.contains(key))++stats.binding;
+            if(blocked.contains(key))++stats.blocked;
+            states[key]=blocked.contains(key)?"blocked":binding.contains(key)?"binding":
+                linked?(unknown?"unknown":"linked"):stats.objects.empty()?"absent":"unlinked";
+        }
+        return states;
+    };
     int events=0,activities=0,shared=0,linked=0,generated=0,materialTasks=0;
     for(const auto &d:m.dependencies)if(d.templateRelationId || d.workTemplateStepRelationId)++generated;
     Array tasks,pending,impossible,violations,history;
@@ -97,6 +179,8 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
             if(std::any_of(entries.cbegin(),entries.cend(),[](const auto &u){return u.demand>0;}))++materialTasks;
             if(!a.resources.empty() || !a.requirements.empty())++linked;
         }
+        Object scope;
+        if(!event && !summary)scope=classify(a);
         if(only && only!=id)continue;
         const auto x=result.actuals.value(id);
         Value actual,forecast;
@@ -129,6 +213,7 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
         for(auto [mid,u]:balances.asKeyValueRange())
             materials.append(Object{{"material_id","M"+QString::number(mid)},{"unit",u.unit},{"demand",u.demand},
                 {"consumed",u.consumed},{"remaining",std::max(0.,u.demand-u.consumed)}});
+        row["scope"]=scope;
         row["materials"]=materials;
         row["space_requirements"]=spaceRules.value(id);
         row["manual_remaining_minutes"]=number(x.remainingDurationMinutes);
@@ -179,6 +264,17 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
         {"shared_crew_activity_count",shared},{"resource_activity_count",linked},
         {"defined_resource_ids",Array::fromStringList(resources.values())},{"scheduled_leaf_count",v.scheduled},{"pending_leaf_count",pending.size()},
         {"forecast_finish",when(v.finish)},{"scheduled_subset_finish",when(v.subsetFinish)}};
+    Object totals;
+    for(auto [key,counts]:coverage.asKeyValueRange()){
+        Object group{{"objects",int(counts.objects.size())},{"linked",counts.linked},{"binding",counts.binding},{"blocked",counts.blocked}};
+        if(key!="crew"){
+            auto unused=(counts.objects-counts.used).values();
+            unused.sort();
+            group["unused_ids"]=Array::fromStringList(unused);
+        }
+        totals[key]=group;
+    }
+    summary["scope"]=totals;
     Array ledger,stats,attempts,diagnostics;
     for(const auto &e:result.timeline){
         Object row{{"kind",e.kind},{"time",when(e.time)},{"source",e.source},

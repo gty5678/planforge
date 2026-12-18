@@ -78,6 +78,9 @@ public:
     int checkEngine();
     bool load(const QString &selected,bool create,bool allowRepair=true);
     bool navigateTo(const NavigationTarget &target,QString *reason=nullptr);
+    QString solverDescription() const {
+        return QString("CLI pid=%1 state=%2").arg(solver.pid()).arg(int(solver.state()));
+    }
     QString currentPageId() const {return activePage;}
     QString currentSubpageId() const {return activeSubpage;}
     bool openEntitySelector();

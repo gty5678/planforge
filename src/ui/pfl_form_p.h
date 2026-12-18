@@ -212,7 +212,9 @@ inline bool confirmDisable(QWidget *parent,const ProjectDocument &doc,const QStr
         resourceReferences(doc,id).join("\n"),QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Yes;
 }
 void removeTemplate(QDialog &,ProjectDocument &,const Record &);
-void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr,QString owner={},bool incoming=false,bool readOnly=false);
+bool confirmExecution(QWidget *,const ProjectDocument &,const ProjectDocument &);
+bool submitRecords(QWidget *,ProjectDocument &,quint64,QVector<Change>);
+void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr,QString owner={},bool incoming=false,bool readOnly=false,bool receive=false);
 void batchSite(QWidget *,ProjectDocument &,QString);
 void shareEquipment(QWidget *,ProjectDocument &,int);
 void refineTask(QWidget *,ProjectDocument &,int);

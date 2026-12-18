@@ -1006,13 +1006,44 @@ void TaskDialog::stage(const QString &section,std::optional<pf::text::Record> or
     std::optional<pf::text::Record> after;
     if(remove){
         if(!original)return;
-        QString prompt="确认移除此记录？";
+        QMessageBox box(QMessageBox::Question,"删除附属记录","确认移除此记录？",QMessageBox::Yes|QMessageBox::No,this);
+        box.setDefaultButton(QMessageBox::No);
         if(section.startsWith("SPACE_") || section=="MATERIAL_DEMANDS"){
-            prompt+=QString("\n保留资源需求 %1 项、前后置关系 %2 项、其他空间前提及效果 %3 项。共享事件、现场确认和实际消耗保持不变。")
-                .arg(resourceIds().size()).arg(dependencyRows_.size())
-                .arg(conditionRows_.size()+effectRows_.size()-(section.startsWith("SPACE_")?1:0));
+            auto describe=[](const pf::text::Record &r){
+                QStringList fields{r.at.section};
+                for(auto [key,field]:r.fields.asKeyValueRange())fields<<key+"="+field.value;
+                return fields.join(" ");
+            };
+            box.setObjectName("conditionRemoval");
+            box.setTextFormat(Qt::PlainText);
+            box.setText("仅解除本任务的关联："+describe(*original)+"\n共享对象和历史记录保留，详见详细信息。");
+            QStringList details{"保留的本任务引用"};
+            QSet<QString> shared;
+            for(const auto &key:{"@resource","@material"})shared.insert(fieldValue(*original,key));
+            for(int rid:resourceIds())for(const auto &resource:options_.resources)if(resource.id==rid){
+                auto id=pf::text::resourceId(resource);details<<"资源 "+id;shared.insert(id);
+            }
+            for(const auto &edge:dependencyRows_){
+                details<<(edge.incoming?edge.otherKey+" → "+ownerKey():ownerKey()+" → "+edge.otherKey);
+                if(edge.otherKey.startsWith("EV"))shared.insert(edge.otherKey);
+            }
+            for(auto kind:{"SPACE_CONDITIONS","SPACE_EFFECTS","MATERIAL_DEMANDS","ACTUAL_CONSUMPTION","ACTUALS","ACTUAL_OCCUPANCY"}){
+                for(const auto &row:relatedRows(kind)){
+                    if(section==kind && row.at.line==original->at.line)continue;
+                    details<<describe(row);
+                    shared.insert(fieldValue(row,"@resource"));shared.insert(fieldValue(row,"@material"));
+                }
+            }
+            shared.remove(QString());
+            details<<"保留的共享对象、其他任务引用及现场确认";
+            for(const auto &r:originalRows_){
+                if(fieldValue(r,"@id")==ownerKey() || fieldValue(r,"@to")==ownerKey())continue;
+                for(auto key:{"@id","@resource","@material","@to","source","release"})
+                    if(shared.contains(fieldValue(r,key))){details<<describe(r);break;}
+            }
+            box.setDetailedText(details.join("\n"));
         }
-        if(QMessageBox::question(this,"删除附属记录",prompt)!=QMessageBox::Yes)return;
+        if(box.exec()!=QMessageBox::Yes)return;
     }else{
         QVector<pf::text::ProjectDocument::Change> batch;
         if(!options_.batchRelated(this,*options_.document,section,original,batch,ownerKey(),incoming) ||
@@ -1624,6 +1655,26 @@ bool TaskDialog::commitEdits(bool closeAfter){
         return false;
     }
     if(actualStatus_){
+        auto status=actualStatus_->currentData().toString();
+        if(status!=executionToken(initialActualStatus_)){
+            QStringList conflicts;
+            const bool active=status=="in_progress" || status=="suspended";
+            if(status!="completed" && actualFinishEnabled_->isChecked())conflicts<<"实际结束";
+            if(status!="suspended" && actualResumeEnabled_->isChecked())conflicts<<"复工时刻";
+            if(!active && !actualRemaining_->text().trimmed().isEmpty())conflicts<<"人工剩余分钟";
+            if(status=="unknown" || status=="not_started"){
+                if(actualStartEnabled_->isChecked())conflicts<<"实际开始";
+                if(!actualCompleted_->text().trimmed().isEmpty())conflicts<<"完成量";
+                if(actualCrew_->currentIndex()>0)conflicts<<"实际班组";
+                if(actualWorkTable_->rowCount())conflicts<<"实际工作区间";
+                if(occupancyTree_->topLevelItemCount())conflicts<<"实际占用";
+            }
+            if(!conflicts.isEmpty()){
+                selectCategory("actuals");
+                QMessageBox::warning(this,"实绩与状态冲突","请核对以下字段或恢复原状态："+conflicts.join("、"));
+                return false;
+            }
+        }
         bool ok=true;
         if(!actualCompleted_->text().trimmed().isEmpty()){
             QLocale::c().toDouble(actualCompleted_->text().trimmed(),&ok);

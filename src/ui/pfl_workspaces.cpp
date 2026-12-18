@@ -688,6 +688,7 @@ QWidget *PflWindow::buildAnalysisWorkspace(){
     analysisReportPage=new QWidget;
     auto *reportLayout=new QVBoxLayout(analysisReportPage);
     reportLayout->setContentsMargins(0,0,0,0);
+    reportLayout->addLayout(reviewControls(analysis));
     reportLayout->addWidget(analysis,1);
     auto activateAnalysis=[this](QTreeWidgetItem *item,int column){
         if(!item)return;

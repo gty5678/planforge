@@ -3,8 +3,69 @@
 #include <QJsonArray>
 #include <QTreeWidget>
 #include <QHeaderView>
+#include <QDateEdit>
+#include <QLineEdit>
+#include <QCheckBox>
+#include <QHBoxLayout>
 
 namespace pf::ui {
+inline const QMap<QString,QString> scopeNames{{"crew","共享班组"},{"resource","固定资源"},{"space","作业面"},
+    {"material","材料"},{"event","事件"},{"time","时间条件"}};
+inline const QMap<QString,QString> scopeStates{{"absent","未建模"},{"unlinked","已声明未关联"},{"linked","已关联"},
+    {"binding","本次绑定"},{"blocked","待排或冲突"},{"unknown","限制未知"}};
+inline QString offsetLabel(QJsonValue value){
+    if(value.isUndefined())return "该版本未提供";
+    if(!value.isDouble())return "不可计算";
+    auto ms=value.toInteger();
+    if(!ms)return "不变";
+    auto minutes=qAbs(ms)/60000;
+    return QString("%1 %2 天 %3 小时 %4 分钟").arg(ms<0?"提前":"推迟").arg(minutes/1440).arg(minutes/60%24).arg(minutes%60)
+        +(ms%60000?QString(" %1 秒").arg(qAbs(ms%60000)/1000.):QString());
+}
+inline void filterReview(QTreeWidget *tree){
+    auto *panel=tree->parentWidget();
+    auto *query=panel?panel->findChild<QLineEdit *>("reviewTask"):nullptr;
+    if(!query || !tree->topLevelItemCount())return;
+    auto from=panel->findChild<QDateEdit *>("reviewFrom"),to=panel->findChild<QDateEdit *>("reviewTo");
+    bool changes=panel->findChild<QCheckBox *>("reviewChanges")->isChecked();
+    auto *head=tree->topLevelItem(0);
+    for(int i=0;i<head->childCount();++i){
+        auto *group=head->child(i);
+        if(group->data(0,Qt::UserRole)!="review")continue;
+        int shown=0;
+        for(int j=0;j<group->childCount();++j){
+            auto *row=group->child(j);
+            bool hide=!row->text(1).contains(query->text().trimmed(),Qt::CaseInsensitive)
+                || (changes && !row->data(1,Qt::UserRole).toBool())
+                || (from->date()!=from->minimumDate() && row->data(7,Qt::UserRole).toDate()<from->date())
+                || (to->date()!=to->minimumDate() && row->data(6,Qt::UserRole).toDate()>to->date());
+            row->setHidden(hide);
+            if(!hide)++shown;
+        }
+        group->setText(1,group->childCount()?QString("预测减基线 · %1 / %2").arg(shown).arg(group->childCount()):"无基线或该版本未提供");
+    }
+}
+inline QLayout *reviewControls(QTreeWidget *tree){
+    auto *layout=new QHBoxLayout;
+    auto *query=new QLineEdit;
+    query->setObjectName("reviewTask");query->setPlaceholderText("变更检查 · 任务编号或名称");
+    layout->addWidget(query);
+    auto update=[tree]{filterReview(tree);};
+    QObject::connect(query,&QLineEdit::textChanged,tree,update);
+    for(QString key:{"reviewFrom","reviewTo"}){
+        auto *date=new QDateEdit;
+        date->setObjectName(key);date->setCalendarPopup(true);
+        date->setDisplayFormat("yyyy-MM-dd");
+        date->setSpecialValueText(key=="reviewFrom"?"基线起日不限":"基线止日不限");
+        date->setDate(date->minimumDate());
+        layout->addWidget(date);
+        QObject::connect(date,&QDateEdit::dateChanged,tree,update);
+    }
+    auto *only=new QCheckBox("仅看变化");
+    only->setObjectName("reviewChanges");layout->addWidget(only);
+    QObject::connect(only,&QCheckBox::toggled,tree,update);
+    return layout;
+}
 void populateAnalysisPanels(QTreeWidget *chain,QTreeWidget *bottleneck,const QJsonObject &report,const ScheduleResult &result);
 inline void populateAnalysis(QTreeWidget *tree,const QJsonObject &report,const ScheduleResult &result){
     tree->clear();
@@ -38,11 +99,23 @@ inline void populateAnalysis(QTreeWidget *tree,const QJsonObject &report,const S
     new QTreeWidgetItem(head,{"材料需求 · 末级任务",coverage(scope["material_count"].toInt(-1),"material_activity_count")});
     new QTreeWidgetItem(head,{"模板生成关系",count("generated_dependency_count")});
     new QTreeWidgetItem(head,{"工程工作时段",scope["sessions"].isArray()?scope["sessions"].toVariant().toStringList().join("、"):QString("该版本未提供")});
+    auto *ranges=new QTreeWidgetItem(head,{"计算范围 · 末级任务，不含事件","对象数 / 关联任务 / 绑定任务 / 冲突任务"});
+    for(auto [key,label]:scopeNames.asKeyValueRange()){
+        const auto group=scope["scope"][key];
+        if(!group.isObject()){new QTreeWidgetItem(ranges,{label,"该版本未提供"});continue;}
+        const auto counts=QString("%1 / %2 / %3 / %4").arg(fmt(group["objects"]),fmt(group["linked"]),fmt(group["binding"]),fmt(group["blocked"]));
+        auto *branch=new QTreeWidgetItem(ranges,{label,counts,group["linked"].toInt()?"已关联":group["objects"].toInt()?"已声明未关联":"未建模"});
+        for(auto id:group["unused_ids"].toArray()){
+            auto *unused=new QTreeWidgetItem(branch,{"未关联",id.toString(),{},id.toString()});
+            unused->setData(3,Qt::UserRole,id.toString());
+        }
+    }
     head->setExpanded(true);
     auto *pending=new QTreeWidgetItem(tree,{"待排原因","每项按主因计一次"});
     auto *chain=new QTreeWidgetItem(tree,{"控制链 · 绑定约束","未计算 CPM 时差"});
     auto *issues=new QTreeWidgetItem(tree,{"冲突与原因","按证据逐条显示"});
     auto *review=new QTreeWidgetItem(head,{"变更检查 · 历史偏好，不锁定日期","预测减基线（毫秒）"});
+    review->setData(0,Qt::UserRole,"review");
     QMap<QString,QTreeWidgetItem *> reasons;
     QSet<QString> members;
     for(auto v:report["control_chain"].toObject()["task_ids"].toArray())members.insert(v.toString());
@@ -66,14 +139,20 @@ inline void populateAnalysis(QTreeWidget *tree,const QJsonObject &report,const S
                     resource.isEmpty()?c["material_id"].toString():resource,blockers.join("、"),
                     fmt(c["required"])+" / "+fmt(c["available"]),fmt(window["start"]),fmt(window["finish"])});
                 row->setData(0,Qt::UserRole,id);
-                row->setData(3,Qt::UserRole,resource);
+                row->setData(3,Qt::UserRole,resource.isEmpty()?c["material_id"].toString():resource);
             }
         };
         if(task["previous_plan"].isObject()){
             auto old=task.value("previous_plan"),next=task.value("forecast");
             auto *row=attach(review,"旧日期 → 新日期");
-            row->setText(6,fmt(old["start"])+" → "+fmt(next["start"])+" ("+fmt(old["start_delta_ms"])+")");
-            row->setText(7,fmt(old["finish"])+" → "+fmt(next["finish"])+" ("+fmt(old["finish_delta_ms"])+")");
+            auto start=old["start_delta_ms"],finish=old["finish_delta_ms"];
+            row->setData(1,Qt::UserRole,!start.isDouble() || !finish.isDouble() || start.toInteger()!=0 || finish.toInteger()!=0);
+            for(int col:{6,7}){
+                auto key=col==6?"start":"finish";
+                row->setData(col,Qt::UserRole,QDate::fromString(old[key].toString().left(10),Qt::ISODate));
+                auto label=fmt(old[key])+" → "+(task["pending"].toBool()?"待排":fmt(next[key]))+" ("+offsetLabel(col==6?start:finish)+")";
+                row->setText(col,label);row->setToolTip(col,label);
+            }
         }
         if(task["pending"].toBool()){
             auto reason=task["pending_reason"].toString();
@@ -96,6 +175,7 @@ inline void populateAnalysis(QTreeWidget *tree,const QJsonObject &report,const S
         evidence(issues,"conflicts");
     }
     new QTreeWidgetItem(head,{"活动 / 事件 / 汇总（全部）",QString("%1 / %2 / %3").arg(counts["activity"]).arg(counts["event"]).arg(counts["summary"])});
+    filterReview(tree);
     pending->setExpanded(true);
     chain->setExpanded(true);
     for(int i=0;i<tree->columnCount();++i){

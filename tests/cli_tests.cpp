@@ -31,6 +31,28 @@ class CliTests:public QObject {
         return businessResult(doc.object());
     }
 private slots:
+    void fieldCoverage(){
+        const QByteArray input="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"等待供料\" duration=4h crew_required=false\nT2 name=\"缺货\" duration=1h crew_required=false\n"
+            "T3 name=\"独立\" duration=1h crew_required=false\nT4 name=\"后继\" duration=1h crew_required=false\n"
+            "[DEPENDENCIES]\nT2 -> T4\n[MATERIALS]\nM1 name=\"未关联\" unit=件 opening=0 opening_at=2026-12-07T08:00\n"
+            "M2 name=\"到货\" unit=件 opening=0 opening_at=2026-12-07T08:00\nM3 name=\"缺货\" unit=件 opening=0 opening_at=2026-12-07T08:00\n"
+            "M4 name=\"充足\" unit=件 opening=5 opening_at=2026-12-04T08:00\n"
+            "[DELIVERIES]\nM2 quantity=2 unit=件 status=expected time=2026-12-08T08:00\n"
+            "[MATERIAL_DEMANDS]\nT1 M2 quantity=2 unit=件\nT2 M3 quantity=2 unit=件\nT3 M4 quantity=1 unit=件\n";
+        const auto r=call({"solve",save(path("scope.pfl"),input)},10);
+        auto m=r["summary"]["scope"]["material"];
+        QCOMPARE(m["objects"].toInt(),4);
+        QCOMPARE(m["linked"].toInt(),3);
+        QCOMPARE(m["binding"].toInt(),1);
+        QCOMPARE(m["blocked"].toInt(),1);
+        QCOMPARE(m["unused_ids"].toArray(),QJsonArray{"M1"});
+        QCOMPARE(r["tasks"][0]["scope"]["material"].toString(),"binding");
+        QCOMPARE(r["tasks"][1]["scope"]["material"].toString(),"blocked");
+        QCOMPARE(r["tasks"][2]["scope"]["material"].toString(),"linked");
+        QVERIFY(r["tasks"][1]["downstream"].toArray().contains("T4"));
+        QVERIFY(r["summary"]["forecast_finish"].isNull());
+    }
     void spaceCapacityThenHandover(){
         QByteArray body="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
             "T1 name=\"甲\" duration=4h crew_required=false\n[RESOURCES]\nS2 type=workface name=\"东\" capacity=1\n"

@@ -49,8 +49,13 @@ int main(int argc,char **argv){
     if(!cli.waitForFinished(10000))return 5;
     auto out=cli.readAllStandardOutput();
     if(args.first()=="compare"){
-        if(raw.contains("badLimits") || raw.contains("badVersion") || raw.contains("badMetric") || raw.contains("badStatus")){
+        if(raw.contains("legacyScope") || raw.contains("badLimits") || raw.contains("badVersion") || raw.contains("badMetric") || raw.contains("badStatus")){
             auto object=QJsonDocument::fromJson(out).object();
+            if(raw.contains("legacyScope"))for(auto key:{"baseline","alternative"}){
+                auto side=object[key].toObject();
+                auto summary=side["summary"].toObject();summary.remove("scope");
+                side["summary"]=summary;object[key]=side;
+            }
             if(raw.contains("badVersion"))object["result_schema_version"]=100;
             if(raw.contains("badLimits"))object["comparison_limits"]="invalid";
             if(raw.contains("badMetric"))object["finish_delta_ms"]="invalid";
