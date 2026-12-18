@@ -393,6 +393,7 @@ QMap<QString,Field> taskFields(const Activity &a){
         set("type",token(a.type));
         set("duration",QString::number(a.durationMinutes)+"min");
         set("noisy",a.noisy?"true":"false");
+        set("crew_required",a.crewRequired?"true":"false");
         set("independent_crew",a.independentCrew?"true":"false");
         set("spatial",token(a.spatialOccupancy));
         set("traffic_reduction",QString::number(a.trafficReduction,'g',17));
@@ -405,7 +406,6 @@ QMap<QString,Field> taskFields(const Activity &a){
                 set("unit",production.unit,true);
                 set("productivity",QString::number(production.unitsPerCrewHour,'g',17));
                 set("efficiency",QString::number(production.efficiency,'g',17));
-                set("crew_required",a.crewRequired?"true":"false");
             }
         }
         if(a.crewOccupancy==OccupancyMode::FullActivitySpan)set("crew_occupancy","full");
@@ -455,6 +455,7 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
     const bool split=!descendants.isEmpty() && std::all_of(descendants.begin(),descendants.end(),[&](int id){
         return tasks[id].name==before.name;
     });
+    const bool syncCrew=split && (changed("crew_required") || changed("independent_crew") || changed("type"));
     QMap<int,int> durations;
     if(splitTotal){
         if(!split)return fileError(path_,"下级任务已变化，请重新打开编辑窗口");
@@ -530,8 +531,8 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
                         else row.fields.remove(key);
                         touched=true;
                     }
-                    if(task.type!=before.type){
-                        row.fields.remove("crew_required");
+                    if(task.type!=before.type || (task.production.mode==DurationMode::QuantityDriven && before.production.mode!=task.production.mode)){
+                        row.fields["crew_required"]=fields["crew_required"];
                         touched=true;
                     }
                     if(!touched)continue;
@@ -555,13 +556,13 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
                 if(!descendantIds.contains(id))continue;
                 bool touched=false;
                 for(const QString &key:{"earliest","process","trade","name","notes","calendar","priority",
-                                        "type","noisy","independent_crew","spatial","traffic_reduction"}){
+                                        "type","noisy","crew_required","independent_crew","spatial","traffic_reduction"}){
                     if(!((key=="trade" && syncTrade) ||
+                        (syncCrew && (key=="crew_required" || key=="independent_crew")) ||
                         (changed(key) && (key=="earliest" || key=="process" || split))))continue;
-                    if(section=="EVENTS" && QStringList{"type","noisy","independent_crew","spatial","traffic_reduction"}.contains(key))continue;
+                    if(section=="EVENTS" && QStringList{"type","noisy","crew_required","independent_crew","spatial","traffic_reduction"}.contains(key))continue;
                     if(fields.contains(key))row.fields[key]=fields[key];
                     else row.fields.remove(key);
-                    if(key=="type")row.fields.remove("crew_required");
                     touched=true;
                 }
                 if(durations.contains(id)){
@@ -1071,8 +1072,51 @@ QVector<Diagnostic> ProjectDocument::append(const QString &section,const QString
     QString name=section=="TASKS"?"新增任务":section=="RESOURCES"?"新增资源":section=="DEPENDENCIES"?"新增依赖关系":"新增 "+section;
     return apply({0,bytes_,insertSections(bytes_,addition,newline),name});
 }
+QVector<Diagnostic> ProjectDocument::chainTasks(quint64 expected,const QVector<int> &ordered){
+    if(!input_ || revision_!=expected)return fileError(path_,"工程已更改，请重新选择任务");
+    QMap<int,QString> keys;
+    for(const auto &task:input_->model.tasks)keys[task.id]=activityId(task);
+    for(const auto &task:input_->model.tasks)if(task.parentId)keys.remove(*task.parentId);
+    QMap<int,QSet<int>> graph;
+    for(const auto &edge:input_->model.dependencies)graph[edge.predecessor].insert(edge.successor);
+    QVector<Change> changes;
+    for(int i=1;i<ordered.size();++i){
+        const int from=ordered[i-1],to=ordered[i];
+        if(!keys.contains(from) || !keys.contains(to))return fileError(path_,"请选择末级任务");
+        if(graph.value(from).contains(to))continue;
+        // Include inherited edges and earlier additions in this preview.
+        QVector<int> pending{to};
+        QMap<int,int> previous{{to,0}};
+        while(!pending.empty()){
+            const int node=pending.takeLast();
+            if(node==from){
+                QStringList cycle{keys[to]};
+                for(int id=from;id;id=previous.value(id))cycle.prepend(keys[id]);
+                return fileError(path_,"FS 关系循环："+cycle.join(" → "));
+            }
+            for(int next:graph.value(node))if(!previous.contains(next)){
+                previous[next]=node;
+                pending.append(next);
+            }
+        }
+        graph[from].insert(to);
+        Record r;
+        r.at.section="DEPENDENCIES";
+        r.fields["@id"].value=keys[from];
+        r.fields["@arrow"].value="->";
+        r.fields["@to"].value=keys[to];
+        r.fields["source"].value="manual";
+        changes.append(Change{{},r});
+    }
+    if(changes.empty())return {};
+    return applyChanges(expected,changes,"按顺序串联");
+}
 QVector<Diagnostic> ProjectDocument::addTask(int id,const QString &name){
-    return append("TASKS","T"+QString::number(id)+" name="+quote(name));
+    Activity task;
+    task.setCrewPolicy(Activity::CrewPolicy::None);
+    const auto fields=taskFields(task);
+    return append("TASKS","T"+QString::number(id)+" name="+quote(name)
+                  +" crew_required="+fields["crew_required"].value+" independent_crew="+fields["independent_crew"].value);
 }
 QVector<Diagnostic> ProjectDocument::addEquipment(int id,const QString &name){
     return append("RESOURCES","E"+QString::number(id)+" type=equipment name="+quote(name));

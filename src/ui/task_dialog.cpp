@@ -180,10 +180,14 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     crewRequirement_=new QLabel;crewRequirement_->setObjectName("crewRequirement");crewRequirement_->setWordWrap(true);crewRequirement_->setTextFormat(Qt::PlainText);
     crewRequirement_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
     crewRequirement_->setMinimumHeight(2*crewRequirement_->fontMetrics().lineSpacing()+8);
-    independentCrew_=new QCheckBox("不参与共享班组调度");independentCrew_->setObjectName("independentCrew");
-    independentCrew_->setChecked(task.independentCrew);
-    independentCrew_->setToolTip("勾选后，此任务不参与班组分配及班组资源计算");
-    connect(independentCrew_,&QCheckBox::toggled,this,[this]{updateType();});
+    crewPolicy_=new QComboBox;crewPolicy_->setObjectName("crewPolicy");
+    crewPolicy_->addItems({"无需共享班组","独立施工","共享班组"});
+    crewPolicy_->setCurrentIndex(int(task.crewPolicy()));
+    connect(crewPolicy_,&QComboBox::activated,this,[this]{policyChosen_=true;});
+    connect(crewPolicy_,&QComboBox::currentIndexChanged,this,[this]{updateProduction();});
+    advanced_=new QCheckBox("高级属性（工序、工种和班组）");
+    advanced_->setChecked(task.needsSharedCrew() || task.processTemplateId.has_value());
+    connect(advanced_,&QCheckBox::toggled,this,[this]{updateProduction();});
     applyTrade_=new QCheckBox("同步修改全部下级任务工种");applyTrade_->setVisible(summary_ && !splitSummary_);
     calendar_=new QComboBox;calendar_->setObjectName("taskCalendar");
     calendar_->addItem("按工作日历累计","working");calendar_->addItem("自然连续时间","elapsed");
@@ -255,7 +259,46 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);
     auto *layout=new QVBoxLayout(this);
     layout->addWidget(header);
+    auto *quick=addTaskForm(layout);
+    quick->addRow("任务名称 *",name_);
+    durationPanel_=new QWidget;
+    auto *row=new QHBoxLayout(durationPanel_);row->setContentsMargins(0,0,0,0);
+    row->addWidget(duration_,1);row->addWidget(durationUnit_);
+    quick->addRow(summary_?"下级任务合计工期":"工期",durationPanel_);
+    quickForm_=quick;
     layout->addWidget(categoryTabs_,1);
+    setTabOrder(name_,duration_);setTabOrder(duration_,durationUnit_);setTabOrder(durationUnit_,parent_);
+    name_->setFocus();
+    if(!summary_){
+        auto *shortcuts=new QHBoxLayout;
+        auto link=[&](QString title,int index){
+            auto *button=new QPushButton(title);button->setAutoDefault(false);
+            shortcuts->addWidget(button);
+            connect(button,&QPushButton::clicked,this,[this,index]{
+                categoryTabs_->setCurrentIndex(index);
+                if(index==0)advanced_->setChecked(true);
+            });
+            return button;
+        };
+        auto *relations=link("",4);
+        auto updateLinks=[this,relations]{
+            relations->setText(QString("前置 / 后继（%1）").arg(dependencyTree_->topLevelItemCount()));
+        };
+        connect(dependencyTree_->model(),&QAbstractItemModel::rowsInserted,relations,updateLinks);
+        connect(dependencyTree_->model(),&QAbstractItemModel::modelReset,relations,updateLinks);
+        updateLinks();
+        if(task.type!=pf::ActivityType::Milestone){
+            crewLink_=link(crewPolicy_->currentText(),0);
+            int spaces=0;
+            for(const auto &resource:task.resources)if(resource.servesAsWorkface())++spaces;
+            if(task.resources.size()>spaces)link(QString("资源 %1").arg(task.resources.size()-spaces),2);
+            if(spaces || conditionTree_->topLevelItemCount() || effectTree_->topLevelItemCount())link("作业面",3);
+            if(materialTree_->topLevelItemCount())link(QString("材料 %1").arg(materialTree_->topLevelItemCount()),5);
+            if(task.execution.status!=pf::ExecutionStatus::Unknown || task.execution.actualStart.isValid() || task.execution.actualFinish.isValid() || task.execution.remainingDurationMinutes)link("施工实绩",6);
+        }
+        shortcuts->addStretch();
+        layout->addLayout(shortcuts);
+    }
     layout->addWidget(buttons);
 
     for(auto *edit:QList<QLineEdit *>{quantity_,unit_,productivity_})
@@ -264,7 +307,12 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     connect(mode_,&QComboBox::currentIndexChanged,this,[this]{updateProduction();});
     connect(process_,&QComboBox::currentIndexChanged,this,[this]{updateProduction();});
     connect(calendar_,&QComboBox::currentIndexChanged,this,[this]{updateProduction();});
-    connect(type_,&QComboBox::currentIndexChanged,this,[this]{updateType();});
+    connect(type_,&QComboBox::currentIndexChanged,this,[this]{
+        if(!original_.id && !policyChosen_ && mode_->currentData()!="quantity")
+            crewPolicy_->setCurrentIndex(int(type_->currentData()=="logistics"?
+                pf::Activity::CrewPolicy::Shared:pf::Activity::CrewPolicy::None));
+        updateType();
+    });
     connect(eventStatus_,&QComboBox::currentIndexChanged,this,[this]{updateType();});
     connect(trade_,&QComboBox::currentTextChanged,this,[this]{updateType();});
     connect(spaces_,&QListWidget::itemChanged,this,[this]{if(!buildingRequirements_)rebuildRequirementTable();});
@@ -306,15 +354,23 @@ void TaskDialog::selectCategory(const QString &focus){
 void TaskDialog::buildBasicPage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
     basicForm_=addTaskForm(layout);
-    basicForm_->addRow("任务名称 *",name_);
+
     basicForm_->addRow("上级任务",parent_);
     basicForm_->addRow("活动类型",type_);
     basicForm_->addRow("事件状态",eventStatus_);
     basicForm_->addRow("事件时间",eventTime_);
+    if(!summary_){
+        auto *prerequisite=new QPushButton("选择前置任务（可选）");
+        prerequisite->setAutoDefault(false);
+        connect(prerequisite,&QPushButton::clicked,this,[this]{selectCategory("relations");addPrereq_->click();});
+        basicForm_->addRow("前置关系",prerequisite);
+        if(!original_.id)basicForm_->addRow(new QLabel("无依赖时允许并行，实际开始时间仍受资源和现场条件限制。"));
+    }
+    basicForm_->addRow(advanced_);
+    basicForm_->addRow("班组方式",crewPolicy_);
     basicForm_->addRow("所属工序",process_);
     basicForm_->addRow("工种",trade_);
     basicForm_->addRow("所需班组能力",crewRequirement_);
-    basicForm_->addRow(QString(),independentCrew_);
     basicForm_->addRow(QString(),applyTrade_);
     basicForm_->addRow("备注",notes_);
     categoryTabs_->addTab(page,"基本属性");
@@ -323,9 +379,8 @@ void TaskDialog::buildDurationPage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
     form_=addTaskForm(layout);layout->addStretch();
     form_->addRow("工期模式",mode_);
-    durationPanel_=new QWidget;auto *row=new QHBoxLayout(durationPanel_);row->setContentsMargins(0,0,0,0);
-    row->addWidget(duration_,1);row->addWidget(durationUnit_);
-    form_->addRow(summary_?"下级任务合计工期":"工期",durationPanel_);
+    quantityHint_=new QLabel("工程量驱动需要共享班组。应用前切回固定工期可恢复原选择。");
+    form_->addRow(quantityHint_);
     form_->addRow("工程量",quantity_);
     form_->addRow("单位",unit_);
     form_->addRow("单位 / 班组小时",productivity_);
@@ -336,6 +391,12 @@ void TaskDialog::buildDurationPage(){
     syncPreview_=new QLabel;syncPreview_->setObjectName("syncProcessPreview");syncPreview_->setWordWrap(true);syncPreview_->setTextFormat(Qt::PlainText);
     form_->addRow(QString(),syncPreview_);
     form_->addRow("时间类型",calendar_);
+    if(const auto input=options_.document?options_.document->snapshot():std::nullopt){
+        QStringList sessions;
+        for(const auto &session:input->model.calendar.sessions)
+            sessions<<session.first.toString("HH:mm")+"–"+session.second.toString("HH:mm");
+        form_->addRow("工程工作时段",new QLabel(sessions.join("、")+"（工日 480 分钟，自然日 1440 分钟）"));
+    }
     form_->addRow("排程优先级",priority_);
     form_->addRow("噪音限制",noisy_);
     auto *constraint=new QWidget;auto *constraintRow=new QHBoxLayout(constraint);constraintRow->setContentsMargins(0,0,0,0);
@@ -918,7 +979,7 @@ void TaskDialog::updateType() {
     }
     // Event rows: hide duration and inapplicable production rows.
     if(form_){
-        form_->setRowVisible(durationPanel_,!event);
+        quickForm_->setRowVisible(durationPanel_,!event && (!summary_ || splitSummary_));
         form_->setRowVisible(calendar_,!event);
         form_->setRowVisible(noisy_,!event);
     }
@@ -965,20 +1026,34 @@ void TaskDialog::updateProduction() {
         mode_->setEnabled(showProduction && !waiting);
         for(auto *w:QList<QWidget *>{quantity_,unit_,productivity_,efficiency_,syncProcess_})w->setEnabled(quantityMode);
         crewOccupancy_->setEnabled(usesCrew);
-        if(event && durationPanel_)form_->setRowVisible(durationPanel_,false);
-        else if(durationPanel_)form_->setRowVisible(durationPanel_,true);
         // Waiting keeps duration visible and natural-time note, other production rows hidden.
         if(waiting){
             form_->setRowVisible(mode_,false);
             for(auto *w:QList<QWidget *>{quantity_,unit_,productivity_,efficiency_,crewOccupancy_,syncProcess_,forecast_})form_->setRowVisible(w,false);
         }
     }
-    if(quantityMode && independentCrew_->isChecked()){
-        QSignalBlocker block(independentCrew_);independentCrew_->setChecked(false);
+    form_->setRowVisible(quantityHint_,canQuantity);
+    if(quantityMode && priorPolicy_<0){
+        priorPolicy_=crewPolicy_->currentIndex();
+        QSignalBlocker block(crewPolicy_);
+        crewPolicy_->setCurrentIndex(int(pf::Activity::CrewPolicy::Shared));
+    }else if(!quantityMode && priorPolicy_>=0){
+        QSignalBlocker block(crewPolicy_);
+        crewPolicy_->setCurrentIndex(priorPolicy_);
+        priorPolicy_=-1;
     }
-    const bool independentVisible=usesCrew && (!summary_ || splitSummary_);
-    independentCrew_->setVisible(independentVisible);
-    independentCrew_->setEnabled(independentVisible && !quantityMode);
+    if(crewLink_){
+        crewLink_->setVisible(usesCrew);
+        crewLink_->setText(crewPolicy_->currentText());
+    }
+    const bool shared=quantityMode || crewPolicy_->currentIndex()==int(pf::Activity::CrewPolicy::Shared);
+    const bool expanded=advanced_->isChecked();
+    basicForm_->setRowVisible(process_,expanded);
+    basicForm_->setRowVisible(trade_,expanded);
+    basicForm_->setRowVisible(crewRequirement_,expanded && usesCrew);
+    basicForm_->setRowVisible(crewPolicy_,expanded && usesCrew && (!summary_ || splitSummary_));
+    crewPolicy_->setEnabled(!quantityMode);
+    form_->setRowVisible(crewOccupancy_,usesCrew && showProduction && shared);
     const bool syncAvailable=quantityMode && process_->currentData().toInt()!=0;
     syncProcess_->setEnabled(syncAvailable);
     if(!syncAvailable){QSignalBlocker block(syncProcess_);syncProcess_->setChecked(false);}
@@ -1038,7 +1113,7 @@ void TaskDialog::updateProduction() {
     if(summary_ && !splitSummary_)crewRequirement_->setText(QStringLiteral("按各下级任务的班组设置排程。"));
     else if(waiting)crewRequirement_->setText(QStringLiteral("等待/养护活动不要求施工班组，按自然连续时间占用空间。"));
     else if(!usesCrew)crewRequirement_->setText(QStringLiteral("此活动类型不要求施工班组。"));
-    else if(independentCrew_->isChecked())crewRequirement_->setText(QStringLiteral("此任务不占用共享班组。"));
+    else if(!shared)crewRequirement_->setText(QStringLiteral("此任务不占用共享班组。"));
     else crewRequirement_->setText(QStringLiteral("排程器会自动选择具备“%1”能力的班组。").arg(trade_->currentText()));
 }
 bool TaskDialog::productionForecast(int &minutes,QString &message) const {
@@ -1071,8 +1146,10 @@ pf::Activity TaskDialog::task() const {
             t.calendar=original_.calendar;
         else t.calendar=pf::CalendarType::Elapsed;
     }
-    if(t.type!=original_.type || t.type==pf::ActivityType::Construction || t.type==pf::ActivityType::Logistics)
-        t.independentCrew=(t.type==pf::ActivityType::Construction || t.type==pf::ActivityType::Logistics) && independentCrew_->isChecked();
+    if(t.type==pf::ActivityType::Construction || t.type==pf::ActivityType::Logistics){
+        const auto policy=pf::Activity::CrewPolicy(crewPolicy_->currentIndex());
+        if(policy!=original_.crewPolicy())t.setCrewPolicy(policy);
+    }else if(t.type!=original_.type)t.setCrewPolicy(pf::Activity::CrewPolicy::None);
     if(editsSplitTotal() || (!summary_ && t.type!=pf::ActivityType::Milestone))
         t.durationMinutes=int(std::nearbyint(duration_->value()*durationFactor_));
     else if(!summary_)
@@ -1088,7 +1165,7 @@ pf::Activity TaskDialog::task() const {
             t.production.unit=unit_->text().trimmed();
             t.production.unitsPerCrewHour=QLocale::c().toDouble(productivity_->text().trimmed());
             t.production.efficiency=efficiency_->value();
-            t.crewRequired=true;t.independentCrew=false;
+            t.setCrewPolicy(pf::Activity::CrewPolicy::Shared);
             int minutes=0;QString message;
             const auto &old=original_.production;
             if(old.mode==t.production.mode && old.quantity==t.production.quantity && old.unit==t.production.unit &&
@@ -1305,7 +1382,7 @@ bool TaskDialog::commitEdits(bool closeAfter){
         return false;
     }
     if(!caps.crew && original_.type!=pf::activityType(type_->currentData().toString()) &&
-       (independentCrew_->isChecked() || crewOccupancy_->currentData()=="full")){
+       (crewPolicy_->currentIndex()==int(pf::Activity::CrewPolicy::Independent) || crewOccupancy_->currentData()=="full")){
         QMessageBox::warning(this,"类型不兼容","请先在原活动类型中调整班组占用设置。");
         return false;
     }
@@ -1333,7 +1410,11 @@ bool TaskDialog::commitEdits(bool closeAfter){
 void TaskDialog::adoptCommit(int assignedId){
     auto current=task();
     current.id=assignedId>0?assignedId:current.id;
+    if(const auto input=options_.document?options_.document->snapshot():std::nullopt)
+        for(const auto &saved:input->model.tasks)if(saved.id==current.id)current=saved;
     original_=current;
+    if(current.production.mode==pf::DurationMode::QuantityDriven)priorPolicy_=int(current.crewPolicy());
+    crewPolicy_->setCurrentIndex(int(current.crewPolicy()));
     provisionalOwner_=pf::text::activityId(current);
     if(options_.document)originalRows_=options_.document->records();
     pending_.clear();removedActualWork_.clear();reqDirty_.clear();

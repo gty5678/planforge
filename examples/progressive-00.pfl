@@ -1,0 +1,8 @@
+[FORMAT]
+version=1
+[PROJECT]
+start=2026-12-07T08:00
+[TASKS]
+T1 name="一层安装" duration=4h crew_required=false independent_crew=false
+T2 name="二层安装" duration=4h crew_required=false independent_crew=false
+T3 name="联合检查" duration=2h crew_required=false independent_crew=false

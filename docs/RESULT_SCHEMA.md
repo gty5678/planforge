@@ -26,6 +26,8 @@ input_sha256 为去除注释、工程名称、来源、编辑目录的规范 PFL
 
 ## 求解
 
+普通施工示例沿用结果契约 v1。无需共享班组或独立施工时，任务 crew_id 可为空，仍可有完整 forecast。旧 work 省略班组字段且空池时 validate 成功，solve 返回 10。检查 pending_task_ids、任务 pending_reason 和 NO_SKILLED_CREW。部分排程的 summary.forecast_finish 为 null，scheduled_subset_finish 只描述已排子集。新建策略不增加求解输出字段。
+
 - result_schema_version 和 input_format_version 为整数 1。status 为上表英文小写。publishable 仅 feasible、partial 为真，不触发保存。complete 取引擎 isComplete。project 含 name、start、data_date、objective。时间字符串遵循 PFL，缺值 null。site_timeline 保留引擎的原始文本数组，文本内时间可能带 UTC 容器标识。
 - summary 含 scheduled_leaf_count、pending_leaf_count（均含事件，不含汇总），scheduled_subset_finish 为所有已有日期的末级项最晚完成时间，含事实，空集为 null。forecast_finish 仅在 complete 时取该值。取消任务本身无预测。
 - tasks 按活动整数编号排序。每项有 id、name、kind（activity/event/summary）、execution_status、event_status、actual、forecast、summary_span、crew_id、productive_intervals、occupancy、material_reservations、pending、pending_reason、reason、historical_conflicts、violations。后两项为消息数组。无原因时空串。explain 只返回选中项，附 predecessors 数组，记录直接 FS 前序、lag_days、calendar 与 category；全局统计不变。

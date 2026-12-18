@@ -1,4 +1,5 @@
 #include "report_test.h"
+#include "planforge/text/project_document.h"
 #include "planforge/text/pfl.h"
 #include <QtTest>
 #include <QProcess>
@@ -30,6 +31,47 @@ class CliTests:public QObject {
         return businessResult(doc.object());
     }
 private slots:
+    void progressive(){
+        const QString root=QString(EXAMPLES_DIR);
+        const auto legacy=root+"../tests/fixtures/legacy-work.pfl";
+        QCOMPARE(call({"validate",legacy})["status"].toString(),"valid");
+        const auto pending=call({"solve",legacy},10);
+        QVERIFY(pending["tasks"][0]["pending_reason"].toString().contains("杂工"));
+        QCOMPARE(pending["search"]["attempt_conflicts"][0]["code"].toString(),"NO_SKILLED_CREW");
+        const auto parallel=root+"progressive-00.pfl",chain=root+"progressive-01.pfl";
+        const auto solve=[&](QByteArray body,int status=0){
+            return call({"solve",save(path("scenario.pfl"),body)},status);
+        };
+        const auto base=bytes(parallel);
+        const auto a=call({"solve",parallel});
+        QCOMPARE(a["summary"]["pending_leaf_count"].toInt(),0);
+        QCOMPARE(a["summary"]["forecast_finish"].toString(),"2026-12-07T12:00");
+        QCOMPARE(a["tasks"].toArray().size(),3);
+        for(const QJsonValue t:a["tasks"].toArray())QCOMPARE(t["forecast"]["start"].toString(),"2026-12-07T08:00");
+        const auto b=call({"solve",chain});
+        QCOMPARE(parse(bytes(chain)).input->model.dependencies.size(),2);
+        QCOMPARE(b["tasks"][0]["forecast"]["finish"].toString(),"2026-12-07T12:00");
+        QCOMPARE(b["tasks"][1]["forecast"]["finish"].toString(),"2026-12-07T17:00");
+        QCOMPARE(b["tasks"][2]["forecast"]["finish"].toString(),"2026-12-08T10:00");
+        const auto c=solve(base+"[DEPENDENCIES]\nT1 -> T3\nT2 -> T3\n");
+        QCOMPARE(c["tasks"][2]["forecast"]["start"].toString(),"2026-12-07T13:00");
+        QCOMPARE(c["tasks"][2]["forecast"]["finish"].toString(),"2026-12-07T15:00");
+        ProjectDocument calendar;
+        QVERIFY(calendar.open(save(path("calendar.pfl"),bytes(chain))).empty());
+        QVERIFY(calendar.replaceText(calendar.revision(),calendar.bytes()+"[CALENDAR_EXCEPTIONS]\n2026-12-08 working=false\n").empty());
+        const auto d=solve(calendar.bytes());
+        QCOMPARE(d["tasks"][2]["forecast"]["finish"].toString(),"2026-12-09T10:00");
+        QVERIFY(calendar.undo());
+        QCOMPARE(solve(calendar.bytes()).value("tasks")[2]["forecast"]["finish"].toString(),"2026-12-08T10:00");
+        const auto e=solve(QByteArray(base).replace(base.indexOf("false"),5,"true"),10);
+        QCOMPARE(e["pending_task_ids"].toArray(),QJsonArray{"T1"});
+        QCOMPARE(e["summary"]["scheduled_leaf_count"].toInt(),2);
+        QVERIFY(e["summary"]["forecast_finish"].isNull());
+        const auto friday=solve("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-11T16:00\n[TASKS]\n"
+                          "T1 name=\"施工\" duration=2h crew_required=false\nT2 name=\"养护\" type=wait calendar=elapsed duration=2h\n");
+        QCOMPARE(friday["tasks"][0]["forecast"]["finish"].toString(),"2026-12-14T09:00");
+        QCOMPARE(friday["tasks"][1]["forecast"]["finish"].toString(),"2026-12-11T18:00");
+    }
     void deliveryContract(){
         auto schema=call({"schema"});
         auto deliveries=schema["sections"].toObject().value("DELIVERIES").toObject();

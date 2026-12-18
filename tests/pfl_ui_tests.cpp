@@ -701,7 +701,7 @@ private slots:
         QVERIFY(doc.addTask(2,"二").empty());
         auto added=doc.bytes();
         QCOMPARE(added.count("[TASKS]"),2);
-        QVERIFY(added.contains("# last\r\nT2 name=\"二\"\r\n# next\r\n\n[RESOURCES]"));
+        QVERIFY(added.contains("# last\r\nT2 name=\"二\" crew_required=false independent_crew=false\r\n# next\r\n\n[RESOURCES]"));
         QCOMPARE(*doc.previousBytes(),base);
         QVERIFY(pf::ui::sourceDiff(base,added).contains("+ [TASKS]"));
         QVERIFY(doc.undo());QCOMPARE(doc.bytes(),base);
@@ -2783,6 +2783,80 @@ private slots:
             QCOMPARE(window->findChild<NetworkWidget *>("doubleArrow")->dayWidth(),width);
         }
     }
+    void progressiveCreation(){
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto path=dir.filePath("事件.pfl");
+        pf::text::ProjectDocument doc;
+        QVERIFY(pf::text::ProjectDocument::writeNewFile(path,"[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n").isEmpty());
+        std::unique_ptr<QMainWindow> window(pf::ui::createPflWindow(path));
+        QVERIFY(window);
+        window->show();
+        auto action=[&](const QString &text)->QAction *{
+            for(auto *item:window->findChildren<QAction *>())if(item->text()==text)return item;
+            return nullptr;
+        };
+        auto *create=action("新增同级任务");
+        auto *save=action("保存");
+        QVERIFY(create);
+        QVERIFY(save);
+        for(int i=0;i<3;++i){
+            QTimer::singleShot(0,[i]{
+                auto *form=QApplication::activeModalWidget();
+                auto *value=form->findChild<QDoubleSpinBox *>("durationValue");
+                auto *unit=form->findChild<QComboBox *>("durationUnit");
+                const bool visible=value->isVisible() && unit->isVisible() && value->value()==1 && unit->currentData()==480;
+                form->findChild<QLineEdit *>("taskName")->setText(QStringList{"一层安装","二层安装","联合检查"}[i]);
+                unit->setCurrentIndex(unit->findData(60));value->setValue(i==2?2:4);
+                form->findChild<QPushButton *>("saveTask")->click();
+                QVERIFY(visible);
+            });
+            create->trigger();
+        }
+        save->trigger();
+        QVERIFY(doc.open(path).empty());
+        QCOMPARE(doc.snapshot()->model.tasks.size(),3);
+        QCOMPARE(doc.bytes().count("crew_required=false"),3);
+        QCOMPARE(doc.bytes().count("independent_crew=false"),3);
+        QCOMPARE(doc.snapshot()->model.tasks.last().durationMinutes,120);
+        QVERIFY(doc.snapshot()->model.dependencies.empty());
+        auto *tree=window->findChild<QTreeWidget *>("taskTree");
+        tree->sortItems(0,Qt::AscendingOrder);
+        const auto parallel=doc.bytes();
+        auto links=[&](bool remove,bool cancel){
+            QTimer::singleShot(0,[=]{
+                auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                auto *list=form->findChild<QListWidget *>();
+                for(int i=0;i<list->count();++i)list->item(i)->setCheckState(Qt::Checked);
+                form->accept();
+                QTimer::singleShot(0,[=]{
+                    auto confirm=[=]{
+                        auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                        QVERIFY(box);
+                        box->button(cancel?QMessageBox::Cancel:QMessageBox::Ok)->click();
+                    };
+                    if(!remove){confirm();return;}
+                    auto *edges=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                    auto *choices=edges->findChild<QListWidget *>();
+                    QCOMPARE(choices->count(),2);
+                    choices->item(0)->setCheckState(Qt::Checked);
+                    edges->accept();
+                    QTimer::singleShot(0,confirm);
+                });
+            });
+            action(remove?"取消串联":"按顺序串联")->trigger();
+            save->trigger();
+            QVERIFY(doc.open(path).empty());
+        };
+        links(false,true);QCOMPARE(doc.bytes(),parallel);
+        links(false,false);QCOMPARE(doc.snapshot()->model.dependencies.size(),2);
+        const auto linked=doc.bytes();
+        links(true,false);QCOMPARE(doc.snapshot()->model.dependencies.size(),1);
+        action("撤销")->trigger();save->trigger();QVERIFY(doc.open(path).empty());QCOMPARE(doc.bytes(),linked);
+        action("撤销")->trigger();save->trigger();QVERIFY(doc.open(path).empty());QCOMPARE(doc.bytes(),parallel);
+    }
     void nativeEventForm(){
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -2870,7 +2944,7 @@ private slots:
             dialog->findChild<QLineEdit *>("taskName")->setText("设备检查（东侧）");
             dialog->findChild<QComboBox *>("taskTrade")->setEditText("安装工");
             dialog->findChild<QSpinBox *>("taskPriority")->setValue(82);
-            dialog->findChild<QCheckBox *>("independentCrew")->setChecked(true);
+            dialog->findChild<QComboBox *>("crewPolicy")->setCurrentIndex(1);
             dialog->findChild<QCheckBox *>("taskNoisy")->setChecked(true);
             dialog->findChild<QPlainTextEdit *>("taskNotes")->setPlainText("通知现场班组\n准备检查记录");
             dialog->findChild<QCheckBox *>("earliestEnabled")->setChecked(true);
@@ -3092,7 +3166,7 @@ private slots:
             if(!crewWide || !durationWide)dialog->reject();
             QVERIFY(crewWide);
             QVERIFY(durationWide);
-            QVERIFY(!dialog->findChild<QCheckBox *>("independentCrew")->isEnabled());
+            QVERIFY(!dialog->findChild<QComboBox *>("crewPolicy")->isEnabled());
             auto *sync=dialog->findChild<QCheckBox *>("taskSyncProcess");
             QVERIFY(sync->isEnabled());
             sync->setChecked(true);

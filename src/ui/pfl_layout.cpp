@@ -378,6 +378,28 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     edit->setObjectName("editTaskAction");
     bar->insertActions(bar->actions().first(),{sibling,child,edit,remove});
 
+    auto *relations=history->addMenu("任务关系");
+    for(bool unlink:{false,true}){
+        auto *action=relations->addAction(unlink?"取消串联":"按顺序串联",this,[this,run,unlink]{
+            if(activePage!="tasks"){statusBar()->showMessage("请先切换到任务表",4000);return;}
+            run([&]{
+                QVector<int> visible;
+                QTreeWidgetItemIterator it(rows,QTreeWidgetItemIterator::NotHidden);
+                for(;*it;++it){
+                    auto *ancestor=(*it)->parent();
+                    while(ancestor && ancestor->isExpanded() && !ancestor->isHidden())ancestor=ancestor->parent();
+                    if(!ancestor)visible<<(*it)->data(0,Qt::UserRole).toInt();
+                }
+                forms::orderedLinks(this,doc,visible,unlink);
+            },true);
+        });
+        bar->addAction(action);
+    }
+    for(bool reverse:{false,true})
+        relations->addAction(reverse?"并行组 → 共同后继":"共同前置 → 并行组",this,[this,run,reverse]{
+            run([&]{forms::batchLinks(this,doc,reverse);});
+        });
+
     // Legacy/advanced record actions are kept under Tools for CRUD and source locating.
     auto *advancedRecords=tools->addMenu("高级工程记录");
     advancedRecords->addAction("查看工程记录",this,[this]{openAdvancedRecords();});
@@ -700,6 +722,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         QStringList names;
         for(const auto &key:defaults.order)if(defaults.visible.contains(key))names<<taskColumnByKey(key)->title;
         QMessageBox::information(this,"PFL 工程",
+            "新建固定工期施工任务只需名称和工期，默认无需共享班组。旧 PFL 省略班组字段时施工和物流仍需共享班组。无依赖时允许并行；在排程 → 任务关系中串联、解除手工关系或建立并行组。\n\n"
             "先打开或新建工程。主窗口八个工作区：任务、进度图（横道图/双代号/单代号内部切换）、资源（班组/设备/资源日历/工作区间/材料）、工序库、空间与路径、现场、分析（含只读结果历史）和 PFL 源码；高级工程记录在“工具 → 高级工程记录”。\n\n"
             "任务表默认显示"+names.join("、")+"。点击表头排序，编号按事件、任务分组后按数字排序。列设置可显示计划顺序，恢复默认会重置顺序、可见性和宽度。工期按工日（480 分钟）/自然日（1440 分钟）/小时/分钟显示；工程量模式读取领域公式，汇总、未记录和未计算不推断。\n\n"
             "任务属性按分类页签组织：“应用”提交到内存并保持窗口，“应用并关闭”成功后关闭，“取消”丢弃未应用修改，只有“保存”写盘；跨分类修改为一次事务、一次撤销。列表管理器逐项提交，关闭前提示已保留修改或未提交草稿。\n\n"

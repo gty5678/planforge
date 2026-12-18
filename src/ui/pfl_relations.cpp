@@ -3,10 +3,90 @@
 
 namespace pf::ui {
 using namespace forms;
+void forms::orderedLinks(QWidget *parent,ProjectDocument &doc,const QVector<int> &visible,bool remove){
+    const auto input=doc.snapshot();
+    if(!input)return;
+    auto draft=doc;
+    const auto revision=doc.revision();
+    const QString title=remove?"取消串联":"按顺序串联";
+    Form selection(parent,title);
+    auto *list=new QListWidget;
+    list->setMinimumHeight(300);
+    list->setDragDropMode(QAbstractItemView::InternalMove);
+    QSet<int> parents;
+    QMap<int,QString> names;
+    for(const auto &task:input->model.tasks){
+        if(task.parentId)parents.insert(*task.parentId);
+        names[task.id]=activityId(task)+" "+task.name;
+    }
+    for(int id:visible)if(names.contains(id) && !parents.contains(id)){
+        auto *item=new QListWidgetItem(names[id],list);
+        item->setData(Qt::UserRole,id);
+        item->setFlags(item->flags() & ~Qt::ItemIsDropEnabled);
+        item->setCheckState(Qt::Unchecked);
+    }
+    selection.row("",new QLabel(remove?"勾选范围，下一步逐条确认手工关系。":"勾选任务，可拖动调整顺序。相邻任务添加零间隔 FS，已有关系保持原样。"));
+    selection.row("可见末级任务",list);
+    if(!selection.submit())return;
+    QVector<int> ids;
+    for(int i=0;i<list->count();++i)if(list->item(i)->checkState()==Qt::Checked)
+        ids<<list->item(i)->data(Qt::UserRole).toInt();
+    if(ids.size()<2){QMessageBox::information(parent,title,"请至少勾选两个任务。");return;}
+    QStringList notes;
+    if(!remove){
+        if(!checked(parent,draft.chainTasks(revision,ids)))return;
+    }else{
+        Form edges(parent,title);
+        auto *choices=new QListWidget;
+        choices->setMinimumHeight(240);
+        QSet<QString> selected;
+        for(const auto &task:input->model.tasks)if(ids.contains(task.id))selected.insert(activityId(task));
+        QVector<Record> manual;
+        for(const auto &r:draft.records()){
+            if(r.at.section!="DEPENDENCIES" || value(r,"source")!="manual")continue;
+            if(!selected.contains(value(r,"@id")) || !selected.contains(value(r,"@to")))continue;
+            QStringList detail{value(r,"@id")+" → "+value(r,"@to")};
+            for(auto [key,field]:r.fields.asKeyValueRange())if(!key.startsWith('@'))detail<<key+"="+field.value;
+            manual<<r;
+            auto *item=new QListWidgetItem(detail.join("  "),choices);
+            item->setCheckState(Qt::Unchecked);
+        }
+        if(manual.empty()){QMessageBox::information(parent,title,"范围内没有显式标记 source=manual 的关系。");return;}
+        edges.row("勾选要删除的关系",choices);
+        if(!edges.submit())return;
+        QVector<Change> changes;
+        for(int i=0;i<manual.size();++i)if(choices->item(i)->checkState()==Qt::Checked)
+            changes.append(Change{manual[i],{}});
+        if(changes.empty() || !checked(parent,draft.applyChanges(revision,changes,title)))return;
+        const auto after=draft.snapshot();
+        QMap<int,QString> keys;
+        for(const auto &task:after->model.tasks)keys[task.id]=activityId(task);
+        QMap<QString,QSet<QString>> graph;
+        for(const auto &edge:after->model.dependencies)graph[keys[edge.predecessor]].insert(keys[edge.successor]);
+        for(const auto &change:changes){
+            const auto from=value(*change.before,"@id"),to=value(*change.before,"@to");
+            QStringList pending{from};
+            QSet<QString> seen;
+            while(!pending.empty()){
+                auto key=pending.takeLast();
+                if(seen.contains(key))continue;
+                seen.insert(key);
+                for(const auto &next:graph.value(key))pending<<next;
+            }
+            if(seen.contains(to))notes<<from+" → "+to+" 仍有间接或派生关系";
+        }
+    }
+    if(draft.revision()==revision){QMessageBox::information(parent,title,"相邻任务已有关系，无需修改。");return;}
+    QMessageBox confirm(QMessageBox::Question,title,notes.join("\n")+"\n应用这些关系变更？",QMessageBox::Ok|QMessageBox::Cancel,parent);
+    previewDiff(confirm,doc.bytes(),draft.bytes());
+    confirm.setDefaultButton(QMessageBox::Cancel);
+    if(confirm.exec()==QMessageBox::Ok)acceptPreview(parent,doc,std::move(draft));
+}
 void forms::batchLinks(QWidget *parent,ProjectDocument &doc,bool reverse){
     auto input=doc.snapshot();
     if(!input)return;
     auto rev=doc.revision();
+    auto draft=doc;
     Form f(parent,reverse?"批量选择前置":"批量选择后继");
     auto *anchor=new QComboBox;
     auto *search=new QLineEdit;
@@ -27,6 +107,7 @@ void forms::batchLinks(QWidget *parent,ProjectDocument &doc,bool reverse){
     f.row(reverse?"后继":"前置",anchor);
     f.row("筛选",search);
     f.row("选择新关系",choices);
+    f.row("",new QLabel("并行组允许重叠，仍受已有关系、资源和现场条件限制。"));
     auto show=[&]{
         choices->clear();
         int fixed=anchor->currentData().toInt();
@@ -64,17 +145,26 @@ void forms::batchLinks(QWidget *parent,ProjectDocument &doc,bool reverse){
     f.choice(base,"calendar","日历",{"calendar_day","workday"},"calendar_day");
     f.choice(base,"category","类别",{"process","material","drawing","inspection","handover","legal","logistics"},"process");
     if(!f.submit())return;
+    QSet<int> group;
     QVector<Change> changes;
     for(int i=0;i<choices->count();++i)if(choices->item(i)->checkState()==Qt::Checked){
+        if(choices->item(i)->isHidden())continue;
+        group.insert(choices->item(i)->data(Qt::UserRole).toInt());
         auto r=base;
+        put(r,"source","manual");
         put(r,reverse?"@to":"@id",ids.value(anchor->currentData().toInt()));
         put(r,reverse?"@id":"@to",ids.value(choices->item(i)->data(Qt::UserRole).toInt()));
         changes.append(Change{{},r});
     }
     if(changes.empty())return;
-    auto draft=doc;
     if(!checked(parent,draft.applyChanges(rev,changes,"批量新增依赖关系")))return;
-    QMessageBox confirm(QMessageBox::Question,"批量关系","应用这些关系？",QMessageBox::Ok|QMessageBox::Cancel,parent);
+    QStringList internal;
+    for(const auto &edge:input->model.dependencies)
+        if(group.contains(edge.predecessor) && group.contains(edge.successor))
+            internal<<ids[edge.predecessor]+" → "+ids[edge.successor];
+    QString message="应用这些关系？";
+    if(!internal.empty())message+="\n保留组内已有依赖：\n"+internal.join("\n");
+    QMessageBox confirm(QMessageBox::Question,"批量关系",message,QMessageBox::Ok|QMessageBox::Cancel,parent);
     previewDiff(confirm,doc.bytes(),draft.bytes());
     confirm.setDefaultButton(QMessageBox::Cancel);
     if(confirm.exec()==QMessageBox::Ok)acceptPreview(parent,doc,std::move(draft));

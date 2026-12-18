@@ -43,6 +43,7 @@ public:
     QVector<Diagnostic> moveTask(int id,std::optional<int> parent,std::optional<int> before);
     int nextId(const QString &section) const;
     QVector<Diagnostic> create(const QString &path);
+    QVector<Diagnostic> chainTasks(quint64 expected,const QVector<int> &ordered);
     QVector<Diagnostic> addTask(int id,const QString &name);
     QVector<int> taskDescendants(int taskId) const;
     using RelatedPlan=std::function<QVector<Change>(const Document &)>;

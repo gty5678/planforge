@@ -98,7 +98,13 @@ private:
     QLabel *crewRequirement_;
     int durationFactor_=480;
     double initialTraffic_=1;
-    QCheckBox *noisy_,*earliestEnabled_,*applyTrade_,*independentCrew_;
+    QCheckBox *noisy_,*earliestEnabled_,*applyTrade_,*advanced_;
+    QFormLayout *quickForm_;
+    QComboBox *crewPolicy_;
+    QPushButton *crewLink_=nullptr;
+    QLabel *quantityHint_=nullptr;
+    int priorPolicy_=-1;
+    bool policyChosen_=false;
     QDateTimeEdit *earliest_;
     QDateTimeEdit *eventTime_;
     QPlainTextEdit *notes_;

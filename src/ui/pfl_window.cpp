@@ -341,6 +341,7 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
     const QSet<int> descendantIds(descendants.begin(),descendants.end());
     QSet<int> parents;
     Activity task;
+    task.setCrewPolicy(Activity::CrewPolicy::None);
     task.parentId=parentId;
     for(const auto &a:input->model.tasks){
         if(a.id==id)task=a;

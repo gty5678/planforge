@@ -5,6 +5,14 @@ using namespace pf;
 class CalendarTests:public QObject {
     Q_OBJECT
 private slots:
+    void progressiveCalendar(){
+        WorkCalendar calendar;
+        auto friday=civil(QDate(2026,12,11),QTime(16,0));
+        QCOMPARE(calendar.addMinutes(friday,120),civil(QDate(2026,12,14),QTime(9,0)));
+        QCOMPARE(calendar.dailyMinutes(),480);
+        auto monday=civil(QDate(2026,12,7),QTime(8,0));
+        QCOMPARE(calendar.addMinutes(monday,480),civil(monday.date(),QTime(17,0)));
+    }
     void physicalRemainderStartsOnClosedDataDate(){
         ProjectSettings settings;settings.statusDate=QDate(2026,11,8);settings.workSessions="07:30-12:00,13:00-17:00";
         auto calendar=settings.calendar();auto start=civil(settings.statusDate.addDays(-3),QTime(7,30));

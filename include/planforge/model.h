@@ -167,6 +167,14 @@ struct Activity {
 
     QVector<ResourceRequirement> requirements;
     QString displayName(bool summary = false) const;
+    enum class CrewPolicy { None, Independent, Shared };
+    CrewPolicy crewPolicy() const {
+        return independentCrew?CrewPolicy::Independent:crewRequired?CrewPolicy::Shared:CrewPolicy::None;
+    }
+    void setCrewPolicy(CrewPolicy policy){
+        crewRequired=policy!=CrewPolicy::None;
+        independentCrew=policy==CrewPolicy::Independent;
+    }
     bool needsSharedCrew() const { return crewRequired && !independentCrew; }
 };
 std::optional<int> forecastMinutes(const Activity &task);

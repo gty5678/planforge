@@ -14,6 +14,21 @@ class EngineTests:public QObject {
         Resource r;r.id=id;r.type=ResourceType::Crew;r.skills={"杂工"};return r;
     }
 private slots:
+    void progressiveCrewPolicies(){
+        auto a=task(1,240),b=task(2,240),c=task(3,120);
+        a.setCrewPolicy(Activity::CrewPolicy::Shared);
+        b.setCrewPolicy(Activity::CrewPolicy::Independent);
+        c.setCrewPolicy(Activity::CrewPolicy::None);
+        auto other=crew(1);other.skills={"木工"};
+        const auto monday=civil(QDate(2026,12,7),QTime(8,0));
+        ScheduleModel model{{a,b,c},{},monday};
+        model.availableResources=QVector<Resource>{other};
+        const auto result=SchedulingEngine::calculate(model,{});
+        QCOMPARE(result.pendingTaskIds.size(),1);
+        QVERIFY(result.pendingTaskIds.contains(1));
+        QCOMPARE(result.forecast.value(2).start,monday);
+        QCOMPARE(result.forecast.value(3).start,monday);
+    }
     void exhaustedBudgetAndCancellation(){
         ScheduleModel m{{task(1)},{},start};
         m.site.materials={{1,"砂","袋",start,2}};

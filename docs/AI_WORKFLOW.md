@@ -1,5 +1,30 @@
 # 用文件比较施工方案
 
+## 只知道名称和工期时
+
+从 [三项并行施工](../examples/progressive-00.pfl) 开始。新建普通固定工期任务时显式写出两个班组字段。修改旧任务时保留原值和省略状态，避免改变共享班组约束。
+
+```ini
+[FORMAT]
+version=1
+[PROJECT]
+start=2026-12-07T08:00
+[TASKS]
+T1 name="一层安装" duration=4h crew_required=false independent_crew=false
+T2 name="二层安装" duration=4h crew_required=false independent_crew=false
+T3 name="联合检查" duration=2h crew_required=false independent_crew=false
+```
+
+```sh
+planforge-cli validate examples/progressive-00.pfl --json
+planforge-cli solve examples/progressive-00.pfl --json
+planforge-cli solve examples/progressive-01.pfl --json
+```
+
+核对 pending_task_ids 为空，两次 summary.forecast_finish 应分别为 2026-12-07T12:00 和 2026-12-08T10:00。仅在用户明确先后关系时添加 FS。若 T1、T2 共同完成后检查，从并行示例添加 T1 → T3 和 T2 → T3。共享班组缺失时报告任务 ID 和工种，保留原约束。
+
+## 比较工程副本
+
 使用 planforge-cli --capabilities --json 检查构建。solve 和 present 请使用新的输出路径。分析已有结果可调用 present 跳过求解，见[命令示例与退出码](ENGINE_PROCESS_PROTOCOL.md)。
 
 GUI 和 CLI 可打开同一份 PFL。外部工具先在副本执行 validate、solve、compare，检查实绩和基准变化，经用户确认后替换工程。窗口同时监视文件和父目录，磁盘文本无效时保留最后有效版本。出现本地冲突可另存为新文件。使用原生保存可保留原注释位置。

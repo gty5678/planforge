@@ -141,6 +141,62 @@ void sameAfterRename(const Input &original,Input renamed,Symbol symbol,int next)
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void progressiveEdits(){
+        QTemporaryDir dir;
+        ProjectDocument doc;
+        const auto file=dir.filePath("tasks.pfl");
+        QVERIFY(ProjectDocument::writeNewFile(file,"[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n").empty());
+        QVERIFY(doc.open(file).empty());
+        for(int i=1;i<=3;++i)QVERIFY(doc.addTask(i,QString::number(i)).empty());
+        QVERIFY(!doc.snapshot()->model.tasks.first().needsSharedCrew());
+        auto before=doc.bytes();
+        auto stale=doc;
+        QVERIFY(stale.chainTasks(doc.revision(),{1,2}).empty());
+        QVERIFY(doc.replaceText(doc.revision(),before+"[RESOURCES]\nC1 type=crew name=\"木班\" skills=木工\n").empty());
+        QVERIFY(!doc.commitPreview(std::move(stale)));
+        QVERIFY(doc.undo());QVERIFY(doc.redo());
+        const auto withCrew=doc.snapshot();
+        for(const auto &task:withCrew->model.tasks)QVERIFY(!task.needsSharedCrew());
+        QVERIFY(withCrew->model.dependencies.empty());
+        QVERIFY(doc.undo());QCOMPARE(doc.bytes(),before);
+        auto preview=doc;
+        auto cycle=doc.chainTasks(doc.revision(),{1,2,3,1});
+        QVERIFY(!cycle.empty());
+        for(auto id:{"T1","T2","T3"})QVERIFY(cycle.first().message.contains(id));
+        QCOMPARE(doc.bytes(),before);QCOMPARE(doc.revision(),preview.revision());
+        QVERIFY(preview.chainTasks(doc.revision(),{1,2,3}).empty());
+        QCOMPARE(doc.bytes(),before);
+        QVERIFY(doc.commitPreview(std::move(preview)));
+        auto rev=doc.revision();auto linked=doc.bytes();
+        QVERIFY(doc.chainTasks(rev,{1,2,3}).empty());
+        QVERIFY(!doc.chainTasks(rev,{3,1}).empty());
+        QCOMPARE(doc.revision(),rev);QCOMPARE(doc.bytes(),linked);
+        QVERIFY(doc.replaceText(rev,linked+"[CALENDAR_EXCEPTIONS]\n2026-12-08 working=false\n").empty());
+        QVERIFY(doc.undo());QCOMPARE(doc.bytes(),linked);
+        QVERIFY(doc.undo());QCOMPARE(doc.bytes(),before);
+        QVERIFY(doc.redo());QCOMPARE(doc.bytes(),linked);
+        QVERIFY(doc.undo());
+        for(int i=0;i<3;++i){
+            auto task=doc.snapshot()->model.tasks[i];
+            task.crewRequired=i!=0;task.independentCrew=i==1;
+            QVERIFY(doc.editTask(task,{}).empty());
+        }
+        QVERIFY(doc.replaceText(doc.revision(),doc.bytes()+"\n[TASKS]\nT4 name=\"旧\"\nT5 name=\"旧独立\" crew_required=false independent_crew=true\n").empty());
+        const auto all=doc.snapshot()->model.tasks;
+        for(auto task:all){
+            task.name+="改";
+            QVERIFY(doc.editTask(task,{}).empty());
+        }
+        QVERIFY(doc.save().empty());QVERIFY(doc.open(file).empty());
+        auto normalized=parse(encode(*doc.snapshot()));QVERIFY(normalized.input);
+        const auto &tasks=normalized.input->model.tasks;
+        QCOMPARE(tasks.size(),5);
+        for(int i=0;i<5;++i){
+            QCOMPARE(tasks[i].crewRequired,i!=0 && i!=4);
+            QCOMPARE(tasks[i].independentCrew,i==1 || i==4);
+        }
+        for(auto line:doc.bytes().split('\n'))if(line.startsWith("T4 "))QVERIFY(!line.contains("crew_required"));
+    }
     void mergeBoundaries(){
         QByteArray a="a\nb\nc\nd\ne\n",l="A\nb\nc\nd\nE\n",r="A\nb\nC\nd\ne\n";
         QCOMPARE(*mergeLines(a,a,r),r);QCOMPARE(*mergeLines(a,l,a),l);QCOMPARE(*mergeLines(a,l,l),l);

@@ -214,6 +214,7 @@ inline bool confirmDisable(QWidget *parent,const ProjectDocument &doc,const QStr
 void removeTemplate(QDialog &,ProjectDocument &,const Record &);
 void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr,QString owner={},bool incoming=false,bool readOnly=false);
 void batchSite(QWidget *,ProjectDocument &,QString);
+void orderedLinks(QWidget *,ProjectDocument &,const QVector<int> &,bool);
 void batchLinks(QWidget *,ProjectDocument &,bool);
 void sequenceDialog(QWidget *,ProjectDocument &);
 }

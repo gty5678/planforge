@@ -148,6 +148,7 @@ QJsonObject languageSchema(){
             }
             if(s=="TASKS" && k=="mode")
                 p["requiresByValue"]=QJsonObject{{"quantity",QJsonObject{{"crew_required",true},{"independent_crew",false}}}};
+            if(s=="TASKS" && (k=="crew_required" || k=="independent_crew"))p["newFixedWorkValue"]="false";
             if(s=="TASKS" && k=="crew_required"){
                 p["defaultKind"]="expression";
                 p["defaultTrueForTypes"]=QJsonArray{"work","logistics"};
