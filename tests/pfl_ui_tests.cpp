@@ -3646,11 +3646,20 @@ private slots:
         const auto original=doc.bytes();
         QString preview,count,removed;
         auto run=[&](bool cancel){
-            QTimer::singleShot(0,[&]{
-                auto *f=qobject_cast<QDialog *>(QApplication::activeModalWidget());
-                auto *list=f->findChild<QListWidget *>();
-                auto *anchor=f->findChild<QComboBox *>();
-                auto *filter=f->findChild<QLineEdit *>();
+            int previews=0;
+            ModalSteps dialogs(QString("progressiveParallel reverse=%1 cancel=%2").arg(reverse).arg(cancel),[&](QDialog *f){
+                if(auto *box=qobject_cast<QMessageBox *>(f)){
+                    QVERIFY2(box->objectName()=="parallelPreview",qPrintable(box->text()));
+                    ++previews;
+                    preview=box->text();
+                    box->button(cancel?QMessageBox::Cancel:QMessageBox::Ok)->click();
+                    return;
+                }
+                QCOMPARE(f->objectName(),"parallelEditor");
+                auto *list=f->findChild<QListWidget *>("parallelChoices");
+                auto *anchor=f->findChild<QComboBox *>("parallelAnchor");
+                auto *filter=f->findChild<QLineEdit *>("parallelFilter");
+                QVERIFY(list && anchor && filter);
                 anchor->setCurrentIndex(anchor->findData(3));
                 for(int i=0;i<2;++i){
                     filter->setText(i?"二层":"一层");
@@ -3667,15 +3676,10 @@ private slots:
                     anchor->setCurrentIndex(anchor->findData(1));
                     for(auto *label:f->findChildren<QLabel *>())removed+=label->text();
                 }
-                QTimer::singleShot(0,[&]{
-                    auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-                    if(!box)return;
-                    preview=box->text();
-                    box->button(cancel?QMessageBox::Cancel:QMessageBox::Ok)->click();
-                });
                 f->accept();
             });
             p.trigger(reverse?"并行组 → 共同后继":"共同前置 → 并行组");
+            QCOMPARE(previews,1);
             p.trigger("保存");
             QVERIFY(doc.open(p.path).empty());
         };
@@ -3820,22 +3824,23 @@ private slots:
         QVERIFY(doc.replaceText(rev,linked).empty());
         QString prompt;
         int choices=-1;
-        QTimer::singleShot(0,[&]{
-            auto *f=qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            auto *list=f->findChild<QListWidget *>();
-            for(int i=0;i<3;++i)list->item(i)->setCheckState(Qt::Checked);
-            f->accept();
-            QTimer::singleShot(0,[&]{
-                auto *edges=qobject_cast<QDialog *>(QApplication::activeModalWidget());
-                auto *list=edges->findChild<QListWidget *>();
-                choices=list->count();
+        ModalSteps dialogs("progressiveDerivedLinks",[&](QDialog *d){
+            if(auto *box=qobject_cast<QMessageBox *>(d)){
+                QVERIFY2(box->objectName()=="chainPreview",qPrintable(box->text()));
+                prompt=box->text();box->button(QMessageBox::Ok)->click();
+                return;
+            }
+            auto *list=d->findChild<QListWidget *>();
+            QVERIFY(list);
+            if(d->objectName()=="chainTasks"){
+                QVERIFY(list->count()>=3);
+                for(int i=0;i<3;++i)list->item(i)->setCheckState(Qt::Checked);
+            }else{
+                QCOMPARE(d->objectName(),"chainEdges");
+                choices=list->count();QVERIFY(choices>0);
                 list->item(0)->setCheckState(Qt::Checked);
-                edges->accept();
-                QTimer::singleShot(0,[&]{
-                    auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-                    prompt=box->text();box->button(QMessageBox::Ok)->click();
-                });
-            });
+            }
+            d->accept();
         });
         pf::ui::forms::orderedLinks(nullptr,doc,{1,2,3,4},true);
         QCOMPARE(choices,1);QVERIFY(prompt.contains("T1 → T3 仍有间接或派生关系"));
@@ -3943,25 +3948,22 @@ private slots:
         save->trigger();QVERIFY(doc.open(path).empty());QCOMPARE(doc.bytes(),parallel);
         tree->sortItems(0,Qt::AscendingOrder);
         auto links=[&](bool remove,bool cancel){
-            QTimer::singleShot(0,[=]{
-                auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            ModalSteps dialogs("progressiveCreation links",[&](QDialog *form){
+                if(auto *box=qobject_cast<QMessageBox *>(form)){
+                    QVERIFY2(box->objectName()=="chainPreview",qPrintable(box->text()));
+                    box->button(cancel?QMessageBox::Cancel:QMessageBox::Ok)->click();
+                    return;
+                }
                 auto *list=form->findChild<QListWidget *>();
-                for(int i=0;i<list->count();++i)list->item(i)->setCheckState(Qt::Checked);
+                QVERIFY(list);
+                if(form->objectName()=="chainTasks"){
+                    for(int i=0;i<list->count();++i)list->item(i)->setCheckState(Qt::Checked);
+                }else{
+                    QVERIFY(remove);QCOMPARE(form->objectName(),"chainEdges");
+                    QCOMPARE(list->count(),2);
+                    list->item(0)->setCheckState(Qt::Checked);
+                }
                 form->accept();
-                QTimer::singleShot(0,[=]{
-                    auto confirm=[=]{
-                        auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-                        QVERIFY(box);
-                        box->button(cancel?QMessageBox::Cancel:QMessageBox::Ok)->click();
-                    };
-                    if(!remove){confirm();return;}
-                    auto *edges=qobject_cast<QDialog *>(QApplication::activeModalWidget());
-                    auto *choices=edges->findChild<QListWidget *>();
-                    QCOMPARE(choices->count(),2);
-                    choices->item(0)->setCheckState(Qt::Checked);
-                    edges->accept();
-                    QTimer::singleShot(0,confirm);
-                });
             });
             action(remove?"取消串联":"按顺序串联")->trigger();
             save->trigger();

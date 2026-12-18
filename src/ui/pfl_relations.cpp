@@ -291,7 +291,7 @@ void forms::orderedLinks(QWidget *parent,ProjectDocument &doc,const QVector<int>
     auto draft=doc;
     const auto revision=doc.revision();
     const QString title=remove?"取消串联":"按顺序串联";
-    Form selection(parent,title);
+    Form selection(parent,title);selection.setObjectName("chainTasks");
     auto *list=new QListWidget;
     list->setMinimumHeight(300);
     list->setDragDropMode(QAbstractItemView::InternalMove);
@@ -318,7 +318,7 @@ void forms::orderedLinks(QWidget *parent,ProjectDocument &doc,const QVector<int>
     if(!remove){
         if(!checked(parent,draft.chainTasks(revision,ids)))return;
     }else{
-        Form edges(parent,title);
+        Form edges(parent,title);edges.setObjectName("chainEdges");
         auto *choices=new QListWidget;
         choices->setMinimumHeight(240);
         QSet<QString> selected;
@@ -360,6 +360,7 @@ void forms::orderedLinks(QWidget *parent,ProjectDocument &doc,const QVector<int>
     }
     if(draft.revision()==revision){QMessageBox::information(parent,title,"相邻任务已有关系，无需修改。");return;}
     QMessageBox confirm(QMessageBox::Question,title,notes.join("\n")+"\n应用这些关系变更？",QMessageBox::Ok|QMessageBox::Cancel,parent);
+    confirm.setObjectName("chainPreview");
     previewDiff(confirm,doc.bytes(),draft.bytes());
     confirm.setDefaultButton(QMessageBox::Cancel);
     if(confirm.exec()==QMessageBox::Ok)acceptPreview(parent,doc,std::move(draft));
@@ -373,6 +374,10 @@ void forms::batchLinks(QWidget *parent,ProjectDocument &doc,bool reverse){
     auto *anchor=new QComboBox;
     auto *search=new QLineEdit;
     auto *choices=new QListWidget;
+    f.setObjectName("parallelEditor");
+    anchor->setObjectName("parallelAnchor");
+    search->setObjectName("parallelFilter");
+    choices->setObjectName("parallelChoices");
     choices->setMinimumHeight(260);
     QMap<int,QString> ids;
     QSet<int> summaries;
@@ -494,6 +499,7 @@ void forms::batchLinks(QWidget *parent,ProjectDocument &doc,bool reverse){
     QString message="应用这些关系？\n"+endpoints.join("\n");
     if(!internal.empty())message+="\n保留组内已有依赖：\n"+internal.join("\n");
     QMessageBox confirm(QMessageBox::Question,"批量关系",message,QMessageBox::Ok|QMessageBox::Cancel,parent);
+    confirm.setObjectName("parallelPreview");
     previewDiff(confirm,doc.bytes(),draft.bytes());
     confirm.setDefaultButton(QMessageBox::Cancel);
     if(confirm.exec()==QMessageBox::Ok)acceptPreview(parent,doc,std::move(draft));

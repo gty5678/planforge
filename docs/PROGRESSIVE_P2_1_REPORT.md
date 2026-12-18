@@ -1,9 +1,10 @@
 # 渐进排程 P2.1 验证记录
 
-审核和本地起点为 main 的 b535e0f6e8df2e5aa92950c8ffec54390b9156e3。开始时工作区干净，未发现 AGENTS.md。候选为首次加入本报告的提交，可用以下命令取得实测版本。文档随代码一起提交，远端状态以该 SHA 对应的 [Actions 作业](https://github.com/gty5678/planforge/actions/workflows/build.yml) 为准。
+审核和本地起点为 main 的 b535e0f6e8df2e5aa92950c8ffec54390b9156e3。开始时工作区干净，未发现 AGENTS.md。首轮候选为首次加入本报告的提交，后续候选按本报告最后一次修改定位。可用以下命令取得对应版本。文档随代码一起提交，远端状态以该 SHA 对应的 [Actions 作业](https://github.com/gty5678/planforge/actions/workflows/build.yml) 为准。
 
 ~~~sh
 git log -1 --diff-filter=A --format=%H -- docs/PROGRESSIVE_P2_1_REPORT.md
+git log -1 --format=%H -- docs/PROGRESSIVE_P2_1_REPORT.md
 ~~~
 
 ## 七项核对
@@ -62,4 +63,8 @@ GUI 单组 CTest 1/1，54.09 秒。完整 CTest 10/10，0 失败，57.95 秒，�
 
 ## 远端验收边界
 
-本报告随候选首次推送，写入时该提交尚无远端运行结果。Windows Server 2022、macOS 15、Linux 和 Headless 待对应提交的 Actions 作业复核。仅在四项均成功后接受该候选，不使用前一版本结果替代。未进行实体显示器人工验收，未复现旧 CI 的具体阻塞位置。
+首轮候选 140c2a871e6db88f99281ea20d10f4ea9a686870 的 [Actions 50300781228](https://github.com/gty5678/planforge/actions/runs/50300781228) 中 Headless、macOS 和 Linux 成功，Windows 失败。Windows 的 diagnostics-windows-2022 中 LastTest.log 显示 progressiveParallel 耗时 300352 ms，GUI 进程累计 348686 ms。此时设备共享、释放顺序及完工预览所在的早期测试段已执行完毕。并行组在零延时回调中找不到消息框时会直接返回，使预览无人响应。日志没有调用栈，无法断言这是唯一原因。
+
+第二轮修改 tests/pfl_ui_tests.cpp 和 src/ui/pfl_relations.cpp，将并行组及串联、解除串联、派生关系预览切换到有界的窗口事件驱动。按对象名辨识每一步，断言每次并行操作确实触发一次预览。CMakeLists.txt 让 Windows GUI 测试程序保留控制台，便于 CTest 捕获逐项输出。扩展的本地定向测试 30/30 通过。第二轮 GUI 单组 1/1（54.03 秒），完整 CTest 10/10（57.95 秒）。高 DPI 离屏重复运行 progressiveParallel、progressiveDerivedLinks、progressiveCreation、releaseInSequence、sharedEquipmentAndRefinement、completionPreview 共十轮，每轮 15 通过、0 失败、0 跳过。以这次修订对应的完整四平台运行作为验收依据，提交时远端结果待验证。
+
+未进行实体显示器人工验收，未复现旧 CI 的具体阻塞位置。
