@@ -54,7 +54,7 @@ private slots:
         QCOMPARE(solve(midnight.left(midnight.indexOf("[REQUIREMENTS]")))["tasks"][0]["forecast"]["finish"].toString(),"2026-12-08T00:01");
         const auto task=solve(started)["tasks"][0].toObject();
         QCOMPARE(task["forecast"]["finish"].toString(),"2026-12-08T09:00");
-        for(auto entry:task["occupancy"].toArray())QVERIFY(entry["intervals"].toArray().isEmpty());
+        for(QJsonValue entry:task["occupancy"].toArray())QVERIFY(entry["intervals"].toArray().isEmpty());
         QCOMPARE(solve(QByteArray(started).replace("start phase_minutes=10","productive"))["tasks"][0]["forecast"]["finish"].toString(),"2026-12-09T09:00");
         auto partial=solve(planned,10);
         QCOMPARE(partial["status"].toString(),"partial");
