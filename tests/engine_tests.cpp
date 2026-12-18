@@ -14,6 +14,24 @@ class EngineTests:public QObject {
         Resource r;r.id=id;r.type=ResourceType::Crew;r.skills={"杂工"};return r;
     }
 private slots:
+    void installationCrews(){
+        auto a=task(1,240),b=task(2,240);a.trade=b.trade="安装";
+        a.setCrewPolicy(Activity::CrewPolicy::Shared);b.setCrewPolicy(Activity::CrewPolicy::None);
+        auto monday=civil(QDate(2026,12,7),QTime(8,0));
+        ScheduleModel m{{a,b},{},monday};
+        auto c=crew(1);c.skills={"安装"};c.enabled=false;
+        m.availableResources=QVector<Resource>{c};
+        QCOMPARE(SchedulingEngine::calculate(m,{}).pendingTaskIds.size(),1);
+        m.availableResources->first().enabled=true;
+        QCOMPARE(SchedulingEngine::calculate(m,{}).dates[1].finish.time(),QTime(12,0));
+        QVERIFY(!m.tasks[1].needsSharedCrew());
+        m.tasks[1].setCrewPolicy(Activity::CrewPolicy::Shared);
+        auto r=SchedulingEngine::calculate(m,{});
+        QVERIFY(r.dates[1].start!=r.dates[2].start);
+        c.id=2;c.enabled=true;m.availableResources->append(c);
+        r=SchedulingEngine::calculate(m,{});
+        for(int id:{1,2})QCOMPARE(r.dates[id].finish.time(),QTime(12,0));
+    }
     void progressiveCrewPolicies(){
         auto a=task(1,240),b=task(2,240),c=task(3,120);
         a.setCrewPolicy(Activity::CrewPolicy::Shared);

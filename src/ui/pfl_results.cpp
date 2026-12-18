@@ -69,7 +69,7 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
         if(!summary){
             double durationKey=-1;
             if(a.type!=ActivityType::Milestone){
-                if(a.production.mode==DurationMode::QuantityDriven){try{auto f=forecastMinutes(a);if(f)durationKey=*f;}catch(...){}}
+                if(usesProduction(a.production.mode)){try{auto f=forecastMinutes(a);if(f)durationKey=*f;}catch(...){}}
                 else durationKey=a.durationMinutes;
             }
             item->setData(2,Qt::UserRole+1,durationKey);

@@ -81,3 +81,9 @@ $text.Replace('status=planned time=2026-12-16T08:00','status=planned time=2026-1
 先查 [Schema v1 条件字段](LANGUAGE_SPEC.md#schema-v1-条件字段)，用 byStatus、exactlyOne、activeWhen 和 requiresByValue 选择适用字段。不要把默认表达式当成布尔字面量。生成后必须执行 `planforge-cli validate FILE --json`，并检查退出码和 diagnostics。通过校验后仍可能部分可排。
 
 桌面比较使用两份私有输入快照，外部文件变更后应重新比较。差值方向为外部减当前。只引用 CLI 返回的差值，保留 null 和限制原因。现场事实、数据日期或任务范围有变化时，不能将完工差直接解释为优化收益。大文件比较可取消，取消不会应用另一方案或改写历史。
+
+## 渐进排程 P1
+
+先核对 schema 的 TASKS.mode 枚举。用户只给出工程量和综合效率时还需确认单位与产量。独立估算使用 estimate，按每工日 8 小时换算成小时产量，普通新任务写明两个班组开关为 false。保留原有共享需求。改成 quantity 前确认单班组产量和工种。不要根据班组数量缩短工期。
+
+只对指定任务增加 REQUIREMENTS。先检查已有需求、资源编号、占用和历史引用。新增设备默认 capacity=1，需求 demand=1 occupancy=productive。不要把班组写成固定需求，也不要把资源顺延写成依赖。拆分先列出字段去向和资源归属，无法迁移的实绩、材料或派生关系应保留原文。用 validate、solve、explain 和 compare 检查变化，区分汇总跨度与子项工时合计。

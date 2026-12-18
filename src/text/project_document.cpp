@@ -399,8 +399,8 @@ QMap<QString,Field> taskFields(const Activity &a){
         set("traffic_reduction",QString::number(a.trafficReduction,'g',17));
         const auto &production=a.production;
         if(production.mode!=DurationMode::Fixed){
-            const bool quantity=production.mode==DurationMode::QuantityDriven;
-            set("mode",quantity?"quantity":"physical");
+            const bool quantity=usesProduction(production.mode);
+            set("mode",modes.at(int(production.mode)));
             if(quantity){
                 set("quantity",QString::number(production.quantity,'g',17));
                 set("unit",production.unit,true);
@@ -445,7 +445,7 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
     if(event && !resources.isEmpty())return fileError(path_,"请先取消勾选占用资源，再将任务改为事件");
     auto fields=taskFields(task);
     const auto originalFields=exists?taskFields(before):QMap<QString,Field>{};
-    if(exists && !convert && task.type!=before.type && before.production.mode==DurationMode::QuantityDriven &&
+    if(exists && !convert && task.type!=before.type && usesProduction(before.production.mode) &&
        task.type!=ActivityType::Construction && task.type!=ActivityType::Logistics)
         return fileError(path_,"请先在工程记录中调整生产模式，再更改活动类型");
     auto changed=[&](const QString &key){
@@ -710,6 +710,20 @@ void normalizeDependencySource(Record &row){
 }
 }
 QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minutes,SplitPolicy policy){
+    return splitImpl(parent,minutes,policy,{},false);
+}
+QVector<Diagnostic> ProjectDocument::refine(int parent,const QVector<Part> &parts,bool serial){
+    if(parts.size()<2)return fileError(path_,"请填写至少两个子任务");
+    QMap<int,int> durations;
+    for(int i=0;i<parts.size();++i){
+        if(parts[i].name.trimmed().isEmpty() || parts[i].minutes<5)return fileError(path_,"每个子任务需填写名称和至少五分钟工期");
+        durations[i]=parts[i].minutes;
+    }
+    return splitImpl(parent,durations,SplitPolicy::Whole,parts,serial);
+}
+QVector<Diagnostic> ProjectDocument::splitImpl(int parent,const QMap<int,int> &minutes,SplitPolicy policy,
+                                               const QVector<Part> &parts,bool serial){
+    const bool ordinary=!parts.empty();
     if(!input_ || minutes.empty())return fileError(path_,"请选择作业面");
     const QString task="T"+QString::number(parent);
     const auto &model=input_->model;
@@ -724,6 +738,18 @@ QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minut
     const Activity *parentTask=nullptr;
     for(const auto &a:model.tasks)if(a.id==parent){parentTask=&a;break;}
     if(!parentTask || parentTask->type==ActivityType::Milestone)return fileError(path_,"只能拆分施工任务");
+    if(ordinary){
+        if(parentTask->type!=ActivityType::Construction || parentTask->production.mode!=DurationMode::Fixed)
+            return fileError(path_,task+" 仅支持固定工期施工任务");
+        for(const auto &r:syntax_){
+            if(r.at.section=="TASKS" && r.fields.value("parent").value==task)return fileError(path_,task+" 已有子项");
+            if(r.at.entity!=task || r.at.section=="DEPENDENCIES" || r.at.section=="TASKS")continue;
+            if(r.at.section!="REQUIREMENTS" || r.fields.contains("release"))
+                return fileError(path_,task+" 无法迁移 "+r.at.section+" "+r.fields.value("@resource").value);
+        }
+    }
+    if(ordinary && (parentTask->processTemplateId || parentTask->workTemplateStepId || parentTask->templateInstanceId || parentTask->routeTemplateId))
+        return fileError(path_,task+" 已绑定工序、步骤、实例或路线，请先在模板管理中解除引用");
     if(parentTask->processTemplateId || parentTask->workTemplateStepId || parentTask->templateInstanceId ||
        parentTask->routeTemplateId || parentTask->execution.status!=ExecutionStatus::Unknown ||
        parentTask->production.mode!=DurationMode::Fixed || parentTask->previousDates ||
@@ -759,6 +785,7 @@ QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minut
     }
     QMap<int,int> newFaces;
     for(auto [face,duration]:minutes.asKeyValueRange()){
+        if(ordinary){newFaces[face]=duration;continue;}
         if(!faces.contains(face) || duration<5)return fileError(path_,"需要启用的作业面和至少五分钟工期");
         if(existingFaces.contains(face))continue;
         newFaces[face]=duration;
@@ -775,7 +802,7 @@ QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minut
         if(row.at.section=="TASKS")original=row;
         else if(row.at.section=="REQUIREMENTS"){
             const auto rid=row.fields.value("@resource").value;
-            if(workfaceKeys.contains(rid))
+            if(!ordinary && workfaceKeys.contains(rid))
                 return fileError(path_,"任务已绑定作业面，无法确定拆分后的继承关系，请先解除该资源需求");
             sharedRequirements.append(row);
         }else return fileError(path_,"请先处理关联的现场或基准记录");
@@ -784,6 +811,20 @@ QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minut
     if(!existingChildren.isEmpty() && !dependencyRows.isEmpty())
         return fileError(path_,"汇总任务不应作为关系端点，请重新打开工程");
     QVector<Change> changes;
+    if(ordinary){
+        QSet<QString> assigned,required;
+        for(const auto &part:parts)assigned.unite(part.resources);
+        for(const auto &r:sharedRequirements){
+            required.insert(r.fields.value("@resource").value);
+            changes.append(Change{r,{}});
+        }
+        if(assigned!=required)return fileError(path_,task+" 请明确分配所有原资源 "+QStringList(required.values()).join(","));
+        for(const auto &r:dependencyRows){
+            const auto source=r.fields.value("source").value;
+            if(source=="process_template" || source=="work_template" || source=="workface_flow" || source=="route_template")
+                return fileError(path_,task+" 请先处理派生关系 "+source);
+        }
+    }
     qint64 next=input_->locations.isEmpty()?0:input_->locations.lastKey();
     QVector<QString> newChildKeys;
     QMap<int,QString> childKeyById;
@@ -796,6 +837,7 @@ QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minut
         newChildKeys.append(child);
         childKeyById[childId]=child;
         Record row=original;
+        if(ordinary)row.fields["name"].value=parts[face].name.trimmed();
         row.at.section="TASKS";
         row.fields["@id"].value=child;
         row.fields["@id"].quoted=false;
@@ -811,8 +853,9 @@ QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minut
         requirement.at.entity=child;
         requirement.fields["@id"].value=child;
         requirement.fields["@resource"].value=faces.value(face);
-        changes.append(Change{{},requirement});
+        if(!ordinary)changes.append(Change{{},requirement});
         for(auto inherited:sharedRequirements){
+            if(ordinary && !parts[face].resources.contains(inherited.fields.value("@resource").value))continue;
             inherited.at.entity=child;
             inherited.fields["@id"].value=child;
             changes.append(Change{{},inherited});
@@ -825,6 +868,7 @@ QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minut
             if(outgoing==incoming)continue;
             bool firstTarget=true;
             for(const auto &child:newChildKeys){
+                if(serial && child!=(outgoing?newChildKeys.last():newChildKeys.first()))continue;
                 Record updated=row;
                 normalizeDependencySource(updated);
                 if(outgoing){
@@ -899,6 +943,8 @@ QVector<Diagnostic> ProjectDocument::split(int parent,const QMap<int,int> &minut
         }
         for(const auto &edge:inherited)changes.append(Change{{},dependencyRecord(edge)});
     }
+    if(serial)for(int i=1;i<newChildKeys.size();++i)
+        changes.append(Change{{},dependencyRecord({newChildKeys[i-1],newChildKeys[i]})});
     return applyChanges(revision_,changes,"拆分任务 T"+QString::number(parent));
 }
 QVector<Diagnostic> ProjectDocument::flow(int from,int to,int lagDays){

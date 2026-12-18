@@ -1,0 +1,6 @@
+[FORMAT]
+version=1
+[PROJECT]
+start=2026-12-07T08:00
+[TASKS]
+T1 name="墙面施工" mode=estimate quantity=200 unit="m²" productivity=5 efficiency=1 crew_required=false independent_crew=false

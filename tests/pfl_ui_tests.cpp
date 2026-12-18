@@ -98,6 +98,63 @@ struct ProgressiveWindow:ProgressiveSettings {
 class PflUiTests:public QObject {
     Q_OBJECT
 private slots:
+    void sharedEquipmentAndRefinement(){
+        ProgressiveWindow p;
+        const QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"施工\" duration=8h crew_required=false\nT2 name=\"验收\" duration=1h crew_required=false\n"
+            "[DEPENDENCIES]\nT1 -> T2 source=manual\n";
+        QVERIFY(p.open(base));
+        auto *tree=p.window.findChild<QTreeWidget *>("taskTree");
+        ProjectDocument doc;
+        for(int step:{0,1,2,3}){
+            tree->setCurrentItem(tree->findItems("T1",Qt::MatchExactly).first());
+            bool preview=false;
+            QTimer handle;
+            connect(&handle,&QTimer::timeout,&p.window,[&]{
+                auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if(!d)return;
+                if(auto *confirm=qobject_cast<QMessageBox *>(d)){
+                    preview=step==0 || confirm->text().contains(step==3?"17:00":"12:00");
+                    confirm->done(step==1?QMessageBox::Cancel:QMessageBox::Ok);
+                }else if(d->windowTitle()=="共用设备或作业面"){
+                    auto *list=d->findChild<QListWidget *>();
+                    list->item(1)->setCheckState(Qt::Checked);
+                    for(auto *line:d->findChildren<QLineEdit *>())if(line->text().isEmpty())line->setText("升降机");
+                    d->accept();
+                }else if(d->windowTitle()=="细化普通任务"){
+                    d->findChild<QPlainTextEdit *>()->setPlainText("甲,240\n乙,240");
+                    d->findChild<QCheckBox *>()->setChecked(step==3);
+                    d->accept();
+                }
+            });
+            handle.start(10);
+            p.trigger(step?"细化普通任务":"共用设备或作业面");
+            handle.stop();QVERIFY(preview);
+            p.trigger("保存");QVERIFY(doc.open(p.path).empty());
+            if(step==0)QCOMPARE(doc.bytes().count("occupancy=productive"),2);
+            else if(step==1)QCOMPARE(doc.bytes(),base);
+            else QCOMPARE(doc.snapshot()->model.tasks.size(),4);
+            if(step!=1){
+                p.trigger("撤销");p.trigger("保存");
+                QVERIFY(doc.open(p.path).empty());QCOMPARE(doc.bytes(),base);
+            }
+        }
+    }
+    void estimateEntry(){
+        ProgressiveWindow p;QVERIFY(p.open());
+        p.edit([](QDialog *form){
+            auto *mode=form->findChild<QComboBox *>("taskMode");
+            mode->setCurrentIndex(mode->findData("estimate"));
+            form->findChild<QLineEdit *>("taskQuantity")->setText("200");
+            form->findChild<QLineEdit *>("taskUnit")->setText("m²");
+            form->findChild<QComboBox *>("productionPeriod")->setCurrentIndex(1);
+            form->findChild<QLineEdit *>("taskProductivity")->setText("40");
+            form->findChild<QPushButton *>("applyTask")->click();
+        });
+        p.trigger("保存");ProjectDocument doc;QVERIFY(doc.open(p.path).empty());
+        auto a=doc.snapshot()->model.tasks.first();QVERIFY(!a.needsSharedCrew());
+        QCOMPARE(a.production.unitsPerCrewHour,5.0);QCOMPARE(a.durationMinutes,2400);
+    }
     void taskMoveKeepsRows(){
         QTemporaryDir dir;
         QString path=dir.filePath("move.pfl");

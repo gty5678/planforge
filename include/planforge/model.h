@@ -92,7 +92,10 @@ struct SiteConditions {
 QStringList stockLabels();
 QStringList spaceLabels();
 enum class ExecutionStatus { Unknown, NotStarted, InProgress, Suspended, Completed, Cancelled };
-enum class DurationMode { Fixed, QuantityDriven, Physical };
+enum class DurationMode { Fixed, QuantityDriven, Physical, Estimate };
+constexpr bool usesProduction(DurationMode mode){
+    return mode==DurationMode::QuantityDriven || mode==DurationMode::Estimate;
+}
 struct ProductionModel {
     DurationMode mode=DurationMode::Fixed;
     double quantity=0;

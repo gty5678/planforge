@@ -334,7 +334,14 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
             f.choice(r,"type","类别",{"crew","equipment","access","workface","inspector","resource"});
         }else f.row("类别",new QLabel(value(r,"type")));
         f.line(r,"capacity","容量",false,"1");
-        f.line(r,"skills","班组技能",true,"多个工种用英文逗号分隔");
+        auto *skills=f.line(r,"skills","班组技能",true,"多个工种用英文逗号分隔");
+        if(!original)if(auto *trade=parent->findChild<QComboBox *>("taskTrade")){
+            auto *type=f.findChild<QComboBox *>("type");
+            QObject::connect(type,&QComboBox::currentIndexChanged,&f,[type,trade,skills]{
+                if(type->currentData()=="crew" && skills->text().isEmpty())skills->setText(trade->currentText());
+                else if(type->currentData()!="crew" && skills->text()==trade->currentText())skills->clear();
+            });
+        }
         f.line(r,"crew_demand","班组需求量");
         f.flag(r,"enabled","启用",true);
         f.flag(r,"is_workface","兼作作业面");

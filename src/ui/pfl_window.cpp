@@ -227,7 +227,7 @@ void PflWindow::refresh(){
         item->setData(7,Qt::UserRole+1,a.trade);
         double durationKey=-1;
         if(!summary && a.type!=ActivityType::Milestone){
-            if(a.production.mode==DurationMode::QuantityDriven){try{auto f=forecastMinutes(a);if(f)durationKey=*f;}catch(...){} }
+            if(usesProduction(a.production.mode)){try{auto f=forecastMinutes(a);if(f)durationKey=*f;}catch(...){} }
             else durationKey=a.durationMinutes;
         }
         item->setData(2,Qt::UserRole+1,durationKey);
@@ -380,8 +380,23 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
     }
     TaskDialog dialog(options,task,this);
     auto showSchedule=[this,&dialog,&id]{
+        QMap<int,QString> resourceNames,taskKeys;
+        QStringList bound;
+        if(const auto snapshot=doc.snapshot()){
+            if(snapshot->model.availableResources)for(const auto &r:*snapshot->model.availableResources)
+                resourceNames[r.id]=text::resourceId(r)+" "+r.name;
+            for(const auto &a:snapshot->model.tasks){
+                taskKeys[a.id]=text::activityId(a);
+                for(const auto &r:a.resources){
+                    resourceNames[r.id]=text::resourceId(r)+" "+r.name;
+                    if(a.id==id)bound<<resourceNames[r.id];
+                }
+                if(a.id==id)for(const auto &q:a.requirements)bound<<resourceNames.value(q.resourceId);
+            }
+        }
+        const auto bindings=QString("已定义资源 %1 项，当前任务固定需求：%2").arg(resourceNames.size()).arg(bound.isEmpty()?"无":bound.join("、"));
         if(!current && !expiredSchedule){
-            dialog.setSchedule("未计算",{"尚未计算排程。点击“计算排程”后可查看预测日期、班组和待排原因。"});
+            dialog.setSchedule("未计算",{bindings,"尚未计算排程。点击“计算排程”后可查看预测日期、班组和待排原因。"});
             return;
         }
         const auto latest=doc.snapshot();
@@ -389,7 +404,7 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             dialog.setSchedule("已过期",{"工程已修改，原排程已过期。请重新计算排程。"});
             return;
         }
-        QStringList details{"排程结果状态：有效"};
+        QStringList details{"排程结果状态：有效",bindings};
         if(id){
             if(current->dates.contains(id)){
                 const auto span=current->dates[id];
@@ -399,9 +414,13 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
                 details<<QStringLiteral("班组：C%1").arg(current->crewAssignments[id]);
             if(current->pending.contains(id))details<<QStringLiteral("待排原因：")+current->pending[id];
             if(current->reasons.contains(id))details<<QStringLiteral("原因：")+current->reasons[id];
-            for(const auto &conflict:current->conflicts.value(id)){
-                QStringList blockers;for(int other:conflict.blockers)blockers<<QString::number(other);
-                details<<QStringLiteral("约束 %1：%2%3").arg(conflict.code,text::timestamp(conflict.window.start),
+            const auto occupied=current->occupancy.value(id);
+            for(int rid:occupied.keys())if(!occupied[rid].empty())details<<"预测占用："+resourceNames.value(rid);
+            auto evidence=current->conflicts.value(id);
+            for(const auto &cause:current->causes.value(id))if(cause.binding && cause.resourceId)evidence<<cause;
+            for(const auto &conflict:evidence){
+                QStringList blockers;for(int other:conflict.blockers)blockers<<taskKeys.value(other,QString::number(other));
+                details<<QStringLiteral("约束 %1：%2%3").arg((conflict.code=="CAPACITY"?QString("同一时段容量被占用"):conflict.code)+" "+resourceNames.value(conflict.resourceId),text::timestamp(conflict.window.start),
                     blockers.isEmpty()?QString():QStringLiteral("，阻塞任务 ")+blockers.join("、"));
             }
         }else{
@@ -419,15 +438,15 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
     };
     quint64 refreshedRevision=expected.revision;
     if(input->model.availableResources && options.descendants.empty() && task.type!=ActivityType::Milestone){
-        dialog.enableResourceCreation([&]{
+        dialog.enableResourceCreation([&](QString resourceKey){
             if(!valid())return;
             // Only the resource form can modify this preview. commitPreview checks its
             // session, single revision step and exact predecessor bytes.
             auto preview=doc;
-            manage(&dialog,preview,"RESOURCES","+");
+            manage(&dialog,preview,"RESOURCES",resourceKey);
             if(preview.revision()==expected.revision || !valid())return;
             if(!doc.commitPreview(std::move(preview))){
-                QMessageBox::warning(&dialog,"新增资源失败","工程版本已改变，请重新打开任务表单。");
+                QMessageBox::warning(&dialog,"提交资源失败","工程版本已改变，请重新打开任务表单。");
                 return;
             }
             expected=context();

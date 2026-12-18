@@ -31,6 +31,48 @@ class CliTests:public QObject {
         return businessResult(doc.object());
     }
 private slots:
+    void independentBindings(){
+        const QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[RESOURCES]\n"
+            "E1 type=equipment name=\"设备\"\nS2 type=workface name=\"场地\"\nC3 type=crew name=\"安装班\" skills=安装\n"
+            "[TASKS]\nT1 name=\"施工\" trade=安装 duration=4h crew_required=true\nT2 name=\"检查\" duration=1h crew_required=false\n"
+            "[DEPENDENCIES]\nT1 -> T2 source=manual\n[REQUIREMENTS]\n";
+        for(int count:{3,2,1,0}){
+            auto data=base;
+            if(count==0)data.replace("crew_required=true","crew_required=false");
+            if(count>=2)data+="T1 S2 occupancy=productive\n";
+            if(count>=3)data+="T1 E1 occupancy=productive\n";
+            const auto report=call({"solve",save(path("combo.pfl"),data)});
+            const auto first=report["tasks"][0];
+            QCOMPARE(first["bound_resource_ids"].toArray().size(),std::max(0,count-1));
+            QCOMPARE(first["occupancy"].toArray().size(),count);
+            QCOMPARE(first["crew_id"].isNull(),count==0);
+            QCOMPARE(report["tasks"][1]["forecast"]["start"].toString(),"2026-12-07T13:00");
+        }
+    }
+    void progressiveResources(){
+        auto run=[&](QByteArray b,int code=0){return call({"solve",save(path("p1.pfl"),b)},code);};
+        auto device=bytes(QString(EXAMPLES_DIR)+"progressive-03.pfl");
+        QVERIFY(parse(device).input->model.dependencies.empty());
+        for(int cap:{1,2,1}){
+            const auto report=run(QByteArray(device).replace("capacity=1","capacity="+QByteArray::number(cap)));
+            QCOMPARE(report.value("summary")["forecast_finish"].toString(),cap==1?"2026-12-07T17:00":"2026-12-07T12:00");
+            auto a=report["tasks"][0]["forecast"],b=report["tasks"][1]["forecast"];
+            if(cap==1)QVERIFY(a["finish"].toString()<=b["start"].toString() || b["finish"].toString()<=a["start"].toString());
+        }
+        QCOMPARE(run(device.left(device.indexOf("T2 E1"))).value("summary")["forecast_finish"].toString(),"2026-12-07T12:00");
+        auto excessive=QByteArray(device).replace("T1 E1 demand=1","T1 E1 demand=2");
+        run(excessive,11);
+        run(excessive+"[RESOURCE_CAPACITY]\nE1 2026-12-08 capacity=1\n",11);
+        run(QByteArray(device).replace("capacity=1","capacity=0"),11);
+        run(QByteArray(device).replace("T1 E1","T1 E2"),4);
+        QVERIFY(!parse(QByteArray(device).replace("T1 E1","T1 E2")).input);
+        auto estimate=bytes(QString(EXAMPLES_DIR)+"progressive-04.pfl");
+        for(auto e:{estimate,QByteArray(estimate).replace("efficiency=1","efficiency=0.8")}){
+            const auto r=run(e);
+            QCOMPARE(r.value("summary")["forecast_finish"].toString(),e==estimate?"2026-12-11T17:00":"2026-12-15T10:00");
+            QCOMPARE(run(encode(*parse(e).input))["tasks"],r["tasks"]);
+        }
+    }
     void progressiveRoundtrip(){
         auto file=save(path("policies.pfl"),bytes(QString(EXAMPLES_DIR)+"../tests/fixtures/legacy-work.pfl")+
             "T2 name=\"普通\" crew_required=false independent_crew=false\n"

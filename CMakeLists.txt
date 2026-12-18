@@ -59,6 +59,7 @@ if(PLANFORGE_BUILD_GUI)
     src/ui/pfl_calendar.cpp src/ui/pfl_history.cpp src/ui/pfl_forms.cpp src/ui/pfl_managers.cpp src/ui/pfl_catalog.cpp src/ui/pfl_relations.cpp
     src/ui/pfl_display.cpp src/ui/pfl_workspaces.cpp src/ui/pfl_navigation.cpp)
   qt_add_resources(planforge_pfl_ui pfl_help PREFIX "/pfl" FILES docs/LANGUAGE_SPEC.md examples/README.md
+    examples/progressive-03.pfl examples/progressive-04.pfl examples/progressive-05.pfl
     examples/minimal.pf examples/02-dependencies.pfl examples/03-crew-leveling.pfl
     examples/04-site-constraints.pfl examples/05-concrete-pour.pfl examples/construction.pf examples/native.pfl examples/coverage.pf)
   target_include_directories(planforge_pfl_ui PUBLIC src)

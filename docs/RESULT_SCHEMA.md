@@ -99,3 +99,16 @@ switches 按每个班组的预测开工时间和任务编号排序，取最小�
 search.requested 是请求策略，strategy 为入选候选的生成策略，selected_candidate 从 1 开始。fallback_reason 可为 no_baseline、incomplete、conflict_repair、alternate_strategy。finish_cost_ms 为相对本次已校验最快完整候选的自然毫秒代价。max_candidates、repair_depth、max_iterations、timeout_ms、horizon_days 是预算，elapsed_ms 是观察值。确定性比较忽略 elapsed_ms。
 
 compare 的 objective_deltas 与 finish_delta_ms 方向相同。全局比较受限时各差值为 null。objective_limits 单列指标受限原因，含基准、作业面口径或截止日不同及指标不适用。两侧保留绝对目标值和搜索状态。
+
+## 渐进排程 P1 的可选分析字段
+
+`solve` 和 `explain` 的 JSON v1 新增以下字段。历史结果可以缺省，二进制排程快照版本不变。
+
+| 字段 | 含义 |
+| --- | --- |
+| summary.defined_resource_ids | 工程资源编号数组，仅表示定义 |
+| tasks[].bound_resource_ids | 显式固定需求的资源编号数组，不含技能自动分配 |
+| tasks[].shared_crew_required | 布尔值，表示末级活动是否要求共享班组 |
+| tasks[].duration_mode | 普通末级活动的 fixed、physical、quantity 或 estimate |
+
+核对预测分配和占用请读 crew_id 和 occupancy，历史记录读 actual。待排查看 pending_reason、conflicts 及 blocking_tasks。容量竞争导致的顺延可在 driving_constraints 查看。estimate 的 forecast.remaining_minutes 为有效分钟。compare 通过规范化计划记录在 assumption_changes 中比较模式和产量等假设。

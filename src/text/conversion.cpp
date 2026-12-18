@@ -247,10 +247,14 @@ void activity(Reader &r,Activity &a,bool event){
     auto &p=a.production;
     p.mode=DurationMode(r.choice("mode",modes,0));
     a.durationMinutes=r.duration(a.calendar==CalendarType::Elapsed || p.mode==DurationMode::Physical);
-    if(p.mode==DurationMode::QuantityDriven){
+    if(usesProduction(p.mode)){
         p.quantity=r.number("quantity");p.unit=r.get("unit","",true);
         p.unitsPerCrewHour=r.number("productivity");p.efficiency=r.number("efficiency",1);
-        require(a.needsSharedCrew(),"工程量模式要求共享班组");
+        if(p.mode==DurationMode::Estimate){
+            require(a.type==ActivityType::Construction || a.type==ActivityType::Logistics,"估算仅用于施工或物流活动");
+            a.durationMinutes=forecastMinutes(a).value();
+        }
+        else require(a.needsSharedCrew(),"工程量模式要求共享班组");
     }
 }
 void resource(Reader &r,Resource &v){

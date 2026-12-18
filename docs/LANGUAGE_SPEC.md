@@ -21,7 +21,7 @@ UTF-8，可有首 BOM，LF 或 CRLF。最多 16 MiB、每行 65536 个 UTF-16 �
 |RESOURCES ID|name! 字符串，type! crew/equipment/workface/access/inspector/resource，capacity=1 非负，班组 crew_demand=1 正数，enabled=true，skills=[]，available_from? available_until? 日期，activation? deactivation? EV，is_workface=false，notes=""*|
 |RESOURCE_AVAILABILITY 资源 日期|available! 布尔|
 |RESOURCE_CAPACITY 资源 日期|capacity! 正整数，不隐式更改占用|
-|TASKS T|name! 字符串，parent? T，type=work/logistics/inspection/wait，duration=480min，mode=fixed/quantity/physical，仅 quantity 模式填写 quantity! 正数、unit! 非空、productivity! 正数（每小时）、efficiency=1，calendar=working/elapsed，trade=杂工，crew_required 默认 work 和 logistics 为 true，其余 false，independent_crew=false，crew_occupancy=productive/full，noisy=false，earliest? 时刻，priority=50 整数，sort_order=0 整数，manual_order=false*，spatial=reduce/normal/close，traffic_reduction=1 非负，notes=""*|
+|TASKS T|name! 字符串，parent? T，type=work/logistics/inspection/wait，duration=480min，mode=fixed/quantity/physical/estimate，quantity 和 estimate 模式填写 quantity! 正数、unit! 非空、productivity! 正数（每小时）、efficiency=1，calendar=working/elapsed，trade=杂工，crew_required 默认 work 和 logistics 为 true，其余 false，independent_crew=false，crew_occupancy=productive/full，noisy=false，earliest? 时刻，priority=50 整数，sort_order=0 整数，manual_order=false*，spatial=reduce/normal/close，traffic_reduction=1 非负，notes=""*|
 |EVENTS EV|name、parent、earliest、priority、sort_order、manual_order、notes、calendar、trade 同任务；status=derived/pending/planned/occurred，time? 时刻，仅后两者必填。工期恒零|
 |DEPENDENCIES 活动 -> 活动|仅 FS，lag_days=0 非负且至多 3650000，calendar=calendar_day/workday，category=process/material/drawing/inspection/handover/legal/logistics*，source=manual/process_template/work_template/workface_flow/route_template*|
 |REQUIREMENTS T 资源|demand=1 正数，occupancy=full/productive/start/finish/until_release，首尾模式须 phase_minutes 正整数，释放模式须 release EV|
@@ -111,3 +111,13 @@ P2.1 保持 `schema_version=1` 和已有的字符串默认值表示。读取方�
 |quoted、quoting|quoted 为 true 时必须加双引号。quoting 为 optional 时允许不含空白的裸标签。skills 的空列表写作未加引号的 []。|
 
 PROCESSES 出现 productivity 时要求 unit，允许 efficiency。RESOURCES 的 crew_demand 仅适用于 crew。REQUIREMENTS 的 start 和 finish 要求 phase_minutes，until_release 要求 release。EVENTS 的 planned 和 occurred 必须有 time，其他状态禁用 time。完整的引用解析、时间顺序和领域校验以 `planforge-cli validate FILE --json` 为准。
+
+## 独立工程量估算（PFL v1 可选扩展）
+
+`TASKS.mode=estimate` 使用现有四个字段。示例见 [progressive-04.pfl](../examples/progressive-04.pfl)。
+
+- `quantity` 和 `productivity` 为有限正数，`unit` 非空，`efficiency` 在 (0,1] 内，默认 1。产量是每有效小时的综合产量。每工日 40 m² 按 8 小时换算，文件保存 `productivity=5`。
+- 预计有效分钟为 `ceil((quantity - completed) × 60 / (productivity × efficiency))`。手填剩余分钟优先。已开工但没有已完量或剩余分钟时不推测进度，零余量也不会自动登记完工。
+- `duration` 可省略。规范化写出由总工程量推算的分钟快照，排程只使用生产率公式或实绩覆盖。有效分钟按工作日历安排，日历时长变化不会改变小时产量。
+- 普通新建估算显式写 `crew_required=false independent_crew=false`。旧的字段缺省规则继续适用。需要共享班组时写 true/false，班组数量不改变单项估算。旧 `quantity` 仍按一个匹配班组的小时产量计算，不能关闭共享班组。
+- 格式版本仍为 1，没有新增工程字段。旧读取器会拒绝未知的 estimate 枚举值。使用旧版本协作前先另存副本，核对实绩、工种及产量，再决定是否转为固定工期。转换会丢失估算假设。

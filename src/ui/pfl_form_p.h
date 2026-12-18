@@ -51,7 +51,7 @@ inline QString displayValue(QString token){
             {"logistics","物流"},{"material","材料"},{"drawing","图纸"},{"handover","移交"},{"legal","手续"},
             {"unknown","未知"},{"not_started","未开始"},{"in_progress","施工中"},{"suspended","暂停"},
             {"completed","已完成"},{"cancelled","已取消"},{"pending","待发生"},{"expected","预计"},
-            {"received","已到货"},{"fixed","固定工期"},{"quantity","工程量驱动"},{"physical","物理时间"},
+            {"received","已到货"},{"fixed","固定工期"},{"quantity","工程量驱动"},{"physical","物理时间"},{"estimate","独立估算"},
             {"productive","工作区间"},{"start","开始阶段"},{"finish","结束阶段"},{"full","全程"},
             {"until_release","直到释放"},{"true","是"},{"false","否"},{"","未设置"},
             {"working","工作日历"},{"elapsed","自然连续"},{"work","施工"},{"wait","等待"},
@@ -214,6 +214,8 @@ inline bool confirmDisable(QWidget *parent,const ProjectDocument &doc,const QStr
 void removeTemplate(QDialog &,ProjectDocument &,const Record &);
 void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr,QString owner={},bool incoming=false,bool readOnly=false);
 void batchSite(QWidget *,ProjectDocument &,QString);
+void shareEquipment(QWidget *,ProjectDocument &,int);
+void refineTask(QWidget *,ProjectDocument &,int);
 void orderedLinks(QWidget *,ProjectDocument &,const QVector<int> &,bool);
 void batchLinks(QWidget *,ProjectDocument &,bool);
 void sequenceDialog(QWidget *,ProjectDocument &);

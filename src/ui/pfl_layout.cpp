@@ -545,6 +545,18 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     organize->setObjectName("organizeMenu");
     bar->addAction(organize->menuAction());
     qobject_cast<QToolButton *>(bar->widgetForAction(organize->menuAction()))->setPopupMode(QToolButton::InstantPopup);
+    for(bool refine:{false,true}){
+        auto *action=organize->addAction(refine?"细化普通任务":"共用设备或作业面",this,[this,run,refine]{
+            if(activePage!="tasks" || !rows->currentItem())return;
+            int id=rows->currentItem()->data(0,Qt::UserRole).toInt();
+            run([this,id,refine]{
+                if(activePage!="tasks" || rows->currentItem()!=taskRows.value(id))return;
+                if(refine)forms::refineTask(this,doc,id);
+                else forms::shareEquipment(this,doc,id);
+            },true);
+        });
+        rows->addAction(action);
+    }
     auto *split=organize->addAction(actionIcon("split"),"按作业面拆分",this,[=,this]{
         if(activePage!="tasks" || !rows->currentItem())return;
         auto id=rows->currentItem()->data(0,Qt::UserRole).toInt();

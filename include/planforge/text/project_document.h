@@ -65,6 +65,8 @@ public:
     QVector<Diagnostic> updateRecord(int index,const Record &record);
     QVector<Diagnostic> insertRecord(const Record &record);
     QVector<Diagnostic> removeRecord(int index);
+    struct Part {QString name;int minutes;QSet<QString> resources{};};
+    QVector<Diagnostic> refine(int parent,const QVector<Part> &parts,bool serial);
     QVector<Diagnostic> split(int parent,const QMap<int,int> &minutes,
                               SplitPolicy policy=SplitPolicy::Whole);
     QVector<Diagnostic> flow(int from,int to,int lagDays);
@@ -90,6 +92,8 @@ public:
     std::optional<Input> snapshot() const { return input_; }
 
 private:
+    QVector<Diagnostic> splitImpl(int parent,const QMap<int,int> &minutes,SplitPolicy policy,
+                                  const QVector<Part> &parts,bool serial);
     static QVector<Diagnostic> fileError(const QString &path,const QString &message);
     QVector<Diagnostic> writeBaseline(const Input &baseline);
     struct Edit {

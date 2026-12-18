@@ -246,10 +246,11 @@ QString formatTaskDuration(const pf::Activity &task,const ScheduleResult *result
     if(task.type==pf::ActivityType::Waiting)
         kind=QStringLiteral("等待/养护按自然连续时间");
     QString text;
-    if(task.production.mode==pf::DurationMode::QuantityDriven){
+    if(usesProduction(task.production.mode)){
         try{
             const auto &p=task.production;
-            lines<<QStringLiteral("工程量 %1 %2；单位/班组小时 %3 %2；效率 %4")
+            lines<<(p.mode==pf::DurationMode::Estimate?"综合产量估算":"单班组产量");
+            lines<<QStringLiteral("工程量 %1 %2；每有效小时产量 %3 %2；效率 %4")
                 .arg(QString::number(p.quantity,'g',12),p.unit,QString::number(p.unitsPerCrewHour,'g',12),QString::number(p.efficiency,'g',12));
             auto forecast=pf::forecastMinutes(task);
             if(forecast){
@@ -311,7 +312,7 @@ QString formatRemainingDuration(const pf::Activity &task,const ScheduleResult *r
         if(detail)*detail=QStringLiteral("预计剩余工期：%1（有效排程结果，%2 分钟）").arg(formatDurationText(m,calendar)).arg(m);
         return formatDurationText(m,calendar);
     }
-    if(task.production.mode==pf::DurationMode::QuantityDriven){
+    if(usesProduction(task.production.mode)){
         try{
             auto forecast=pf::forecastMinutes(task);
             if(forecast){if(detail)*detail=QStringLiteral("预计剩余工期：%1（工程量公式，%2 分钟）").arg(formatDurationText(*forecast,calendar)).arg(*forecast);return formatDurationText(*forecast,calendar);}

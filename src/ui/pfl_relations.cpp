@@ -1,8 +1,152 @@
 #include "pfl_form_p.h"
 #include "pfl_tools.h"
+#include "pfl_solver_process.h"
+#include <QPlainTextEdit>
+#include <QProgressDialog>
 
 namespace pf::ui {
 using namespace forms;
+void forms::shareEquipment(QWidget *parent,ProjectDocument &doc,int current){
+    const auto input=doc.snapshot();
+    if(!input)return;
+    auto draft=doc;
+    const QString title="共用设备或作业面";
+    Form form(parent,title);
+    auto *resource=new QComboBox;
+    auto *name=new QLineEdit;
+    auto *demand=new QLineEdit("1");
+    auto *list=new QListWidget;
+    auto *calendar=new QPushButton("资源日历与例外…");
+    auto *remove=new QCheckBox("解除所选任务的这项绑定");
+    auto *overwrite=new QCheckBox("将参数冲突的绑定也改为指定数量、仅生产时段占用");
+    auto *settings=new QPushButton("设置数量和可用日期…");
+    QSet<int> parents;
+    for(const auto &a:input->model.tasks)if(a.parentId)parents.insert(*a.parentId);
+    for(const auto &a:input->model.tasks)if(!parents.contains(a.id) && a.type!=ActivityType::Milestone){
+        auto *item=new QListWidgetItem(activityId(a)+" "+a.name,list);
+        item->setData(Qt::UserRole,activityId(a));
+        item->setCheckState(a.id==current?Qt::Checked:Qt::Unchecked);
+    }
+    QMap<QPair<QString,QString>,Record> existing;
+    for(const auto &r:doc.records()){
+        if(r.at.section=="RESOURCES" && QStringList{"equipment","workface","resource"}.contains(value(r,"type")))
+            resource->addItem(r.at.entity+" "+value(r,"name")+" · 容量 "+(r.fields.contains("capacity")?value(r,"capacity"):QString("1")),r.at.entity);
+        if(r.at.section=="REQUIREMENTS")existing.insert({r.at.entity,value(r,"@resource")},r);
+    }
+    resource->addItem("新建设备（容量 1）",QString());
+    auto refresh=[=]{
+        bool create=resource->currentData().toString().isEmpty();
+        name->setEnabled(create);settings->setEnabled(!create);calendar->setEnabled(!create);remove->setEnabled(!create);
+        if(create)remove->setChecked(false);
+    };
+    QObject::connect(resource,&QComboBox::currentIndexChanged,&form,refresh);
+    QObject::connect(settings,&QPushButton::clicked,&form,[&]{
+        form.reject();
+        manage(parent,doc,"RESOURCES",resource->currentData().toString());
+    });
+    refresh();
+    form.row("任务",list);form.row("资源",resource);form.row("新设备名称",name);
+    form.row("单任务需求",demand);form.row("",new QLabel("仅生产时段占用，休息时释放。资源日历可设置例外。"));
+    QObject::connect(calendar,&QPushButton::clicked,&form,[&]{
+        form.reject();
+        calendarEditor(parent,doc,resource->currentData().toString());
+    });
+    form.row("",settings);form.row("",calendar);form.row("",remove);form.row("",overwrite);
+    if(!form.submit())return;
+    if(!remove->isChecked() && !(demand->text().toDouble()>0)){
+        QMessageBox::warning(parent,title,"需求必须为正数");return;
+    }
+    QString id=resource->currentData().toString();
+    QVector<Change> changes;
+    QStringList notes;
+    if(id.isEmpty()){
+        if(name->text().trimmed().isEmpty()){QMessageBox::warning(parent,title,"请填写设备名称");return;}
+        id="E"+QString::number(draft.nextId("RESOURCES"));
+        Record r;r.at.section="RESOURCES";put(r,"@id",id);put(r,"type","equipment");
+        put(r,"name",name->text().trimmed(),true);put(r,"capacity","1");
+        changes.append(Change{{},r});
+    }
+    bool selected=false;
+    for(int i=0;i<list->count();++i){
+        auto *item=list->item(i);
+        if(item->checkState()!=Qt::Checked)continue;
+        selected=true;
+        QString key=item->data(Qt::UserRole).toString();
+        auto it=existing.constFind({key,id});
+        if(remove->isChecked()){
+            if(it!=existing.cend())changes.append(Change{*it,{}});
+            notes<<key+(it==existing.cend()?" 未绑定":" 解绑");
+            continue;
+        }
+        Record r;r.at.section="REQUIREMENTS";put(r,"@id",key);put(r,"@resource",id);
+        put(r,"demand",demand->text().trimmed());put(r,"occupancy","productive");
+        if(it==existing.cend()){
+            notes<<key+" 新增";changes.append(Change{{},r});
+        }else{
+            double old=it->fields.contains("demand")?value(*it,"demand").toDouble():1;
+            if(old==demand->text().toDouble() && value(*it,"occupancy")=="productive"){
+                notes<<key+" 已绑定";continue;
+            }
+            notes<<key+(overwrite->isChecked()?" 参数冲突，替换":" 参数冲突，保留");
+            if(overwrite->isChecked())changes.append(Change{*it,r});
+        }
+    }
+    if(!selected || changes.empty()){QMessageBox::information(parent,title,notes.join("\n")+"\n没有变更");return;}
+    if(!checked(parent,draft.applyChanges(draft.revision(),changes,title)))return;
+    QMessageBox confirm(QMessageBox::Question,title,id+"\n"+notes.join("\n"),QMessageBox::Ok|QMessageBox::Cancel,parent);
+    previewDiff(confirm,doc.bytes(),draft.bytes());
+    confirm.setDefaultButton(QMessageBox::Cancel);
+    if(confirm.exec()==QMessageBox::Ok)acceptPreview(parent,doc,std::move(draft));
+}
+void forms::refineTask(QWidget *parent,ProjectDocument &doc,int id){
+    auto draft=doc;
+    const auto input=draft.snapshot();
+    if(!input)return;
+    const QString title="细化普通任务";
+    Form form(parent,title);
+    auto *parts=new QPlainTextEdit;
+    auto *serial=new QCheckBox("按序执行（不勾选则并行）");
+    int original=0;
+    for(const auto &a:input->model.tasks)if(a.id==id)original=a.durationMinutes;
+    QStringList keys;
+    for(const auto &r:doc.records())if(r.at.section=="REQUIREMENTS" && r.at.entity=="T"+QString::number(id))
+        keys<<value(r,"@resource");
+    form.row("原工期",new QLabel(QString::number(original)+" 分钟"));
+    form.row("待分配资源",new QLabel(keys.join("、")));
+    form.row("",new QLabel("每行填写名称、分钟数和可选资源编号，用英文逗号分隔。"));
+    parts->setPlaceholderText("准备,240,E1\n安装,240");
+    form.row("子任务",parts);form.row("",serial);
+    if(!form.submit())return;
+    QVector<ProjectDocument::Part> rows;
+    qint64 total=0;
+    for(auto line:parts->toPlainText().split('\n',Qt::SkipEmptyParts)){
+        auto fields=line.split(',');
+        ProjectDocument::Part part{fields.value(0).trimmed(),fields.value(1).toInt()};
+        for(int i=2;i<fields.size();++i)part.resources.insert(fields[i].trimmed());
+        total+=part.minutes;rows<<part;
+    }
+    if(!checked(parent,draft.refine(id,rows,serial->isChecked())))return;
+    QString span="尚无可用排程";
+    QProgressDialog progress("正在重算汇总跨度…","取消",0,0,parent);
+    progress.setWindowModality(Qt::WindowModal);
+    bool done=false;
+    SolverProcess process;
+    process.submit({{},0,draft.revision(),draft.bytes(),*draft.snapshot(),{}},
+        [&](const auto &,const ScheduleResult &result,const auto &,QString error){
+            if(error.isEmpty() && result.dates.contains(id)){
+                auto dates=result.dates.value(id);
+                span=dates.start.toString("yyyy-MM-dd HH:mm")+" → "+dates.finish.toString("yyyy-MM-dd HH:mm");
+            }else if(!error.isEmpty())span=error;
+            done=true;progress.accept();
+        });
+    if(!done && progress.exec()!=QDialog::Accepted)return;
+    QMessageBox confirm(QMessageBox::Question,title,
+        QString("T%1 保留原工期参考 %2 分钟，子项合计 %3 分钟。\n重算汇总跨度 %4\n子项继承班组、工种、日历及其他任务设置。资源按填写分配，外部关系移到子项。")
+        .arg(id).arg(original).arg(total).arg(span),QMessageBox::Ok|QMessageBox::Cancel,parent);
+    previewDiff(confirm,doc.bytes(),draft.bytes());
+    confirm.setDefaultButton(QMessageBox::Cancel);
+    if(confirm.exec()==QMessageBox::Ok)acceptPreview(parent,doc,std::move(draft));
+}
 void forms::orderedLinks(QWidget *parent,ProjectDocument &doc,const QVector<int> &visible,bool remove){
     const auto input=doc.snapshot();
     if(!input)return;

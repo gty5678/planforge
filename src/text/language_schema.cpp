@@ -18,7 +18,7 @@ QMap<QString,QString> fieldHints(const QString &section){
         {"MATERIAL_DEMANDS","quantity:number unit:string"},
         {"ACTUAL_CONSUMPTION","quantity:number unit:string time:datetime"},
         {"RESOURCES","name:string type:crew/equipment/workface/access/inspector/resource capacity:number enabled:bool skills:list available_from:date available_until:date activation:EVENTS deactivation:EVENTS is_workface:bool notes:string"},
-        {"TASKS","type:work/logistics/inspection/wait duration:duration mode:fixed/quantity/physical crew_required:bool independent_crew:bool crew_occupancy:productive/full noisy:bool spatial:reduce/normal/close traffic_reduction:number"},
+        {"TASKS","type:work/logistics/inspection/wait duration:duration mode:fixed/quantity/physical/estimate crew_required:bool independent_crew:bool crew_occupancy:productive/full noisy:bool spatial:reduce/normal/close traffic_reduction:number"},
         {"EVENTS","status:derived/pending/planned/occurred time:datetime"},
         {"DEPENDENCIES","lag_days:number calendar:calendar_day/workday category:process/material/drawing/inspection/handover/legal/logistics source:manual/process_template/work_template/workface_flow/route_template"},
         {"REQUIREMENTS","demand:number occupancy:full/productive/start/finish/until_release phase_minutes:int release:EVENTS"},
@@ -87,8 +87,8 @@ bool defines(QString s,QString k){
 }
 FieldCondition fieldCondition(const QString &section,const QString &key){
     static const QMap<QString,FieldCondition> rules{
-        {"TASKS.quantity",{"mode",{"quantity"}}},{"TASKS.productivity",{"mode",{"quantity"}}},
-        {"TASKS.unit",{"mode",{"quantity"}}},{"TASKS.efficiency",{"mode",{"quantity"}}},
+        {"TASKS.quantity",{"mode",{"quantity","estimate"}}},{"TASKS.productivity",{"mode",{"quantity","estimate"}}},
+        {"TASKS.unit",{"mode",{"quantity","estimate"}}},{"TASKS.efficiency",{"mode",{"quantity","estimate"}}},
         {"PROCESSES.unit",{"productivity",{}}},{"PROCESSES.efficiency",{"productivity",{}}},
         {"RESOURCES.crew_demand",{"type",{"crew"}}},{"EVENTS.time",{"status",{"planned","occurred"}}},
         {"REQUIREMENTS.phase_minutes",{"occupancy",{"start","finish"}}},
@@ -146,6 +146,7 @@ QJsonObject languageSchema(){
                 p["condition"]="status=pending|received or (status=expected and time absent)";
                 p["requiredWhen"]="status=expected and time absent";
             }
+            if(s=="TASKS" && k=="duration")p["derivedFor"]=QJsonArray{"estimate"};
             if(s=="TASKS" && k=="mode")
                 p["requiresByValue"]=QJsonObject{{"quantity",QJsonObject{{"crew_required",true},{"independent_crew",false}}}};
             if(s=="TASKS" && (k=="crew_required" || k=="independent_crew"))p["newFixedWorkValue"]="false";

@@ -39,7 +39,7 @@ public:
         std::function<void(QWidget *,const QString &,const QString &)> locateRelated;
     };
     TaskDialog(const Options &options,pf::Activity task,QWidget *parent=nullptr,bool lockParent=false);
-    void enableResourceCreation(std::function<void()> create);
+    void enableResourceCreation(std::function<void(QString)> create);
     void setSchedule(const QString &state,const QStringList &details);
     void appendResourceCandidates(const QVector<pf::Resource> &resources);
     pf::Activity task() const;
@@ -77,6 +77,8 @@ private:
     QLineEdit *name_;
     QComboBox *type_,*trade_,*calendar_,*eventStatus_,*process_,*occupancy_,*parent_,*durationUnit_;
     QComboBox *mode_,*crewOccupancy_;
+    QComboBox *crewEditor_=nullptr;
+    QComboBox *period_;
     QLineEdit *quantity_,*unit_,*productivity_;
     QDoubleSpinBox *efficiency_;
     QLabel *forecast_;

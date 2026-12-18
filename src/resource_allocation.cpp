@@ -22,7 +22,7 @@ QVector<Span> occupancyIntervals(const Resource &resource,Span span,const QVecto
     return span.start<span.finish?QVector<Span>{span}:QVector<Span>{};
 }
 bool usesWorkCalendar(const Activity &task,const WorkCalendar &calendar) {
-    if(task.production.mode==DurationMode::QuantityDriven)return true;
+    if(usesProduction(task.production.mode))return true;
     if(task.production.mode==DurationMode::Physical)return task.noisy && !calendar.ignoreNoiseRestrictions;
     return task.calendar!=CalendarType::Elapsed || (task.noisy && !calendar.ignoreNoiseRestrictions);
 }
@@ -140,12 +140,15 @@ ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &t
     ResourceSlot result;
     if (task.durationMinutes>0) for (const auto &r:resources) {
         if(task.execution.actualStart.isValid() && r.occupancy==OccupancyMode::StartPhase)continue;
-        if (!r.dailyCapacity.isEmpty() || r.demand<=r.capacity+1e-9) continue;
+        if(r.demand<=r.capacity+1e-9)continue;
+        double maximum=r.capacity;
+        for(int overrideCapacity:r.dailyCapacity)maximum=std::max(maximum,double(overrideCapacity));
+        if(r.demand<=maximum+1e-9)continue;
         if (diagnostic(r,options)) result.overloaded.insert(r.name);
         else {
             result.capacityExceeded.insert(r.name);
             ScheduleConflict gap{"DEMAND_EXCEEDS_CAPACITY",r.id,{},{}};
-            gap.required=r.demand;gap.available=r.capacity;
+            gap.required=r.demand;gap.available=maximum;
             result.conflicts.append(gap);
         }
     }

@@ -18,20 +18,24 @@ template<class T> T decode(const QString &value, std::initializer_list<std::pair
 namespace pf {
 std::optional<int> forecastMinutes(const Activity &task){
     const auto &model=task.production;const auto &facts=task.execution;
-    if(model.mode<DurationMode::Fixed || model.mode>DurationMode::Physical)throw std::invalid_argument("工期模式无效");
-    if(model.mode!=DurationMode::QuantityDriven){
+    if(model.mode<DurationMode::Fixed || model.mode>DurationMode::Estimate)throw std::invalid_argument("工期模式无效");
+    if(!usesProduction(model.mode)){
         if(facts.actualStart.isValid())return facts.remainingDurationMinutes;
         return task.durationMinutes;
     }
     if(!std::isfinite(model.quantity) || model.quantity<=0 || model.unit.trimmed().isEmpty() ||
        !std::isfinite(model.unitsPerCrewHour) || model.unitsPerCrewHour<=0 || !std::isfinite(model.efficiency) || model.efficiency<=0 || model.efficiency>1)
-        throw std::invalid_argument("请填写正工程量、单位、正班组小时产量及 (0,1] 效率");
+        throw std::invalid_argument("请填写正工程量、单位、正小时产量及 (0,1] 效率");
     if(facts.completedQuantity.value_or(0)>model.quantity)throw std::invalid_argument("已完量超过工程量，请核对单位和总量");
     if(facts.remainingDurationMinutes)return facts.remainingDurationMinutes;
     if(facts.actualStart.isValid() && !facts.completedQuantity)return std::nullopt;
     const double remaining=model.quantity-facts.completedQuantity.value_or(0);
     if(remaining==0)return std::nullopt;
-    double minutes=std::ceil(remaining/model.unitsPerCrewHour/model.efficiency*60);
+    double raw=remaining/model.unitsPerCrewHour/model.efficiency*60;
+    // Decimal input can land a few ULPs above an integral minute.
+    const double nearest=std::round(raw);
+    if(nearest>=1 && std::abs(raw-nearest)<=4*std::numeric_limits<double>::epsilon()*raw)raw=nearest;
+    const double minutes=std::ceil(raw);
     if(!std::isfinite(minutes) || minutes<1 || minutes>std::numeric_limits<int>::max())throw std::invalid_argument("预计工期超出分钟范围");
     return int(minutes);
 }

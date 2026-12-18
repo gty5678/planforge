@@ -42,6 +42,12 @@ Activity activity(const QJsonObject &o,QTime dayStart) {
 class SchedulerParityTests:public QObject {
     Q_OBJECT
 private slots:
+    void estimateCalendar(){
+        Activity a;a.id=1;a.crewRequired=false;a.calendar=CalendarType::Elapsed;
+        a.production.mode=DurationMode::Estimate;a.production.quantity=200;a.production.unit="m²";a.production.unitsPerCrewHour=5;
+        ScheduleModel m{{a},{},civil(QDate(2026,12,7),QTime(8,0))};
+        QCOMPARE(SchedulingEngine::calculate(m,{}).dates[1].finish,civil(QDate(2026,12,11),QTime(17,0)));
+    }
     void reference_data() {
         QTest::addColumn<QJsonObject>("scenario");
         int index=0;

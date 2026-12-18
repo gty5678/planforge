@@ -13,7 +13,7 @@ QByteArray planningRecords(const Input &input);
 using CatalogLocations=QMap<QPair<QString,int>,Location>;
 void compileCatalog(Input &input,const CatalogLocations &locations);
 QString quote(QString value);
-inline const QStringList modes{"fixed","quantity","physical"};
+inline const QStringList modes{"fixed","quantity","physical","estimate"};
 inline const QStringList occupations{"full","productive","start","finish","until_release"};
 inline const QStringList executions{"unknown","not_started","in_progress","suspended","completed","cancelled"};
 inline const QStringList flags{"handed_over","accessible","restricted","protected","closed","accepted"};

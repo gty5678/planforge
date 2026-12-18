@@ -127,7 +127,7 @@ static QByteArray render(const Input &input,bool decisions){
             +" crew_required="+b(a.crewRequired)+" independent_crew="+b(a.independentCrew)
             +" crew_occupancy="+value(occupations,int(a.crewOccupancy))+" spatial="+token(a.spatialOccupancy)
             +" traffic_reduction="+n(a.trafficReduction);
-        if(p.mode==DurationMode::QuantityDriven)
+        if(usesProduction(p.mode))
             row+=" quantity="+n(p.quantity)+" unit="+quote(p.unit)+" productivity="+n(p.unitsPerCrewHour)+" efficiency="+n(p.efficiency);
         w.line("TASKS",row);
     }

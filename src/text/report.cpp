@@ -94,6 +94,12 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
             {"pending",result.pending.contains(id)},{"pending_reason",result.pending.value(id)},
             {"reason",result.reasons.value(id)},{"violations",Array::fromStringList(result.violations.value(id))},
             {"historical_conflicts",Array::fromStringList(result.historicalConflicts.value(id))}};
+        Array bindings;
+        for(const auto &q:a.requirements)bindings.append(resources.value(q.resourceId));
+        for(const auto &r:a.resources)bindings.append(resourceId(r));
+        row["bound_resource_ids"]=bindings;
+        row["shared_crew_required"]=!summary && !event && a.needsSharedCrew();
+        if(!event && !summary)row["duration_mode"]=modes.at(int(a.production.mode));
         Array conflicts,conditions,drivers;
         for(const auto &c:result.conflicts.value(id))conflicts.append(causeJson(id,c,"warning"));
         for(const auto &c:result.causes.value(id)){
@@ -122,7 +128,7 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
     Object project{{"name",input.name},{"start",when(m.projectStart)},{"objective",token(input.options.optimizationGoal)},
         {"data_date",input.options.statusDate.isValid()?Value(input.options.statusDate.toString(Qt::ISODate)):Value()}};
     const auto &v=result.objectives;
-    Object summary{{"scheduled_leaf_count",v.scheduled},{"pending_leaf_count",pending.size()},
+    Object summary{{"defined_resource_ids",Array::fromStringList(resources.values())},{"scheduled_leaf_count",v.scheduled},{"pending_leaf_count",pending.size()},
         {"forecast_finish",when(v.finish)},{"scheduled_subset_finish",when(v.subsetFinish)}};
     Array ledger,stats,attempts,diagnostics;
     for(const auto &e:result.timeline){

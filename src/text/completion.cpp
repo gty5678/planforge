@@ -12,9 +12,9 @@ void conditions(QMap<QString,QString> &fields,QString section,const QMap<QString
         auto job=seen.value("type","work");
         bool shared=seen.value("crew_required",(job=="work" || job=="logistics")?"true":"false")=="true" &&
             seen.value("independent_crew")!="true";
-        if(!shared)fields["mode"]="fixed/physical";
+        if(!shared)fields["mode"]="fixed/physical/estimate";
     }
-    if(section=="TASKS" && !fields["mode"].contains("quantity")){
+    if(section=="TASKS" && seen.value("mode")!="estimate" && !fields["mode"].contains("quantity")){
         fields.remove("quantity");fields.remove("productivity");
         fields.remove("unit");fields.remove("efficiency");
     }

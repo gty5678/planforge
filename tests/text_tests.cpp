@@ -141,6 +141,46 @@ void sameAfterRename(const Input &original,Input renamed,Symbol symbol,int next)
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void refineBindings(){
+        QTemporaryDir dir;ProjectDocument doc;
+        auto path=dir.filePath("assigned.pfl");
+        const QByteArray source="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"施工\" duration=8h crew_required=false\nT2 name=\"准备\" crew_required=false\n"
+            "[DEPENDENCIES]\nT2 -> T1 lag_days=1 calendar=workday category=legal source=manual\n"
+            "[RESOURCES]\nE1 type=equipment name=\"设备\"\n[REQUIREMENTS]\nT1 E1 demand=2 occupancy=full\n";
+        QVERIFY(ProjectDocument::writeNewFile(path,source).empty());QVERIFY(doc.open(path).empty());
+        QVERIFY(!doc.refine(1,{{"甲",240},{"乙",240}},false).empty());
+        QCOMPARE(doc.bytes(),source);
+        QVERIFY(doc.refine(1,{{"甲",240,{"E1"}},{"乙",240}},false).empty());
+        QVERIFY(doc.save().empty());QVERIFY(doc.open(path).empty());
+        auto input=doc.snapshot();
+        QCOMPARE(input->model.dependencies.size(),2);
+        for(const auto &d:input->model.dependencies){
+            QCOMPARE(d.predecessor,2);QCOMPARE(d.lagDays,1);QCOMPARE(d.category,"legal");
+            QCOMPARE(d.sourceType,"manual");
+        }
+        QCOMPARE(doc.bytes().count("calendar=workday"),2);
+        QCOMPARE(doc.bytes().count("occupancy=full"),1);
+        QCOMPARE(input->model.tasks[2].requirements.first().demand,2);
+        QVERIFY(input->model.tasks[0].requirements.empty());QVERIFY(input->model.tasks[3].requirements.empty());
+    }
+    void ordinaryRefinement(){
+        QTemporaryDir dir;ProjectDocument doc;
+        auto path=dir.filePath("refine.pfl");
+        const QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"施工\" duration=8h crew_required=false\nT2 name=\"验收\" crew_required=false\n[DEPENDENCIES]\nT1 -> T2 source=manual\n";
+        QVERIFY(ProjectDocument::writeNewFile(path,base).empty());QVERIFY(doc.open(path).empty());
+        for(bool serial:{false,true}){
+            QVERIFY(doc.refine(1,{{"甲",240},{"乙",240}},serial).empty());
+            auto input=doc.snapshot();QCOMPARE(input->model.dependencies.size(),2);
+            for(auto d:input->model.dependencies)QVERIFY(d.predecessor!=1 && d.successor!=1);
+            QVERIFY(doc.undo());QCOMPARE(doc.bytes(),base);QVERIFY(doc.redo());QVERIFY(doc.undo());
+        }
+        QVERIFY(doc.replaceText(doc.revision(),base+"[ACTUALS]\nT1 status=not_started\n").empty());
+        auto rev=doc.revision();auto before=doc.bytes();
+        QVERIFY(!doc.refine(1,{{"甲",240},{"乙",240}},true).empty());
+        QCOMPARE(doc.revision(),rev);QCOMPARE(doc.bytes(),before);QVERIFY(doc.undo());QCOMPARE(doc.bytes(),base);
+    }
     void progressiveSplit(){
         QTemporaryDir dir;
         ProjectDocument doc;

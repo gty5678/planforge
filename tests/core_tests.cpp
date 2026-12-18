@@ -6,6 +6,19 @@ class CoreTests : public QObject {
     Q_OBJECT
     const QDateTime start=civil(QDate(2026,11,2),QTime(8,0));
 private slots:
+    void independentEstimate(){
+        Activity a;a.production.mode=DurationMode::Estimate;
+        auto &p=a.production;p.quantity=200;p.unit="m²";p.unitsPerCrewHour=5;
+        QCOMPARE(forecastMinutes(a).value(),2400);
+        p.efficiency=0.8;QCOMPARE(forecastMinutes(a).value(),3000);
+        a.execution.completedQuantity=200;QVERIFY(!forecastMinutes(a));
+        a.execution.remainingDurationMinutes=90;QCOMPARE(forecastMinutes(a).value(),90);
+        a.execution.completedQuantity=201;QVERIFY_EXCEPTION_THROWN(forecastMinutes(a),std::invalid_argument);
+        a.execution={};
+        p.unitsPerCrewHour=1e-100;QVERIFY_EXCEPTION_THROWN(forecastMinutes(a),std::invalid_argument);
+        p.unitsPerCrewHour=0;QVERIFY_EXCEPTION_THROWN(forecastMinutes(a),std::invalid_argument);
+        p.unitsPerCrewHour=5;p.unit.clear();QVERIFY_EXCEPTION_THROWN(forecastMinutes(a),std::invalid_argument);
+    }
     void continuousCrewDoesNotSplitOverLunch(){
         Resource crew;crew.id=5;crew.type=ResourceType::Crew;crew.skills={"杂工"};
         Activity a;a.id=1;a.durationMinutes=120;a.calendar=CalendarType::Elapsed;a.crewRequired=true;

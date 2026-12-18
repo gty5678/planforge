@@ -352,17 +352,17 @@ class SerialPass {
         if (choices.isEmpty()) {
             if(!blockedSpace.isEmpty()){result.reasons[id]=locked.contains(id)?"空间状态循环或自锁；"+blockedSpace:blockedSpace;return {};}
             // Only an unconditional fixed demand gap proves local impossibility.
-            for(const auto &r:fixed){
-                double maximum=r.capacity;
-                for(int n:r.dailyCapacity)maximum=std::max(maximum,double(n));
-                if(r.demand>maximum+1e-9 && capacityExceeded.contains(r.name))result.impossible.insert(id);
+            for(const auto &conflict:result.conflicts[id]){
+                if(conflict.code!="DEMAND_EXCEEDS_CAPACITY")continue;
+                if(std::any_of(fixed.cbegin(),fixed.cend(),[&](const auto &r){return r.id==conflict.resourceId;}))
+                    result.impossible.insert(id);
             }
             if(std::any_of(result.conflicts[id].cbegin(),result.conflicts[id].cend(),[](const auto &c){return c.code=="CREW_CONTINUOUS_WINDOW";})){
                 result.reasons[id]="连续任务无法装入班组工作时段";return {};
             }
             result.reasons[id]=capacityExceeded.isEmpty()
-                ?QStringLiteral("所需作业面或路径已停用，任务无法排入其有效期")
-                :QStringLiteral("资源需求超过容量：")+joined(capacityExceeded);
+                ?QStringLiteral("在资源可用时段内未找到可行安排")
+                :(result.impossible.contains(id)?QStringLiteral("资源需求超过容量（所有已知日期）："):QStringLiteral("资源可用容量不足："))+joined(capacityExceeded);
             return {};
         }
         auto key=[&](const Choice &c){
@@ -502,7 +502,7 @@ class SerialPass {
             result.reservations[id]=needs;
             reasons<<"开始一次性预留剩余材料（预计到货仅作预测，见时间线）";
         }
-        if(task.production.mode==DurationMode::QuantityDriven)reasons<<QString("%1：%2 有效分钟").arg(facts.remainingDurationMinutes?"人工剩余覆盖":"单班组产量预测").arg(*minutes);
+        if(usesProduction(task.production.mode))reasons<<QString("%1：%2 有效分钟").arg(facts.remainingDurationMinutes?"人工剩余覆盖":task.production.mode==DurationMode::Estimate?"综合产量估算":"单班组产量预测").arg(*minutes);
         if (choice.crewId>=0) {QString name;for(const auto &r:choice.resources) if(r.id==choice.crewId)name=r.name;reasons.append(QStringLiteral("系统分配班组：")+name);}
         if (!choice.slot.calendarDelayed.isEmpty()) reasons.append(QStringLiteral("受资源日历影响：")+joined(choice.slot.calendarDelayed));
         const bool keptOrder=std::any_of(stableIncoming[id].cbegin(),stableIncoming[id].cend(),[&](int prior){
