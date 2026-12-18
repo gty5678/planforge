@@ -1,0 +1,8 @@
+[FORMAT]
+version=1
+[PROJECT]
+start=2026-12-07T08:00
+[EVENTS]
+EV2 name="到货" status=planned time=2026-12-07T09:00 earliest=2026-12-07T10:00
+[TASKS]
+T1 name="独立项" duration=60min crew_required=false

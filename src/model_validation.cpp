@@ -43,10 +43,13 @@ ScheduleModel SchedulingEngine::normalize(ScheduleModel m,const ScheduleOptions 
     const auto boundary=civil(o.statusDate,m.calendar.sessions.first().first);
     QMap<int,std::optional<int>> parents;
     QSet<int> summaries,events;
+    QMap<int,QDateTime> instanceStarts;
     for(const auto &a:std::as_const(m.tasks)){
         m.calendar.poll();
         if(a.id<=0 || parents.contains(a.id))throw std::invalid_argument("任务编号无效或重复");
         parents[a.id]=a.parentId;
+        if((a.templateInstanceId==a.id || a.routeTemplateId) && a.earliestStart.isValid())
+            instanceStarts.insert(a.id,a.earliestStart);
         if(a.parentId)summaries.insert(*a.parentId);
         if(a.type==ActivityType::Milestone)events.insert(a.id);
     }
@@ -67,6 +70,8 @@ ScheduleModel SchedulingEngine::normalize(ScheduleModel m,const ScheduleOptions 
         for(auto p=a.parentId;p;p=parents.value(*p)){
             if(!parents.contains(*p) || seen.contains(*p) || seen.size()>128)throw std::invalid_argument("父级引用无效、循环或层级超过 128");
             seen.insert(*p);
+            if(!summary && instanceStarts.contains(*p))
+                a.earliestStart=std::max(a.earliestStart,instanceStarts.value(*p));
         }
         if(a.durationMinutes<0 || (event && a.durationMinutes) || (!summary && !event && !a.durationMinutes))
             throw std::invalid_argument("任务工期无效");

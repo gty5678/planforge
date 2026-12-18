@@ -72,7 +72,7 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
         else u.consumed+=entry.quantity;
     }
     QMap<int,Array> spaceRules;
-    auto site=compiledSite(m);
+    auto site=compiledSite(SchedulingEngine::normalize(m,input.options));
     for(qsizetype i=0;i<site.spaceRequirements.size();++i){
         const auto &rule=site.spaceRequirements[i];
         spaceRules[rule.taskId].append(Object{{"space_id",resources.value(rule.spaceId)},

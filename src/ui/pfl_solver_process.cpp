@@ -8,6 +8,7 @@ namespace pf::ui {
 SolverProcess::SolverProcess(QString program,int watchdogMs,qint64 maxOutput)
     :cli({program,watchdogMs,maxOutput}){
     cli.started=[this]{
+        if(qEnvironmentVariableIsSet("PF_UI_TRACE"))qInfo()<<QDateTime::currentMSecsSinceEpoch()<<"solve started"<<cli.pid();
         phase=State::Running;
         if(active && !active->request.existing && solveStarted)solveStarted();
     };
@@ -117,6 +118,7 @@ void SolverProcess::progressBytes(QByteArray err){
     }
 }
 void SolverProcess::finish(CliReply reply){
+    if(qEnvironmentVariableIsSet("PF_UI_TRACE"))qInfo()<<QDateTime::currentMSecsSinceEpoch()<<"solve finished"<<reply.code<<reply.error;
     if(!active || worker)return;
     error=reply.error;
     if(!line.startsWith("PF_PROGRESS "))errors+=line.left(512);

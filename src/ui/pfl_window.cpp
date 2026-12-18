@@ -39,7 +39,7 @@ void PflWindow::updateActions(){
     updateHistory();
     if(updateResourceActions)updateResourceActions();
     if(updateTaskActions)updateTaskActions();
-    approveAction->setEnabled(current.has_value());
+    approveAction->setEnabled(current && current->status==ScheduleStatus::Feasible);
     saveResult->setEnabled(current.has_value());
     exportAction->setEnabled(current && activePage=="charts" && (activeSubpage=="gantt" || activeSubpage=="dual" || activeSubpage=="single"));
 }

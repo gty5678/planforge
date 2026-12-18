@@ -79,6 +79,12 @@ def package(build, output):
                 for file in sorted(stage.rglob("*")):
                     if file.is_file() or file.is_dir():
                         z.write(file, file.relative_to(tmp))
+            # Verify what a user actually extracts, with the SDK removed from PATH.
+            clean = Path(tmp) / "unpacked"
+            with zipfile.ZipFile(archive) as z:
+                z.extractall(clean)
+            run("cmake", f"-DPLANFORGE_INSTALL_PREFIX={(clean / name).as_posix()}",
+                "-P", "cmake/verify_deployment.cmake")
         else:
             archive = Path(tmp) / (name + ".tar.gz")
             with tarfile.open(archive, "w:gz") as tar:

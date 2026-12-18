@@ -118,7 +118,7 @@ ComparisonReport compareSnapshots(const QByteArray &base,const QString &file,Cli
     cli.completed=[&](CliReply r){reply=std::move(r);finished=true;loop.quit();};
     QObject::connect(&poll,&QTimer::timeout,&loop,[&]{if(cancelled())cli.cancel();});
     poll.start(25);
-    cli.start({"compare",a,b,"--json"});
+    cli.start({"compare",a,b,"--json","--identity"});
     if(!finished)loop.exec();
     if(cancelled() || reply.cancelled)return {};
     if(!reply.error.isEmpty() || reply.code!=0){
@@ -130,6 +130,8 @@ ComparisonReport compareSnapshots(const QByteArray &base,const QString &file,Cli
     validate(result);
     if(cancelled())return {};
     result.baseHash=text::sha256(base);result.otherHash=text::sha256(alt);
+    check(result.data["engine_build"]==text::capabilities()["engine_build"] &&
+          result.data["baseline_sha256"]==result.baseHash && result.data["alternative_sha256"]==result.otherHash);
     result.diff=sourceDiff(base,alt);
     auto index=[&](const QByteArray &bytes,QString side){
         text::Document records;

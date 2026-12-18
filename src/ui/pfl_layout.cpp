@@ -48,7 +48,9 @@ void PflWindow::instantiateTemplate(int id,bool route){
     layout.addRow("实例名称",&label);
     QComboBox parent;
     parent.addItem("顶层",0);
-    for(const auto &task:input->model.tasks)if(task.type!=ActivityType::Milestone)
+    QSet<int> summaries;
+    for(const auto &task:input->model.tasks)if(task.parentId)summaries.insert(*task.parentId);
+    for(const auto &task:input->model.tasks)if(summaries.contains(task.id))
         parent.addItem(text::activityId(task)+" "+task.name,task.id);
     layout.addRow("上级任务",&parent);
     QCheckBox limit("指定最早开始");
@@ -830,8 +832,14 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     updateActions();
     debounce.setSingleShot(true);
     debounce.setInterval(250);
-    connect(&watcher,&QFileSystemWatcher::fileChanged,this,[this]{debounce.start();});
-    connect(&watcher,&QFileSystemWatcher::directoryChanged,this,[this]{debounce.start();});
+    connect(&watcher,&QFileSystemWatcher::fileChanged,this,[this](const QString &changedPath){
+        if(qEnvironmentVariableIsSet("PF_UI_TRACE"))qInfo()<<QDateTime::currentMSecsSinceEpoch()<<"watch"<<changedPath;
+        debounce.start();
+    });
+    connect(&watcher,&QFileSystemWatcher::directoryChanged,this,[this](const QString &changedPath){
+        if(qEnvironmentVariableIsSet("PF_UI_TRACE"))qInfo()<<QDateTime::currentMSecsSinceEpoch()<<"watch"<<changedPath;
+        debounce.start();
+    });
     connect(&debounce,&QTimer::timeout,this,[this]{externalChange();});
     resize(1250,760);
     // initialize defaults

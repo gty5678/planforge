@@ -1,4 +1,5 @@
 #include "ui/task_dialog.h"
+#include "ui/pfl_cli_process.h"
 #include "ui/pfl_compare_dialog.h"
 #include <QDialog>
 #include "ui/pfl_tools.h"
@@ -126,6 +127,7 @@ public:
         if(e->type()!=QEvent::Show)return false;
         auto *d=qobject_cast<QDialog *>(obj);
         if(!d || !d->isModal())return false;
+        if(qEnvironmentVariableIsSet("PF_UI_TRACE"))qInfo()<<QDateTime::currentMSecsSinceEpoch()<<"modal"<<step<<d->windowTitle();
         opened.append(d);
         guard.start();
         QTimer::singleShot(0,this,[this,dialog=QPointer<QDialog>(d)]{
@@ -176,6 +178,34 @@ struct ProgressiveWindow:ProgressiveSettings {
         trigger("编辑任务");
     }
 };
+namespace pf::ui {
+class CliProcessTest {
+    struct Delayed : QProcess {
+        using QProcess::setProcessState;
+    };
+public:
+    static void timeout(){
+        CliProcess cli({CLI_PATH});
+        auto *delayed=new Delayed;
+        delayed->setParent(&cli);
+        QPointer<QProcess> retired=delayed;
+        cli.attach(delayed);
+        delayed->setProcessState(QProcess::Starting);
+        cli.active=true;
+        QList<CliReply> replies;
+        cli.completed=[&](CliReply r){replies.append(std::move(r));};
+        QVERIFY(QMetaObject::invokeMethod(&cli.timer,"timeout",Qt::DirectConnection));
+        QCOMPARE(replies.size(),1);
+        QCOMPARE(replies.first().error,QString("CLI 启动超时"));
+        cli.start({"schema","--json"});
+        delayed->setProcessState(QProcess::NotRunning);
+        delayed->start(CLI_PATH,{"schema","--json"});
+        QTRY_VERIFY(retired.isNull());
+        QTRY_COMPARE(replies.size(),2);
+        QCOMPARE(replies.last().code,0);
+    }
+};
+}
 class PflUiTests:public QObject {
     Q_OBJECT
 private slots:
@@ -745,7 +775,17 @@ private slots:
             QCOMPARE(report["tasks"][1]["forecast"]["start"].toString(),"2026-12-07T13:00");
         }
         for(int i:{2,1,0,1,2,3}){
-            p.trigger(i<versions.indexOf(doc.bytes())?"撤销":"重做");p.trigger("保存");
+            const auto action=i<versions.indexOf(doc.bytes())?"撤销":"重做";
+            auto trace=[&](const char *phase){
+                const auto modal=QApplication::activeModalWidget();
+                qInfo()<<QDateTime::currentMSecsSinceEpoch()<<i<<action<<phase
+                       <<(modal?modal->windowTitle():QString())<<p.window.solverDescription();
+            };
+            trace("begin");
+            p.trigger(action);
+            trace("save");
+            p.trigger("保存");
+            trace("reopen");
             QVERIFY(doc.open(p.path).empty());QCOMPARE(doc.bytes(),versions[i]);
         }
     }
@@ -2470,6 +2510,7 @@ private slots:
             QCOMPARE(cli.exitCode(),0);
         }
     }
+    void startupTimeout(){pf::ui::CliProcessTest::timeout();}
     void compareFailures(){
         using namespace pf::ui;
         QTemporaryDir dir;
@@ -2489,7 +2530,7 @@ private slots:
         QVERIFY(QFile::setPermissions(broken,QFileDevice::ReadOwner|QFileDevice::ExeOwner));
         QVERIFY(!failure("",{broken}).isEmpty());
 #endif
-        for(auto mode:{"crash","garbage","mismatch","badVersion","badLimits","badMetric","badStatus","snapshotEdit","stderrFlood","flood"}){
+        for(auto mode:{"crash","garbage","mismatch","badVersion","wrongBuild","swapSides","replayThird","badLimits","badMetric","badStatus","snapshotEdit","stderrFlood","flood"}){
             auto message=failure(mode,{FAKE_CLI,5000,QByteArray(mode)=="flood"?1024:pf::text::reportLimit});
             QVERIFY2(!message.isEmpty(),mode);
             if(QByteArray(mode).endsWith("lood"))QVERIFY(message.contains("超过限制"));

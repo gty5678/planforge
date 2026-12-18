@@ -24,7 +24,7 @@ QMap<QString,QString> fieldHints(const QString &section){
         {"REQUIREMENTS","demand:number occupancy:full/productive/start/finish/until_release phase_minutes:int release:EVENTS"},
         {"ACTUALS","status:unknown/not_started/in_progress/suspended/completed/cancelled start:datetime finish:datetime resume:datetime completed:number remaining_minutes:int crew:crew"},
         {"MATERIALS","name:string unit:string opening:number opening_at:datetime"},
-        {"WORK_STEPS","name:string process:PROCESSES sort_order:int type:work/logistics/inspection/wait/milestone role:prerequisite/execution/postcondition/output trade:TRADES duration_minutes:int calendar:working/elapsed noisy:bool status:derived/pending/planned/occurred notes:string"},
+        {"WORK_STEPS","name:string process:PROCESSES sort_order:int type:work/logistics/inspection/wait/milestone role:prerequisite/execution/postcondition/output trade:TRADES duration_minutes:int calendar:working/elapsed noisy:bool status:derived/pending notes:string"},
         {"ROUTE_STEPS","route:ROUTES segment:PATH_SEGMENTS reverse:bool demand:number duration_minutes:int sort_order:int"},
         {"ROUTES","name:string alternative:ROUTES trade:TRADES notes:string"},
         {"PROCESSES","name:string trade:TRADES notes:string productivity:number"},

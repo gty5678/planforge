@@ -21,7 +21,7 @@ TaskMatch matchTask(const Activity *before,const Activity *after){
 }
 
 QVector<Diagnostic> ProjectDocument::approve(const ScheduleResult &result){
-    if(!input_ || !result.publishable() || result.stale || result.legacy || result.inputDigest!=fingerprint(*input_))
+    if(!input_ || result.status!=ScheduleStatus::Feasible || result.stale || result.legacy || result.inputDigest!=fingerprint(*input_))
         return fileError(path_,"没有可批准的当前结果");
     if(result.dates.isEmpty())return fileError(path_,"没有可批准的日期");
     auto baseline=*input_;
@@ -42,6 +42,7 @@ QVector<Diagnostic> ProjectDocument::importBaseline(const QString &source,const 
     if(!input_ || source!=path_ || !result.publishable() || result.stale || result.legacy ||
        result.inputDigest!=fingerprint(previous))return fileError(path_,"历史来源或结果无效");
     if(result.inputDigest==fingerprint(*input_)){
+        if(result.status==ScheduleStatus::Partial)return fileError(path_,"部分排程不能替换完整基线");
         preview<<QString("输入一致，替换基准，共 %1 项日期。").arg(result.dates.size());
         return approve(result);
     }

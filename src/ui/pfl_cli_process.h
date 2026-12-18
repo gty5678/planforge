@@ -25,7 +25,7 @@ public:
     ~CliProcess() override;
     static int runtimeMinutes();
     const CliOptions &options() const {return config;}
-    qint64 pid() const {return child.processId();}
+    qint64 pid() const {return child?child->processId():0;}
     void start(QStringList args);
     void cancel();
     std::function<void()> started;
@@ -34,7 +34,9 @@ public:
 private:
     CliOptions config;
     CliReply reply;
-    QProcess child;
+    QProcess *child=nullptr;
+    void attach(QProcess *process);
+    friend class CliProcessTest;
     QTimer timer;
     bool active=false;
     qint64 stderrBytes=0;

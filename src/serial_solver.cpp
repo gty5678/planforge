@@ -431,7 +431,7 @@ class SerialPass {
         QVector<QDateTime> constraints;
         if(facts.resumeAt.isValid())constraints.append(facts.resumeAt);
         if (statusFloor.isValid()) constraints.append(statusFloor);
-        if (task.earliestStart.isValid()) constraints.append(usesWorkCalendar(task,calendar)?calendar.nextWorkTime(task.earliestStart):task.earliestStart);
+        if (task.earliestStart.isValid()) constraints.append(task.type!=ActivityType::Milestone && usesWorkCalendar(task,calendar)?calendar.nextWorkTime(task.earliestStart):task.earliestStart);
         else if (incoming[id].isEmpty()) constraints.append(baseline);
         for (const auto &d:incoming[id]) {
             auto event=result.dates[d.predecessor].finish;
@@ -477,7 +477,7 @@ class SerialPass {
         auto logicalStart=constraints.isEmpty()?baseline:*std::max_element(constraints.begin(),constraints.end());
         calendar.poll(logicalStart.date());
         if(task.eventStatus==EventStatus::Planned){
-            if(task.eventTime<statusFloor || (!incoming[id].isEmpty() && task.eventTime<logicalStart)){
+            if(task.eventTime<statusFloor || ((task.earliestStart.isValid() || !incoming[id].isEmpty()) && task.eventTime<logicalStart)){
                 result.conflicts[id].append({"PLANNED_BEFORE_BOUND",0,{},{task.eventTime,logicalStart}});
                 result.reasons[id]="外部预计时间早于前置条件或基准日，请确认";return;
             }

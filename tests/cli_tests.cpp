@@ -31,6 +31,43 @@ class CliTests:public QObject {
         return businessResult(doc.object());
     }
 private slots:
+    void auditCalendarAndEvents(){
+        auto solve=[&](QByteArray body,int code=0){
+            return call({"solve",save(path("audit.pfl"),body)},code);
+        };
+        const auto elapsed=bytes(QFINDTESTDATA("audit0.pfl"));
+        const auto started=bytes(QFINDTESTDATA("audit1.pfl"));
+        const auto planned=bytes(QFINDTESTDATA("audit2.pfl"));
+        QVERIFY(!elapsed.isEmpty() && !started.isEmpty() && !planned.isEmpty());
+        for(auto mode:{"productive","full","start phase_minutes=10","finish phase_minutes=10"}){
+            auto input=QByteArray(elapsed).replace("productive",mode);
+            const auto task=solve(input)["tasks"][0].toObject();
+            QCOMPARE(task["forecast"]["start"].toString(),
+                     QByteArray(mode).startsWith("finish")?"2026-12-07T23:10":"2026-12-08T00:00");
+            QCOMPARE(task["occupancy"][0]["intervals"][0]["start"].toString(),"2026-12-08T00:00");
+            QCOMPARE(task["occupancy"][0]["resource_id"].toString(),"E1");
+        }
+        auto midnight=QByteArray(elapsed).replace("calendar=elapsed","calendar=elapsed earliest=2026-12-07T23:00").replace("07 available","08 available");
+        QCOMPARE(solve(midnight)["tasks"][0]["forecast"]["finish"].toString(),"2026-12-08T00:00");
+        midnight.replace("60min","61min");
+        QCOMPARE(solve(midnight)["tasks"][0]["forecast"]["start"].toString(),"2026-12-09T00:00");
+        QCOMPARE(solve(midnight.left(midnight.indexOf("[REQUIREMENTS]")))["tasks"][0]["forecast"]["finish"].toString(),"2026-12-08T00:01");
+        const auto task=solve(started)["tasks"][0].toObject();
+        QCOMPARE(task["forecast"]["finish"].toString(),"2026-12-08T09:00");
+        for(auto entry:task["occupancy"].toArray())QVERIFY(entry["intervals"].toArray().isEmpty());
+        QCOMPARE(solve(QByteArray(started).replace("start phase_minutes=10","productive"))["tasks"][0]["forecast"]["finish"].toString(),"2026-12-09T09:00");
+        auto partial=solve(planned,10);
+        QCOMPARE(partial["status"].toString(),"partial");
+        QCOMPARE(partial["tasks"][0]["forecast"]["finish"].toString(),"2026-12-07T09:00");
+        QVERIFY(partial["tasks"][1]["forecast"].isNull());
+        QCOMPARE(solve(QByteArray(planned).replace("T10:00","T09:00"))["status"].toString(),"feasible");
+        auto parsed=parse(QByteArray(elapsed).replace("available=false","available=true"));
+        auto closed=parse(elapsed);
+        QVERIFY(parsed.input && closed.input);
+        auto forged=SchedulingEngine::calculate(parsed.input->model,parsed.input->options);
+        SchedulingEngine::validate(closed.input->model,closed.input->options,forged);
+        QVERIFY(!forged.violations.empty());
+    }
     void fieldCoverage(){
         const QByteArray input="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
             "T1 name=\"等待供料\" duration=4h crew_required=false\nT2 name=\"缺货\" duration=1h crew_required=false\n"
@@ -52,6 +89,60 @@ private slots:
         QCOMPARE(r["tasks"][2]["scope"]["material"].toString(),"linked");
         QVERIFY(r["tasks"][1]["downstream"].toArray().contains("T4"));
         QVERIFY(r["summary"]["forecast_finish"].isNull());
+    }
+    void ratedAccessAndSoftBaseline(){
+        QByteArray body=R"([FORMAT]
+version=1
+[PROJECT]
+start=2026-12-07T08:00
+[RESOURCES]
+R1 type=access name="通道" capacity=1
+[RESOURCE_CAPACITY]
+R1 2026-12-07 capacity=2
+[TASKS]
+T1 name="施工" spatial=close duration=60min crew_required=false
+T2 name="运输" type=logistics duration=60min crew_required=false
+[REQUIREMENTS]
+T1 R1
+T2 R1
+)";
+        auto run=[&]{return call({"solve",save(path("rated.pfl"),body)});};
+        const auto together=run();
+        for(int i:{0,1})QCOMPARE(together["tasks"][i]["forecast"]["start"].toString(),"2026-12-07T08:00");
+        body.replace("capacity=2","capacity=1");
+        const auto apart=run();
+        QVERIFY(apart["tasks"][0]["forecast"]["start"]!=apart["tasks"][1]["forecast"]["start"]);
+        body.replace("capacity=1","capacity=2").replace("spatial=close","spatial=reduce traffic_reduction=1");
+        QCOMPARE(run()["tasks"][1]["forecast"]["start"].toString(),"2026-12-07T08:00");
+        body+="[PREVIOUS_PLAN]\nT1 start=2026-12-07T08:00 finish=2026-12-07T09:00\n"
+              "[CALENDAR_EXCEPTIONS]\n2026-12-07 working=false\n";
+        QCOMPARE(run()["tasks"][0]["forecast"]["start"].toString(),"2026-12-08T08:00");
+    }
+    void implicitClosure(){
+        for(auto pool:{"explicit","inferred"}){
+            QByteArray body="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\npool=";
+            body+=pool;
+            body+=R"(
+[TASKS]
+T1 name="甲" duration=1h crew_required=false
+[RESOURCES]
+S1 type=workface name="东"
+[REQUIREMENTS]
+T1 S1
+[SPACE_STATE]
+S1 closed=true at=2026-12-07T08:00
+)";
+            auto run=[&](int code){return call({"solve",save(path("closed.pfl"),body)},code);};
+            const auto rules=run(10)["tasks"][0]["space_requirements"].toArray();
+            QCOMPARE(rules.size(),1);
+            QVERIFY(rules.first()["implicit"].toBool());
+            body.replace("closed=true","closed=false");
+            QCOMPARE(run(0)["tasks"][0]["space_requirements"].toArray(),rules);
+            body+="[SPACE_CONDITIONS]\nT1 S1 closed=false\n";
+            const auto explicitRules=run(0)["tasks"][0]["space_requirements"].toArray();
+            QCOMPARE(explicitRules.size(),1);
+            QVERIFY(!explicitRules.first()["implicit"].toBool());
+        }
     }
     void spaceCapacityThenHandover(){
         QByteArray body="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
@@ -407,8 +498,9 @@ private slots:
         auto impossible=save(path("over"),header+"[TASKS]\nT1 name=\"x\" type=wait\n[RESOURCES]\nE1 type=equipment name=\"e\"\n[REQUIREMENTS]\nT1 E1 demand=2");
         call({"solve",impossible},11);
         auto invalid=save(path("invalid"),header+"[EVENTS]\nEV1 name=\"a\" status=planned time=2026-12-02T08:00 earliest=2026-12-03T08:00");
-        auto rejected=call({"solve",invalid},12);
-        QVERIFY(!rejected["violations"].toArray().isEmpty());
+        auto rejected=call({"solve",invalid},10);
+        QCOMPARE(rejected["status"].toString(),"partial");
+        QCOMPARE(rejected["tasks"][0]["conflicts"][0]["code"].toString(),"PLANNED_BEFORE_BOUND");
         QVERIFY(call({"compare",sample("minimal"),invalid})["finish_delta_ms"].isNull());
     }
     void deadlineAndIncomparableMetrics(){

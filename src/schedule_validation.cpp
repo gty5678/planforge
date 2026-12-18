@@ -42,7 +42,7 @@ void checkCapacities(Loads &planned,const Loads &actual,const QMap<int,Resource>
     }
 }
 bool inWindow(const Resource &r,Span part,const ScheduleResult &result){
-    if(!r.enabled || part.start.date()<r.availableFrom ||
+    if(closureEnd(r,part).isValid() || !r.enabled || part.start.date()<r.availableFrom ||
        (r.availableUntil.isValid() && part.finish>civil(r.availableUntil.addDays(1),QTime(0,0))))return false;
     if(r.activationEventId && (!result.dates.contains(*r.activationEventId) || part.start<result.dates[*r.activationEventId].finish))return false;
     return !r.deactivationEventId || (result.dates.contains(*r.deactivationEventId) && part.finish<=result.dates[*r.deactivationEventId].start);

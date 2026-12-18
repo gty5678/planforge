@@ -123,23 +123,41 @@ void compileCatalog(Input &input,const CatalogLocations &locations){
         d.id=0;
         m.dependencies.append(d);
     };
+    for(const auto &d:c.stepLinks)for(int root:instances.keys())
+        generate(d,members.value({root,d.predecessor}),members.value({root,d.successor}),true);
+    // v1 links are finish-to-start. Only internal edges define an instance boundary.
+    QMap<int,int> owner;
+    for(const auto &task:tasks)if(task.parentId)owner[task.id]=*task.parentId;
+    QSet<int> incoming,outgoing;
+    for(const auto &edge:std::as_const(m.dependencies)){
+        if(owner.value(edge.predecessor)==owner.value(edge.successor)){
+            incoming.insert(edge.successor);
+            outgoing.insert(edge.predecessor);
+        }
+    }
     for(const auto &d:c.processLinks)for(int scope:scopes){
         const auto before=groups.value({scope,d.predecessor});
         const auto after=groups.value({scope,d.successor});
         for(auto [face,left]:before.faces.asKeyValueRange()){
             auto right=after.faces.value(face);
-            if(left.size()==1 && right.size()==1)generate(d,left.first(),right.first(),false);
+            if(right.empty())continue;
+            if(left.size()!=1 || right.size()!=1)
+                throw Diagnostic{locations.value({"PROCESS_LINKS",d.id}),"PFL300",
+                    QString("工序关系 %1 在作业面 S%2 匹配多个任务，请改用显式依赖").arg(d.id).arg(face)};
+            generate(d,left.first(),right.first(),false);
         }
         for(int i=0;i<std::min(before.unbound.size(),after.unbound.size());++i){
             int left=before.unbound[i],right=after.unbound[i];
             auto a=children.value(left),b=children.value(right);
             if(a.empty() && b.empty())generate(d,left,right,false);
-            else if(!a.empty() && !b.empty() && instances.contains(left) && instances.contains(right))
-                generate(d,a.last(),b.first(),false);
+            else if((a.empty() || instances.contains(left)) && (b.empty() || instances.contains(right))){
+                if(a.empty())a.append(left);
+                if(b.empty())b.append(right);
+                for(int from:a)if(from==left || !outgoing.contains(from))
+                    for(int to:b)if(to==right || !incoming.contains(to))generate(d,from,to,false);
+            }
             else if(a.size()==b.size())for(int j=0;j<a.size();++j)generate(d,a[j],b[j],false);
         }
     }
-    for(const auto &d:c.stepLinks)for(int root:instances.keys())
-        generate(d,members.value({root,d.predecessor}),members.value({root,d.successor}),true);
 }
 }

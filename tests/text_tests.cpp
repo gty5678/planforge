@@ -1094,9 +1094,15 @@ T1   name="甲" trade="安装"  # 原文
         QVERIFY(!created.templateInstanceId);
         QVERIFY(doc.undo());
         QCOMPARE(doc.bytes(),raw);
-        QVERIFY(doc.instantiate(1,false,"二层").isEmpty());
+        QVERIFY(!doc.instantiate(1,false,"不可覆盖",2).isEmpty());
+        QCOMPARE(doc.bytes(),raw);
+        QVERIFY(doc.instantiate(1,false,"二层",{},earliest).isEmpty());
+        for(const auto &a:SchedulingEngine::normalize(doc.snapshot()->model).tasks)
+            if(a.id>created.id)QVERIFY(a.earliestStart>=earliest);
         QCOMPARE(doc.snapshot()->model.dependencies.size(),2);
-        QVERIFY(doc.instantiate(1,true,"运输").isEmpty());
+        QVERIFY(doc.instantiate(1,true,"运输",{},earliest).isEmpty());
+        for(const auto &a:SchedulingEngine::normalize(doc.snapshot()->model).tasks)
+            if(a.routeTemplateId && a.id>created.id)QVERIFY(a.earliestStart>=earliest);
         QCOMPARE(doc.snapshot()->model.tasks.last().requirements.first().resourceId,1);
         QVERIFY(doc.undo());
         QVERIFY(doc.undo());
@@ -1513,6 +1519,100 @@ T6 -> T3 lag_days=0 calendar=calendar_day category=process source=manual
         QVERIFY(newId);
         for(const auto &d:supplemented->model.dependencies)QVERIFY(d.predecessor!=newId && d.successor!=newId);
         QCOMPARE(supplemented->model.dependencies.size(),4);
+    }
+    void partialCannotReplaceBaseline(){
+        QTemporaryDir dir;
+        auto file=dir.filePath("baseline.pfl");
+        auto body=header+R"(
+[TASKS]
+T1 name="施工" duration=1h crew_required=false
+T2 name="缺班组" duration=8h crew_required=true
+[PREVIOUS_PLAN]
+T2 start=2026-12-07T08:00 finish=2026-12-07T17:00
+)";
+        QVERIFY(ProjectDocument::writeNewFile(file,body).empty());
+        ProjectDocument doc;
+        QVERIFY(doc.open(file).empty());
+        auto input=*doc.snapshot();
+        auto partial=solve(input);
+        QCOMPARE(partial.status,ScheduleStatus::Partial);
+        QStringList preview;
+        QVERIFY(!doc.approve(partial).empty());
+        QVERIFY(!doc.importBaseline(doc.filePath(),input,partial,preview).empty());
+        QCOMPARE(doc.bytes(),body);
+        QVERIFY(doc.save().empty());
+        QVERIFY(doc.open(file).empty());
+        QCOMPARE(doc.bytes(),body);
+    }
+    void templateEventStatus(){
+        auto body=header+R"(
+[PROCESSES]
+1 name="交接"
+[WORK_STEPS]
+1 process=1 name="验收" type=milestone status=)";
+        for(auto status:{"derived","pending"})QVERIFY(parse(body+status).input);
+        for(auto status:{"planned","occurred"})QVERIFY(!parse(body+status).input);
+    }
+    void ambiguousWorkface(){
+        auto parsed=parse(header+R"(
+[PROCESSES]
+1 name="主体"
+2 name="收尾"
+[PROCESS_LINKS]
+1 from=1 to=2
+[RESOURCES]
+S1 type=workface name="作业面"
+[TASKS]
+T1 name="甲" process=1
+T2 name="乙" process=1
+T3 name="丙" process=2
+[REQUIREMENTS]
+T1 S1
+T2 S1
+T3 S1
+)");
+        QVERIFY(!parsed.input);
+        QCOMPARE(parsed.diagnostics.first().at.section,QString("PROCESS_LINKS"));
+        QVERIFY(parsed.diagnostics.first().message.contains("S1"));
+    }
+    void parallelHandoff(){
+        auto raw=header+R"(
+[PROCESSES]
+1 name="主体"
+2 name="收尾"
+[PROCESS_LINKS]
+1 from=1 to=2
+[TASKS]
+T1 name="A" process=1 instance=T1 earliest=2026-12-09T08:00
+T2 name="钢筋" parent=T1 process=1 instance=T1 duration=8h crew_required=false sort_order=2
+T3 name="模板" parent=T1 process=1 instance=T1 duration=1h crew_required=false earliest=2026-12-10T08:00
+T4 name="B" process=2 instance=T4
+T5 name="一" parent=T4 process=2 instance=T4 duration=1h crew_required=false
+T6 name="二" parent=T4 process=2 instance=T4 duration=1h crew_required=false
+)";
+        auto handoff=parse(raw+R"(
+[EVENTS]
+EV7 name="交接" parent=T1 process=1 instance=T1 status=derived
+[DEPENDENCIES]
+T2 -> EV7
+T3 -> EV7
+)");
+        QVERIFY(handoff.input);
+        QCOMPARE(handoff.input->model.dependencies.size(),4);
+        for(const auto &edge:handoff.input->model.dependencies)
+            if(edge.successor==5 || edge.successor==6)QCOMPARE(edge.predecessor,7);
+        QVERIFY(!parse(raw+"[DEPENDENCIES]\nT6 -> T2\n").input);
+        for(auto bytes:{raw,QByteArray(raw).replace("sort_order=2","sort_order=-1")}){
+            auto parsed=parse(bytes);
+            QVERIFY(parsed.input);
+            const auto &m=parsed.input->model;
+            QCOMPARE(m.dependencies.size(),4);
+            auto result=SchedulingEngine::calculate(m,parsed.input->options);
+            QCOMPARE(result.status,ScheduleStatus::Feasible);
+            QCOMPARE(result.dates[2].start.date(),QDate(2026,12,9));
+            QCOMPARE(result.dates[3].start.date(),QDate(2026,12,10));
+            for(int i:{2,3})for(int j:{5,6})QVERIFY(result.dates[i].finish<=result.dates[j].start);
+        }
     }
     void detachProcessKeepsEffectiveEdges(){
         QTemporaryDir dir;

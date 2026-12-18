@@ -60,8 +60,25 @@ jobs:
         run: cmake --preset ${{ matrix.preset }}
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }} --parallel 3
+      - name: Reproduce Windows form row in isolation
+        if: runner.os == 'Windows'
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PF_UI_TRACE: '1'
+        run: |
+          New-Item -ItemType Directory -Force build/msvc-release/Testing/Temporary
+          build/msvc-release/pfl_ui_tests.exe releaseInSequence:B10b-form -v2 -o build/msvc-release/Testing/Temporary/isolated.txt,txt
       - name: Test
+        env:
+          PF_UI_TRACE: '1'
         run: ctest --preset ${{ matrix.preset }}
+      - name: Repeat Windows suite
+        if: runner.os == 'Windows'
+        env:
+          PF_UI_TRACE: '1'
+        run: |
+          Copy-Item build/msvc-release/Testing/Temporary/pfl_ui_trace.txt build/msvc-release/Testing/Temporary/first.txt
+          ctest --preset msvc-release
       - name: High DPI GUI and civil time regression
         shell: bash
         env:

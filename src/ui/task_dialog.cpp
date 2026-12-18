@@ -231,7 +231,7 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
         }
     });
     occupancy_=new QComboBox;occupancy_->setObjectName("spatialOccupancy");
-    occupancy_->addItem("正常共享，不影响通行容量","normal");occupancy_->addItem("施工占用部分通行容量","reduce");occupancy_->addItem("施工期间完全封闭通行","close");
+    occupancy_->addItem("正常共享，不影响通行容量","normal");occupancy_->addItem("施工占用部分通行容量","reduce");occupancy_->addItem("扣减通道额定容量（禁行请设置空间状态）","close");
     occupancy_->setCurrentIndex(std::max(0,occupancy_->findData(pf::token(task.spatialOccupancy))));
     traffic_=new QDoubleSpinBox;traffic_->setObjectName("trafficReduction");traffic_->setDecimals(8);
     traffic_->setRange(0,std::max(9999.,task.trafficReduction));traffic_->setValue(task.trafficReduction);

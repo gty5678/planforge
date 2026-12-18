@@ -44,12 +44,24 @@ QVector<Resource> taskResources(const Activity &task) {
     }
     return selected;
 }
+// Occupancy is half-open. Midnight belongs to the next day.
+QDateTime closureEnd(const Resource &r,Span part){
+    if(r.type!=ResourceType::Equipment || part.start>=part.finish)return {};
+    const auto &days=r.availabilityExceptions;
+    for(auto it=days.lowerBound(part.start.date());it!=days.end() && civil(it.key(),QTime(0,0))<part.finish;++it)
+        if(!it.value())return civil(it.key().addDays(1),QTime(0,0));
+    return {};
+}
 WorkCalendar resourceCalendar(const WorkCalendar &calendar,const QVector<Resource> &resources,QSet<QString> *names) {
     WorkCalendar result=calendar;
-    for (const auto &r:resources) for (auto it=r.availabilityExceptions.cbegin();it!=r.availabilityExceptions.cend();++it) {
-        bool before=result.isWorkingDay(it.key());
-        result.exceptions[it.key()]=before && it.value();
-        if (before && !it.value() && names) names->insert(r.name);
+    for (const auto &r:resources) {
+        // Equipment phase windows are checked against actual occupancy below.
+        if(r.type==ResourceType::Equipment && r.occupancy!=OccupancyMode::ProductiveTime)continue;
+        for (auto it=r.availabilityExceptions.cbegin();it!=r.availabilityExceptions.cend();++it) {
+            bool before=result.isWorkingDay(it.key());
+            result.exceptions[it.key()]=before && it.value();
+            if (before && !it.value() && names) names->insert(r.name);
+        }
     }
     return result;
 }
@@ -261,6 +273,19 @@ ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &t
                     }
                     if(next<=result.dates.start){result.conflicts.append(gate);result.unavailable=true;return result;}
                     result.conditions.append(gate);
+                    finishes.append(next);
+                    break;
+                }
+                if(auto reopen=closureEnd(resource,part);reopen.isValid()){
+                    result.calendarDelayed.insert(resource.name);
+                    auto next=advance(task,resource,reopen,activityCalendar);
+                    if(next<=result.dates.start || part.start<result.dates.start ||
+                       (retainedFrom.isValid() && (resource.occupancy==OccupancyMode::FullActivitySpan ||
+                                                   resource.occupancy==OccupancyMode::UntilReleaseEvent))){
+                        result.conflicts.append({"RESOURCE_CALENDAR",resource.id,{},part});
+                        result.unavailable=true;
+                        return result;
+                    }
                     finishes.append(next);
                     break;
                 }

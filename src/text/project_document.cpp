@@ -1030,6 +1030,8 @@ QVector<Diagnostic> ProjectDocument::instantiate(int templateId,bool route,const
     if(!input_ || name.trimmed().isEmpty())return fileError(path_,"需要实例名称");
     const auto &c=input_->catalog;
     const auto &model=input_->model;
+    if(parent && std::none_of(model.tasks.cbegin(),model.tasks.cend(),[&](const Activity &a){return a.parentId==parent;}))
+        return fileError(path_,"只能在已有汇总下创建实例，原施工任务必须保留");
     const qint64 root=input_->locations.empty()?1:qint64(input_->locations.lastKey())+1;
     auto id=[](qint64 value){return QString::number(value);};
     QStringList records;

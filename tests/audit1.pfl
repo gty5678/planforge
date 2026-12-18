@@ -1,0 +1,15 @@
+[FORMAT]
+version=1
+[PROJECT]
+start=2026-12-07T08:00
+data_date=2026-12-08
+[RESOURCES]
+E1 name="起重机" type=equipment
+[RESOURCE_AVAILABILITY]
+E1 2026-12-08 available=false
+[TASKS]
+T1 name="作业" duration=60min crew_required=false
+[REQUIREMENTS]
+T1 E1 occupancy=start phase_minutes=10
+[ACTUALS]
+T1 status=in_progress start=2026-12-07T08:00 remaining_minutes=60

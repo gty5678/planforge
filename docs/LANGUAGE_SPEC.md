@@ -53,6 +53,10 @@ assignedCrew 是历史显示投影，releaseAt 是求解中间值，取消指针
 - 显式池由 RESOURCES 唯一定义容量、技能、启停事件、有效日期和日历。活动按资源 ID 绑定数量和占用参数。同一活动重复引用、缺失 ID、非正或非有限需求、无效释放引用均为输入错误。历史实际数量由 ACTUAL_OCCUPANCY 的 demand 指定，和预测需求分别计量。旧版不支持新字段时，非单位数量不可无损降级。
 - C++ 调用可用 Activity.requirements 和 ResourceRequirement 引用 availableResources。ResourceDefinition 保存全局属性，Resource 仍可用于显示及旧的 Activity.resources 联合行。旧调用使用显式池时联合行的全局属性须与池一致，使用推导池时同 ID 的各行必须一致。修改定义时推荐只修改池，用 ID 需求避免维护副本。使用旧 Resource 位置聚合初始化的调用方应改为按字段赋值。normalize 返回解析后的副本，调用者原模型保持不变。
 - 通行资源的施工折减只改变本任务的占用量。正常通行、折减和封闭分别使用 0、traffic_reduction 和资源容量。物流按声明需求。共享班组按工种自动选择，固定需求不能直接指定班组。选择“无需共享班组”或“独立施工”的任务不使用共享池。要求班组的连续自然任务须能装入不中断的可用班次，否则待排。
+- 工序和运输实例的最早开始约束所有末级步骤。取实例与步骤中较晚的时间。计划事件早于下界时保持待排，已发生事件保留实绩。部分结果不得整体替换已批准基线。
+- 工序实例按内部 FS 图的全部出口到全部入口交接，包括显式里程碑。显示顺序不决定入口或出口。同一作业面存在多个候选时须解除歧义或改用显式依赖。v1 不支持 SS、FF、SF。
+- `spatial=close` 按通道额定容量扣减，日容量提高后可能仍有余量。部分限流用 `reduce` 和 `traffic_reduction`。实际禁行用 SPACE_STATE 或 SPACE_EFFECTS 设置 `closed=true`，解除时设置 `closed=false`。
+- 设备明确停用日按当地零点到次日零点的半开区间检查。productive 检查生产区间，elapsed 连续占用。start 和 finish 仅检查首尾指定分钟，已开工不再申请 start。full 检查完整跨度，恰在关闭零点结束允许。无设备的自然养护保持连续。
 - FS 来自 DEPENDENCIES 和两类模板规则。事件启停和有效期按实际占用区间检查。尾段自完工时刻向前量取自然分钟，遇冲突时先换算新的完工下界，再用工作日历反推起点。until_release 允许引用下游事件。空间与供货从账本判断，条件暂缺时可在新日期产生后重试。辅助排序和重试不会导出为 FS。
 
 ## P1 兼容扩展
@@ -68,7 +72,7 @@ PROJECT 可选 required_finish=2026-12-31，仅用于完整方案的自然日延
 |TRADES|name 和 color 必填，sort_order。按名称唯一|
 |CALENDAR_EXCEPTIONS、RESOURCE_AVAILABILITY|可加 name 记录例外说明|
 |PROCESSES 编号|name、trade、notes。可同时设置正数 productivity 和 unit，efficiency 默认为 1，范围 (0,1]|
-|WORK_STEPS 编号|process 引用工序，name、trade、notes、sort_order。type=work、calendar=working、status=derived、noisy=false 与任务枚举一致。duration_minutes=480。role 取 prerequisite、execution（默认）、postcondition 或 output|
+|WORK_STEPS 编号|process 引用工序，name、trade、notes、sort_order。type=work、calendar=working、status=derived（仅允许 derived 或 pending）、noisy=false。duration_minutes=480。role 取 prerequisite、execution（默认）、postcondition 或 output|
 |PROCESS_LINKS 编号、STEP_LINKS 编号|from 与 to 分别引用工序编号或同一模板的步骤编号，lag_days=0、calendar=calendar_day、category=process。禁止成环|
 |PATH_NODES 编号|name、notes、type 为 junction（默认）、entrance、loading、elevator、stair、workface|
 |PATH_SEGMENTS 编号|name、notes、from 和 to 为不同节点，resource 引用唯一 R 通道。direction 为 two_way（默认）或 forward。travel_minutes=10，至少 5。容量、日期、作业面和启停事件取自通道资源|

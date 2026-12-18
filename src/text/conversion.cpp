@@ -178,6 +178,8 @@ bool readCatalog(Reader &r,const QString &s,Catalog &c){
         step.calendar=calendarType(r.get("calendar","working"));
         step.noisy=r.boolean("noisy",0);
         step.eventStatus=eventStatus(r.get("status","derived"));
+        require(step.eventStatus==EventStatus::Derived || step.eventStatus==EventStatus::Pending,
+                "模板步骤只允许 derived 或 pending，请在工程事件中填写预计或实际时刻");
         step.sortOrder=order();
         step.notes=notes();
     }else if(s=="PROCESS_LINKS" || s=="STEP_LINKS"){

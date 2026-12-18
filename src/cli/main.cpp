@@ -69,10 +69,11 @@ int run(QStringList args,bool machine){
         if(args.isEmpty() || args.first().startsWith("--"))fail(2,"缺少第二个方案");
         alternative=args.takeFirst();
     }
-    bool jsonFlag=false,progress=false;
+    bool jsonFlag=false,progress=false,identity=false;
     while(!args.isEmpty()){
         auto key=args.takeFirst();
         if(key=="--progress" && !progress && (command=="solve" || command=="present"))progress=true;
+        else if(key=="--identity" && command=="compare" && !identity)identity=true;
         else if(key=="--json" && !jsonFlag)jsonFlag=true;
         else if(key=="--output" && output.isNull() && !args.isEmpty() && !args.first().startsWith("--"))output=args.takeFirst();
         else if((key=="--result" || key=="--view") && (command=="solve" || command=="present") &&
@@ -121,9 +122,9 @@ int run(QStringList args,bool machine){
         print("PF_PROGRESS "+QJsonDocument(event).toJson(QJsonDocument::Compact)+'\n',stderr);
     };
     notify("parse");
-    auto raw=viewPath.isEmpty()?QByteArray():read(path,maxBytes);
+    auto raw=viewPath.isEmpty() && !identity?QByteArray():read(path,maxBytes);
     auto input=[&]{
-        if(viewPath.isEmpty())return load(path);
+        if(viewPath.isEmpty() && !identity)return load(path);
         auto parsed=parse(raw,path);
         if(!parsed.input)throw Failure{4,parsed.diagnostics};
         return std::move(*parsed.input);
@@ -137,9 +138,21 @@ int run(QStringList args,bool machine){
     int code=0;
     if(command=="compare"){
         checkTarget(alternative,output);
-        auto other=load(alternative);
+        QByteArray second;
+        auto other=[&]{
+            if(!identity)return load(alternative);
+            second=read(alternative,maxBytes);
+            auto parsed=parse(second,alternative);
+            if(!parsed.input)throw Failure{4,parsed.diagnostics};
+            return std::move(*parsed.input);
+        }();
         input.options.cancelRequested=other.options.cancelRequested=&cancelled;
         doc=compare(input,other);
+        if(identity){
+            doc["engine_build"]=capabilities()["engine_build"];
+            doc["baseline_sha256"]=sha256(raw);
+            doc["alternative_sha256"]=sha256(second);
+        }
         if(cancelled.load())code=14;
     }else if(command=="format"){
         auto bytes=encode(input);
