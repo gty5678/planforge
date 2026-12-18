@@ -31,6 +31,35 @@ class CliTests:public QObject {
         return businessResult(doc.object());
     }
 private slots:
+    void refinedSchedule_data(){
+        QTest::addColumn<bool>("serial");
+        QTest::newRow("B08a")<<false;QTest::newRow("B08b")<<true;
+    }
+    void refinedSchedule(){
+        QFETCH(bool,serial);
+        QTemporaryDir temp;ProjectDocument doc;
+        const QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\nobjective=earliest\nresource_leveling=delay\n"
+            "[TASKS]\nT1 name=\"施工\" duration=8h crew_required=false\nT2 name=\"检查\" duration=1h crew_required=false\n"
+            "[DEPENDENCIES]\nT1 -> T2 source=manual\n";
+        const auto file=save(temp.filePath("B08.pfl"),base);
+        QVERIFY(doc.open(file).empty());
+        QVERIFY(doc.refine(1,{{"甲",240},{"乙",240}},serial).empty());
+        const auto after=doc.bytes();
+        QVERIFY(doc.undo());QCOMPARE(doc.bytes(),base);QVERIFY(doc.redo());
+        QVERIFY(doc.save().empty());QVERIFY(doc.open(file).empty());QCOMPARE(doc.bytes(),after);
+        const auto input=doc.snapshot();
+        QCOMPARE(input->model.dependencies.size(),2);
+        for(const auto &edge:input->model.dependencies){
+            QCOMPARE(edge.sourceType,"manual");QCOMPARE(edge.lagDays,0.);
+            QVERIFY(edge.predecessor==3 || edge.predecessor==4);
+            QCOMPARE(edge.successor,serial && edge.predecessor==3?4:2);
+        }
+        const auto report=call({"solve",file});
+        const auto tasks=report["tasks"].toArray();
+        QCOMPARE(tasks.at(0)["summary_span"]["finish"].toString(),serial?"2026-12-07T17:00":"2026-12-07T12:00");
+        QCOMPARE(tasks.at(1)["forecast"]["start"].toString(),serial?"2026-12-08T08:00":"2026-12-07T13:00");
+        QCOMPARE(tasks.at(1)["forecast"]["finish"].toString(),serial?"2026-12-08T09:00":"2026-12-07T14:00");
+    }
     void independentBindings(){
         const QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[RESOURCES]\n"
             "E1 type=equipment name=\"设备\"\nS2 type=workface name=\"场地\"\nC3 type=crew name=\"安装班\" skills=安装\n"

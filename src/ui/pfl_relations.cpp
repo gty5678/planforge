@@ -3,6 +3,7 @@
 #include "pfl_solver_process.h"
 #include <QPlainTextEdit>
 #include <QProgressDialog>
+#include <cmath>
 
 namespace pf::ui {
 using namespace forms;
@@ -27,32 +28,70 @@ void forms::shareEquipment(QWidget *parent,ProjectDocument &doc,int current){
         item->setData(Qt::UserRole,activityId(a));
         item->setCheckState(a.id==current?Qt::Checked:Qt::Unchecked);
     }
+    resource->setObjectName("bindingResource");
+    demand->setObjectName("bindingDemand");
+    remove->setObjectName("removeBinding");
+    overwrite->setObjectName("replaceBinding");
+    settings->setObjectName("bindingSettings");
+    calendar->setObjectName("bindingCalendar");
     QMap<QPair<QString,QString>,Record> existing;
-    for(const auto &r:doc.records()){
-        if(r.at.section=="RESOURCES" && QStringList{"equipment","workface","resource"}.contains(value(r,"type")))
-            resource->addItem(r.at.entity+" "+value(r,"name")+" · 容量 "+(r.fields.contains("capacity")?value(r,"capacity"):QString("1")),r.at.entity);
-        if(r.at.section=="REQUIREMENTS")existing.insert({r.at.entity,value(r,"@resource")},r);
-    }
-    resource->addItem("新建设备（容量 1）",QString());
+    auto reload=[&](QString selected){
+        QSignalBlocker guard(resource);
+        existing.clear();resource->clear();
+        QMap<QString,QStringList> exceptions;
+        for(const auto &r:doc.records()){
+            if(r.at.section=="REQUIREMENTS")existing.insert({r.at.entity,value(r,"@resource")},r);
+            if(r.at.section=="RESOURCE_CAPACITY" || r.at.section=="RESOURCE_AVAILABILITY")
+                exceptions[value(r,"@id")]<<value(r,"@date")+" "+(r.at.section=="RESOURCE_CAPACITY"?
+                    "容量 "+value(r,"capacity"):value(r,"available")=="true"?QString("上班"):QString("休息"));
+        }
+        for(const auto &r:doc.records()){
+            if(r.at.section!="RESOURCES" || !QStringList{"equipment","workface","resource"}.contains(value(r,"type")))continue;
+            const auto id=r.at.entity;
+            auto label=id+" "+value(r,"name")+" · 容量 "+(r.fields.contains("capacity")?value(r,"capacity"):QString("1"));
+            if(!exceptions.value(id).empty())label+=QString(" · %1 条例外").arg(exceptions[id].size());
+            resource->addItem(label,id);
+            resource->setItemData(resource->count()-1,exceptions.value(id).join("\n"),Qt::ToolTipRole);
+        }
+        resource->addItem("新建设备（容量 1）",QString());
+        if(!selected.isEmpty())resource->setCurrentIndex(resource->findData(selected));
+        return resource->currentIndex()>=0;
+    };
+    reload({});
     auto refresh=[=]{
         bool create=resource->currentData().toString().isEmpty();
         name->setEnabled(create);settings->setEnabled(!create);calendar->setEnabled(!create);remove->setEnabled(!create);
         if(create)remove->setChecked(false);
     };
     QObject::connect(resource,&QComboBox::currentIndexChanged,&form,refresh);
-    QObject::connect(settings,&QPushButton::clicked,&form,[&]{
-        form.reject();
-        manage(parent,doc,"RESOURCES",resource->currentData().toString());
-    });
+    auto stale=[&]{
+        if(doc.sameRevision(draft) && !doc.changedOnDisk())return false;
+        QMessageBox::warning(parent,"绑定草稿失效","工程或磁盘文件已变化，请重新打开绑定窗口。");
+        return true;
+    };
+    auto configure=[&](bool dates){
+        if(stale()){form.reject();return;}
+        const auto id=resource->currentData().toString();
+        auto edit=doc;
+        if(dates)calendarEditor(&form,edit,id);
+        else manage(&form,edit,"RESOURCES",id);
+        if(stale()){form.reject();return;}
+        if(edit.revision()==doc.revision())return;
+        if(!doc.commitPreview(std::move(edit)) || !reload(id)){
+            QMessageBox::warning(&form,title,"资源已变化，请重新选择。");
+            form.reject();return;
+        }
+        draft=doc;
+        refresh();
+    };
+    QObject::connect(settings,&QPushButton::clicked,&form,[&]{configure(false);});
+    QObject::connect(calendar,&QPushButton::clicked,&form,[&]{configure(true);});
     refresh();
     form.row("任务",list);form.row("资源",resource);form.row("新设备名称",name);
     form.row("单任务需求",demand);form.row("",new QLabel("仅生产时段占用，休息时释放。资源日历可设置例外。"));
-    QObject::connect(calendar,&QPushButton::clicked,&form,[&]{
-        form.reject();
-        calendarEditor(parent,doc,resource->currentData().toString());
-    });
+    form.row("",new QLabel("资源设置和日历单独提交。取消绑定会保留这些修改，可分别撤销。"));
     form.row("",settings);form.row("",calendar);form.row("",remove);form.row("",overwrite);
-    if(!form.submit())return;
+    if(!form.submit() || stale())return;
     if(!remove->isChecked() && !(demand->text().toDouble()>0)){
         QMessageBox::warning(parent,title,"需求必须为正数");return;
     }
@@ -96,7 +135,10 @@ void forms::shareEquipment(QWidget *parent,ProjectDocument &doc,int current){
     QMessageBox confirm(QMessageBox::Question,title,id+"\n"+notes.join("\n"),QMessageBox::Ok|QMessageBox::Cancel,parent);
     previewDiff(confirm,doc.bytes(),draft.bytes());
     confirm.setDefaultButton(QMessageBox::Cancel);
-    if(confirm.exec()==QMessageBox::Ok)acceptPreview(parent,doc,std::move(draft));
+    if(confirm.exec()==QMessageBox::Ok){
+        if(doc.changedOnDisk()){QMessageBox::warning(parent,title,"磁盘文件已变化，请重新加载后预览。");return;}
+        acceptPreview(parent,doc,std::move(draft));
+    }
 }
 void forms::refineTask(QWidget *parent,ProjectDocument &doc,int id){
     auto draft=doc;
@@ -111,19 +153,105 @@ void forms::refineTask(QWidget *parent,ProjectDocument &doc,int id){
     QStringList keys;
     for(const auto &r:doc.records())if(r.at.section=="REQUIREMENTS" && r.at.entity=="T"+QString::number(id))
         keys<<value(r,"@resource");
-    form.row("原工期",new QLabel(QString::number(original)+" 分钟"));
-    form.row("待分配资源",new QLabel(keys.join("、")));
-    form.row("",new QLabel("每行填写名称、分钟数和可选资源编号，用英文逗号分隔。"));
-    parts->setPlaceholderText("准备,240,E1\n安装,240");
-    form.row("子任务",parts);form.row("",serial);
-    if(!form.submit())return;
+    auto *table=new QTableWidget(0,3+keys.size());
+    table->setObjectName("refinementTable");
+    table->setHorizontalHeaderLabels(QStringList{"名称","时长","单位"}+keys);
+    table->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);
+    table->setColumnWidth(1,80);
+    table->setColumnWidth(2,130);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setMinimumHeight(175);
+    auto *totals=new QLabel;
+    totals->setObjectName("partTotals");
     QVector<ProjectDocument::Part> rows;
     qint64 total=0;
-    for(auto line:parts->toPlainText().split('\n',Qt::SkipEmptyParts)){
-        auto fields=line.split(',');
-        ProjectDocument::Part part{fields.value(0).trimmed(),fields.value(1).toInt()};
-        for(int i=2;i<fields.size();++i)part.resources.insert(fields[i].trimmed());
-        total+=part.minutes;rows<<part;
+    auto read=[&]{
+        rows.clear();total=0;
+        auto append=[&](QString name,QString amount,int factor,QSet<QString> assigned){
+            if(name.trimmed().isEmpty() && amount.trimmed().isEmpty() && assigned.empty())return;
+            bool ok=false;
+            const double minutes=amount.toDouble(&ok)*factor;
+            const int n=ok && minutes>=5 && minutes<=INT_MAX && std::abs(minutes-std::round(minutes))<1e-7
+                ?int(std::round(minutes)):0;
+            rows.append({name.trimmed(),n,assigned});
+            total+=n;
+        };
+        for(int i=0;i<table->rowCount();++i){
+            QSet<QString> assigned;
+            for(int k=0;k<keys.size();++k)if(table->item(i,k+3)->checkState()==Qt::Checked)assigned<<keys[k];
+            auto *unit=qobject_cast<QComboBox *>(table->cellWidget(i,2));
+            append(table->item(i,0)->text(),table->item(i,1)->text(),unit->currentData().toInt(),assigned);
+        }
+        for(const auto &line:parts->toPlainText().split('\n',Qt::SkipEmptyParts)){
+            auto fields=line.split(line.contains('\t')?'\t':',');
+            QSet<QString> assigned;
+            for(int i=2;i<fields.size();++i)if(!fields[i].trimmed().isEmpty())assigned<<fields[i].trimmed();
+            append(fields.value(0),fields.value(1),1,assigned);
+        }
+        bool invalid=std::any_of(rows.cbegin(),rows.cend(),[](const auto &part){return part.name.isEmpty() || !part.minutes;});
+        totals->setText(QString("原工期 %1 分钟 · 子项合计 %2 分钟%3").arg(original).arg(total)
+            .arg(invalid?"（请填写名称和至少 5 个整分钟）":""));
+    };
+    auto addRow=[&]{
+        QSignalBlocker guard(table);
+        int i=table->rowCount();table->insertRow(i);
+        for(int col=0;col<table->columnCount();++col){
+            if(col==2)continue;
+            auto *item=new QTableWidgetItem;
+            if(col>2){
+                item->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable|Qt::ItemIsUserCheckable);
+                item->setCheckState(Qt::Unchecked);
+            }
+            table->setItem(i,col,item);
+        }
+        auto *unit=new QComboBox;
+        unit->addItem("分钟",1);unit->addItem("小时",60);unit->addItem("工日（8h）",480);
+        table->setCellWidget(i,2,unit);
+        QObject::connect(unit,&QComboBox::currentIndexChanged,&form,read);
+        table->setCurrentCell(i,0);
+    };
+    auto move=[&](int step){
+        int from=table->currentRow(),to=from+step;
+        if(from<0 || to<0 || to>=table->rowCount())return;
+        QSignalBlocker guard(table);
+        for(int col=0;col<table->columnCount();++col){
+            if(col==2)continue;
+            auto *item=table->takeItem(from,col);
+            table->setItem(from,col,table->takeItem(to,col));table->setItem(to,col,item);
+        }
+        auto *a=qobject_cast<QComboBox *>(table->cellWidget(from,2));
+        auto *b=qobject_cast<QComboBox *>(table->cellWidget(to,2));
+        int old=a->currentIndex();
+        QSignalBlocker left(a),right(b);
+        a->setCurrentIndex(b->currentIndex());b->setCurrentIndex(old);
+        table->setCurrentCell(to,0);
+        read();
+    };
+    auto *buttons=new QWidget;
+    auto *layout=new QHBoxLayout(buttons);layout->setContentsMargins(0,0,0,0);
+    auto action=[&](QString text,auto callback){
+        auto *button=new QPushButton(text);button->setAutoDefault(false);layout->addWidget(button);
+        QObject::connect(button,&QPushButton::clicked,&form,callback);
+    };
+    action("新增",addRow);
+    action("删除",[&]{if(table->currentRow()>=0)table->removeRow(table->currentRow());read();});
+    action("上移",[&]{move(-1);});
+    action("下移",[&]{move(1);});
+    addRow();addRow();
+    QObject::connect(table,&QTableWidget::itemChanged,&form,read);
+    QObject::connect(parts,&QPlainTextEdit::textChanged,&form,read);
+    form.row("",totals);form.row("",buttons);form.row("",table);
+    parts->setMaximumHeight(75);
+    parts->setPlaceholderText("追加粘贴，每行填名称、分钟和资源编号，逗号或制表符分隔。\n准备,240,E1");
+    form.row("批量追加",parts);form.row("",serial);
+    read();
+    while(true){
+        if(!form.submit())return;
+        read();
+        if(rows.size()>=2 && std::all_of(rows.cbegin(),rows.cend(),[](const auto &part){
+            return !part.name.isEmpty() && part.minutes>=5;
+        }))break;
+        QMessageBox::warning(parent,title,"请填写至少两项，每项需有名称及至少 5 个整分钟的时长。");
     }
     if(!checked(parent,draft.refine(id,rows,serial->isChecked())))return;
     QString span="尚无可用排程";

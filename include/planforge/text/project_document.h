@@ -49,7 +49,17 @@ public:
     using RelatedPlan=std::function<QVector<Change>(const Document &)>;
     ProjectDocument candidate() const;
     QVector<Diagnostic> editTask(const Activity &task,const QVector<int> &resources,
-                                 bool syncTrade=false,bool splitTotal=false,bool syncProcess=false,RelatedPlan related={});
+                                 bool syncTrade=false,bool splitTotal=false,bool syncProcess=false,RelatedPlan related={},
+                                 bool syncCrew=false,bool syncResources=false);
+    struct SummaryInfo {
+        qint64 minutes=0;
+        QVector<int> leaves;
+        bool canDistribute=false;
+    };
+    SummaryInfo summaryInfo(int id) const;
+    bool sameRevision(const ProjectDocument &other) const {
+        return session_==other.session_ && revision_==other.revision_ && bytes_==other.bytes_;
+    }
     QVector<Diagnostic> addEquipment(int id,const QString &name);
     QVector<Diagnostic> open(const QString &path);
     QVector<Diagnostic> setDuration(int taskId,int minutes);
@@ -100,10 +110,11 @@ private:
         qsizetype offset;
         QByteArray before,after;
         QString name="编辑工程";
+        bool renumberResources=false;
     };
     QVector<Diagnostic> apply(Edit edit);
     QVector<Diagnostic> append(const QString &section,const QString &record);
-    QVector<Diagnostic> accept(QByteArray candidate,const QString &path,bool validateEdits=false);
+    QVector<Diagnostic> accept(QByteArray candidate,const QString &path,const Edit *edit=nullptr);
     bool replay(const Edit &edit,bool forward);
     QString path_;
     QByteArray bytes_,saved_;

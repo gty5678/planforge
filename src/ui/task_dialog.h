@@ -31,7 +31,7 @@ public:
         QVector<pf::ProcessTemplate> processes;
         QVector<int> descendants;
         QTime dayStart;
-        bool splitSummary=false;
+        pf::text::ProjectDocument::SummaryInfo summary;
         const pf::text::ProjectDocument *document=nullptr;
         int provisionalTaskId=0;
         // Related-record editors reuse the shared business form in the owning window.
@@ -46,6 +46,8 @@ public:
     QVector<int> resourceIds() const;
     bool applyTradeToChildren() const;
     bool editsSplitTotal() const;
+    bool syncCrew() const;
+    bool syncResources() const;
     bool syncProcess() const;
     bool isSummary() const {return summary_;}
     QVector<pf::text::ProjectDocument::Change> relatedPlan(const pf::text::Document &records,const QString &taskKey) const;
@@ -69,7 +71,10 @@ private:
     void stage(const QString &section,std::optional<pf::text::Record> original={},bool incoming=false,bool remove=false);
     QString provisionalOwner_;
     bool summary_=false;
-    bool splitSummary_=false;
+    QCheckBox *distribute_=nullptr,*syncCrew_=nullptr,*syncResources_=nullptr;
+    QPushButton *restoreDuration_=nullptr;
+    bool convertingEstimate_=false;
+    int manualDuration_=0;
     QTabWidget *categoryTabs_=nullptr;
     QLabel *taskContext_=nullptr;
     QLabel *relatedNotice_=nullptr;

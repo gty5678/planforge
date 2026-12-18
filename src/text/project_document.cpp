@@ -80,11 +80,57 @@ QByteArray insertSections(const QByteArray &base,const QByteArray &tail,const QB
 QVector<Diagnostic> ProjectDocument::fileError(const QString &path,const QString &message){
     return {{{path,{},{},1,1,0,true}, "PFL700",message}};
 }
-QVector<Diagnostic> ProjectDocument::accept(QByteArray candidate,const QString &path,bool validateEdits){
+namespace {
+// Compare the complete candidate, including any related edits in the same transaction.
+QString bindingConflicts(const ScheduleModel &before,const ScheduleModel &after){
+    QSet<int> flowing;
+    for(const auto &d:before.dependencies)if(d.sourceType=="workface_flow")
+        flowing<<d.predecessor<<d.successor;
+    QMap<int,QString> flow;
+    for(const auto &d:after.dependencies)if(d.sourceType=="workface_flow"){
+        const auto edge=QString("workface_flow T%1 → T%2").arg(d.predecessor).arg(d.successor);
+        flow[d.predecessor]=flow[d.successor]=edge;
+    }
+    QMap<int,const Activity *> previous;
+    for(const auto &a:before.tasks)if(flowing.contains(a.id) || !a.execution.actualOccupancy.empty())
+        previous[a.id]=&a;
+    if(previous.empty())return {};
+    QMap<int,Resource> pool;
+    if(before.availableResources)for(const auto &r:*before.availableResources)pool.insert(r.id,r);
+    if(after.availableResources)for(const auto &r:*after.availableResources)pool.insert(r.id,r);
+    auto bindings=[&](const Activity &task){
+        QSet<int> ids;
+        for(const auto &q:task.requirements)ids.insert(q.resourceId);
+        for(const auto &r:task.resources){pool.insert(r.id,r);ids.insert(r.id);}
+        return ids;
+    };
+    QStringList issues;
+    for(const auto &a:after.tasks){
+        auto old=previous.value(a.id);
+        if(!old)continue;
+        const auto prior=bindings(*old),next=bindings(a);
+        if(prior==next)continue;
+        for(int rid:(prior-next)|(next-prior)){
+            const auto r=pool.value(rid);
+            const auto label=activityId(a)+" "+resourceId(r)+" · ";
+            if(flowing.contains(a.id) && flow.contains(a.id) && r.servesAsWorkface())
+                issues<<label+flow.value(a.id)+"，请先在任务关系中处理流水关系";
+            if(!next.contains(rid) && old->execution.actualOccupancy.contains(rid) && a.execution.actualOccupancy.contains(rid))
+                issues<<label+"ACTUAL_OCCUPANCY，请先在施工实绩中核对历史占用";
+        }
+    }
+    return issues.join("\n");
+}
+}
+QVector<Diagnostic> ProjectDocument::accept(QByteArray candidate,const QString &path,const Edit *edit){
     Document syntax;
     auto parsed=parse(candidate,path,&syntax);
     if(!parsed.input)return parsed.diagnostics;
-    if(validateEdits && input_ && !parsed.input->catalog.routeSteps.empty()){
+    if(edit && !edit->renumberResources && input_){
+        const auto issues=bindingConflicts(input_->model,parsed.input->model);
+        if(!issues.isEmpty())return fileError(path,issues);
+    }
+    if(edit && input_ && !parsed.input->catalog.routeSteps.empty()){
         auto gaps=routeGaps(parsed.input->catalog);
         if(!gaps.empty()){
             auto old=routeGaps(input_->catalog);
@@ -372,6 +418,23 @@ QVector<int> ProjectDocument::taskDescendants(int taskId) const {
     return result;
 }
 
+ProjectDocument::SummaryInfo ProjectDocument::summaryInfo(int id) const {
+    SummaryInfo info;
+    const auto children=taskDescendants(id);
+    if(children.empty())return info;
+    QSet<int> descendants(children.begin(),children.end()),parents;
+    for(const auto &a:input_->model.tasks)if(a.parentId)parents.insert(*a.parentId);
+    info.canDistribute=true;
+    for(const auto &a:input_->model.tasks){
+        if(!descendants.contains(a.id) || parents.contains(a.id) || a.type==ActivityType::Milestone)continue;
+        info.leaves<<a.id;
+        info.minutes+=a.durationMinutes;
+        if(a.production.mode!=DurationMode::Fixed || a.execution.status!=ExecutionStatus::Unknown ||
+           a.previousDates || a.previousCrewId || a.previousProductiveIntervals)info.canDistribute=false;
+    }
+    info.canDistribute &= !info.leaves.empty() && info.minutes<=INT_MAX;
+    return info;
+}
 namespace {
 QMap<QString,Field> taskFields(const Activity &a){
     QMap<QString,Field> fields;
@@ -415,7 +478,7 @@ QMap<QString,Field> taskFields(const Activity &a){
 }
 
 QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector<int> &resources,
-                                              bool syncTrade,bool splitTotal,bool syncProcess,RelatedPlan related){
+                                              bool syncTrade,bool splitTotal,bool syncProcess,RelatedPlan related,bool syncCrew,bool syncResources){
     if(!input_ || task.id<=0)return fileError(path_,"缺少有效任务编号");
     QMap<int,Activity> tasks;
     QMap<int,QString> resourceKeys;
@@ -428,10 +491,8 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
     const auto &model=input_->model;
     if(model.availableResources)
         for(const auto &r:*model.availableResources)registerResource(r);
-    QSet<int> parents;
     for(const auto &a:model.tasks){
         tasks[a.id]=a;
-        if(a.parentId)parents.insert(*a.parentId);
         for(const auto &r:a.resources)registerResource(r);
     }
     const bool exists=tasks.contains(task.id);
@@ -452,28 +513,19 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
         return fields.contains(key)!=originalFields.contains(key) || fields.value(key).value!=originalFields.value(key).value;
     };
     const QSet<int> descendantIds(descendants.begin(),descendants.end());
-    const bool split=!descendants.isEmpty() && std::all_of(descendants.begin(),descendants.end(),[&](int id){
-        return tasks[id].name==before.name;
-    });
-    const bool syncCrew=split && (changed("crew_required") || changed("independent_crew") || changed("type"));
+    const auto summary=summaryInfo(task.id);
+    const QSet<int> leavesToEdit(summary.leaves.begin(),summary.leaves.end());
     QMap<int,int> durations;
     if(splitTotal){
-        if(!split)return fileError(path_,"下级任务已变化，请重新打开编辑窗口");
-        QVector<int> leaves;
-        qint64 previous=0;
-        for(int id:descendants)if(!parents.contains(id) && tasks[id].type!=ActivityType::Milestone){
-            leaves.append(id);
-            previous+=tasks[id].durationMinutes;
-        }
-        if(task.durationMinutes!=previous){
-            if(leaves.isEmpty() || task.durationMinutes<5*leaves.size())
-                return fileError(path_,"每项下级执行任务的工期至少为五分钟");
-            std::sort(leaves.begin(),leaves.end(),[&](int a,int b){
-                return std::tie(tasks[a].sortOrder,a)<std::tie(tasks[b].sortOrder,b);
-            });
-            for(qsizetype i=0;i<leaves.size();++i)
-                durations[leaves[i]]=task.durationMinutes/leaves.size()+(i<task.durationMinutes%leaves.size()?1:0);
-        }
+        if(!summary.canDistribute)return fileError(path_,"均分要求末级任务均为无实绩、无基线的固定工期活动");
+        auto leaves=summary.leaves;
+        if(task.durationMinutes<5*leaves.size())
+            return fileError(path_,"每项下级执行任务的工期至少为五分钟");
+        std::sort(leaves.begin(),leaves.end(),[&](int a,int b){
+            return std::tie(tasks[a].sortOrder,a)<std::tie(tasks[b].sortOrder,b);
+        });
+        for(qsizetype i=0;i<leaves.size();++i)
+            durations[leaves[i]]=task.durationMinutes/leaves.size()+(i<task.durationMinutes%leaves.size()?1:0);
     }
     QSet<QString> wanted;
     for(int id:resources){
@@ -483,21 +535,11 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
     QSet<QString> existing;
     for(const auto &r:before.requirements)existing.insert(resourceKeys[r.resourceId]);
     for(const auto &r:before.resources)existing.insert(resourceKeys[r.id]);
-    const auto addShared=split?(wanted-existing)-workfaces:QSet<QString>{};
-    const auto removeShared=split?(existing-wanted)-workfaces:QSet<QString>{};
-    if(task.parentId && !event && !parents.contains(task.id)){
-        const auto oldFaces=existing & workfaces;
-        const auto newFaces=wanted & workfaces;
-        if(oldFaces.size()==1 && newFaces.size()!=1)
-            return fileError(path_,"该执行任务必须保留一个作业面");
-        if(oldFaces!=newFaces)
-            for(const auto &d:model.dependencies)
-                if(d.sourceType=="workface_flow" && (d.predecessor==task.id || d.successor==task.id))
-                    return fileError(path_,"请先解除相关流水关系，再更换作业面");
-    }
+    const auto addShared=syncResources?(wanted-existing)-workfaces:QSet<QString>{};
+    const auto removeShared=syncResources?(existing-wanted)-workfaces:QSet<QString>{};
     QMap<QString,QSet<QString>> addBindings;
     if(!addShared.isEmpty())
-        for(int id:descendants)if(tasks[id].type!=ActivityType::Milestone)
+        for(int id:summary.leaves)
             addBindings[activityId(tasks[id])]=addShared;
     const QByteArray newline=bytes_.contains("\r\n")?"\r\n":"\n";
     auto candidate=bytes_;
@@ -548,19 +590,16 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
                 }else{
                     if(auto binding=addBindings.find(it->at.entity);binding!=addBindings.end())
                         binding->remove(resource);
-                    if(!removeShared.contains(resource) || !descendantIds.contains(it->at.entity.mid(1).toInt()))
+                    if(!removeShared.contains(resource) || !leavesToEdit.contains(it->at.entity.mid(1).toInt()))
                         continue;
                 }
             }else if(section=="TASKS" || section=="EVENTS"){
                 const int id=it->at.entity.mid(section=="TASKS"?1:2).toInt();
                 if(!descendantIds.contains(id))continue;
                 bool touched=false;
-                for(const QString &key:{"earliest","process","trade","name","notes","calendar","priority",
-                                        "type","noisy","crew_required","independent_crew","spatial","traffic_reduction"}){
-                    if(!((key=="trade" && syncTrade) ||
-                        (syncCrew && (key=="crew_required" || key=="independent_crew")) ||
-                        (changed(key) && (key=="earliest" || key=="process" || split))))continue;
-                    if(section=="EVENTS" && QStringList{"type","noisy","crew_required","independent_crew","spatial","traffic_reduction"}.contains(key))continue;
+                for(const QString &key:{"trade","crew_required","independent_crew"}){
+                    if(key=="trade" && !syncTrade)continue;
+                    if(key!="trade" && (!syncCrew || !leavesToEdit.contains(id)))continue;
                     if(fields.contains(key))row.fields[key]=fields[key];
                     else row.fields.remove(key);
                     touched=true;
@@ -745,11 +784,19 @@ QVector<Diagnostic> ProjectDocument::splitImpl(int parent,const QMap<int,int> &m
             if(r.at.section=="TASKS" && r.fields.value("parent").value==task)return fileError(path_,task+" 已有子项");
             if(r.at.entity!=task || r.at.section=="DEPENDENCIES" || r.at.section=="TASKS")continue;
             if(r.at.section!="REQUIREMENTS" || r.fields.contains("release"))
-                return fileError(path_,task+" 无法迁移 "+r.at.section+" "+r.fields.value("@resource").value);
+                return fileError(path_,task+" 无法迁移 "+r.at.section+" "+r.fields.value("@resource").value+" "+r.fields.value("@material").value+" "+r.fields.value("release").value);
         }
+        for(const auto &d:model.dependencies){
+            if(d.predecessor!=parent && d.successor!=parent)continue;
+            if(d.templateRelationId || d.workTemplateStepRelationId)
+                return fileError(path_,task+" 请先在模板管理中处理 "+d.sourceType+" 规则 "+
+                    QString::number(d.templateRelationId.value_or(d.workTemplateStepRelationId.value_or(0))));
+        }
+        for(const auto &[section,id]:QList<QPair<QString,std::optional<int>>>{
+                {"PROCESSES",parentTask->processTemplateId},{"WORK_STEPS",parentTask->workTemplateStepId},
+                {"instance",parentTask->templateInstanceId},{"ROUTES",parentTask->routeTemplateId}})
+            if(id)return fileError(path_,task+" "+section+" "+QString::number(*id)+" 请先在模板管理中核对引用");
     }
-    if(ordinary && (parentTask->processTemplateId || parentTask->workTemplateStepId || parentTask->templateInstanceId || parentTask->routeTemplateId))
-        return fileError(path_,task+" 已绑定工序、步骤、实例或路线，请先在模板管理中解除引用");
     if(parentTask->processTemplateId || parentTask->workTemplateStepId || parentTask->templateInstanceId ||
        parentTask->routeTemplateId || parentTask->execution.status!=ExecutionStatus::Unknown ||
        parentTask->production.mode!=DurationMode::Fixed || parentTask->previousDates ||
@@ -1095,7 +1142,7 @@ QVector<Diagnostic> ProjectDocument::apply(Edit edit){
     }
     auto candidate=bytes_;
     candidate.replace(edit.offset,edit.before.size(),edit.after);
-    auto errors=accept(std::move(candidate),path_,true);
+    auto errors=accept(std::move(candidate),path_,&edit);
     if(errors.isEmpty()){
         edits_.resize(cursor_);
         edits_.append(std::move(edit));

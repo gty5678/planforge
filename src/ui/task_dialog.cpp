@@ -109,8 +109,8 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
         resourceNames_[resource.id]=pf::text::resourceId(resource)+" "+resource.name;
     }
     summary_=!options.descendants.empty();
-    splitSummary_=summary_ && options.splitSummary;
-    int minutes=task.durationMinutes;
+
+    int minutes=summary_?int(std::min<qint64>(options.summary.minutes,INT_MAX)):task.durationMinutes;
     durationFactor_=minutes>0 && task.calendar==pf::CalendarType::Elapsed && minutes%1440==0?1440:
         minutes%480==0?480:minutes%60==0?60:1;
     if(minutes==0)durationFactor_=480;
@@ -147,7 +147,7 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
         duration_->setSingleStep(5.0/durationFactor_);
         duration_->setValue(current/durationFactor_);
     });
-    if(summary_)duration_->setToolTip(splitSummary_?"保存后将总工期按分钟平均分给下级执行任务":"下级任务名称不同，请分别编辑");
+    if(summary_)duration_->setToolTip("仅在明确选择均分时修改末级固定工期");
     const auto &production=task.production;
     const auto modeToken=production.mode==pf::DurationMode::Estimate?"estimate":production.mode==pf::DurationMode::QuantityDriven?"quantity":
         production.mode==pf::DurationMode::Physical?"physical":"fixed";
@@ -206,7 +206,7 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     calendar_->setCurrentIndex(std::max(0,calendar_->findData(pf::token(task.calendar))));
     noisy_=new QCheckBox("施工期间产生明显噪音");noisy_->setObjectName("taskNoisy");noisy_->setChecked(task.noisy);
     noisy_->setToolTip("勾选后强制按工作日历排程，自动避开休息日和节假日");
-    earliestEnabled_=new QCheckBox("指定最早开始日期");earliestEnabled_->setToolTip("汇总任务的日期会同步应用到全部下级任务");
+    earliestEnabled_=new QCheckBox("指定最早开始日期");earliestEnabled_->setToolTip("只修改当前任务的最早开始日期");
     earliestEnabled_->setObjectName("earliestEnabled");earliestEnabled_->setChecked(task.earliestStart.isValid());
     earliest_=new QDateTimeEdit(task.earliestStart.isValid()?QDateTime(task.earliestStart.date(),task.earliestStart.time()):QDateTime(QDate::currentDate(),dayStart_));
     earliest_->setObjectName("earliestStart");earliest_->setCalendarPopup(true);earliest_->setDisplayFormat("yyyy-MM-dd HH:mm:ss");
@@ -276,6 +276,17 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     durationPanel_=new QWidget;
     auto *row=new QHBoxLayout(durationPanel_);row->setContentsMargins(0,0,0,0);
     row->addWidget(duration_,1);row->addWidget(durationUnit_);
+    if(summary_){
+        auto *reference=new QLabel(QString("原工期参考 %1 分钟 · 末级工时合计 %2 分钟 · 重算跨度见排程结果")
+            .arg(task.durationMinutes).arg(options.summary.minutes));
+        reference->setObjectName("summaryDurations");
+        quick->addRow(reference);
+        distribute_=new QCheckBox("将以下总工期均分给末级任务");
+        distribute_->setObjectName("distributeDuration");
+        distribute_->setEnabled(options.summary.canDistribute);
+        quick->addRow(distribute_);
+        connect(distribute_,&QCheckBox::toggled,this,[this]{updateProduction();});
+    }
     quick->addRow(summary_?"下级任务合计工期":"工期",durationPanel_);
     quickForm_=quick;
     layout->addWidget(categoryTabs_,1);
@@ -324,7 +335,27 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
         if(ok)productivity_->setText(QString::number(index?rate*8:rate/8,'g',17));
         updateProduction();
     });
-    connect(mode_,&QComboBox::currentIndexChanged,this,[this]{updateProduction();});
+    connect(duration_,&QDoubleSpinBox::valueChanged,this,[this]{
+        if(convertingEstimate_ && mode_->currentData()=="fixed")updateProduction();
+    });
+    connect(mode_,&QComboBox::currentIndexChanged,this,[this,previous=mode_->currentData().toString()]() mutable {
+        const auto next=mode_->currentData().toString();
+        if(next=="estimate" && previous=="fixed" && !convertingEstimate_)
+            manualDuration_=int(std::nearbyint(duration_->value()*durationFactor_));
+        if(previous=="estimate" && next!="estimate"){
+            int minutes=0;QString error;
+            if(!productionForecast(minutes,error)){
+                QSignalBlocker guard(mode_);
+                mode_->setCurrentIndex(mode_->findData("estimate"));
+                updateProduction();
+                return;
+            }
+            convertingEstimate_=true;
+            savedDurationMinutes_=minutes;
+        }
+        previous=next;
+        updateProduction();
+    });
     connect(process_,&QComboBox::currentIndexChanged,this,[this]{updateProduction();});
     connect(calendar_,&QComboBox::currentIndexChanged,this,[this]{updateProduction();});
     connect(type_,&QComboBox::currentIndexChanged,this,[this]{
@@ -418,6 +449,12 @@ void TaskDialog::buildBasicPage(){
     basicForm_->addRow("工种",trade_);
     basicForm_->addRow("所需班组能力",crewRequirement_);
     basicForm_->addRow(QString(),applyTrade_);
+    if(summary_){
+        syncCrew_=new QCheckBox("同步班组方式到末级任务");
+        syncResources_=new QCheckBox("将汇总项的设备增删应用到末级任务");
+        basicForm_->addRow(syncCrew_);
+        basicForm_->addRow(syncResources_);
+    }
     basicForm_->addRow("备注",notes_);
     categoryTabs_->addTab(page,"基本属性");
 }
@@ -425,6 +462,14 @@ void TaskDialog::buildDurationPage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
     form_=addTaskForm(layout);layout->addStretch();
     form_->addRow("工期模式",mode_);
+    restoreDuration_=new QPushButton;
+    restoreDuration_->setObjectName("restoreManualDuration");
+    restoreDuration_->setAutoDefault(false);
+    form_->addRow(restoreDuration_);
+    connect(restoreDuration_,&QPushButton::clicked,this,[this]{
+        duration_->setValue(double(manualDuration_)/durationFactor_);
+        updateProduction();
+    });
     quantityHint_=new QLabel("工程量驱动需要共享班组。应用前切回固定工期可恢复原选择。");
     form_->addRow(quantityHint_);
     form_->addRow("工程量",quantity_);
@@ -818,7 +863,7 @@ void TaskDialog::appendResourceCandidates(const QVector<pf::Resource> &resources
         auto *item=new QListWidgetItem("["+type+"] "+r.name+(r.enabled?QString():QStringLiteral("（已停用）")),list);
         item->setData(Qt::UserRole,r.id);item->setFlags(item->flags()|Qt::ItemIsUserCheckable);
         item->setCheckState(selected.contains(r.id)?Qt::Checked:Qt::Unchecked);
-        if(splitSummary_ && r.servesAsWorkface())item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
+        if(summary_ && r.servesAsWorkface())item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
     }
     buildingRequirements_=false;
     rebuildRequirementTable();
@@ -1040,7 +1085,7 @@ void TaskDialog::refreshActualOccupancy(){
 void TaskDialog::updateType() {
     const auto caps=TaskCapabilities::forType(pf::activityType(type_->currentData().toString()),summary_);
     const bool event=caps.event,waiting=caps.waiting;
-    categoryTabs_->setTabEnabled(2,caps.execution() || splitSummary_);
+    categoryTabs_->setTabEnabled(2,caps.execution() || summary_);
     for(int index:{3,4})categoryTabs_->setTabEnabled(index,caps.leaf);
     for(int index:{5,6})categoryTabs_->setTabEnabled(index,caps.execution());
     for(auto *widget:QList<QWidget *>{spaces_,occupancy_,traffic_})widget->setEnabled(!event);
@@ -1054,7 +1099,7 @@ void TaskDialog::updateType() {
     }
     // Event rows: hide duration and inapplicable production rows.
     if(form_){
-        quickForm_->setRowVisible(durationPanel_,!event && (!summary_ || splitSummary_));
+        quickForm_->setRowVisible(durationPanel_,!event && (!summary_ || options_.summary.canDistribute));
         form_->setRowVisible(calendar_,!event);
         form_->setRowVisible(noisy_,!event);
     }
@@ -1083,8 +1128,7 @@ void TaskDialog::updateType() {
 void TaskDialog::updateProduction() {
     const auto caps=TaskCapabilities::forType(pf::activityType(type_->currentData().toString()),summary_);
     const bool event=caps.event,waiting=caps.waiting,usesCrew=caps.crew;
-    const bool hasWork=original_.durationMinutes>0 || pf::token(original_.type)!=type_->currentData().toString();
-    const bool canEditDuration=(!summary_ || (splitSummary_ && hasWork)) && !event;
+    const bool canEditDuration=(!summary_ || distribute_->isChecked()) && !event;
     const bool showProduction=!summary_ && !event;
     const bool canQuantity=caps.production();
     if(auto *model=qobject_cast<QStandardItemModel *>(mode_->model())){
@@ -1096,7 +1140,7 @@ void TaskDialog::updateProduction() {
     const bool quantityMode=canQuantity && mode_->currentData().toString()=="quantity";
     const bool estimate=canQuantity && mode_->currentData()=="estimate";
     const bool calculated=quantityMode || estimate;
-    if(!estimate && period_->currentIndex())period_->setCurrentIndex(0);
+    if(quantityMode && period_->currentIndex())period_->setCurrentIndex(0);
     if(form_){
         form_->setRowVisible(period_,estimate);
         quantityHint_->setText(estimate?"综合产量按每有效小时保存，班组数不改变估算。":"工程量驱动使用单班组小时产量，需要共享班组。");
@@ -1127,9 +1171,10 @@ void TaskDialog::updateProduction() {
     const bool expanded=advanced_->isChecked();
     basicForm_->setRowVisible(process_,expanded);
     basicForm_->setRowVisible(trade_,expanded && usesCrew);
-    basicForm_->setRowVisible(applyTrade_,expanded && usesCrew && summary_ && !splitSummary_ && trade_->isEnabled());
+    basicForm_->setRowVisible(applyTrade_,expanded && usesCrew && summary_ && trade_->isEnabled());
     basicForm_->setRowVisible(crewRequirement_,expanded && usesCrew);
-    basicForm_->setRowVisible(crewPolicy_,expanded && usesCrew && (!summary_ || splitSummary_));
+    basicForm_->setRowVisible(crewPolicy_,expanded && usesCrew);
+    if(summary_)basicForm_->setRowVisible(syncCrew_,expanded && usesCrew);
     crewPolicy_->setEnabled(!quantityMode);
     form_->setRowVisible(crewOccupancy_,usesCrew && showProduction && shared);
     const bool syncAvailable=quantityMode && process_->currentData().toInt()!=0;
@@ -1186,9 +1231,16 @@ void TaskDialog::updateProduction() {
             forecast_->setText(QStringLiteral("固定工期：按填写的工期排程。\n工程量驱动：工期 = 工程量 ÷（单位/班组小时 × 效率）。"));
         forecast_->setStyleSheet(QString());
     }
+    const bool toFixed=convertingEstimate_ && mode_->currentData()=="fixed";
+    form_->setRowVisible(restoreDuration_,toFixed && manualDuration_>0);
+    if(toFixed){
+        restoreDuration_->setText(QString("恢复此前手填的 %1 分钟").arg(manualDuration_));
+        forecast_->setText(QString("采用 %1 分钟，保存后移除工程量、单位、产量和效率。")
+            .arg(qRound64(duration_->value()*durationFactor_)));
+    }
     duration_->setEnabled(canEditDuration && !calculated);
     durationUnit_->setEnabled(canEditDuration && !calculated);
-    if(summary_ && !splitSummary_)crewRequirement_->setText(QStringLiteral("按各下级任务的班组设置排程。"));
+    if(summary_)crewRequirement_->setText(QStringLiteral("按各下级任务的班组设置排程。"));
     else if(waiting)crewRequirement_->setText(QStringLiteral("等待/养护活动不要求施工班组，按自然连续时间占用空间。"));
     else if(!usesCrew)crewRequirement_->setText(QStringLiteral("此活动类型不要求施工班组。"));
     else if(!shared)crewRequirement_->setText(QStringLiteral("此任务不占用共享班组。"));
@@ -1279,7 +1331,9 @@ QVector<int> TaskDialog::resourceIds() const {
     return ids;
 }
 bool TaskDialog::applyTradeToChildren() const{return applyTrade_->isChecked();}
-bool TaskDialog::editsSplitTotal() const {return splitSummary_ && duration_->isEnabled();}
+bool TaskDialog::editsSplitTotal() const {return summary_ && distribute_->isChecked();}
+bool TaskDialog::syncCrew() const {return summary_ && syncCrew_->isChecked();}
+bool TaskDialog::syncResources() const {return summary_ && syncResources_->isChecked();}
 QVector<pf::text::ProjectDocument::Change> TaskDialog::relatedPlan(const pf::text::Document &records,const QString &taskKey) const {
     using namespace pf::text;
     if(summary_)return {};
@@ -1469,15 +1523,18 @@ bool TaskDialog::commitEdits(bool closeAfter){
             return false;
         }
     }
-    if(original_.production.mode==pf::DurationMode::Estimate && mode_->currentData()!="estimate"){
+    if((convertingEstimate_ || original_.production.mode==pf::DurationMode::Estimate) && mode_->currentData()!="estimate"){
         if(original_.execution.status!=pf::ExecutionStatus::Unknown || actualStatus_->currentData()!="unknown" || event){
+            mode_->setCurrentIndex(mode_->findData("estimate"));
             QMessageBox::warning(this,"保留估算","请先在施工实绩页核对已完量和剩余工期，并保留普通任务类型。");return false;
         }
         const auto next=task();
         const auto note=calculated?QString("综合产量将改为单班组产量。确认工种 %1，产量 %2 %3/小时？")
             .arg(next.trade,QString::number(next.production.unitsPerCrewHour),next.production.unit):
             QString("采用 %1 分钟，移除工程量、单位、产量和效率。当前无关联实绩。").arg(next.durationMinutes);
-        if(QMessageBox::question(this,"转换估算",note,QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Yes)return false;
+        if(QMessageBox::question(this,"转换估算",note,QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Yes){
+            mode_->setCurrentIndex(mode_->findData("estimate"));return false;
+        }
     }
     if(!event && original_.type==pf::ActivityType::Milestone && eventStatus_->currentData()!="derived"){
         QMessageBox::warning(this,"类型不兼容","请先返回事件类型，将事件状态调整为推导后再转换。");
@@ -1515,6 +1572,19 @@ void TaskDialog::adoptCommit(int assignedId){
     if(const auto input=options_.document?options_.document->snapshot():std::nullopt)
         for(const auto &saved:input->model.tasks)if(saved.id==current.id)current=saved;
     original_=current;
+    convertingEstimate_=false;
+    if(current.production.mode!=pf::DurationMode::Estimate)manualDuration_=0;
+    if(summary_){
+        if(options_.document){
+            options_.summary=options_.document->summaryInfo(current.id);
+            findChild<QLabel *>("summaryDurations")->setText(QString("原工期参考 %1 分钟 · 末级工时合计 %2 分钟 · 重算跨度见排程结果")
+                .arg(current.durationMinutes).arg(options_.summary.minutes));
+            if(options_.summary.canDistribute)duration_->setValue(double(options_.summary.minutes)/durationFactor_);
+        }
+        distribute_->setChecked(false);syncCrew_->setChecked(false);
+        syncResources_->setChecked(false);applyTrade_->setChecked(false);
+    }
+    updateProduction();
     policyChosen_=false;
     if(current.production.mode==pf::DurationMode::QuantityDriven)priorPolicy_=int(current.crewPolicy());
     crewPolicy_->setCurrentIndex(int(current.crewPolicy()));

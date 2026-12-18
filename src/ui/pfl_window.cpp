@@ -2,6 +2,7 @@
 #include "pfl_display.h"
 #include "pfl_form_p.h"
 #include "task_dialog.h"
+#include "pfl_tools.h"
 #include <cstdio>
 #include <QScopeGuard>
 #include <QElapsedTimer>
@@ -339,14 +340,11 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
     if(input->model.availableResources)
         for(const auto &r:*input->model.availableResources)resources[r.id]=r;
     const auto descendants=doc.taskDescendants(id);
-    const QSet<int> descendantIds(descendants.begin(),descendants.end());
-    QSet<int> parents;
     Activity task;
     task.setCrewPolicy(Activity::CrewPolicy::None);
     task.parentId=parentId;
     for(const auto &a:input->model.tasks){
         if(a.id==id)task=a;
-        if(a.parentId)parents.insert(*a.parentId);
         if(a.type!=ActivityType::Milestone)options.tasks.append(a);
         for(const auto &r:a.resources)resources[r.id]=r;
     }
@@ -368,16 +366,7 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             break;
         }
     };
-    if(!descendants.isEmpty()){
-        qint64 total=0;
-        options.splitSummary=true;
-        for(const auto &a:input->model.tasks)if(descendantIds.contains(a.id)){
-            options.splitSummary &= a.name==task.name;
-            if(!parents.contains(a.id))total+=a.durationMinutes;
-        }
-        task.durationMinutes=int(std::min<qint64>(total,INT_MAX));
-        if(total>INT_MAX)options.splitSummary=false;
-    }
+    if(!descendants.isEmpty())options.summary=doc.summaryInfo(id);
     TaskDialog dialog(options,task,this);
     auto showSchedule=[this,&dialog,&id]{
         QMap<int,QString> resourceNames,taskKeys;
@@ -408,7 +397,7 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
         if(id){
             if(current->dates.contains(id)){
                 const auto span=current->dates[id];
-                details<<QStringLiteral("预测日期：%1 → %2").arg(text::timestamp(span.start),text::timestamp(span.finish));
+                details<<QString(dialog.isSummary()?"重算汇总跨度：%1 → %2":"预测日期：%1 → %2").arg(text::timestamp(span.start),text::timestamp(span.finish));
             }else details<<QStringLiteral("预测日期：尚未排定");
             if(current->crewAssignments.contains(id))
                 details<<QStringLiteral("班组：C%1").arg(current->crewAssignments[id]);
@@ -473,10 +462,18 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
         auto errors=draft.editTask(edited,dialog.resourceIds(),dialog.applyTradeToChildren(),
             dialog.editsSplitTotal(),dialog.syncProcess(),[&](const text::Document &records){
                 return dialog.relatedPlan(records,key);
-            });
+            },dialog.syncCrew(),dialog.syncResources());
         if(!errors.empty()){
             dialog.focusError(errors.first());
             return ok(errors);
+        }
+        if(dialog.isSummary() && draft.bytes()!=doc.bytes() && (dialog.editsSplitTotal() ||
+           dialog.applyTradeToChildren() || dialog.syncCrew() || dialog.syncResources())){
+            QMessageBox confirm(QMessageBox::Question,"预览下级任务变更","请核对下级任务变更后再应用。",
+                                QMessageBox::Ok|QMessageBox::Cancel,&dialog);
+            previewDiff(confirm,doc.bytes(),draft.bytes());
+            confirm.setDefaultButton(QMessageBox::Cancel);
+            if(confirm.exec()!=QMessageBox::Ok || !valid())return false;
         }
         const auto commitErrors=doc.commitCandidate(expected.revision,draft,"编辑任务 "+key);
         if(!commitErrors.isEmpty())return ok(commitErrors);

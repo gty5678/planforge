@@ -98,6 +98,255 @@ struct ProgressiveWindow:ProgressiveSettings {
 class PflUiTests:public QObject {
     Q_OBJECT
 private slots:
+    void mixedProtectedBatch(){
+        ProgressiveWindow p;
+        const QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"施工\" crew_required=false\nT2 name=\"准备\" crew_required=false\nT3 name=\"收尾\" crew_required=false\n"
+            "[RESOURCES]\nS2 type=workface name=\"东\"\n[REQUIREMENTS]\nT1 S2\nT2 S2\nT3 S2\n"
+            "[DEPENDENCIES]\nT2 -> T3 source=workface_flow\n";
+        QVERIFY(p.open(base));QSignalSpy finished(&p.window,SIGNAL(scheduleFinished()));
+        p.trigger("计算排程");QTRY_VERIFY(finished.count()>0);
+        auto *tree=p.window.findChild<QTreeWidget *>("taskTree");
+        tree->setCurrentItem(tree->findItems("T1",Qt::MatchExactly).first());
+        QString message;
+        QTimer::singleShot(0,&p.window,[&]{
+            auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            form->findChild<QListWidget *>()->item(1)->setCheckState(Qt::Checked);
+            form->findChild<QCheckBox *>("removeBinding")->setChecked(true);
+            QTimer::singleShot(0,[&]{
+                auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                message=box->text();box->reject();
+            });
+            form->accept();
+        });
+        p.trigger("共用设备或作业面");
+        QVERIFY(message.contains("T2 S2") && message.contains("workface_flow"));
+        p.edit([](QDialog *form){QCOMPARE(form->findChild<QLabel *>("scheduleResultState")->text(),"有效");});
+        p.trigger("保存");ProjectDocument doc;QVERIFY(doc.open(p.path).empty());QCOMPARE(doc.bytes(),base);
+    }
+    void convertEstimate_data(){
+        QTest::addColumn<bool>("estimated");
+        QTest::newRow("fixed")<<false;QTest::newRow("estimate")<<true;
+    }
+    void convertEstimate(){
+        QFETCH(bool,estimated);
+        ProgressiveWindow p;
+        QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"施工\" duration=480min crew_required=true independent_crew=false trade=安装\n"
+            "[RESOURCES]\nE1 type=equipment name=\"设备\"\n[REQUIREMENTS]\nT1 E1 occupancy=full\n";
+        if(estimated)base.replace("duration=480min","mode=estimate unit=m² productivity=5 quantity=200");
+        QVERIFY(p.open(base));
+        p.edit([&](QDialog *form){
+            auto *mode=form->findChild<QComboBox *>("taskMode");
+            auto *rate=form->findChild<QLineEdit *>("taskProductivity");
+            auto *period=form->findChild<QComboBox *>("productionPeriod");
+            auto *apply=form->findChild<QPushButton *>("applyTask");
+            auto *preview=form->findChild<QLabel *>("taskForecast");
+            mode->setCurrentIndex(mode->findData("estimate"));
+            form->findChild<QLineEdit *>("taskQuantity")->setText("200");
+            form->findChild<QLineEdit *>("taskUnit")->setText("m²");
+            period->setCurrentIndex(1);rate->setText("40");
+            QVERIFY(preview->text().contains("2400"));
+            form->findChild<QDoubleSpinBox *>("taskEfficiency")->setValue(0.8);
+            QVERIFY(preview->text().contains("3000"));
+            rate->setText("0");mode->setCurrentIndex(mode->findData("fixed"));
+            QCOMPARE(mode->currentData().toString(),"estimate");
+            rate->setText("40");mode->setCurrentIndex(mode->findData("fixed"));
+            QVERIFY(preview->text().contains("3000"));
+            if(!estimated){
+                form->findChild<QPushButton *>("restoreManualDuration")->click();
+                QVERIFY(preview->text().contains("480"));
+                mode->setCurrentIndex(mode->findData("estimate"));mode->setCurrentIndex(mode->findData("fixed"));
+            }
+            QTimer::singleShot(0,[]{qobject_cast<QMessageBox *>(QApplication::activeModalWidget())->button(QMessageBox::Cancel)->click();});
+            apply->click();QCOMPARE(mode->currentData().toString(),"estimate");
+            QCOMPARE(rate->text(),"40");QCOMPARE(period->currentIndex(),1);
+            mode->setCurrentIndex(mode->findData("quantity"));
+            QTimer::singleShot(0,[]{
+                auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                bool ok=box->text().contains("安装") && box->text().contains("5");
+                box->button(QMessageBox::Cancel)->click();QVERIFY(ok);
+            });
+            apply->click();QCOMPARE(mode->currentData().toString(),"estimate");
+            mode->setCurrentIndex(mode->findData("fixed"));
+            QTimer::singleShot(0,[]{qobject_cast<QMessageBox *>(QApplication::activeModalWidget())->button(QMessageBox::Yes)->click();});
+            apply->click();
+        });
+        p.trigger("保存");ProjectDocument doc;QVERIFY(doc.open(p.path).empty());
+        const auto task=doc.snapshot()->model.tasks.first();
+        QCOMPARE(task.durationMinutes,3000);QCOMPARE(task.production.mode,pf::DurationMode::Fixed);
+        QVERIFY(task.needsSharedCrew());QVERIFY(doc.bytes().contains("T1 E1 occupancy=full"));
+        for(auto key:{"quantity=","productivity=","unit=","efficiency="})QVERIFY(!doc.bytes().contains(key));
+        p.trigger("撤销");p.trigger("保存");QVERIFY(doc.open(p.path).empty());QCOMPARE(doc.bytes(),base);
+    }
+    void summaryRename(){
+        ProgressiveWindow p;
+        QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"施工\" duration=8h crew_required=false\nT2 name=\"施工\" duration=2h parent=T1 crew_required=false\n"
+            "T3 name=\"施工\" duration=6h parent=T1 crew_required=false\n";
+        QVERIFY(p.open(base));
+        p.edit([](QDialog *form){
+            QVERIFY(!form->findChild<QCheckBox *>("distributeDuration")->isChecked());
+            form->findChild<QLineEdit *>("taskName")->setText("新汇总");
+            form->findChild<QPushButton *>("applyTask")->click();
+        });
+        p.trigger("保存");ProjectDocument doc;QVERIFY(doc.open(p.path).empty());
+        QCOMPARE(doc.bytes(),base.replace("T1 name=\"施工\"","T1 name=\"新汇总\""));
+    }
+    void releaseInSequence_data(){
+        QTest::addColumn<bool>("child");QTest::addColumn<bool>("batch");
+        QTest::newRow("B10a")<<false<<false;
+        QTest::newRow("B10b-form")<<true<<false;
+        QTest::newRow("B10b-batch")<<true<<true;
+    }
+    void releaseInSequence(){
+        QFETCH(bool,child);QFETCH(bool,batch);
+        ProgressiveWindow p;
+        QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\nobjective=earliest\nresource_leveling=delay\n"
+            "[RESOURCES]\nE1 type=equipment name=\"设备\"\nS2 type=workface name=\"场地\"\nC3 type=crew name=\"安装班\" skills=安装\n"
+            "[TASKS]\nT1 name=\"施工\" trade=安装 duration=4h crew_required=true\nT2 name=\"检查\" duration=1h crew_required=false\n"
+            "[DEPENDENCIES]\nT1 -> T2 source=manual\n[REQUIREMENTS]\nT1 E1 occupancy=productive\nT1 S2 occupancy=productive\n";
+        if(child){
+            base.replace("T1 name","T1 parent=T3 name");
+            base.replace("[TASKS]\n","[TASKS]\nT3 name=\"施工\" duration=8h crew_required=false\nT4 name=\"准备\" parent=T3 duration=4h crew_required=false\n");
+        }
+        QVERIFY(p.open(base));ProjectDocument doc;
+        auto *tree=p.window.findChild<QTreeWidget *>("taskTree");
+        QSignalSpy finished(&p.window,SIGNAL(scheduleFinished()));
+        p.trigger("计算排程");QTRY_VERIFY(finished.count()>0);
+        QVector<QByteArray> versions;
+        for(int step=0;step<=3;++step){
+            tree->expandAll();
+            tree->setCurrentItem(tree->findItems("T1",Qt::MatchExactly|Qt::MatchRecursive).first());
+            if(step && step<3 && batch){
+                QTimer::singleShot(0,&p.window,[&]{
+                    auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                    auto *r=form->findChild<QComboBox *>("bindingResource");
+                    r->setCurrentIndex(r->findData(step==1?"E1":"S2"));
+                    form->findChild<QCheckBox *>("removeBinding")->setChecked(true);
+                    QTimer::singleShot(0,[]{qobject_cast<QMessageBox *>(QApplication::activeModalWidget())->done(QMessageBox::Ok);});
+                    form->accept();
+                });
+                p.trigger("共用设备或作业面");
+            }else if(step){
+                QTimer::singleShot(0,&p.window,[&]{
+                    auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                    if(step==3)form->findChild<QComboBox *>("crewPolicy")->setCurrentIndex(0);
+                    else form->findChild<QListWidget *>(step==1?"operationalResources":"spatialResources")->item(0)->setCheckState(Qt::Unchecked);
+                    form->findChild<QPushButton *>("applyTask")->click();
+                    if(step==1)QCOMPARE(form->findChild<QLabel *>("scheduleResultState")->text(),"已过期");
+                    form->reject();
+                });
+                p.trigger("编辑任务");
+            }
+            p.trigger("保存");QVERIFY(doc.open(p.path).empty());versions<<doc.bytes();
+            QVERIFY(doc.bytes().contains("T1 -> T2 source=manual"));
+            QVERIFY(doc.bytes().contains("T2 name=\"检查\" duration=1h crew_required=false"));
+            QProcess cli;cli.start(CLI_PATH,{"solve",p.path,"--json"});QVERIFY(cli.waitForFinished());
+            QCOMPARE(cli.exitCode(),0);
+            const auto report=QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
+            const auto first=report["tasks"][0];
+            QSet<QString> bound,occupied,expected;
+            if(step==0)expected<<"E1";
+            if(step<2)expected<<"S2";
+            for(auto r:first["bound_resource_ids"].toArray())bound<<r.toString();
+            QCOMPARE(bound,expected);
+            if(step<3)expected<<"C3";
+            for(auto r:first["occupancy"].toArray())occupied<<r.toObject().value("resource_id").toString();
+            QCOMPARE(occupied,expected);
+            QCOMPARE(first["crew_id"].toString(),step<3?"C3":"");
+            QCOMPARE(report["tasks"][1]["forecast"]["start"].toString(),"2026-12-07T13:00");
+        }
+        for(int i:{2,1,0,1,2,3}){
+            p.trigger(i<versions.indexOf(doc.bytes())?"撤销":"重做");p.trigger("保存");
+            QVERIFY(doc.open(p.path).empty());QCOMPARE(doc.bytes(),versions[i]);
+        }
+    }
+    void bindingReturn(){
+        ProgressiveSettings settings;ProjectDocument doc;
+        auto file=settings.dir.filePath("return.pfl");
+        const QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\nT1 name=\"施工\" crew_required=false\n"
+            "T2 name=\"准备\" crew_required=false\n[RESOURCES]\nE1 type=equipment name=\"设备\" capacity=1\n";
+        QVERIFY(ProjectDocument::writeNewFile(file,base).empty());QVERIFY(doc.open(file).empty());
+        QTimer::singleShot(0,[&]{
+            auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            auto *list=form->findChild<QListWidget *>();
+            list->item(1)->setCheckState(Qt::Checked);
+            auto *demand=form->findChild<QLineEdit *>("bindingDemand");demand->setText("2");
+            auto *replace=form->findChild<QCheckBox *>("replaceBinding");replace->setChecked(true);
+            QTimer::singleShot(0,[]{QApplication::activeModalWidget()->close();});
+            form->findChild<QPushButton *>("bindingCalendar")->click();
+            QTimer::singleShot(0,[]{
+                auto *settings=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                settings->findChild<QLineEdit *>("capacity")->setText("3");settings->accept();
+            });
+            form->findChild<QPushButton *>("bindingSettings")->click();
+            form->accept();
+            QTimer::singleShot(0,[]{qobject_cast<QDialog *>(QApplication::activeModalWidget())->done(QMessageBox::Ok);});
+            QCOMPARE(list->item(1)->checkState(),Qt::Checked);QVERIFY(replace->isChecked());
+            QCOMPARE(demand->text(),"2");QVERIFY(form->findChild<QComboBox *>("bindingResource")->currentText().contains("容量 3"));
+        });
+        pf::ui::forms::shareEquipment(nullptr,doc,1);
+        QCOMPARE(doc.bytes().count("demand=2"),2);QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),QByteArray(base).replace("capacity=1","capacity=3"));
+        QVERIFY(doc.undo());QCOMPARE(doc.bytes(),base);
+    }
+    void bindingConflict_data(){
+        QTest::addColumn<QByteArray>("params");
+        for(auto s:{"full","start phase_minutes=20","finish phase_minutes=20","until_release release=EV2"})
+            QTest::newRow(s)<<QByteArray(s);
+    }
+    void bindingConflict(){
+        QFETCH(QByteArray,params);ProgressiveSettings settings;ProjectDocument doc;
+        auto file=settings.dir.filePath("replace.pfl");
+        const QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\nT1 name=\"施工\" crew_required=false\n"
+            "[EVENTS]\nEV2 name=\"释放\" status=planned time=2026-12-08T08:00\n[RESOURCES]\nE1 type=equipment name=\"设备\" capacity=2\n"
+            "[REQUIREMENTS]\nT1 E1 demand=2 occupancy="+params+"\n";
+        QVERIFY(ProjectDocument::writeNewFile(file,base).empty());QVERIFY(doc.open(file).empty());
+        for(int step:{0,1,2,3,4}){
+            const auto revision=doc.revision();
+            QTimer::singleShot(0,[&]{
+                auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                form->findChild<QCheckBox *>("replaceBinding")->setChecked(step==1 || step==2);
+                QTimer::singleShot(0,[&]{
+                    auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                    if(step==4){
+                        QFile f(file);QVERIFY(f.open(QIODevice::Append));f.write("# changed\n");f.close();
+                        QTimer::singleShot(0,[]{QApplication::activeModalWidget()->close();});
+                    }
+                    box->done(step==1?QMessageBox::Cancel:QMessageBox::Ok);
+                    if(step==1 || step==2)QVERIFY(!box->detailedText().isEmpty());
+                });
+                if(step==4)form->findChild<QCheckBox *>("removeBinding")->setChecked(true);
+                form->accept();
+            });
+            pf::ui::forms::shareEquipment(nullptr,doc,1);
+            QCOMPARE(doc.revision(),revision+(step==2));
+            if(step<2)QCOMPARE(doc.bytes(),base);
+            else{
+                QVERIFY(doc.bytes().contains("occupancy=productive"));
+                QVERIFY(!doc.bytes().contains("phase_minutes=") && !doc.bytes().contains("release="));
+            }
+        }
+        QVERIFY(doc.undo());QCOMPARE(doc.bytes(),base);
+    }
+    void estimateAdoption(){
+        ProgressiveSettings settings;
+        TaskDialog::Options options;options.dayStart=QTime(8,0);
+        pf::Activity task;task.id=1;task.name="施工";task.durationMinutes=480;
+        TaskDialog d(options,task);
+        auto *mode=d.findChild<QComboBox *>("taskMode");
+        mode->setCurrentIndex(mode->findData("estimate"));
+        d.findChild<QLineEdit *>("taskQuantity")->setText("200");
+        d.findChild<QLineEdit *>("taskUnit")->setText("m²");
+        d.findChild<QComboBox *>("productionPeriod")->setCurrentIndex(1);
+        d.findChild<QLineEdit *>("taskProductivity")->setText("40");
+        QCOMPARE(d.task().durationMinutes,2400);
+        d.findChild<QDoubleSpinBox *>("taskEfficiency")->setValue(0.8);
+        QCOMPARE(d.task().durationMinutes,3000);
+        mode->setCurrentIndex(mode->findData("fixed"));
+        QCOMPARE(d.task().durationMinutes,3000);
+    }
     void sharedEquipmentAndRefinement(){
         ProgressiveWindow p;
         const QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
@@ -122,7 +371,14 @@ private slots:
                     for(auto *line:d->findChildren<QLineEdit *>())if(line->text().isEmpty())line->setText("升降机");
                     d->accept();
                 }else if(d->windowTitle()=="细化普通任务"){
-                    d->findChild<QPlainTextEdit *>()->setPlainText("甲,240\n乙,240");
+                    if(step==3){
+                        auto *table=d->findChild<QTableWidget *>("refinementTable");
+                        table->item(0,0)->setText("乙");table->item(0,1)->setText("4");
+                        table->item(1,0)->setText("甲,准备");table->item(1,1)->setText("0.5");
+                        for(int i:{0,1})qobject_cast<QComboBox *>(table->cellWidget(i,2))->setCurrentIndex(i+1);
+                        table->setCurrentCell(1,0);
+                        for(auto *button:d->findChildren<QPushButton *>())if(button->text()=="上移")button->click();
+                    }else d->findChild<QPlainTextEdit *>()->setPlainText("甲,240\n乙,240");
                     d->findChild<QCheckBox *>()->setChecked(step==3);
                     d->accept();
                 }
@@ -134,6 +390,7 @@ private slots:
             if(step==0)QCOMPARE(doc.bytes().count("occupancy=productive"),2);
             else if(step==1)QCOMPARE(doc.bytes(),base);
             else QCOMPARE(doc.snapshot()->model.tasks.size(),4);
+            if(step==3)QCOMPARE(doc.snapshot()->model.tasks[2].name,"甲,准备");
             if(step!=1){
                 p.trigger("撤销");p.trigger("保存");
                 QVERIFY(doc.open(p.path).empty());QCOMPARE(doc.bytes(),base);

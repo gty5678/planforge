@@ -57,7 +57,8 @@ QVector<Diagnostic> ProjectDocument::renameSymbol(quint64 expected,const Symbol 
     auto bytes=result.toUtf8();
     if(bytes_.startsWith("\xef\xbb\xbf"))bytes.prepend("\xef\xbb\xbf");
     auto copy=*this;
-    auto errors=copy.apply({0,bytes_,bytes,"编号 "+id+" → "+replacement});
+    // A verified whole-symbol rename moves the definition and all its references together.
+    auto errors=copy.apply({0,bytes_,bytes,"编号 "+id+" → "+replacement,type=="RESOURCES"});
     if(!errors.empty())return errors;
     if(!sameExpandedEdges(*input_,*copy.input_,type,id.mid(n).toInt(),number))
         return fileError(path_,"派生关系或来源规则会改变，已取消");

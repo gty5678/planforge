@@ -141,6 +141,146 @@ void sameAfterRename(const Input &original,Input renamed,Symbol symbol,int next)
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void renamedFaceSupplement(){
+        QTemporaryDir dir;ProjectDocument doc;auto file=dir.filePath("faces.pfl");
+        const QByteArray source="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"楼层\" crew_required=false\n[RESOURCES]\nS1 type=workface name=\"东\"\nS2 type=workface name=\"西\"\n";
+        QVERIFY(ProjectDocument::writeNewFile(file,source).empty());QVERIFY(doc.open(file).empty());
+        QVERIFY(doc.split(1,{{1,120}}).empty());
+        auto first=doc.snapshot()->model.tasks[1];first.name="单独名称";
+        QVERIFY(doc.editTask(first,{1}).empty());
+        QVERIFY(doc.split(1,{{1,240},{2,360}}).empty());
+        const auto input=doc.snapshot();
+        QCOMPARE(input->model.tasks.size(),3);QCOMPARE(input->model.tasks[1].durationMinutes,120);
+        QCOMPARE(input->model.tasks[1].name,"单独名称");QVERIFY(input->model.dependencies.empty());
+        auto revision=doc.revision();QVERIFY(doc.split(1,{{1,240},{2,360}}).empty());QCOMPARE(doc.revision(),revision);
+    }
+    void incomingRefinement(){
+        for(bool serial:{true,false}){
+            QTemporaryDir dir;ProjectDocument doc;auto file=dir.filePath("entry.pfl");
+            const QByteArray source="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+                "T1 name=\"施工\" crew_required=false\nT2 name=\"前驱\" crew_required=false\n"
+                "[DEPENDENCIES]\nT2 -> T1 lag_days=1 calendar=workday category=legal source=manual\n";
+            QVERIFY(ProjectDocument::writeNewFile(file,source).empty());QVERIFY(doc.open(file).empty());
+            auto preview=doc;
+            QVERIFY(preview.refine(1,{{"甲",240},{"乙",240}},serial).empty());
+            QCOMPARE(doc.bytes(),source);QVERIFY(!doc.undo());
+            QVERIFY(doc.commitPreview(std::move(preview)));auto edited=doc.bytes();
+            QVERIFY(doc.undo());QCOMPARE(doc.bytes(),source);QVERIFY(doc.redo());
+            QVERIFY(doc.save().empty());QVERIFY(doc.open(file).empty());QCOMPARE(doc.bytes(),edited);
+            auto input=doc.snapshot();QSet<int> targets;
+            for(auto d:input->model.dependencies)if(d.predecessor==2){
+                targets<<d.successor;QCOMPARE(d.category,"legal");QCOMPARE(d.sourceType,"manual");
+                QCOMPARE(d.calendar,LagCalendar::Workday);QCOMPARE(d.lagDays,1.);
+            }
+            QCOMPARE(targets,(serial?QSet<int>{3}:QSet<int>{3,4}));
+        }
+    }
+    void protectedRefinement_data(){
+        QTest::addColumn<QByteArray>("extra");
+        QTest::addColumn<QString>("reference");
+        QTest::newRow("actual")<<QByteArray("[ACTUALS]\nT1 status=completed start=2026-12-07T08:00 finish=2026-12-07T09:00\n")<<QString("ACTUALS");
+        QTest::newRow("baseline")<<QByteArray("[PREVIOUS_PLAN]\nT1 start=2026-12-07T08:00 finish=2026-12-07T09:00\n")<<QString("PREVIOUS_PLAN");
+        QTest::newRow("material")<<QByteArray("[MATERIALS]\nM1 name=\"料\" unit=t opening=2 opening_at=2026-12-07T08:00\n[MATERIAL_DEMANDS]\nT1 M1 quantity=1 unit=t\n")<<QString("MATERIAL_DEMANDS");
+        QTest::newRow("release")<<QByteArray("[EVENTS]\nEV3 name=\"释放\" status=planned time=2026-12-08T08:00\n[RESOURCES]\nE1 type=equipment name=\"车\"\n[REQUIREMENTS]\nT1 E1 occupancy=until_release release=EV3\n")<<QString("EV3");
+        QTest::newRow("template")<<QByteArray("[PROCESSES]\n1 name=\"工序\"\n")<<QString("PROCESSES");
+        QTest::newRow("derived")<<QByteArray("[DEPENDENCIES]\nT1 -> T2 source=process_template\n")<<QString("process_template");
+    }
+    void protectedRefinement(){
+        QFETCH(QByteArray,extra);QFETCH(QString,reference);
+        QTemporaryDir dir;ProjectDocument doc;auto file=dir.filePath("B09.pfl");
+        QByteArray source="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\ndata_date=2026-12-08\n"
+            "[TASKS]\nT1 name=\"施工\" crew_required=false\nT2 name=\"检查\" crew_required=false\n";
+        if(reference=="PROCESSES")source.replace("T1 name","T1 process=1 name");
+        source+=extra;
+        QVERIFY(ProjectDocument::writeNewFile(file,source).empty());QVERIFY(doc.open(file).empty());
+        for(auto line:{"# before\n","# after\n"})QVERIFY(doc.replaceText(doc.revision(),doc.bytes()+line).empty());
+        QVERIFY(doc.undo());auto before=doc.bytes();auto revision=doc.revision();
+        auto errors=doc.refine(1,{{"甲",120},{"乙",360}},false);
+        QVERIFY(!errors.empty());QVERIFY2(errors.first().message.contains(reference),qPrintable(errors.first().message));
+        QCOMPARE(doc.bytes(),before);QCOMPARE(doc.revision(),revision);
+        QVERIFY(doc.redo());QCOMPARE(doc.bytes(),before+"# after\n");
+        QVERIFY(doc.undo());QVERIFY(doc.undo());QCOMPARE(doc.bytes(),source);
+    }
+    void mixedHistoryRemoval(){
+        const QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\ndata_date=2026-12-08\n"
+            "[TASKS]\nT1 name=\"安装\" crew_required=false\nT2 name=\"准备\" crew_required=false\n"
+            "[RESOURCES]\nE1 type=equipment name=\"车\"\n[REQUIREMENTS]\nT1 E1\nT2 E1\n"
+            "[ACTUALS]\nT2 status=completed start=2026-12-07T08:00 finish=2026-12-07T09:00\n"
+            "[ACTUAL_OCCUPANCY]\nT2 E1 start=2026-12-07T08:00 finish=2026-12-07T09:00\n";
+        QTemporaryDir dir;ProjectDocument doc;auto file=dir.filePath("mixed.pfl");
+        QVERIFY(ProjectDocument::writeNewFile(file,base).empty());QVERIFY(doc.open(file).empty());
+        auto revision=doc.revision();
+        QVector<ProjectDocument::Change> changes;
+        for(const auto &r:doc.records())if(r.at.section=="REQUIREMENTS")changes.append(ProjectDocument::Change{r,{}});
+        auto errors=doc.applyChanges(revision,changes);
+        QVERIFY(!errors.empty());QVERIFY(errors.first().message.contains("T2 E1") && errors.first().message.contains("ACTUAL_OCCUPANCY"));
+        QVERIFY(!doc.editTask(doc.snapshot()->model.tasks[1],{}).empty());
+        QCOMPARE(doc.bytes(),base);QCOMPARE(doc.revision(),revision);QVERIFY(!doc.undo());
+    }
+    void bindingParity_data(){
+        QTest::addColumn<bool>("flow");
+        QTest::addColumn<bool>("batch");
+        for(bool flow:{false,true})for(bool batch:{false,true})
+            QTest::newRow(flow?(batch?"flow-batch":"flow-form"):(batch?"ordinary-batch":"ordinary-form"))<<flow<<batch;
+    }
+    void bindingParity(){
+        QFETCH(bool,flow);QFETCH(bool,batch);
+        QTemporaryDir dir;ProjectDocument doc;
+        const auto path=dir.filePath("binding.pfl");
+        const QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"施工\" duration=8h crew_required=false\n[RESOURCES]\nE1 name=\"吊车\" type=equipment\nS2 name=\"东\" type=workface\n";
+        QVERIFY(ProjectDocument::writeNewFile(path,base).empty());QVERIFY(doc.open(path).empty());
+        QVERIFY(doc.refine(1,{{"甲",240},{"乙",240}},true).empty());
+        QByteArray source=doc.bytes()+"[REQUIREMENTS]\nT2 E1 occupancy=start phase_minutes=10\nT2 S2\nT3 S2\n";
+        if(flow)source.replace("source=manual","source=workface_flow");
+        QVERIFY(doc.replaceText(doc.revision(),source).empty());
+        auto rev=doc.revision();
+        QVector<ProjectDocument::Change> changes;
+        for(auto r:doc.records())if(r.at.section=="REQUIREMENTS" && r.at.entity=="T2" && r.fields["@resource"].value=="S2")
+            changes.append(ProjectDocument::Change{r,{}});
+        if(flow){
+            auto renamed=doc;
+            QVERIFY(renamed.renameSymbol(rev,{"RESOURCES","S2"},"S8").empty());
+            QVERIFY(renamed.bytes().contains("T2 S8") && renamed.bytes().contains("T3 S8"));
+            QVERIFY(renamed.undo());QCOMPARE(renamed.bytes(),source);
+        }
+        auto errors=batch?doc.applyChanges(rev,changes):doc.editTask(doc.snapshot()->model.tasks[1],{1});
+        if(flow){
+            QVERIFY(!errors.empty());QVERIFY(errors.first().message.contains("T2") && errors.first().message.contains("S2"));
+            QCOMPARE(doc.revision(),rev);QCOMPARE(doc.bytes(),source);
+        }else{
+            QVERIFY2(errors.empty(),errors.empty()?"":qPrintable(errors.first().message));
+            QCOMPARE(doc.bytes(),QByteArray(source).replace("T2 S2\n","\n"));
+            QVERIFY(doc.undo());QCOMPARE(doc.bytes(),source);QVERIFY(doc.redo());
+            QVERIFY(doc.save().empty());QVERIFY(doc.open(path).empty());
+            QCOMPARE(doc.snapshot()->model.tasks[1].requirements.size(),1);
+        }
+    }
+    void inferredLastBinding(){
+        const QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\npool=inferred\n"
+            "[TASKS]\nT1 name=\"施工\" crew_required=false\n[RESOURCES]\nS2 type=workface name=\"东\"\n[REQUIREMENTS]\nT1 S2\n";
+        QTemporaryDir dir;ProjectDocument doc;auto file=dir.filePath("pool.pfl");
+        QVERIFY(ProjectDocument::writeNewFile(file,base).empty());QVERIFY(doc.open(file).empty());
+        auto rev=doc.revision();
+        for(bool batch:{true,false}){
+            auto errors=batch?doc.applyChanges(rev,{{doc.records().last(),{}}}):doc.editTask(doc.snapshot()->model.tasks.first(),{});
+            QVERIFY(!errors.empty());QVERIFY(errors.first().message.contains("推导资源池"));
+            QCOMPARE(doc.revision(),rev);QCOMPARE(doc.bytes(),base);QCOMPARE(doc.undoDepth(),0);
+        }
+    }
+    void ordinarySummaryRename(){
+        QTemporaryDir dir;ProjectDocument doc;auto path=dir.filePath("summary.pfl");
+        const QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"施工\" duration=8h crew_required=false\n";
+        QVERIFY(ProjectDocument::writeNewFile(path,base).empty());QVERIFY(doc.open(path).empty());
+        QVERIFY(doc.refine(1,{{"施工",120},{"施工",360}},false).empty());
+        auto parent=doc.snapshot()->model.tasks.first();parent.name="新名称";parent.notes="仅汇总";
+        QVERIFY(doc.editTask(parent,{}).empty());QVERIFY(doc.save().empty());QVERIFY(doc.open(path).empty());
+        const auto tasks=doc.snapshot()->model.tasks;
+        QCOMPARE(tasks[1].name,"施工");QVERIFY(tasks[2].notes.isEmpty());
+        QCOMPARE(tasks[1].durationMinutes,120);QCOMPARE(tasks[2].durationMinutes,360);
+    }
     void refineBindings(){
         QTemporaryDir dir;ProjectDocument doc;
         auto path=dir.filePath("assigned.pfl");
@@ -198,7 +338,7 @@ private slots:
         QVERIFY(!edited->model.tasks[2].crewRequired && edited->model.tasks[2].independentCrew);
         QVERIFY(doc.undo());QCOMPARE(doc.bytes(),original);
         parent.setCrewPolicy(Activity::CrewPolicy::Shared);
-        QVERIFY(doc.editTask(parent,{}).empty());
+        QVERIFY(doc.editTask(parent,{},false,false,false,{},true).empty());
         QCOMPARE(doc.bytes().count("independent_crew=false"),2);
         QCOMPARE(doc.bytes().count("crew_required=true"),3);
         QVERIFY(doc.undo());QCOMPARE(doc.bytes(),original);
@@ -206,7 +346,7 @@ private slots:
         QVERIFY(doc.replaceText(doc.revision(),quantity).empty());
         parent.setCrewPolicy(Activity::CrewPolicy::Independent);
         const auto rev=doc.revision();
-        auto errors=doc.editTask(parent,{});
+        auto errors=doc.editTask(parent,{},false,false,false,{},true);
         QVERIFY(!errors.empty());QCOMPARE(doc.revision(),rev);QCOMPARE(doc.bytes(),quantity);
         QVERIFY(errors.first().at.entity=="T4" || errors.first().message.contains("T4"));
     }
@@ -849,13 +989,13 @@ T1   name="甲" trade="安装"  # 原文
         auto summary=doc.snapshot()->model.tasks.first();
         summary.name="楼层地面";
         summary.durationMinutes=9;
-        QVERIFY(!doc.editTask(summary,{3},false,true).isEmpty());
+        QVERIFY(!doc.editTask(summary,{3},false,true,false,{},false,true).isEmpty());
         QCOMPARE(doc.bytes(),beforeEdit);
         summary.durationMinutes=31;
-        QVERIFY(doc.editTask(summary,{3},false,true).isEmpty());
+        QVERIFY(doc.editTask(summary,{3},false,true,false,{},false,true).isEmpty());
         const auto edited=doc.snapshot()->model.tasks;
-        QCOMPARE(edited[2].name,summary.name);
-        QCOMPARE(edited[3].name,summary.name);
+        QCOMPARE(edited[2].name,"地面");
+        QCOMPARE(edited[3].name,"地面");
         QCOMPARE(edited[2].durationMinutes,16);
         QCOMPARE(edited[3].durationMinutes,15);
         QCOMPARE(edited[2].requirements.first().resourceId,1);
@@ -1392,6 +1532,13 @@ T2 status=completed start=2026-10-01T08:00 finish=2026-10-01T09:00
         QCOMPARE(firstRule.sourceType,QString("work_template"));
         QCOMPARE(secondRule.sourceType,QString("work_template"));
         QCOMPARE(crossRule.sourceType,QString("process_template"));
+        {
+            auto revision=doc.revision();
+            const auto bytes=doc.bytes();
+            auto errors=doc.refine(11,{{"甲",120},{"乙",360}},false);
+            QVERIFY(!errors.empty());QVERIFY(errors.first().message.contains("work_template"));
+            QCOMPARE(doc.bytes(),bytes);QCOMPARE(doc.revision(),revision);
+        }
         // Deleting process 2 removes the cross-process rule but keeps remaining step rules.
         auto plan=doc.planDetachProcess(2,true);
         QVERIFY2(plan.diagnostics.isEmpty(),qPrintable(plan.diagnostics.isEmpty()?"":plan.diagnostics.first().message));
