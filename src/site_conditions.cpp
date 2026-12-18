@@ -27,9 +27,13 @@ QDateTime spaceOpening(const SiteConditions &site,int taskId,const Span &span,co
         const auto timeline=changes(site,need,result,control);const int expected=1<<int(need.value);
         auto next=timeline.upperBound(span.start);
         bool matches=next!=timeline.cbegin() && std::prev(next)->mask==expected;
+        const bool initiallyMet=matches;
         while(matches && next!=timeline.cend() && next.key()<span.finish){matches=next->mask==expected;++next;}
         if(matches)continue;
-        reason=QString("空间 %1：%2 需为%3（状态未知、冲突或未满足）").arg(need.spaceId).arg(spaceLabels()[int(need.flag)],need.value?"是":"否");
+        QString why="状态未知";
+        if(initiallyMet)why="作业区间内失效 "+std::prev(next).key().toString(Qt::ISODate);
+        else if(next!=timeline.cbegin())why=std::prev(next)->mask==3?"同刻状态冲突":"状态不满足";
+        reason=QString("空间 %1：%2 需为%3（%4）").arg(need.spaceId).arg(spaceLabels()[int(need.flag)],need.value?"是":"否",why);
         while(next!=timeline.cend() && next->mask!=expected)++next;
         const auto opening=next==timeline.cend()?QDateTime():next.key();
         if(trace){
@@ -53,8 +57,16 @@ QDateTime spaceOpening(const SiteConditions &site,int taskId,const Span &span,co
 void auditSite(const ScheduleModel &model,ScheduleResult &result){
     result.siteTimeline.clear();
     const auto site=compiledSite(model);
+    using Key=std::tuple<int,SpaceFlag,QDateTime>;
+    QMap<Key,bool> confirmed;
+    for(const auto &change:model.site.spaceChanges)if(!change.taskId)
+        confirmed[{change.spaceId,change.flag,change.confirmedAt}]=change.value;
     for(const auto &change:model.site.spaceChanges){
         auto time=change.taskId?result.dates.value(change.taskId).finish:change.confirmedAt;
+        auto fact=confirmed.constFind({change.spaceId,change.flag,time});
+        if(change.taskId && fact!=confirmed.cend() && fact.value()!=change.value)
+            result.historicalConflicts[change.taskId]<<QString("空间 %1 %2 在 %3 的预测效果与同刻确认冲突，按现场确认处理")
+                .arg(change.spaceId).arg(spaceLabels()[int(change.flag)],time.toString(Qt::ISODate));
         result.siteTimeline<<QString("%1  空间 %2  %3=%4  %5").arg(time.isValid()?time.toString(Qt::ISODate):"待定").arg(change.spaceId)
             .arg(spaceLabels()[int(change.flag)],change.value?"是":"否",change.taskId?QString("预测 · 任务 %1 完成").arg(change.taskId):"事实");
     }

@@ -23,7 +23,8 @@ const QMap<QString,QString> labels{
     {"baseline_changed","基准计划不同"},{"earliest","最早完工"},{"stable","稳定性"},{"continuity","连续性"}
 };
 QString display(QJsonValue v,bool duration=false){
-    if(v.isUndefined() || v.isNull())return "不适用";
+    if(v.isUndefined())return "该版本未提供";
+    if(v.isNull())return "不适用";
     if(duration){
         auto ms=v.toInteger();
         if(ms==0)return "0";
@@ -82,12 +83,13 @@ void showReport(QWidget *parent,const ComparisonReport &report,QString source,QS
             display(obj["forecast_finish"]),display(obj["scheduled"]),display(obj["pending"]));
     };
     label(summary("当前有效工程",a)+"\n"+summary("外部方案",b));
+    label("保留 ID · "+(data["retained"].isArray()?data["retained"].toVariant().toStringList().join("、").left(240):QString("该版本未提供")));
     QStringList limits;
     for(auto limit:data["comparison_limits"].toArray())limits<<display(limit);
     if(!data["warning"].toString().isEmpty())limits<<data["warning"].toString();
-    auto delta=data["finish_delta_ms"];
-    label("完工差值（自然时间） "+(delta.isDouble()?display(delta,true):QString("不可比较"))+"   "+limits.join(" · "));
-    label("仅使用已应用内容。PFL v1 同号不保证同一身份。\n当前 "+source+"  SHA-256 "+report.baseHash+
+    auto delta=limits.isEmpty()?data["finish_delta_ms"]:QJsonValue();
+    label("完工差值（外部减当前，自然时间，正值较晚） "+(delta.isDouble()?display(delta,true):QString("不可比较"))+"   "+limits.join(" · "));
+    label("假设变化不证明因果。仅使用已应用内容。PFL v1 同号不保证同一身份。\n当前 "+source+"  SHA-256 "+report.baseHash+
           "\n外部 "+file+"  SHA-256 "+report.otherHash);
     auto pages=new QTabWidget;
     layout->addWidget(pages);
@@ -112,7 +114,7 @@ void showReport(QWidget *parent,const ComparisonReport &report,QString source,QS
         if(limit.isString())note=display(limit);
         else if(!d.isDouble() && !limits.empty())note=limits.join(" · ");
         row(key,title,display(x[key],ms),display(y[key],ms),
-            !limit.isString() && d.isDouble()?display(d,ms || key=="forecast_finish"):"不可比较",note);
+            limits.isEmpty() && !limit.isString() && d.isDouble()?display(d,ms || key=="forecast_finish"):"不可比较",note);
     };
     metric("forecast_finish","预计完工","自然时间");metric("scheduled","已排任务");metric("pending","待排任务");
     metric("pending_penalty","待排优先级合计");metric("start_deviation_ms","开工偏差合计","自然时间");
@@ -130,9 +132,16 @@ void showReport(QWidget *parent,const ComparisonReport &report,QString source,QS
         view->setModel(model);view->setWordWrap(false);
         view->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         pages->addTab(view,title+QString(" (%1)").arg(rows.size()));
-        QObject::connect(view,&QTableView::doubleClicked,&dialog,[&,model](QModelIndex index){
+        QObject::connect(view,&QTableView::doubleClicked,&dialog,[&,model,isTask=title=="任务变化"](QModelIndex index){
             QDialog detail(&dialog);
-            auto body=new QPlainTextEdit(model->detail(index.row()));
+            QString content=model->detail(index.row());
+            if(isTask){
+                auto id=index.siblingAtColumn(0).data().toString();
+                content+="\n\n"+report.inputLines.value(id).join("\n");
+                for(const auto &change:report.tasks)if(change.first()==id && change.at(1)=="绑定证据" && index.siblingAtColumn(1).data()!="绑定证据")
+                    content+="\n\n"+change.join("\n");
+            }
+            auto body=new QPlainTextEdit(content);
             body->setReadOnly(true);(new QVBoxLayout(&detail))->addWidget(body);
             detail.resize(720,420);detail.exec();
         });

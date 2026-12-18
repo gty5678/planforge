@@ -98,6 +98,111 @@ struct ProgressiveWindow:ProgressiveSettings {
 class PflUiTests:public QObject {
     Q_OBJECT
 private slots:
+    void completionPreview(){
+        ProgressiveWindow p;
+        QVERIFY(p.open());
+        auto *tree=p.window.findChild<QTreeWidget *>("taskTree");
+        for(auto choice:{QMessageBox::Cancel,QMessageBox::Ok}){
+            tree->setCurrentItem(tree->findItems("T1",Qt::MatchExactly).first());
+            bool preview=false;
+            QTimer::singleShot(0,&p.window,[&]{
+                auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if(!form)return;
+                form->findChild<QDateEdit *>("actualDataDate")->setDate(QDate(2026,12,8));
+                for(QString field:{"actualStart","actualFinish"}){
+                    form->findChild<QCheckBox *>(field+"Enabled")->setChecked(true);
+                    form->findChild<QDateTimeEdit *>(field)->setDateTime(pf::civil(QDate(2026,12,7),QTime(field=="actualStart"?8:16,0)));
+                }
+                QTimer::singleShot(0,form,[&]{
+                    if(auto box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget())){
+                        preview=box->windowTitle()=="核对施工实绩";
+                        box->done(choice);
+                    }
+                });
+                form->findChild<QPushButton *>("applyTask")->click();
+                form->reject();
+            });
+            p.trigger("标记完工");
+            QVERIFY(preview);
+            p.trigger("保存");
+            ProjectDocument saved;QVERIFY(saved.open(p.path).empty());
+            QCOMPARE(saved.bytes().contains("status=completed"),choice==QMessageBox::Ok);
+            QCOMPARE(saved.bytes().contains("data_date=2026-12-08"),choice==QMessageBox::Ok);
+        }
+        p.trigger("撤销");p.trigger("保存");
+        ProjectDocument restored;QVERIFY(restored.open(p.path).empty());
+        QVERIFY(!restored.bytes().contains("data_date="));
+        QVERIFY(!restored.bytes().contains("status=completed"));
+    }
+    void progressiveFieldJourney(){
+        QByteArray content="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"甲\" duration=4h crew_required=false\nT2 name=\"乙\" duration=4h crew_required=false\n"
+            "T3 name=\"联合检查\" duration=2h crew_required=false\n[DEPENDENCIES]\nT1 -> T3 source=manual\nT2 -> T3 source=manual\n";
+        QTemporaryDir dir;
+        for(int step=0;step<8;++step){
+            if(step==1)content+="[CALENDAR_EXCEPTIONS]\n2026-12-07 working=false\n";
+            if(step==2)content+="[RESOURCES]\nE1 type=equipment name=\"吊车\" capacity=1\n[REQUIREMENTS]\nT1 E1\nT2 E1\n";
+            if(step==3)content.replace("甲\" duration=4h","甲\" mode=estimate quantity=20 unit=m2 productivity=5");
+            if(step==4){
+                content.replace("[REQUIREMENTS]","S2 type=workface name=\"现场\"\n[REQUIREMENTS]");
+                content+="[EVENTS]\nEV4 name=\"移交\" status=planned time=2026-12-09T08:00\n"
+                    "[SPACE_EFFECTS]\nEV4 S2 handed_over=true\n[SPACE_CONDITIONS]\nT1 S2 handed_over=true\n";
+            }
+            if(step==5)content+="[MATERIALS]\nM1 name=\"构件\" unit=件 opening=0 opening_at=2026-12-07T08:00\n"
+                "[DELIVERIES]\nM1 quantity=2 unit=件 time=2026-12-10T08:00 status=expected\n[MATERIAL_DEMANDS]\nT1 M1 quantity=2 unit=件\n";
+            if(step==6){
+                content.replace("[TASKS]","data_date=2026-12-09\n[TASKS]");
+                content+="[ACTUALS]\nT2 status=completed start=2026-12-08T08:00 finish=2026-12-08T12:00\n";
+            }
+            if(step==7)content.replace("capacity=1","capacity=2");
+            ProgressiveWindow p;
+            QVERIFY2(p.open(content),qPrintable(QString::number(step)));
+            p.trigger("保存");
+            ProjectDocument reopened;QVERIFY(reopened.open(p.path).empty());
+            QCOMPARE(reopened.bytes(),content);
+            QSignalSpy finished(&p.window,SIGNAL(scheduleFinished()));
+            p.trigger("计算排程");
+            QTRY_COMPARE_WITH_TIMEOUT(finished.count(),1,10000);
+            auto *tree=p.window.findChild<QTreeWidget *>("taskTree");
+            auto end=tree->findItems("T3",Qt::MatchExactly).first()->text(4);
+            QProcess cli;
+            cli.start(CLI_PATH,{"solve",p.path,"--json"});
+            QVERIFY(cli.waitForFinished());QCOMPARE(cli.exitCode(),0);
+            const auto report=QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
+            QCOMPARE(end,report["summary"]["forecast_finish"].toString());
+            qInfo()<<"P2"<<step<<end;
+            if(step==6)QVERIFY(QFile::copy(p.path,dir.filePath("base.pfl")));
+            if(step==7){
+                cli.start(CLI_PATH,{"compare",dir.filePath("base.pfl"),p.path,"--json"});
+                QVERIFY(cli.waitForFinished());QCOMPARE(cli.exitCode(),0);
+                const auto comparison=QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
+                QVERIFY(comparison["finish_delta_ms"].isDouble());
+                QCOMPARE(comparison["finish_delta_ms"].toInteger(),0);
+            }
+        }
+    }
+    void fieldDateTransaction(){
+        QTemporaryDir dir;ProjectDocument doc;
+        QVERIFY(doc.create(dir.filePath("field.pfl")).empty());
+        QVERIFY(doc.replaceText(doc.revision(),"[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\nT1 name=\"甲\" crew_required=false\n").empty());
+        auto before=doc.bytes();
+        TaskDialog::Options options;options.document=&doc;options.dayStart=QTime(8,0);
+        TaskDialog dialog(options,doc.snapshot()->model.tasks.first());
+        auto *date=dialog.findChild<QDateEdit *>("actualDataDate");
+        QVERIFY(date);
+        date->setDate(QDate(2026,12,8));
+        auto *status=dialog.findChild<QComboBox *>("actualStatus");
+        status->setCurrentIndex(status->findData("completed"));
+        for(QString field:{"actualStart","actualFinish"}){
+            dialog.findChild<QCheckBox *>(field+"Enabled")->setChecked(true);
+            dialog.findChild<QDateTimeEdit *>(field)->setDateTime(pf::civil(QDate(2026,12,7),QTime(field=="actualStart"?8:16,0)));
+        }
+        auto changes=dialog.relatedPlan(doc.records(),"T1");
+        QVERIFY(doc.applyChanges(doc.revision(),changes).empty());
+        QVERIFY(doc.bytes().contains("data_date=2026-12-08"));
+        QVERIFY(doc.bytes().contains("status=completed"));
+        QVERIFY(doc.undo());QCOMPARE(doc.bytes(),before);
+    }
     void mixedProtectedBatch(){
         ProgressiveWindow p;
         const QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
@@ -2004,7 +2109,7 @@ private slots:
         QVERIFY(QFile::setPermissions(broken,QFileDevice::ReadOwner|QFileDevice::ExeOwner));
         QVERIFY(!failure("",{broken}).isEmpty());
 #endif
-        for(auto mode:{"crash","garbage","mismatch","badVersion","badMetric","badStatus","snapshotEdit","stderrFlood","flood"}){
+        for(auto mode:{"crash","garbage","mismatch","badVersion","badLimits","badMetric","badStatus","snapshotEdit","stderrFlood","flood"}){
             auto message=failure(mode,{FAKE_CLI,5000,QByteArray(mode)=="flood"?1024:pf::text::reportLimit});
             QVERIFY2(!message.isEmpty(),mode);
             if(QByteArray(mode).endsWith("lood"))QVERIFY(message.contains("超过限制"));

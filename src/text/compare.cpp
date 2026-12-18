@@ -76,7 +76,7 @@ QJsonObject compare(const Input &a,const Input &b){
     auto right=report(b,solve(b));
     auto before=index(left),after=index(right);
     Snapshot x(a,before),y(b,after);
-    Array facts,assumptions,changes,added,removed,limits;
+    Array facts,assumptions,changes,added,removed,retained,limits;
     for(auto key:keys(x.facts,y.facts))if(x.facts.value(key)!=y.facts.value(key)){
         facts.append(Object{{"entity",key.section('/',0,0)},{"id",key.section('/',1)},
             {"before",x.facts.contains(key)?QJsonValue(x.facts[key]):QJsonValue()},
@@ -90,8 +90,9 @@ QJsonObject compare(const Input &a,const Input &b){
     for(auto key:keys(before,after)){
         if(!before.contains(key)){added.append(key);continue;}
         if(!after.contains(key)){removed.append(key);continue;}
+        retained.append(key);
         Object fields;
-        for(auto field:{"kind","forecast","crew_id","occupancy","material_reservations","productive_intervals","pending","pending_reason"}){
+        for(auto field:{"kind","forecast","crew_id","occupancy","material_reservations","productive_intervals","pending","pending_reason","driving_constraints"}){
             auto l=before[key].value(field),r=after[key].value(field);
             if(l!=r)fields[field]=Object{{"before",l},{"after",r}};
         }
@@ -134,7 +135,7 @@ QJsonObject compare(const Input &a,const Input &b){
         differences[key]=reason.isEmpty()?QJsonValue(r[key].toInteger()-l[key].toInteger()):QJsonValue();
     }
     return {{"objective_limits",metricLimits},{"objective_deltas",differences},{"result_schema_version",1},{"status","compared"},{"baseline",side(left)},{"alternative",side(right)},
-        {"added",added},{"removed",removed},{"task_changes",changes},{"fact_changes",facts},{"assumption_changes",assumptions},
+        {"added",added},{"removed",removed},{"retained",retained},{"task_changes",changes},{"fact_changes",facts},{"assumption_changes",assumptions},
         {"finish_delta_ms",delta},{"comparison_limits",limits},{"warning",facts.isEmpty()?"":"现场事实不同，不可直接归因于调度优化"}};
 }
 }

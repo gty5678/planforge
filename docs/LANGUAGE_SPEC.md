@@ -121,3 +121,11 @@ PROCESSES 出现 productivity 时要求 unit，允许 efficiency。RESOURCES 的
 - `duration` 可省略。规范化写出由总工程量推算的分钟快照，排程只使用生产率公式或实绩覆盖。有效分钟按工作日历安排，日历时长变化不会改变小时产量。
 - 普通新建估算显式写 `crew_required=false independent_crew=false`。旧的字段缺省规则继续适用。需要共享班组时写 true/false，班组数量不改变单项估算。旧 `quantity` 仍按一个匹配班组的小时产量计算，不能关闭共享班组。
 - 格式版本仍为 1，没有新增工程字段。旧读取器会拒绝未知的 estimate 枚举值。使用旧版本协作前先另存副本，核对实绩、工种及产量，再决定是否转为固定工期。转换会丢失估算假设。
+
+## 从现场信息到重排
+
+P2 沿用 PFL v1。只控制同时进场数量时使用 workface 和 REQUIREMENTS。一次性移交或到货可用 EVENTS 和 DEPENDENCIES。持续条件用 SPACE_CONDITIONS，已确认事实用 SPACE_STATE，预计完成效果用 SPACE_EFFECTS。未确认移交不会自动满足前提。已跟踪封闭和保护的默认要求仍有效。
+
+按数量管理时，预计到货可引用 source=EV4，保留原事件和独立的 FS。收货后编辑同一行，改为 status=received 并写入 time。重复行分别入账。撤销 MATERIAL_DEMANDS 不删除 ACTUAL_CONSUMPTION。
+
+PROJECT.data_date 以当日第一工作时段开始为界，休息日不顺移。ACTUALS.completed=0 表示已确认完成量为零，省略表示没有该记录。剩余量为零也须单独确认实际完工。仅在施或暂停可填写正数 remaining_minutes，清除后按工程量和已完量推算。PREVIOUS_PLAN 只表示偏好。

@@ -22,6 +22,18 @@ ChartProject project(int count=3) {
 class ChartTests:public QObject {
     Q_OBJECT
 private slots:
+    void completedWithBreak(){
+        auto plan=project(1);
+        auto &x=plan.tasks[1].execution;
+        x.status=pf::ExecutionStatus::Completed;
+        auto span=plan.schedule.dates[2];
+        x.actualStart=span.start;x.actualFinish=span.finish;
+        x.actualWorkIntervals={{span.start,span.start.addSecs(3600)},{span.finish.addSecs(-3600),span.finish}};
+        plan.schedule.actuals[2]=x;
+        ChartData data;data.setPreparedProject(plan,{});
+        QCOMPARE(data.productiveIntervals[2].size(),2);
+        QCOMPARE(data.productiveIntervals[2].first().finish,span.start.addSecs(3600));
+    }
     void completedSpanDoesNotInventCrewAttendance(){
         auto plan=project(1);auto &facts=plan.schedule.actuals[2];facts.status=pf::ExecutionStatus::Completed;
         facts.actualStart=plan.schedule.dates[2].start;facts.actualFinish=plan.schedule.dates[2].finish;

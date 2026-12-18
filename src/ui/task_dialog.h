@@ -12,6 +12,7 @@ class QDoubleSpinBox;
 class QCheckBox;
 class QFormLayout;
 class QDateTimeEdit;
+class QDateEdit;
 class QPlainTextEdit;
 class QListWidget;
 class QLabel;
@@ -24,6 +25,8 @@ class QPushButton;
 // private staged document and committed with the task in one ProjectDocument transaction.
 class TaskDialog:public QDialog {
 public:
+    void showFieldEvidence(const QJsonObject &row);
+    void beginReport(bool complete);
     struct Options {
         QVector<pf::Activity> tasks;
         QVector<pf::Resource> resources;
@@ -158,6 +161,9 @@ private:
     QTreeWidget *conditionTree_=nullptr,*effectTree_=nullptr;
     void refreshSpaceRelated();
     // actuals
+    QLabel *supply_=nullptr;
+    bool dateConfirmed_=false;
+    QDateEdit *actualDate_=nullptr;
     QComboBox *actualStatus_=nullptr,*actualCrew_=nullptr;
     QCheckBox *actualStartEnabled_=nullptr,*actualFinishEnabled_=nullptr,*actualResumeEnabled_=nullptr;
     QDateTimeEdit *actualStart_=nullptr,*actualFinish_=nullptr,*actualResume_=nullptr;

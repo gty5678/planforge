@@ -29,7 +29,7 @@ void SourceEditor::showHelp(bool examples){
     topic->addItem("语言规范与字段");
     topic->addItems({"README.md","minimal.pfl","02-dependencies.pfl","03-crew-leveling.pfl",
                      "04-site-constraints.pfl","05-concrete-pour.pfl","construction.pfl","native.pfl","coverage.pfl",
-                     "progressive-03.pfl","progressive-04.pfl","progressive-05.pfl"});
+                     "progressive-03.pfl","progressive-04.pfl","progressive-05-refined.pfl","progressive-05.pfl","progressive-05-alt.pfl"});
     connect(topic,&QComboBox::currentIndexChanged,&dialog,[&](int i){
         view->setPlainText(i?read("examples/"+topic->currentText()):help);
     });

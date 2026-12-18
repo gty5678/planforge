@@ -7,6 +7,7 @@ namespace pf::ui {
 struct ComparisonReport {
     QJsonObject data;
     QByteArray raw;
+    QMap<QString,QStringList> inputLines;
     QString baseHash,otherHash,diff;
     QList<QStringList> tasks,facts,assumptions;
 };

@@ -155,6 +155,9 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
     auto *links=category("前后置关系","dependencies");
     auto *materials=category("编辑材料需求","materials");
     auto *actual=category("施工实绩","actuals");
+    auto *start=category("记录开工","reportStart");
+    auto *progress=category("填报进度","reportProgress");
+    auto *finish=category("标记完工","reportFinish");
     updateTaskActions=[=,this]{
         auto *item=activePage=="tasks"?rows->currentItem():nullptr;
         sibling->setEnabled(activePage=="tasks" && !path.isEmpty());
@@ -163,7 +166,7 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
         bool task=item && item->text(0).startsWith('T');
         child->setEnabled(task);
         auto caps=TaskCapabilities::forType(task?ActivityType::Construction:ActivityType::Milestone,item && item->childCount());
-        for(auto *a:{production,resources,materials,actual})a->setEnabled(item && caps.execution());
+        for(auto *a:{production,resources,materials,actual,start,progress,finish})a->setEnabled(item && caps.execution());
         for(auto *a:{links,spaces})a->setEnabled(item && caps.leaf);
         split->setEnabled(task && resourcesView->property("explicitPool").toBool());
         flow->setEnabled(task && item->childCount() && resourcesView->property("explicitPool").toBool());
@@ -171,7 +174,7 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
             a->setEnabled(item && current && taskRows.contains(item->data(0,Qt::UserRole).toInt()));
     };
     connect(rows,&QTreeWidget::currentItemChanged,this,updateTaskActions);
-    QList<QAction *> rowActions{edit,sibling,child,remove,nullptr,production,resources,spaces,links,materials,actual,
+    QList<QAction *> rowActions{edit,sibling,child,remove,nullptr,production,resources,spaces,links,materials,actual,start,progress,finish,
                          nullptr,split,flow,nullptr};
     for(auto *a:rows->actions())if(a->objectName().startsWith("locate") && a->objectName()!="locateSource")rowActions<<a;
     contextActions(rows,rowActions);

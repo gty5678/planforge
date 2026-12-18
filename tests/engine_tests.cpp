@@ -14,6 +14,36 @@ class EngineTests:public QObject {
         Resource r;r.id=id;r.type=ResourceType::Crew;r.skills={"杂工"};return r;
     }
 private slots:
+    void fieldBoundary(){
+        auto friday=civil(QDate(2026,12,11),QTime(11,0));
+        ScheduleModel m{{task(1,120)},{},friday};
+        ScheduleOptions options;options.statusDate=QDate(2026,12,12);
+        auto &x=m.tasks.first().execution;
+        x.status=ExecutionStatus::Completed;x.actualStart=friday;x.actualFinish=friday.addSecs(3*3600);
+        QCOMPARE(SchedulingEngine::calculate(m,options).dates[1].finish,x.actualFinish);
+        x.actualFinish=civil(options.statusDate,QTime(8,0));
+        QCOMPARE(SchedulingEngine::calculate(m,options).dates[1].finish,x.actualFinish);
+        x.actualFinish=x.actualFinish.addSecs(60);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,SchedulingEngine::calculate(m,options));
+        x.actualFinish=friday.addSecs(10800);
+        options.statusDate=friday.date();
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,SchedulingEngine::calculate(m,options));
+    }
+    void fieldSuspension(){
+        auto monday=civil(QDate(2026,12,7),QTime(8,0));
+        ScheduleModel model{{task(1,240)},{},monday};
+        ScheduleOptions options;options.statusDate=monday.date().addDays(1);
+        auto &x=model.tasks.first().execution;
+        x.status=ExecutionStatus::Suspended;x.actualStart=monday;x.remainingDurationMinutes=120;
+        auto run=[&]{return SchedulingEngine::calculate(model,options);};
+        QVERIFY(run().pendingTaskIds.contains(1));
+        x.resumeAt=monday.addDays(2);
+        QCOMPARE(run().forecast[1].start,x.resumeAt);
+        x.resumeAt={};x.remainingDurationMinutes.reset();x.status=ExecutionStatus::Completed;
+        x.actualFinish=monday.addSecs(7200);
+        auto result=run();QVERIFY(!result.forecast.contains(1));
+        QCOMPARE(result.dates[1].finish,x.actualFinish);
+    }
     void installationCrews(){
         auto a=task(1,240),b=task(2,240);a.trade=b.trade="安装";
         a.setCrewPolicy(Activity::CrewPolicy::Shared);b.setCrewPolicy(Activity::CrewPolicy::None);

@@ -112,3 +112,14 @@ compare 的 objective_deltas 与 finish_delta_ms 方向相同。全局比较受�
 | tasks[].duration_mode | 普通末级活动的 fixed、physical、quantity 或 estimate |
 
 核对预测分配和占用请读 crew_id 和 occupancy，历史记录读 actual。待排查看 pending_reason、conflicts 及 blocking_tasks。容量竞争导致的顺延可在 driving_constraints 查看。estimate 的 forecast.remaining_minutes 为有效分钟。compare 通过规范化计划记录在 assumption_changes 中比较模式和产量等假设。
+
+## 渐进排程 P2 的可选字段
+
+沿用 v1。缺少以下字段表示“该版本未提供”。空数组表示已报告且没有记录。
+
+- summary.activity_count 为所有非事件末级任务数（包含已取消），event_count 和 summary_count 单列。shared_crew_activity_count 和 resource_activity_count 分别统计其中要求共享班组和关联固定资源的任务，可重叠。material_count 为材料定义数，space_rule_count 为含默认限制的前提条数。计数仅表明建模范围。仅 explain 单项时，摘要仍按全工程计数。
+- tasks[].materials 每种材料一项，含 material_id、unit、demand、consumed、remaining。剩余量按总需求扣除全部实耗，下限为零。实际预留仍读 material_reservations。任务取消后可有历史消耗和未执行需求。可供时刻或缺口查 constraints 和 conflicts 的 MATERIAL_READY、MATERIAL_SHORTAGE。
+- tasks[].space_requirements 含 space_id、flag、required、implicit。implicit=true 为已跟踪封闭或保护的默认限制。manual_remaining_minutes 是人工填写的剩余分钟，无覆盖为 null。
+- 有基线时 tasks[].previous_plan 含 start、finish，start_delta_ms 和 finish_delta_ms 为预测减旧计划的自然毫秒数。无预测时为 null。变更检查不锁定未来日期。
+- compare.retained 为两侧都有的 ID。task_changes.changes 可增加 driving_constraints 的 before / after。ID 相同不保证业务含义相同，绑定变化也不单独证明因果。
+- summary.sessions 为工程工作时段字符串数组，resource_leveling 为容量处理模式，generated_dependency_count 统计模板生成关系，material_activity_count 为有预测材料需求的末级任务数。explain 的 predecessors 增加 source 和 generated，后者标识模板关系。

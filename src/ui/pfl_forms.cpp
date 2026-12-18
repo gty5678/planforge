@@ -214,14 +214,18 @@ static void actualTimeRules(Form &form){
             const bool requireStart=!status || completed || state=="in_progress" || state=="suspended";
             const bool requireFinish=!status || completed;
             auto configure=[](QCheckBox *box,bool allowed,bool required){
-                box->setEnabled(allowed);
+                box->setEnabled(allowed || box->isChecked());
                 box->setText(required?"记录（必填）":"记录");
-                if(!allowed)box->setChecked(false);
             };
             configure(start,requireStart || state=="cancelled",requireStart);
             configure(finish,requireFinish,requireFinish);
             if(resume)configure(resume,state=="suspended",false);
-            if(requireStart && !start->isChecked())error="请记录实际开始时间。";
+            QStringList incompatible;
+            if(!requireStart && state!="cancelled" && start->isChecked())incompatible<<"实际开始";
+            if(!requireFinish && finish->isChecked())incompatible<<"实际结束";
+            if(resume && state!="suspended" && resume->isChecked())incompatible<<"复工时刻";
+            if(!incompatible.isEmpty())error="当前状态不允许以下记录，请核实后手动取消勾选或恢复状态："+incompatible.join("、");
+            else if(requireStart && !start->isChecked())error="请记录实际开始时间。";
             else if(requireFinish && !finish->isChecked())error="请记录实际结束时间。";
             else if(requireFinish && end->dateTime()<begin->dateTime())error="实际结束不能早于实际开始。";
             else if(!status && end->dateTime()==begin->dateTime())error="实际区间的结束时间必须晚于开始时间。";
@@ -230,7 +234,7 @@ static void actualTimeRules(Form &form){
         ok->setEnabled(error.isEmpty());
     };
     if(status)QObject::connect(status,&QComboBox::currentIndexChanged,&form,update);
-    for(auto *box:{start,finish,time})if(box)QObject::connect(box,&QCheckBox::toggled,&form,update);
+    for(auto *box:{start,finish,time,resume})if(box)QObject::connect(box,&QCheckBox::toggled,&form,update);
     for(auto *edit:{begin,end})if(edit)QObject::connect(edit,&QDateTimeEdit::dateTimeChanged,&form,update);
     update();
 }
@@ -486,7 +490,30 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
             if(section=="DELIVERIES"){
                 if(!original)put(r,"status","pending");
                 f.choice(r,"status","到货状态",{"pending","expected","received"});
-                ref("source","来源事件","EVENTS");
+                auto *event=ref("source","来源事件","EVENTS");
+                auto *preview=new QLabel;
+                preview->setWordWrap(true);
+                preview->setTextFormat(Qt::PlainText);
+                f.row("",preview);
+                auto update=[&,event,preview,material]{
+                    const auto key=event->currentData().toString();
+                    QStringList successors;
+                    bool duplicate=false;
+                    for(const auto &row:source){
+                        if(key.isEmpty())break;
+                        if(row.at.section=="DEPENDENCIES" && value(row,"@id")==key)successors<<value(row,"@to");
+                        if(row.at.section=="DELIVERIES" && value(row,"source")==key &&
+                           value(row,"@id")==material->currentData().toString() &&
+                           (!original || row.at.line!=original->at.line))duplicate=true;
+                    }
+                    QString hint="预计到货只填时刻或来源事件之一。实收请编辑原批次并填入实际时刻。";
+                    if(!successors.isEmpty())hint+=" 保留 "+key+" → "+successors.join("、")+" 的 FS。如需解除，请在前后置关系中逐条选择。";
+                    if(duplicate)hint+=" 该事件已有同种材料的到货记录，新增会重复计量，请核实批次。";
+                    preview->setText(hint);
+                };
+                QObject::connect(event,&QComboBox::currentIndexChanged,&f,update);
+                QObject::connect(material,&QComboBox::currentIndexChanged,&f,update);
+                update();
             }
         }
     }

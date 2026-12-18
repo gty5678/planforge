@@ -46,9 +46,15 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
     });
     crewCalendar->clear();
 
+    QMap<QString,QJsonObject> evidence;
+    for(const auto &entry:view.report["tasks"].toArray()){
+        const auto row=entry.toObject();
+        evidence.insert(row["id"].toString(),row);
+    }
     for(const auto &a:input.model.tasks){
         auto *item=taskRows[a.id];
         if(!item)continue;
+        item->setData(0,Qt::UserRole+20,evidence.value(text::activityId(a)));
         auto span=result.dates.value(a.id);
         item->setText(3,text::timestamp(span.start));
         item->setText(4,text::timestamp(span.finish));

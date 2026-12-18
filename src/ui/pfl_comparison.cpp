@@ -10,7 +10,7 @@
 namespace pf::ui {
 namespace {
 const QMap<QString,QString> names{
-    {"kind","活动类型"},{"forecast","预测区间"},{"crew_id","班组"},{"occupancy","占用"},
+    {"driving_constraints","绑定证据"},{"kind","活动类型"},{"forecast","预测区间"},{"crew_id","班组"},{"occupancy","占用"},
     {"material_reservations","材料预留"},{"productive_intervals","工作区间"},{"pending","待排"},
     {"pending_reason","待排原因"},{"start","开始"},{"finish","结束"},{"remaining_minutes","剩余分钟"},
     {"status","状态"},{"quantity","数量"},{"material","材料"},{"time","时刻"},{"unit","单位"},
@@ -40,6 +40,11 @@ void readChanges(ComparisonReport &result){
     for(auto field:{"added","removed","task_changes","fact_changes","assumption_changes","comparison_limits"})
         check(data[field].isArray());
     for(auto v:data["comparison_limits"].toArray())check(v.isString());
+    if(!data["comparison_limits"].toArray().isEmpty())check(data["finish_delta_ms"].isNull());
+    if(data.contains("retained")){
+        check(data["retained"].isArray());
+        for(auto id:data["retained"].toArray())check(id.isString());
+    }
     for(QString key:{"added","removed"})for(auto id:data[key].toArray()){
         check(id.isString());
         result.tasks.append({id.toString(),key=="added"?"新增":"删除","—","—"});
@@ -126,6 +131,17 @@ ComparisonReport compareSnapshots(const QByteArray &base,const QString &file,Cli
     if(cancelled())return {};
     result.baseHash=text::sha256(base);result.otherHash=text::sha256(alt);
     result.diff=sourceDiff(base,alt);
+    auto index=[&](const QByteArray &bytes,QString side){
+        text::Document records;
+        if(!text::scanRecords(bytes,side,records).empty())return;
+        const auto lines=QString::fromUtf8(bytes).split('\n');
+        for(const auto &record:records){
+            if(record.at.section!="TASKS" && record.at.section!="EVENTS")continue;
+            result.inputLines[record.at.entity]<<QString("%1 L%2  %3").arg(side).arg(record.at.line).arg(lines.value(record.at.line-1));
+        }
+    };
+    index(base,"当前");
+    index(alt,"外部");
     if(base!=text::readBounded(a,text::maxBytes,true) || alt!=text::readBounded(b,text::maxBytes,true) ||
        alt!=text::readBounded(file,text::maxBytes))throw std::runtime_error("输入已改变，请重新比较");
     return result;

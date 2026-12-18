@@ -1,4 +1,5 @@
 #include "common.h"
+#include "planforge/site_conditions.h"
 #include <QJsonArray>
 
 namespace pf::text {
@@ -61,6 +62,24 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
         }
         return list;
     };
+    struct Usage {double demand=0,consumed=0;QString unit;};
+    QMap<int,QMap<int,Usage>> usage;
+    for(const auto &entry:m.site.stock){
+        if(entry.kind!=StockKind::Demand && entry.kind!=StockKind::Consumed)continue;
+        auto &u=usage[entry.taskId][entry.materialId];
+        u.unit=entry.unit;
+        if(entry.kind==StockKind::Demand)u.demand+=entry.quantity;
+        else u.consumed+=entry.quantity;
+    }
+    QMap<int,Array> spaceRules;
+    auto site=compiledSite(m);
+    for(qsizetype i=0;i<site.spaceRequirements.size();++i){
+        const auto &rule=site.spaceRequirements[i];
+        spaceRules[rule.taskId].append(Object{{"space_id",resources.value(rule.spaceId)},
+            {"flag",flags.value(int(rule.flag))},{"required",rule.value},{"implicit",i>=m.site.spaceRequirements.size()}});
+    }
+    int events=0,activities=0,shared=0,linked=0,generated=0,materialTasks=0;
+    for(const auto &d:m.dependencies)if(d.templateRelationId || d.workTemplateStepRelationId)++generated;
     Array tasks,pending,impossible,violations,history;
     QMap<int,const Activity *> orderedTasks;
     for(const auto &a:m.tasks)orderedTasks[a.id]=&a;
@@ -70,6 +89,14 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
         bool event=a.type==ActivityType::Milestone,summary=parents.contains(id);
         if(result.pendingTaskIds.contains(id))pending.append(ids[id]);
         if(result.impossible.contains(id))impossible.append(ids[id]);
+        if(event)++events;
+        else if(!summary){
+            ++activities;
+            if(a.needsSharedCrew())++shared;
+            const auto entries=usage.value(id);
+            if(std::any_of(entries.cbegin(),entries.cend(),[](const auto &u){return u.demand>0;}))++materialTasks;
+            if(!a.resources.empty() || !a.requirements.empty())++linked;
+        }
         if(only && only!=id)continue;
         const auto x=result.actuals.value(id);
         Value actual,forecast;
@@ -97,6 +124,21 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
         Array bindings;
         for(const auto &q:a.requirements)bindings.append(resources.value(q.resourceId));
         for(const auto &r:a.resources)bindings.append(resourceId(r));
+        Array materials;
+        const auto balances=usage.value(id);
+        for(auto [mid,u]:balances.asKeyValueRange())
+            materials.append(Object{{"material_id","M"+QString::number(mid)},{"unit",u.unit},{"demand",u.demand},
+                {"consumed",u.consumed},{"remaining",std::max(0.,u.demand-u.consumed)}});
+        row["materials"]=materials;
+        row["space_requirements"]=spaceRules.value(id);
+        row["manual_remaining_minutes"]=number(x.remainingDurationMinutes);
+        if(a.previousDates){
+            auto check=interval(*a.previousDates);
+            const auto next=result.forecast.value(id);
+            check["start_delta_ms"]=next.start.isValid()?Value(a.previousDates->start.msecsTo(next.start)):Value();
+            check["finish_delta_ms"]=next.finish.isValid()?Value(a.previousDates->finish.msecsTo(next.finish)):Value();
+            row["previous_plan"]=check;
+        }
         row["bound_resource_ids"]=bindings;
         row["shared_crew_required"]=!summary && !event && a.needsSharedCrew();
         if(!event && !summary)row["duration_mode"]=modes.at(int(a.production.mode));
@@ -115,7 +157,8 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
         if(only){
             Array links;
             for(auto &d:m.dependencies)if(d.successor==id)
-                links.append(Object{{"predecessor",ids[d.predecessor]},{"lag_days",d.lagDays},{"calendar",token(d.calendar)},{"category",d.category}});
+                links.append(Object{{"predecessor",ids[d.predecessor]},{"lag_days",d.lagDays},{"calendar",token(d.calendar)},{"category",d.category},
+                    {"source",d.sourceType},{"generated",bool(d.templateRelationId || d.workTemplateStepRelationId)}});
             row["predecessors"]=links;
         }
         tasks.append(row);
@@ -128,7 +171,13 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
     Object project{{"name",input.name},{"start",when(m.projectStart)},{"objective",token(input.options.optimizationGoal)},
         {"data_date",input.options.statusDate.isValid()?Value(input.options.statusDate.toString(Qt::ISODate)):Value()}};
     const auto &v=result.objectives;
-    Object summary{{"defined_resource_ids",Array::fromStringList(resources.values())},{"scheduled_leaf_count",v.scheduled},{"pending_leaf_count",pending.size()},
+    Array sessions;
+    for(const auto &session:m.calendar.sessions)sessions.append(session.first.toString("HH:mm")+"-"+session.second.toString("HH:mm"));
+    Object summary{{"sessions",sessions},{"generated_dependency_count",generated},{"material_activity_count",materialTasks},
+        {"resource_leveling",token(input.options.resourceLevelingMode)},{"activity_count",activities},{"event_count",events},{"summary_count",int(parents.size())},
+        {"material_count",int(m.site.materials.size())},{"space_rule_count",int(site.spaceRequirements.size())},
+        {"shared_crew_activity_count",shared},{"resource_activity_count",linked},
+        {"defined_resource_ids",Array::fromStringList(resources.values())},{"scheduled_leaf_count",v.scheduled},{"pending_leaf_count",pending.size()},
         {"forecast_finish",when(v.finish)},{"scheduled_subset_finish",when(v.subsetFinish)}};
     Array ledger,stats,attempts,diagnostics;
     for(const auto &e:result.timeline){

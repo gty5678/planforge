@@ -1,0 +1,12 @@
+[FORMAT]
+version=1
+[PROJECT]
+start=2026-12-07T08:00
+[TASKS]
+T1 name="安装" duration=8h crew_required=false
+T2 name="检查" duration=1h crew_required=false
+T3 name="组装" parent=T1 duration=4h crew_required=false
+T4 name="固定" parent=T1 duration=4h crew_required=false
+[DEPENDENCIES]
+T3 -> T4 source=manual
+T4 -> T2 source=manual

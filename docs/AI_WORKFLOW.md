@@ -87,3 +87,33 @@ $text.Replace('status=planned time=2026-12-16T08:00','status=planned time=2026-1
 先核对 schema 的 TASKS.mode 枚举。用户只给出工程量和综合效率时还需确认单位与产量。独立估算使用 estimate，按每工日 8 小时换算成小时产量，普通新任务写明两个班组开关为 false。保留原有共享需求。改成 quantity 前确认单班组产量和工种。不要根据班组数量缩短工期。
 
 只对指定任务增加 REQUIREMENTS。先检查已有需求、资源编号、占用和历史引用。新增设备默认 capacity=1，需求 demand=1 occupancy=productive。不要把班组写成固定需求，也不要把资源顺延写成依赖。拆分先列出字段去向和资源归属，无法迁移的实绩、材料或派生关系应保留原文。用 validate、solve、explain 和 compare 检查变化，区分汇总跨度与子项工时合计。
+
+## 从两项独立任务到现场快照
+
+在仓库根目录运行，先把构建目录加入 PATH。AI 可以提出缺少的验收步骤、可能的 FS 和待核实的效率。现场负责人确认前，请把这些内容留在建议清单，不能填入实绩、实收、实耗或空间确认。
+
+1. 查询 schema，复制 examples/progressive-00.pfl，在副本中只增加一条 T1 → T2 的 FS。校验后求解，查看 T2 的绑定证据，再比较两份文件。以下以已保存的副本 trial.pfl 为例。
+
+~~~sh
+planforge-cli schema --json
+planforge-cli validate trial.pfl --json
+planforge-cli solve trial.pfl --json
+planforge-cli explain trial.pfl --task T2 --json
+planforge-cli compare examples/progressive-00.pfl trial.pfl --json
+~~~
+
+2. 对现场快照重复上述步骤。下面两份文件已准备好，两项任务均已确认未开工，数据日期相同，副本仅把 E1 容量从 1 改成 2。
+
+~~~sh
+planforge-cli schema --json
+planforge-cli validate examples/progressive-05.pfl --json
+planforge-cli solve examples/progressive-05.pfl --json
+planforge-cli explain examples/progressive-05.pfl --task T1 --json
+planforge-cli compare examples/progressive-05.pfl examples/progressive-05-alt.pfl --json
+~~~
+
+3. 退出 10 时从 pending_task_ids 选取待排任务重新 explain。核对 pending_roots、conflicts 和 downstream。退出 11 查固定容量缺口，12 查 termination_reason，13 只用于超载诊断，14 表示取消。比较退出 0 仅代表完成比较。两侧完整且 comparison_limits 为空时才解读 finish_delta_ms。此例为 −18000000，提前五个自然小时，工作量仍为八小时。最后由用户决定是否采用副本。
+
+### 试算单台设备的几个容量
+
+使用 Node.js 执行 `node tools/capacity-study.mjs 1 2 3`。脚本只处理上述示例中的 E1，接受 1 至 8 个 1–99 的整数容量。它在临时副本上执行 validate、solve、compare，列出失败原因及可比结果，标出已评估完整可比集合中最早完工的并列候选。它不替换工程，不改变求解目标，也不估计成本。

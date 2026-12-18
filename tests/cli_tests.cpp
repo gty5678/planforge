@@ -31,6 +31,94 @@ class CliTests:public QObject {
         return businessResult(doc.object());
     }
 private slots:
+    void spaceCapacityThenHandover(){
+        QByteArray body="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"甲\" duration=4h crew_required=false\n[RESOURCES]\nS2 type=workface name=\"东\" capacity=1\n"
+            "[REQUIREMENTS]\nT1 S2\n";
+        auto run=[&](int code){return call({"solve",save(path("space.pfl"),body)},code);};
+        QCOMPARE(run(0)["tasks"][0]["forecast"]["start"].toString(),"2026-12-07T08:00");
+        body+="[SPACE_CONDITIONS]\nT1 S2 handed_over=true\n";
+        QVERIFY(run(10)["tasks"][0]["pending"].toBool());
+        body+="[EVENTS]\nEV3 name=\"移交\" status=planned time=2026-12-08T08:00\n[SPACE_EFFECTS]\nEV3 S2 handed_over=true\n";
+        QCOMPARE(run(0)["tasks"][0]["forecast"]["start"].toString(),"2026-12-08T08:00");
+        auto original=body;
+        body+="[SPACE_STATE]\nS2 handed_over=false at=2026-12-08T08:00\n";
+        QVERIFY(!run(10)["historical_conflicts"].toArray().isEmpty());
+        body=original+"[SPACE_STATE]\nS2 handed_over=false at=2026-12-08T10:00\n";
+        QVERIFY(run(10)["tasks"][0]["pending"].toBool());
+    }
+    void fieldInventory(){
+        QByteArray input="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"甲\" duration=4h crew_required=false\nT2 name=\"乙\" duration=4h crew_required=false\n"
+            "T3 name=\"独立\" duration=1h crew_required=false\nT4 name=\"检查\" duration=1h crew_required=false\n"
+            "[DEPENDENCIES]\nT1 -> T4\n[MATERIALS]\nM1 name=\"件\" unit=件 opening=0 opening_at=2026-12-07T08:00\n"
+            "[MATERIAL_DEMANDS]\nT1 M1 quantity=2 unit=件\nT2 M1 quantity=2 unit=件\n";
+        for(QByteArray status:{"expected","received","pending"}){
+            auto delivery="M1 quantity=2 unit=件 status="+status;
+            if(status!="pending")delivery+=" time=2026-12-08T08:00";
+            auto file=save(path("delivery.pfl"),input+"[DELIVERIES]\n"+delivery+"\n");
+            const auto r=call({"solve",file},10);
+            QVERIFY(r["summary"]["forecast_finish"].isNull());
+            QVERIFY(r["tasks"][2]["forecast"].isObject());
+            int count=0;
+            for(auto t:r["tasks"].toArray())count+=int(t.toObject()["material_reservations"].toArray().size());
+            QCOMPARE(count,status=="pending"?0:1);
+            if(status=="pending")QCOMPARE(r["pending_task_ids"].toArray().size(),3);
+        }
+    }
+    void fieldEstimate(){
+        auto base=bytes(sample("progressive-04"));
+        base.replace("[TASKS]","data_date=2026-12-08\n[TASKS]");
+        base+="[ACTUALS]\nT1 status=in_progress start=2026-12-07T08:00 completed=80";
+        for(int minutes:{1440,600,1440}){
+            auto file=save(path("remaining.pfl"),base+(minutes==600?" remaining_minutes=600\n":"\n"));
+            const auto result=call({"solve",file});
+            QCOMPARE(result["tasks"][0]["forecast"]["remaining_minutes"].toInt(),minutes);
+            QVERIFY(result["tasks"][0]["crew_id"].isNull());
+        }
+    }
+    void fieldComparisonLimits(){
+        const auto base=sample("progressive-05");
+        for(auto reason:{"scope_changed","calendar_changed","missing_complete_finish"}){
+            auto body=bytes(base);
+            if(QString(reason)=="calendar_changed")body+="[CALENDAR_EXCEPTIONS]\n2026-12-08 working=false\n";
+            else if(QString(reason)=="scope_changed")body.replace("[TASKS]","[TASKS]\nT3 name=\"新任务\" crew_required=false");
+            else body+="[EVENTS]\nEV3 name=\"到场\" status=pending\n[DEPENDENCIES]\nEV3 -> T1\n";
+            auto report=call({"compare",base,save(path("other.pfl"),body)});
+            QVERIFY(report["comparison_limits"].toArray().contains(reason));
+            QVERIFY(report["finish_delta_ms"].isNull());
+        }
+    }
+    void progressiveField(){
+        auto base=sample("progressive-05"),alt=sample("progressive-05-alt");
+        const auto a=call({"solve",base});
+        QCOMPARE(a,call({"solve",base}));
+        QCOMPARE(a["summary"]["forecast_finish"].toString(),"2026-12-07T17:00");
+        QCOMPARE(call({"solve",alt}).value("summary")["forecast_finish"].toString(),"2026-12-07T12:00");
+        QCOMPARE(call({"compare",base,alt})["finish_delta_ms"].toInteger(),-18000000);
+        const auto site=call({"solve",sample("04-site-constraints")});
+        auto first=site["tasks"][0];
+        QCOMPARE(first["forecast"]["start"].toString(),"2026-12-09T08:00");
+        QCOMPARE(first["materials"][0]["remaining"].toInt(),2);
+        QCOMPARE(first["driving_constraints"][0]["code"].toString(),"MATERIAL_READY");
+        QCOMPARE(first["driving_constraints"][0]["material_id"].toString(),"M1");
+        QCOMPARE(site["summary"]["activity_count"].toInt(),2);
+        QCOMPARE(site["summary"]["event_count"].toInt(),2);
+    }
+    void progressiveActual(){
+        QByteArray base="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\ndata_date=2026-12-08\n[TASKS]\n"
+            "T1 name=\"甲\" duration=4h crew_required=false\nT2 name=\"乙\" duration=4h crew_required=false\n"
+            "[DEPENDENCIES]\nT1 -> T2 source=manual\n[ACTUALS]\nT1 status=completed start=2026-12-07T09:00 finish=2026-12-07T15:00\n";
+        auto file=save(path("done.pfl"),base);
+        auto r=call({"solve",file});
+        QCOMPARE(r["tasks"][0]["actual"]["finish"].toString(),"2026-12-07T15:00");
+        QVERIFY(r["tasks"][0]["forecast"].isNull());
+        QCOMPARE(r["tasks"][1]["forecast"]["start"].toString(),"2026-12-08T08:00");
+        auto other=save(path("changed.pfl"),base.replace("15:00","16:00"));
+        auto diff=call({"compare",file,other});
+        QVERIFY(diff["finish_delta_ms"].isNull());
+        QVERIFY(diff["comparison_limits"].toArray().contains("facts_changed"));
+    }
     void refinedSchedule_data(){
         QTest::addColumn<bool>("serial");
         QTest::newRow("B08a")<<false;QTest::newRow("B08b")<<true;

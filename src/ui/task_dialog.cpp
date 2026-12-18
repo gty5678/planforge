@@ -1,6 +1,8 @@
 #include "task_capabilities.h"
 #include "pfl_form_p.h"
 #include "task_dialog.h"
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTimeEdit>
@@ -622,7 +624,7 @@ void TaskDialog::buildMaterialPage(){
     materialSearch_->setPlaceholderText("搜索材料、数量或单位");
     materialTree_=new QTreeWidget;materialTree_->setObjectName("materialDemandTree");
     materialTree_->setRootIsDecorated(false);materialTree_->setAlternatingRowColors(true);
-    materialTree_->setHeaderLabels({"材料","数量","单位"});
+    materialTree_->setHeaderLabels({"材料","数量","单位","累计实耗（同材料）","剩余需求（同材料）"});
     addMaterial_=new QPushButton("新增材料需求");addMaterial_->setObjectName("addMaterialDemand");
     editMaterial_=new QPushButton("编辑材料需求");editMaterial_->setObjectName("editMaterialDemand");
     removeMaterial_=new QPushButton("删除材料需求");removeMaterial_->setObjectName("removeMaterialDemand");
@@ -653,10 +655,34 @@ void TaskDialog::buildMaterialPage(){
         }
     });
     editMaterial_->setEnabled(false);removeMaterial_->setEnabled(false);
+    supply_=new QLabel;
+    supply_->setWordWrap(true);
+    supply_->setTextFormat(Qt::PlainText);
+    layout->addWidget(supply_);
     layout->addWidget(materialSearch_);layout->addWidget(materialTree_,1);
     layout->addWidget(buttonRow({addMaterial_,editMaterial_,removeMaterial_}));
     categoryTabs_->addTab(page,"材料需求");
     refreshMaterials();
+}
+void TaskDialog::showFieldEvidence(const QJsonObject &row){
+    QStringList lines;
+    for(auto key:{"constraints","conflicts"})for(QJsonValue c:row[key].toArray()){
+        if(!c["material_id"].isString())continue;
+        auto info=c["material_id"].toString();
+        if(c["ready_at"].isString())info+=" 可供 "+c["ready_at"].toString();
+        else if(c["required"].isDouble() && c["available"].isDouble())
+            info+=" 需求 "+c["required"].toVariant().toString()+" 可用 "+c["available"].toVariant().toString();
+        else info+=" "+c["code"].toString();
+        lines<<info;
+    }
+    lines.removeDuplicates();
+    if(supply_)supply_->setText(lines.isEmpty()?QString():"已应用方案 · "+lines.join("、"));
+}
+void TaskDialog::beginReport(bool complete){
+    selectCategory("actuals");
+    if(complete || initialActualStatus_==pf::ExecutionStatus::Unknown || initialActualStatus_==pf::ExecutionStatus::NotStarted)
+        actualStatus_->setCurrentIndex(actualStatus_->findData(complete?"completed":"in_progress"));
+    actualDate_->setFocus();
 }
 void TaskDialog::buildActualPage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
@@ -699,6 +725,26 @@ void TaskDialog::buildActualPage(){
         if(resource.type==pf::ResourceType::Crew)actualCrew_->addItem(pf::text::resourceId(resource)+" "+resource.name,pf::text::resourceId(resource));
     if(!initialCrew_.isEmpty() && actualCrew_->findData(initialCrew_)<0)actualCrew_->addItem(initialCrew_,initialCrew_);
     actualCrew_->setCurrentIndex(std::max(0,actualCrew_->findData(initialCrew_)));
+    actualDate_=new QDateEdit;
+    actualDate_->setObjectName("actualDataDate");
+    actualDate_->setCalendarPopup(true);
+    actualDate_->setDisplayFormat("yyyy-MM-dd");
+    auto date=QDate(),suggested=QDate::currentDate();
+    if(options_.document)if(auto input=options_.document->snapshot()){
+        date=input->options.statusDate;
+        suggested=input->model.projectStart.date();
+    }
+    actualDate_->setDate(date.isValid()?date:suggested);
+    auto *confirmDate=new QCheckBox("设置工程数据日期");
+    confirmDate->setChecked(date.isValid());
+    confirmDate->setEnabled(!date.isValid());
+    connect(actualDate_,&QDateEdit::dateChanged,confirmDate,[confirmDate]{confirmDate->setChecked(true);});
+    connect(confirmDate,&QCheckBox::toggled,this,[this](bool checked){dateConfirmed_=checked;});
+    dateConfirmed_=date.isValid();
+    actualForm_->addRow(confirmDate,actualDate_);
+    auto *hint=new QLabel(QString("全工程按当日 %1 分界，休息日不顺移。请勾选并核实实际时间。在施或暂停时，人工剩余分钟优先于工程量推算。").arg(dayStart_.toString("HH:mm")));
+    hint->setWordWrap(true);
+    actualForm_->addRow(hint);
     actualForm_->addRow("执行状态",actualStatus_);
     actualForm_->addRow("实际开始",startRow);
     actualForm_->addRow("实际结束",finishRow);
@@ -959,7 +1005,14 @@ void TaskDialog::stage(const QString &section,std::optional<pf::text::Record> or
     if(summary_ || !options_.document || !options_.batchRelated)return;
     std::optional<pf::text::Record> after;
     if(remove){
-        if(!original || QMessageBox::question(this,"删除附属记录","确认移除此记录？")!=QMessageBox::Yes)return;
+        if(!original)return;
+        QString prompt="确认移除此记录？";
+        if(section.startsWith("SPACE_") || section=="MATERIAL_DEMANDS"){
+            prompt+=QString("\n保留资源需求 %1 项、前后置关系 %2 项、其他空间前提及效果 %3 项。共享事件、现场确认和实际消耗保持不变。")
+                .arg(resourceIds().size()).arg(dependencyRows_.size())
+                .arg(conditionRows_.size()+effectRows_.size()-(section.startsWith("SPACE_")?1:0));
+        }
+        if(QMessageBox::question(this,"删除附属记录",prompt)!=QMessageBox::Yes)return;
     }else{
         QVector<pf::text::ProjectDocument::Change> batch;
         if(!options_.batchRelated(this,*options_.document,section,original,batch,ownerKey(),incoming) ||
@@ -1048,9 +1101,18 @@ void TaskDialog::refreshMaterials(){
             return key+" "+fieldValue(r,"name");
         return key;
     };
-    for(const auto &r:relatedRows("MATERIAL_DEMANDS")){
-        materialRows_.append(r);
-        new QTreeWidgetItem(materialTree_,{materialName(fieldValue(r,"@material")),fieldValue(r,"quantity"),fieldValue(r,"unit")});
+    using MaterialUnit=QPair<QString,QString>;
+    QMap<MaterialUnit,double> consumed,demand;
+    auto keyOf=[](const auto &row){return MaterialUnit{fieldValue(row,"@material"),fieldValue(row,"unit")};};
+    for(const auto &fact:originalRows_)if(fact.at.section=="ACTUAL_CONSUMPTION" && fieldValue(fact,"@id")==ownerKey())
+        consumed[keyOf(fact)]+=fieldValue(fact,"quantity").toDouble();
+    materialRows_=relatedRows("MATERIAL_DEMANDS");
+    for(const auto &r:materialRows_)demand[keyOf(r)]+=fieldValue(r,"quantity").toDouble();
+    for(const auto &r:materialRows_){
+        auto key=fieldValue(r,"@material");
+        const double used=consumed.value(keyOf(r));
+        new QTreeWidgetItem(materialTree_,{materialName(key),fieldValue(r,"quantity"),fieldValue(r,"unit"),
+            QString::number(used,'g',12),QString::number(std::max(0.,demand.value(keyOf(r))-used),'g',12)});
     }
     for(int c=0;c<materialTree_->columnCount();++c)materialTree_->resizeColumnToContents(c);
     materialSearch_->textChanged(materialSearch_->text());
@@ -1387,6 +1449,17 @@ QVector<pf::text::ProjectDocument::Change> TaskDialog::relatedPlan(const pf::tex
             if(changed)changes.append(ProjectDocument::Change{*before,after});
         }
         plan+=changes;
+    }
+    if(actualDate_ && dateConfirmed_){
+        std::optional<Record> before;
+        for(const auto &r:records)if(r.at.section=="PROJECT" && r.fields.contains("data_date"))before=r;
+        Record after=before.value_or(Record{});
+        after.at.section="PROJECT";
+        const auto date=actualDate_->date().toString(Qt::ISODate);
+        if(fieldValue(after,"data_date")!=date){
+            setField(after,"data_date",date);
+            plan.append(ProjectDocument::Change{before,after});
+        }
     }
     // 3. Inline actuals + actual work interval table.
     if(actualStatus_){

@@ -53,3 +53,7 @@ GUI 在独占工作线程验证结果信封、退出码、报告状态、可发�
 图表使用已解析 PFL 的名称、工种、层级、关系、工作日历和记录的实际区间，读取结果中的日期、班组、占用、生产区间和现场时间线。已完工但缺实绩区间的行注明未记录。汇总条和事件使用结果日期。控制链成员和证据读取报告，连线来自投影。网络图折叠、叶节点选择、排序、泳道和箭头定位只处理已有日期及关系。PNG 使用同一份图表数据。
 
 原生目标通过 planforge_pfl_ui 链接 planforge_document、planforge_charts、planforge_task_form 和 planforge_model。解析及规范写出（含 fingerprint）保留 normalize 校验。planforge_text 的 solve/report/compare 和 planforge_core 的求解、资源、分析实现不进入原生 GUI 链接行。兼容入口 setProject 和 setData 放在 planforge_legacy_charts。仅旧版需要 QtConcurrent 和 QtSql。测试程序另外链接引擎用于对照，process_boundary 检查原生调用源码。
+
+## P2 展示兼容
+
+沿用 v1 校验及摘要绑定。新增统计、材料、空间前提和变更检查属于 CLI 报告，详见 [结果契约](RESULT_SCHEMA.md)。不改变二进制调度结果和 PFL 版本。比较允许缺少 retained，提供时须为字符串数组。comparison_limits 非空时不得同时给出数值完工差。旧报告缺失可选信息时不能推断为零。

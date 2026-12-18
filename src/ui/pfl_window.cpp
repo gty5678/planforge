@@ -20,6 +20,7 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <QSettings>
+#include <QJsonArray>
 
 namespace pf::ui {
 QString PflWindow::preferenceKey() const {
@@ -384,6 +385,7 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             }
         }
         const auto bindings=QString("已定义资源 %1 项，当前任务固定需求：%2").arg(resourceNames.size()).arg(bound.isEmpty()?"无":bound.join("、"));
+        dialog.showFieldEvidence({});
         if(!current && !expiredSchedule){
             dialog.setSchedule("未计算",{bindings,"尚未计算排程。点击“计算排程”后可查看预测日期、班组和待排原因。"});
             return;
@@ -395,7 +397,19 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
         }
         QStringList details{"排程结果状态：有效",bindings};
         if(id){
-            if(current->dates.contains(id)){
+            const auto evidenceRow=taskRows.value(id)?taskRows.value(id)->data(0,Qt::UserRole+20).toJsonObject():QJsonObject{};
+            dialog.showFieldEvidence(evidenceRow);
+            if(!evidenceRow.contains("space_requirements"))details<<"空间前提：该版本未提供";
+            for(QJsonValue rule:evidenceRow["space_requirements"].toArray())
+                details<<QString("%1 %2 %3=%4").arg(rule["implicit"].toBool()?"默认限制":"空间前提",
+                    rule["space_id"].toString(),rule["flag"].toString(),rule["required"].toBool()?"是":"否");
+            if(evidenceRow["execution_status"]=="unknown" && latest->options.statusDate.isValid())details<<"尚未更新施工状态，按未开始预测";
+            if(evidenceRow["manual_remaining_minutes"].isDouble())details<<"人工剩余分钟覆盖本任务的工程量推算";
+            if(evidenceRow["shared_crew_required"]==false && evidenceRow["kind"]=="activity")details<<"未考虑共享班组";
+            if(evidenceRow["execution_status"]=="completed"){
+                const auto actual=evidenceRow["actual"];
+                details<<"实际起止："+actual["start"].toString()+" → "+actual["finish"].toString();
+            }else if(current->dates.contains(id)){
                 const auto span=current->dates[id];
                 details<<QString(dialog.isSummary()?"重算汇总跨度：%1 → %2":"预测日期：%1 → %2").arg(text::timestamp(span.start),text::timestamp(span.finish));
             }else details<<QStringLiteral("预测日期：尚未排定");
@@ -404,7 +418,13 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             if(current->pending.contains(id))details<<QStringLiteral("待排原因：")+current->pending[id];
             if(current->reasons.contains(id))details<<QStringLiteral("原因：")+current->reasons[id];
             const auto occupied=current->occupancy.value(id);
-            for(int rid:occupied.keys())if(!occupied[rid].empty())details<<"预测占用："+resourceNames.value(rid);
+            for(int rid:occupied.keys())for(const auto &part:occupied.value(rid))
+                details<<"预测占用："+resourceNames.value(rid)+" "+text::timestamp(part.start)+" → "+text::timestamp(part.finish);
+            for(QJsonValue c:evidenceRow["driving_constraints"].toArray()){
+                QStringList sources;
+                for(auto source:c["blocking_tasks"].toArray())sources<<source.toString();
+                details<<"绑定："+c["code"].toString()+" "+c["ready_at"].toString()+" "+sources.join("、");
+            }
             auto evidence=current->conflicts.value(id);
             for(const auto &cause:current->causes.value(id))if(cause.binding && cause.resourceId)evidence<<cause;
             for(const auto &conflict:evidence){
@@ -446,7 +466,9 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             showSchedule();
         });
     }
-    dialog.selectCategory(focus);
+    const bool reporting=focus.startsWith("report");
+    if(reporting)dialog.beginReport(focus=="reportFinish");
+    else dialog.selectCategory(focus);
     if(!focus.isEmpty())QTimer::singleShot(0,&dialog,[&]{
         if(auto *field=dialog.findChild<QWidget *>(focus)){
             field->setFocus();
@@ -466,6 +488,17 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
         if(!errors.empty()){
             dialog.focusError(errors.first());
             return ok(errors);
+        }
+        if(reporting && !draft.snapshot()->options.statusDate.isValid()){
+            QMessageBox::warning(&dialog,"请确认工程数据日期","请在施工实绩中填写工程数据日期。全工程从当天第一工作时段开始预测。");
+            return false;
+        }
+        if(reporting && draft.bytes()!=doc.bytes()){
+            QMessageBox confirm(QMessageBox::Question,"核对施工实绩","请核对实际时间、完成量、剩余分钟和实际资源。应用后需重新计算全工程预测。",
+                                QMessageBox::Ok|QMessageBox::Cancel,&dialog);
+            previewDiff(confirm,doc.bytes(),draft.bytes());
+            confirm.setDefaultButton(QMessageBox::Cancel);
+            if(confirm.exec()!=QMessageBox::Ok || !valid())return false;
         }
         if(dialog.isSummary() && draft.bytes()!=doc.bytes() && (dialog.editsSplitTotal() ||
            dialog.applyTradeToChildren() || dialog.syncCrew() || dialog.syncResources())){

@@ -141,6 +141,34 @@ void sameAfterRename(const Input &original,Input renamed,Symbol symbol,int next)
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void undoSiteCondition(){
+        ProjectDocument doc;
+        QVERIFY(doc.open(QString(EXAMPLES_DIR)+"04-site-constraints.pfl").empty());
+        auto withHistory=doc.bytes()+"[ACTUALS]\nT1 status=in_progress start=2026-12-07T08:00 remaining_minutes=60\n"
+            "[ACTUAL_CONSUMPTION]\nT1 M1 quantity=1 unit=件 time=2026-12-07T09:00\n";
+        QVERIFY(doc.replaceText(doc.revision(),withHistory).empty());
+        const auto before=doc.bytes();
+        for(auto r:doc.records())if(r.at.section=="SPACE_CONDITIONS"){
+            QVERIFY(doc.applyChanges(doc.revision(),{{r,{}}}).empty());
+            break;
+        }
+        auto after=doc.bytes();QVERIFY(after!=before);
+        QVERIFY(after.contains("EV3 S3 handed_over=true"));
+        QVERIFY(after.contains("T1 S3 occupancy=full"));
+        for(auto r:doc.records())if(r.at.section=="MATERIAL_DEMANDS"){
+            QVERIFY(doc.applyChanges(doc.revision(),{{r,{}}}).empty());
+            break;
+        }
+        const auto released=doc.bytes();
+        QVERIFY(released!=after);
+        QVERIFY(released.contains("T1 M1 quantity=1 unit=件 time="));
+        QVERIFY(released.contains("T1 status=in_progress"));
+        QVERIFY(released.contains("T1 -> T2"));
+        QVERIFY(doc.undo());QCOMPARE(doc.bytes(),after);
+        QVERIFY(doc.undo());QCOMPARE(doc.bytes(),before);
+        QVERIFY(doc.redo());QCOMPARE(doc.bytes(),after);
+        QVERIFY(doc.redo());QCOMPARE(doc.bytes(),released);
+    }
     void renamedFaceSupplement(){
         QTemporaryDir dir;ProjectDocument doc;auto file=dir.filePath("faces.pfl");
         const QByteArray source="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"

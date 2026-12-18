@@ -25,10 +25,24 @@ inline void populateAnalysis(QTreeWidget *tree,const QJsonObject &report,const S
     new QTreeWidgetItem(head,{"选中候选",fmt(report["search"].toObject()["selected_candidate"]),result.search.fallbackReason});
     new QTreeWidgetItem(head,{"求解构建",result.producerBuild.isEmpty()?"未知（旧版）":result.producerBuild});
     new QTreeWidgetItem(head,{"展示构建",text::capabilities()["engine_build"].toString()});
+    const auto scope=report["summary"];
+    auto count=[&](QString key){return scope[key].isDouble()?fmt(scope[key]):QString("该版本未提供");};
+    new QTreeWidgetItem(head,{"共享班组需求 / 末级任务（不含事件）",count("shared_crew_activity_count")+" / "+count("activity_count")});
+    new QTreeWidgetItem(head,{"固定资源关联 / 末级任务（不含事件）",count("resource_activity_count")+" / "+count("activity_count")});
+    new QTreeWidgetItem(head,{"材料种类 / 空间前提（含默认）",count("material_count")+" / "+count("space_rule_count")});
+    auto coverage=[&](int defined,QString key){
+        if(!scope[key].isDouble() || defined<0)return QString("该版本未提供");
+        if(!defined)return QString("未建模");
+        return scope[key].toInt()?QString("已关联 %1 / %2").arg(count(key),count("activity_count")):QString("已声明未关联");
+    };
+    new QTreeWidgetItem(head,{"材料需求 · 末级任务",coverage(scope["material_count"].toInt(-1),"material_activity_count")});
+    new QTreeWidgetItem(head,{"模板生成关系",count("generated_dependency_count")});
+    new QTreeWidgetItem(head,{"工程工作时段",scope["sessions"].isArray()?scope["sessions"].toVariant().toStringList().join("、"):QString("该版本未提供")});
     head->setExpanded(true);
     auto *pending=new QTreeWidgetItem(tree,{"待排原因","每项按主因计一次"});
     auto *chain=new QTreeWidgetItem(tree,{"控制链 · 绑定约束","未计算 CPM 时差"});
     auto *issues=new QTreeWidgetItem(tree,{"冲突与原因","按证据逐条显示"});
+    auto *review=new QTreeWidgetItem(head,{"变更检查 · 历史偏好，不锁定日期","预测减基线（毫秒）"});
     QMap<QString,QTreeWidgetItem *> reasons;
     QSet<QString> members;
     for(auto v:report["control_chain"].toObject()["task_ids"].toArray())members.insert(v.toString());
@@ -55,12 +69,25 @@ inline void populateAnalysis(QTreeWidget *tree,const QJsonObject &report,const S
                 row->setData(3,Qt::UserRole,resource);
             }
         };
+        if(task["previous_plan"].isObject()){
+            auto old=task.value("previous_plan"),next=task.value("forecast");
+            auto *row=attach(review,"旧日期 → 新日期");
+            row->setText(6,fmt(old["start"])+" → "+fmt(next["start"])+" ("+fmt(old["start_delta_ms"])+")");
+            row->setText(7,fmt(old["finish"])+" → "+fmt(next["finish"])+" ("+fmt(old["finish_delta_ms"])+")");
+        }
         if(task["pending"].toBool()){
             auto reason=task["pending_reason"].toString();
             if(reason.isEmpty())reason="未给出原因";
             auto *&bucket=reasons[reason];
             if(!bucket)bucket=new QTreeWidgetItem(pending,{reason});
             auto *row=attach(bucket,"待排");
+            auto ids=[&](QString key){
+                if(!task[key].isArray())return QString("该版本未提供");
+                QStringList values;
+                for(auto entry:task[key].toArray())values<<entry.toString();
+                return values.join("、");
+            };
+            row->setText(4,"根因 "+ids("pending_roots")+"  影响 "+ids("downstream"));
             evidence(row,"conflicts");
             bucket->setText(1,QString::number(bucket->childCount()));
         }
