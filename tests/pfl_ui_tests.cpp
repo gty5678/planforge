@@ -62,6 +62,36 @@ static qint64 peak(){
 #else
 static qint64 peak(){return 0;}
 #endif
+// The CLI does not consume stdin. Keep the synchronous test oracle independent
+// of the GUI event loop and of asynchronous pipe readers on Windows.
+class TestCli {
+    QTemporaryDir dir;
+    QProcess child;
+    QByteArray output;
+public:
+    bool run(const QStringList &args,int timeout=30000){
+        if(!dir.isValid())return false;
+        output.clear();
+        child.setStandardInputFile(QProcess::nullDevice());
+        child.setStandardOutputFile(dir.filePath("stdout"));
+        child.setStandardErrorFile(dir.filePath("stderr"));
+        child.start(CLI_PATH,args);
+        if(!child.waitForFinished(timeout)){
+            qWarning()<<"CLI wait failed"<<args<<child.processId()<<child.state()<<child.errorString();
+            child.kill();
+            child.waitForFinished(2000);
+            return false;
+        }
+        QFile out(dir.filePath("stdout")),err(dir.filePath("stderr"));
+        if(!out.open(QIODevice::ReadOnly) || !err.open(QIODevice::ReadOnly))return false;
+        output=out.readAll();
+        const auto errors=err.readAll();
+        if(!errors.isEmpty())qWarning()<<args<<errors;
+        return child.exitStatus()==QProcess::NormalExit;
+    }
+    int exitCode() const{return child.exitCode();}
+    const QByteArray &readAllStandardOutput() const{return output;}
+};
 // Keep the watchdog independent of callbacks which can themselves open modal loops.
 class ModalSteps final:public QObject {
     QTimer guard;
@@ -348,8 +378,7 @@ private slots:
             QSignalSpy finished(&p.window,SIGNAL(scheduleFinished()));
             p.trigger("计算排程");QTRY_COMPARE_WITH_TIMEOUT(finished.count(),1,10000);
             QCOMPARE(tree->findItems("T3",Qt::MatchExactly).first()->text(4),expected[i]);
-            QProcess cli;cli.start(CLI_PATH,{"solve",p.path,"--json"});
-            QVERIFY(cli.waitForFinished(10000));QCOMPARE(cli.exitCode(),0);
+            TestCli cli;QVERIFY(cli.run({"solve",p.path,"--json"},10000));QCOMPARE(cli.exitCode(),0);
             const auto result=QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
             QCOMPARE(result["tasks"][2]["forecast"]["finish"].toString(),expected[i]);
             QCOMPARE(result["summary"]["forecast_finish"].toString(),expected[i]);
@@ -414,7 +443,7 @@ private slots:
             QVERIFY(after.contains("T4 M1 quantity=1 unit=件 time=2026-12-06T08:00"));
             QVERIFY(doc.undo());QCOMPARE(doc.bytes(),before);QVERIFY(doc.redo());QCOMPARE(doc.bytes(),after);
             QVERIFY(doc.save().empty());QVERIFY(doc.open(path).empty());QCOMPARE(doc.bytes(),after);
-            QProcess cli;cli.start(CLI_PATH,{"solve",path,"--json"});QVERIFY(cli.waitForFinished(10000));
+            TestCli cli;QVERIFY(cli.run({"solve",path,"--json"},10000));
             QCOMPARE(cli.exitCode(),step==1?10:0);
             const auto r=QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
             QCOMPARE(r["pending_task_ids"].toArray().size(),2-step);
@@ -467,8 +496,7 @@ private slots:
                 accepted=saved.bytes();
                 QVERIFY(accepted.contains("status=completed"));
                 QVERIFY(accepted.contains("data_date=2026-12-08"));
-                QProcess cli;cli.start(CLI_PATH,{"solve",p.path,"--json"});
-                QVERIFY(cli.waitForFinished(10000));QCOMPARE(cli.exitCode(),0);
+                TestCli cli;QVERIFY(cli.run({"solve",p.path,"--json"},10000));QCOMPARE(cli.exitCode(),0);
                 const auto r=QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
                 QCOMPARE(r["tasks"][0]["actual"]["finish"].toString(),"2026-12-07T16:00");
                 QCOMPARE(r["tasks"][1]["forecast"]["start"].toString(),"2026-12-08T08:00");
@@ -511,9 +539,8 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(finished.count(),1,10000);
             auto *tree=p.window.findChild<QTreeWidget *>("taskTree");
             auto end=tree->findItems("T3",Qt::MatchExactly).first()->text(4);
-            QProcess cli;
-            cli.start(CLI_PATH,{"solve",p.path,"--json"});
-            QVERIFY(cli.waitForFinished());QCOMPARE(cli.exitCode(),0);
+            TestCli cli;
+            QVERIFY(cli.run({"solve",p.path,"--json"}));QCOMPARE(cli.exitCode(),0);
             const auto report=QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
             const QStringList expected{"2026-12-07T15:00","2026-12-08T15:00","2026-12-09T10:00","2026-12-09T10:00",
                 "2026-12-09T15:00","2026-12-10T15:00","2026-12-10T15:00","2026-12-10T15:00"};
@@ -523,8 +550,7 @@ private slots:
             qInfo()<<"P2"<<step<<end;
             if(step==6)QVERIFY(QFile::copy(p.path,dir.filePath("base.pfl")));
             if(step==7){
-                cli.start(CLI_PATH,{"compare",dir.filePath("base.pfl"),p.path,"--json"});
-                QVERIFY(cli.waitForFinished());QCOMPARE(cli.exitCode(),0);
+                QVERIFY(cli.run({"compare",dir.filePath("base.pfl"),p.path,"--json"}));QCOMPARE(cli.exitCode(),0);
                 const auto comparison=QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
                 QVERIFY(comparison["finish_delta_ms"].isDouble());
                 QCOMPARE(comparison["finish_delta_ms"].toInteger(),0);
@@ -703,7 +729,7 @@ private slots:
             p.trigger("保存");QVERIFY(doc.open(p.path).empty());versions<<doc.bytes();
             QVERIFY(doc.bytes().contains("T1 -> T2 source=manual"));
             QVERIFY(doc.bytes().contains("T2 name=\"检查\" duration=1h crew_required=false"));
-            QProcess cli;cli.start(CLI_PATH,{"solve",p.path,"--json"});QVERIFY(cli.waitForFinished());
+            TestCli cli;QVERIFY(cli.run({"solve",p.path,"--json"}));
             QCOMPARE(cli.exitCode(),0);
             const auto report=QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
             const auto first=report["tasks"][0];
@@ -2439,9 +2465,8 @@ private slots:
         for(auto a:w.findChildren<QAction *>())if(a->text()=="保存")a->trigger();
         QVERIFY(check.open(f.fileName()).empty());
         for(QString command:{"validate","solve"}){
-            QProcess cli;
-            cli.start(QString(CLI_PATH),{command,f.fileName()});
-            QVERIFY(cli.waitForFinished());
+            TestCli cli;
+            QVERIFY(cli.run({command,f.fileName()}));
             QCOMPARE(cli.exitCode(),0);
         }
     }
@@ -2594,8 +2619,7 @@ private slots:
         QSignalSpy done(&w,SIGNAL(scheduleFinished()));
         trigger("计算排程");QTRY_VERIFY(done.count()>0);
         auto run=[&](QStringList args){
-            QProcess cli;cli.start(CLI_PATH,args+QStringList{"--json"});
-            if(!cli.waitForFinished() || cli.exitCode()!=0)return QJsonObject{};
+            TestCli cli;if(!cli.run(args+QStringList{"--json"}) || cli.exitCode()!=0)return QJsonObject{};
             return QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
         };
         QCOMPARE(run({"validate",f.fileName()})["status"].toString(),"valid");
@@ -2897,9 +2921,8 @@ private slots:
         ProjectDocument doc;
         QVERIFY(doc.open(project).isEmpty());
         auto result=dir.filePath("result.json");
-        QProcess cli;
-        cli.start(CLI_PATH,{"solve",project,"--result",result,"--json"});
-        QVERIFY(cli.waitForFinished(60000));
+        TestCli cli;
+        QVERIFY(cli.run({"solve",project,"--result",result,"--json"},60000));
         QCOMPARE(cli.exitCode(),0);
         using Client=pf::ui::SolverProcess;
         int callbacks=0;
@@ -3696,8 +3719,7 @@ private slots:
             QVERIFY(preview.contains(QString("T%1 → T%2").arg(edge.predecessor).arg(edge.successor)));
         }
         if(reverse){
-            QProcess cli;cli.start(CLI_PATH,{"solve",p.path,"--json"});
-            QVERIFY(cli.waitForFinished());QCOMPARE(cli.exitCode(),0);
+            TestCli cli;QVERIFY(cli.run({"solve",p.path,"--json"}));QCOMPARE(cli.exitCode(),0);
             const auto result=QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
             QCOMPARE(result["tasks"][2]["forecast"]["start"].toString(),"2026-12-07T13:00");
             QCOMPARE(result["tasks"][2]["forecast"]["finish"].toString(),"2026-12-07T15:00");
@@ -4131,9 +4153,8 @@ private slots:
         QCOMPARE(rows->topLevelItem(0)->text(3),pf::text::timestamp(expected.dates[9].start));
         QCOMPARE(rows->topLevelItem(0)->text(4),pf::text::timestamp(expected.dates[9].finish));
         auto resultPath=dir.filePath("现场.result.json");
-        QProcess cli;
-        cli.start(CLI_PATH,{"solve",path,"--json","--result",resultPath});
-        QVERIFY(cli.waitForFinished());
+        TestCli cli;
+        QVERIFY(cli.run({"solve",path,"--json","--result",resultPath}));
         QCOMPARE(cli.exitCode(),0);
         auto cliReport=QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
         QCOMPARE(businessResult(cliReport),businessResult(pf::text::report(*doc.snapshot(),expected)));
@@ -4412,9 +4433,8 @@ private slots:
             QCOMPARE(input->model.availableResources->at(1).availabilityExceptions,other.availabilityExceptions);
             QCOMPARE(input->catalog.exceptions.value({2,QDate(2026,11,2)}),QString("乙班"));
             QVERIFY(doc.bytes().contains("C2 2026-12-04 capacity=4"));
-            QProcess cli;
-            cli.start(CLI_PATH,{"validate",path,"--json"});
-            QVERIFY(cli.waitForFinished());
+            TestCli cli;
+            QVERIFY(cli.run({"validate",path,"--json"}));
             QCOMPARE(cli.exitCode(),0);
         }
     }
@@ -4723,9 +4743,8 @@ private slots:
                 QCOMPARE(crew.dailyCapacity.value(day),6);
                 QCOMPARE(input->catalog.exceptions.value({1,day}),QString("加班"));
             }
-            QProcess cli;
-            cli.start(CLI_PATH,{"solve",path,"--json"});
-            QVERIFY(cli.waitForFinished());
+            TestCli cli;
+            QVERIFY(cli.run({"solve",path,"--json"}));
             QCOMPARE(cli.exitCode(),0);
             const auto report=QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
             QCOMPARE(businessResult(report),businessResult(pf::text::report(*input,pf::text::solve(*input))));
@@ -5680,9 +5699,8 @@ private slots:
         // Verify the final document through the independent CLI validator.
         auto save=[&]{for(auto *a:w.findChildren<QAction *>())if(a->text()=="保存"){a->trigger();return;}};
         save();
-        QProcess validate;
-        validate.start(CLI_PATH,{"validate",path,"--json"});
-        QVERIFY(validate.waitForFinished());
+        TestCli validate;
+        QVERIFY(validate.run({"validate",path,"--json"}));
         QCOMPARE(validate.exitCode(),0);
         ProjectDocument check;
         QVERIFY(check.open(path).isEmpty());
@@ -6025,13 +6043,11 @@ private slots:
         solve->trigger();
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(),1,30000);
         for(auto *a:w.findChildren<QAction *>())if(a->text()=="保存"){a->trigger();break;}
-        QProcess validate;
-        validate.start(CLI_PATH,{"validate",path,"--json"});
-        QVERIFY(validate.waitForFinished());
+        TestCli validate;
+        QVERIFY(validate.run({"validate",path,"--json"}));
         QCOMPARE(validate.exitCode(),0);
-        QProcess solveCli;
-        solveCli.start(CLI_PATH,{"solve",path,"--json"});
-        QVERIFY(solveCli.waitForFinished());
+        TestCli solveCli;
+        QVERIFY(solveCli.run({"solve",path,"--json"}));
         QCOMPARE(solveCli.exitCode(),0);
         QVERIFY(QFileInfo(originalFile.fileName()).size()==originalExample.size());
         QVERIFY(srcText.contains("·演练"));
@@ -6989,9 +7005,8 @@ private slots:
         QFile saved(path);QVERIFY(saved.open(QIODevice::ReadOnly));const auto savedBytes=saved.readAll();saved.close();
         QVERIFY(savedBytes!=originalBytes);
         QVERIFY(savedBytes.contains("砂浆搅拌机（检修）"));
-        QProcess validate;
-        validate.start(CLI_PATH,{"validate",path,"--json"});
-        QVERIFY(validate.waitForFinished());
+        TestCli validate;
+        QVERIFY(validate.run({"validate",path,"--json"}));
         QCOMPARE(validate.exitCode(),0);
         ProjectDocument check;
         QVERIFY(check.open(path).isEmpty());

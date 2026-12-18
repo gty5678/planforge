@@ -67,4 +67,8 @@ GUI 单组 CTest 1/1，54.09 秒。完整 CTest 10/10，0 失败，57.95 秒，�
 
 第二轮修改 tests/pfl_ui_tests.cpp 和 src/ui/pfl_relations.cpp，将并行组及串联、解除串联、派生关系预览切换到有界的窗口事件驱动。按对象名辨识每一步，断言每次并行操作确实触发一次预览。CMakeLists.txt 让 Windows GUI 测试程序保留控制台，便于 CTest 捕获逐项输出。扩展的本地定向测试 30/30 通过。第二轮 GUI 单组 1/1（54.03 秒），完整 CTest 10/10（57.95 秒）。高 DPI 离屏重复运行 progressiveParallel、progressiveDerivedLinks、progressiveCreation、releaseInSequence、sharedEquipmentAndRefinement、completionPreview 共十轮，每轮 15 通过、0 失败、0 跳过。以这次修订对应的完整四平台运行作为验收依据，提交时远端结果待验证。
 
+第二轮 413e402 的 [Actions 50305295936](https://github.com/gty5678/planforge/actions/runs/50305295936) 三项成功，Windows 在 completionPreview 超时（301151 ms）。LastTest.log 仍无逐项输出。该测试有弹窗看门狗，现有信息不足以将不同位置的超时归因于窗口。第三轮在 Windows Actions 将 Qt Test 的 -v2 日志另存到 Testing/Temporary/pfl_ui_trace.txt。GUI 测试独立调用真实 CLI 时使用独立临时文件接收标准输出和错误，关闭不使用的输入，消除同步等待时对后台管道的依赖，保留各调用原超时、退出码和 JSON 检查。产品进程协议不变。没有证据确认旧故障是管道死锁。
+
+本机启用同一日志参数，定向 30/30，GUI 125/125（单组 CTest 49.82 秒），完整 CTest 10/10（55.44 秒）。同上六组高 DPI 十轮各 15 通过、0 失败和跳过，耗时分别为 5621、5382、5565、5319、5204、5277、5345、5233、5222、5224 ms。本机工作区另有并行打包改动，未纳入本次修复，干净检出的结果以本次提交对应的 Actions 为准。
+
 未进行实体显示器人工验收，未复现旧 CI 的具体阻塞位置。
