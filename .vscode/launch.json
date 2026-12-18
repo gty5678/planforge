@@ -6,9 +6,7 @@
       "type": "lldb",
       "request": "launch",
       "program": "${workspaceFolder}/build/macos-debug/planforge.app/Contents/MacOS/planforge",
-      "args": [
-        "${workspaceFolder}/examples/construction.pf"
-      ],
+      "args": [],
       "cwd": "${workspaceFolder}",
       "preLaunchTask": "Planforge: build macOS Debug"
     },
@@ -17,9 +15,7 @@
       "type": "lldb",
       "request": "launch",
       "program": "${workspaceFolder}/build/macos/planforge.app/Contents/MacOS/planforge",
-      "args": [
-        "${workspaceFolder}/examples/construction.pf"
-      ],
+      "args": [],
       "cwd": "${workspaceFolder}",
       "preLaunchTask": "Planforge: build macOS Release"
     },
@@ -28,9 +24,7 @@
       "type": "cppvsdbg",
       "request": "launch",
       "program": "${workspaceFolder}/build/msvc-debug/planforge.exe",
-      "args": [
-        "${workspaceFolder}/examples/construction.pf"
-      ],
+      "args": [],
       "cwd": "${workspaceFolder}",
       "preLaunchTask": "Planforge: build Windows Debug"
     },
@@ -39,9 +33,7 @@
       "type": "cppvsdbg",
       "request": "launch",
       "program": "${workspaceFolder}/build/msvc-release/planforge.exe",
-      "args": [
-        "${workspaceFolder}/examples/construction.pf"
-      ],
+      "args": [],
       "cwd": "${workspaceFolder}",
       "preLaunchTask": "Planforge: build Windows Release"
     }

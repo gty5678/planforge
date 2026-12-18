@@ -110,7 +110,7 @@ P1-09 | 业务管理 → 现场 → 施工实绩、实际工作区间、工期�
 P1-10 | 现场、路径与空间、现场时间线与冲突 | REQUIREMENTS、ACTUAL_OCCUPANCY、SPACE_STATE、SPACE_CONDITIONS、SPACE_EFFECTS、MATERIALS、DELIVERIES、MATERIAL_DEMANDS、ACTUAL_CONSUMPTION | nativeBusinessForms、roundtrip | 分数需求和首段已测试。支持跨类别批量新增，材料定义单独维护。未覆盖全部库存边界
 P1-11 | 横道图、双代号、单代号、班组工作区间 | ScheduleResult、WorkCalendar | nativeGallery、chart_tests | 图种独立控制。实际工作来自实绩，排程区间单独标识。横道图有工种图例。旧历史无精确区间时不推算
 P2-01 | 排程 → 保存结果、打开结果、归档、查看 | resultFile/readResult、独立 history.json | nativeEditing、history | 归档只读，旧库历史不重放
-P2-02 | 任务层级、自动排程、图表控制、最近、启动时默认打开上次工程 | QSettings（recentPfl / lastPfl） | nativeGallery 部分 | 旧偏好不自动导入。验证不同网络图缩放独立、重开恢复。不带参数启动打开上次工程，显式路径优先；上次文件缺失回退到下一条存在的最近工程，无法解析时空白启动并提示
+P2-02 | 任务层级、自动排程、图表控制、最近、启动时默认打开上次工程 | QSettings（recentPfl / lastPfl / lastPflFile） | nativeGallery 部分 | 旧偏好不自动导入。验证不同网络图缩放独立、重开恢复。显式路径优先。无参数启动优先恢复最近仍存在的 .pfl 工程，没有时回退到 .pf 工程，无法解析时空白启动并提示
 P2-03 | 下表及 ACCEPTANCE.md | 测试临时副本 | Windows Release | 150% 离屏复测通过。macOS/Linux、人工高 DPI、小窗口和全量性能未验收
 
 ## P0 正确性修复：拆分、工序解除继承与批量日历

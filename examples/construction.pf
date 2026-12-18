@@ -26,15 +26,15 @@ S205 type=workface name="一层作业面" capacity=1
 S206 type=workface name="二层作业面" capacity=1
 
 [TASKS]
-T101 name="一层砌筑" mode=quantity quantity=60 unit=m3 productivity=1.5 efficiency=1 trade=砌筑 crew_required=true calendar=working
-T102 name="二层砌筑" mode=quantity quantity=80 unit=m3 productivity=1.5 efficiency=1 trade=砌筑 crew_required=true calendar=working
-T103 name="一层抹灰" mode=quantity quantity=400 unit=m2 productivity=5 efficiency=1 trade=抹灰 crew_required=true calendar=working
-T104 name="二层抹灰" mode=quantity quantity=500 unit=m2 productivity=5 efficiency=1 trade=抹灰 crew_required=true calendar=working
-T105 name="砂浆养护" type=wait mode=physical duration=48h calendar=elapsed
+T101 name="一层砌筑" mode=quantity quantity=60 unit=m3 productivity=1.5 efficiency=1 trade=砌筑 crew_required=true calendar=working manual_order=true sort_order=1
+T102 name="二层砌筑" mode=quantity quantity=80 unit=m3 productivity=1.5 efficiency=1 trade=砌筑 crew_required=true calendar=working manual_order=true sort_order=3
+T103 name="一层抹灰" mode=quantity quantity=400 unit=m2 productivity=5 efficiency=1 trade=抹灰 crew_required=true calendar=working manual_order=true sort_order=2
+T104 name="二层抹灰" mode=quantity quantity=500 unit=m2 productivity=5 efficiency=1 trade=抹灰 crew_required=true calendar=working manual_order=true sort_order=4
+T105 name="砂浆养护" type=wait mode=physical duration=48h calendar=elapsed manual_order=true sort_order=5
 
 [EVENTS]
-EV106 name="二层移交" status=occurred time=2026-12-13T17:00
-EV107 name="砌块到货" status=planned time=2026-12-16T08:00
+EV106 name="二层移交" status=occurred time=2026-12-13T17:00 manual_order=true sort_order=6
+EV107 name="砌块到货" status=planned time=2026-12-16T08:00 manual_order=true sort_order=7
 
 [DEPENDENCIES]
 T101 -> T103 lag_days=2 calendar=calendar_day

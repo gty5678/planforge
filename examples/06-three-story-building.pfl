@@ -1,0 +1,259 @@
+# 基础整体施工，地上三层各分 A、B 两区。两区结构均验收后移交上层，封顶后分区砌筑。
+# 每区钢筋 12 t、模板 480 m²、混凝土 160 m³，各占一个工作日。各工种全楼共享一个班组。
+# 工程量、养护时间和验收节点仅供排程演示。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="三层建筑土建施工"
+start=2026-12-07T08:00
+objective=earliest
+resource_leveling=delay
+
+[CALENDAR]
+workdays=Mon,Tue,Wed,Thu,Fri
+sessions=08:00-12:00,13:00-17:00
+
+[TRADES]
+name="钢筋工" color="#8B5A2B" sort_order=1
+name="木工" color="#2E7D32" sort_order=2
+name="混凝土工" color="#1565C0" sort_order=3
+name="质检" color="#6A1B9A" sort_order=4
+name="土方工" color="#795548" sort_order=5
+name="砌筑工" color="#00838F" sort_order=6
+
+[RESOURCES]
+C1 type=crew name="钢筋班" skills=钢筋工 capacity=1
+C2 type=crew name="木工班" skills=木工 capacity=1
+C3 type=crew name="混凝土班" skills=混凝土工 capacity=1
+E4 type=equipment name="混凝土泵车" capacity=1
+C5 type=crew name="土方班" skills=土方工 capacity=1
+C6 type=crew name="砌筑班" skills=砌筑工 capacity=1
+C7 type=crew name="质检组" skills=质检 capacity=1
+S8 type=workface name="基础作业面" capacity=1
+S110 type=workface name="一层A区作业面" capacity=1
+S120 type=workface name="一层B区作业面" capacity=1
+S210 type=workface name="二层A区作业面" capacity=1
+S220 type=workface name="二层B区作业面" capacity=1
+S310 type=workface name="三层A区作业面" capacity=1
+S320 type=workface name="三层B区作业面" capacity=1
+
+[TASKS]
+T10 name="基础工程"
+T11 parent=T10 name="基础土方开挖" duration=16h trade=土方工
+T12 parent=T10 name="基础验槽" type=inspection duration=2h trade=质检 crew_required=true
+T13 parent=T10 name="基础垫层施工" duration=8h trade=混凝土工
+T14 parent=T10 name="基础钢筋绑扎" mode=quantity quantity=12 unit=t productivity=1.5 trade=钢筋工
+T15 parent=T10 name="基础模板安装" mode=quantity quantity=480 unit=m2 productivity=60 trade=木工
+T16 parent=T10 name="基础浇筑前验收" type=inspection duration=2h trade=质检 crew_required=true
+T17 parent=T10 name="基础混凝土浇筑" mode=quantity quantity=160 unit=m3 productivity=20 trade=混凝土工
+T18 parent=T10 name="基础混凝土养护" type=wait mode=physical duration=7d calendar=elapsed
+T19 parent=T10 name="基础结构验收" type=inspection duration=2h trade=质检 crew_required=true
+
+T100 name="一层土建工程"
+T110 parent=T100 name="一层A区"
+T111 parent=T110 name="一层A区钢筋绑扎" mode=quantity quantity=12 unit=t productivity=1.5 trade=钢筋工
+T112 parent=T110 name="一层A区模板安装" mode=quantity quantity=480 unit=m2 productivity=60 trade=木工
+T113 parent=T110 name="一层A区浇筑前验收" type=inspection duration=2h trade=质检 crew_required=true
+T114 parent=T110 name="一层A区混凝土浇筑" mode=quantity quantity=160 unit=m3 productivity=20 trade=混凝土工
+T115 parent=T110 name="一层A区混凝土养护" type=wait mode=physical duration=7d calendar=elapsed
+T116 parent=T110 name="一层A区结构验收" type=inspection duration=2h trade=质检 crew_required=true
+T117 parent=T110 name="一层A区填充墙砌筑" mode=quantity quantity=24 unit=m3 productivity=1.5 trade=砌筑工
+T118 parent=T110 name="一层A区砌体验收" type=inspection duration=2h trade=质检 crew_required=true
+T120 parent=T100 name="一层B区"
+T121 parent=T120 name="一层B区钢筋绑扎" mode=quantity quantity=12 unit=t productivity=1.5 trade=钢筋工
+T122 parent=T120 name="一层B区模板安装" mode=quantity quantity=480 unit=m2 productivity=60 trade=木工
+T123 parent=T120 name="一层B区浇筑前验收" type=inspection duration=2h trade=质检 crew_required=true
+T124 parent=T120 name="一层B区混凝土浇筑" mode=quantity quantity=160 unit=m3 productivity=20 trade=混凝土工
+T125 parent=T120 name="一层B区混凝土养护" type=wait mode=physical duration=7d calendar=elapsed
+T126 parent=T120 name="一层B区结构验收" type=inspection duration=2h trade=质检 crew_required=true
+T127 parent=T120 name="一层B区填充墙砌筑" mode=quantity quantity=24 unit=m3 productivity=1.5 trade=砌筑工
+T128 parent=T120 name="一层B区砌体验收" type=inspection duration=2h trade=质检 crew_required=true
+
+T200 name="二层土建工程"
+T210 parent=T200 name="二层A区"
+T211 parent=T210 name="二层A区钢筋绑扎" mode=quantity quantity=12 unit=t productivity=1.5 trade=钢筋工
+T212 parent=T210 name="二层A区模板安装" mode=quantity quantity=480 unit=m2 productivity=60 trade=木工
+T213 parent=T210 name="二层A区浇筑前验收" type=inspection duration=2h trade=质检 crew_required=true
+T214 parent=T210 name="二层A区混凝土浇筑" mode=quantity quantity=160 unit=m3 productivity=20 trade=混凝土工
+T215 parent=T210 name="二层A区混凝土养护" type=wait mode=physical duration=7d calendar=elapsed
+T216 parent=T210 name="二层A区结构验收" type=inspection duration=2h trade=质检 crew_required=true
+T217 parent=T210 name="二层A区填充墙砌筑" mode=quantity quantity=24 unit=m3 productivity=1.5 trade=砌筑工
+T218 parent=T210 name="二层A区砌体验收" type=inspection duration=2h trade=质检 crew_required=true
+T220 parent=T200 name="二层B区"
+T221 parent=T220 name="二层B区钢筋绑扎" mode=quantity quantity=12 unit=t productivity=1.5 trade=钢筋工
+T222 parent=T220 name="二层B区模板安装" mode=quantity quantity=480 unit=m2 productivity=60 trade=木工
+T223 parent=T220 name="二层B区浇筑前验收" type=inspection duration=2h trade=质检 crew_required=true
+T224 parent=T220 name="二层B区混凝土浇筑" mode=quantity quantity=160 unit=m3 productivity=20 trade=混凝土工
+T225 parent=T220 name="二层B区混凝土养护" type=wait mode=physical duration=7d calendar=elapsed
+T226 parent=T220 name="二层B区结构验收" type=inspection duration=2h trade=质检 crew_required=true
+T227 parent=T220 name="二层B区填充墙砌筑" mode=quantity quantity=24 unit=m3 productivity=1.5 trade=砌筑工
+T228 parent=T220 name="二层B区砌体验收" type=inspection duration=2h trade=质检 crew_required=true
+
+T300 name="三层土建工程"
+T310 parent=T300 name="三层A区"
+T311 parent=T310 name="三层A区钢筋绑扎" mode=quantity quantity=12 unit=t productivity=1.5 trade=钢筋工
+T312 parent=T310 name="三层A区模板安装" mode=quantity quantity=480 unit=m2 productivity=60 trade=木工
+T313 parent=T310 name="三层A区浇筑前验收" type=inspection duration=2h trade=质检 crew_required=true
+T314 parent=T310 name="三层A区混凝土浇筑" mode=quantity quantity=160 unit=m3 productivity=20 trade=混凝土工
+T315 parent=T310 name="三层A区混凝土养护" type=wait mode=physical duration=7d calendar=elapsed
+T316 parent=T310 name="三层A区结构验收" type=inspection duration=2h trade=质检 crew_required=true
+T317 parent=T310 name="三层A区填充墙砌筑" mode=quantity quantity=24 unit=m3 productivity=1.5 trade=砌筑工
+T318 parent=T310 name="三层A区砌体验收" type=inspection duration=2h trade=质检 crew_required=true
+T320 parent=T300 name="三层B区"
+T321 parent=T320 name="三层B区钢筋绑扎" mode=quantity quantity=12 unit=t productivity=1.5 trade=钢筋工
+T322 parent=T320 name="三层B区模板安装" mode=quantity quantity=480 unit=m2 productivity=60 trade=木工
+T323 parent=T320 name="三层B区浇筑前验收" type=inspection duration=2h trade=质检 crew_required=true
+T324 parent=T320 name="三层B区混凝土浇筑" mode=quantity quantity=160 unit=m3 productivity=20 trade=混凝土工
+T325 parent=T320 name="三层B区混凝土养护" type=wait mode=physical duration=7d calendar=elapsed
+T326 parent=T320 name="三层B区结构验收" type=inspection duration=2h trade=质检 crew_required=true
+T327 parent=T320 name="三层B区填充墙砌筑" mode=quantity quantity=24 unit=m3 productivity=1.5 trade=砌筑工
+T328 parent=T320 name="三层B区砌体验收" type=inspection duration=2h trade=质检 crew_required=true
+
+[EVENTS]
+EV190 parent=T100 name="一层结构移交" status=derived
+EV290 parent=T200 name="二层结构移交" status=derived
+EV390 parent=T300 name="三层结构移交" status=derived
+EV400 name="三层建筑土建移交" status=derived
+
+[DEPENDENCIES]
+T11 -> T12 category=process
+T12 -> T13 category=process
+T13 -> T14 category=process
+T14 -> T15 category=process
+T15 -> T16 category=inspection
+T16 -> T17 category=process
+T17 -> T18 category=process
+T18 -> T19 category=inspection
+T19 -> T111 category=handover
+T111 -> T112 category=process
+T112 -> T113 category=inspection
+T113 -> T114 category=process
+T114 -> T115 category=process
+T115 -> T116 category=inspection
+T116 -> T117 category=process
+T117 -> T118 category=inspection
+T116 -> EV190 category=handover
+EV390 -> T117 category=handover
+T118 -> EV400 category=handover
+T19 -> T121 category=handover
+T121 -> T122 category=process
+T122 -> T123 category=inspection
+T123 -> T124 category=process
+T124 -> T125 category=process
+T125 -> T126 category=inspection
+T126 -> T127 category=process
+T127 -> T128 category=inspection
+T126 -> EV190 category=handover
+EV390 -> T127 category=handover
+T128 -> EV400 category=handover
+EV190 -> T211 category=handover
+T211 -> T212 category=process
+T212 -> T213 category=inspection
+T213 -> T214 category=process
+T214 -> T215 category=process
+T215 -> T216 category=inspection
+T216 -> T217 category=process
+T217 -> T218 category=inspection
+T216 -> EV290 category=handover
+EV390 -> T217 category=handover
+T218 -> EV400 category=handover
+EV190 -> T221 category=handover
+T221 -> T222 category=process
+T222 -> T223 category=inspection
+T223 -> T224 category=process
+T224 -> T225 category=process
+T225 -> T226 category=inspection
+T226 -> T227 category=process
+T227 -> T228 category=inspection
+T226 -> EV290 category=handover
+EV390 -> T227 category=handover
+T228 -> EV400 category=handover
+EV290 -> T311 category=handover
+T311 -> T312 category=process
+T312 -> T313 category=inspection
+T313 -> T314 category=process
+T314 -> T315 category=process
+T315 -> T316 category=inspection
+T316 -> T317 category=process
+T317 -> T318 category=inspection
+T316 -> EV390 category=handover
+EV390 -> T317 category=handover
+T318 -> EV400 category=handover
+EV290 -> T321 category=handover
+T321 -> T322 category=process
+T322 -> T323 category=inspection
+T323 -> T324 category=process
+T324 -> T325 category=process
+T325 -> T326 category=inspection
+T326 -> T327 category=process
+T327 -> T328 category=inspection
+T326 -> EV390 category=handover
+EV390 -> T327 category=handover
+T328 -> EV400 category=handover
+
+[REQUIREMENTS]
+T11 S8 occupancy=full
+T12 S8 occupancy=full
+T13 S8 occupancy=full
+T14 S8 occupancy=full
+T15 S8 occupancy=full
+T16 S8 occupancy=full
+T17 S8 occupancy=full
+T17 E4 occupancy=productive
+T18 S8 occupancy=full
+T19 S8 occupancy=full
+T111 S110 occupancy=full
+T112 S110 occupancy=full
+T113 S110 occupancy=full
+T114 S110 occupancy=full
+T114 E4 occupancy=productive
+T115 S110 occupancy=full
+T116 S110 occupancy=full
+T117 S110 occupancy=full
+T118 S110 occupancy=full
+T121 S120 occupancy=full
+T122 S120 occupancy=full
+T123 S120 occupancy=full
+T124 S120 occupancy=full
+T124 E4 occupancy=productive
+T125 S120 occupancy=full
+T126 S120 occupancy=full
+T127 S120 occupancy=full
+T128 S120 occupancy=full
+T211 S210 occupancy=full
+T212 S210 occupancy=full
+T213 S210 occupancy=full
+T214 S210 occupancy=full
+T214 E4 occupancy=productive
+T215 S210 occupancy=full
+T216 S210 occupancy=full
+T217 S210 occupancy=full
+T218 S210 occupancy=full
+T221 S220 occupancy=full
+T222 S220 occupancy=full
+T223 S220 occupancy=full
+T224 S220 occupancy=full
+T224 E4 occupancy=productive
+T225 S220 occupancy=full
+T226 S220 occupancy=full
+T227 S220 occupancy=full
+T228 S220 occupancy=full
+T311 S310 occupancy=full
+T312 S310 occupancy=full
+T313 S310 occupancy=full
+T314 S310 occupancy=full
+T314 E4 occupancy=productive
+T315 S310 occupancy=full
+T316 S310 occupancy=full
+T317 S310 occupancy=full
+T318 S310 occupancy=full
+T321 S320 occupancy=full
+T322 S320 occupancy=full
+T323 S320 occupancy=full
+T324 S320 occupancy=full
+T324 E4 occupancy=productive
+T325 S320 occupancy=full
+T326 S320 occupancy=full
+T327 S320 occupancy=full
+T328 S320 occupancy=full

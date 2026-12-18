@@ -139,6 +139,7 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
     if(result.isComplete() && result.objectives.lateDays)
         label+=QString("   延期 %1 天").arg(*result.objectives.lateDays);
     finishCard->setText(label);
+    finishCard->setToolTip(label);
     state->setText(result.isComplete()?"完整方案":QString("部分方案 · %1 项待排").arg(result.pendingTaskIds.size()));
     const bool budget=QStringList{"timeout","candidate_limit","iteration_limit","horizon_limit"}.contains(result.termination);
     statusBar()->showMessage(budget?"搜索预算已耗尽 · "+result.termination:result.termination);

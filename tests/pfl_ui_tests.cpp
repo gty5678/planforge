@@ -65,6 +65,39 @@ static qint64 peak(){return 0;}
 class PflUiTests:public QObject {
     Q_OBJECT
 private slots:
+    void taskMoveKeepsRows(){
+        QTemporaryDir dir;
+        QString path=dir.filePath("move.pfl");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-01T08:00\n[TASKS]\n");
+        for(int i=1;i<=5;++i)file.write("T"+QByteArray::number(i)+" name=\"施工\"\n");
+        file.close();
+        pf::ui::PflWindow w;
+        QVERIFY(w.load(path,false));
+        auto *tree=w.findChild<TaskTree *>("taskTree");
+        QVERIFY(tree);
+        QCOMPARE(tree->topLevelItemCount(),5);
+        auto first=tree->topLevelItem(0)->text(0);
+        auto second=tree->topLevelItem(1)->text(0);
+        tree->setCurrentItem(tree->topLevelItem(0));
+        QTest::keyClick(tree,Qt::Key_Down,Qt::AltModifier);
+        QCOMPARE(tree->topLevelItemCount(),5);
+        QCOMPARE(tree->topLevelItem(0)->text(0),second);
+        QCOMPARE(tree->topLevelItem(1)->text(0),first);
+        QCOMPARE(tree->currentItem(),tree->topLevelItem(1));
+        QTest::keyClick(tree,Qt::Key_Up,Qt::AltModifier);
+        QCOMPARE(tree->topLevelItem(0)->text(0),first);
+        tree->moveRequested(2,1,{});
+        tree->topLevelItem(0)->setExpanded(false);
+        tree->moveRequested(3,1,{});
+        QCOMPARE(tree->topLevelItemCount(),3);
+        QVERIFY(tree->topLevelItem(0)->isExpanded());
+        QCOMPARE(tree->currentItem(),tree->topLevelItem(0)->child(1));
+        QTest::keyClick(tree,Qt::Key_Up,Qt::AltModifier);
+        QCOMPARE(tree->topLevelItem(0)->childCount(),2);
+        QCOMPARE(tree->topLevelItem(0)->child(1)->text(0),second);
+    }
     void offlineHelp(){
         QVERIFY(QFile::exists(":/pfl/docs/LANGUAGE_SPEC.md"));
         for(auto file:{"minimal.pf","02-dependencies.pfl","03-crew-leveling.pfl","04-site-constraints.pfl","05-concrete-pour.pfl","construction.pf","native.pfl","coverage.pf"}){
@@ -1019,7 +1052,7 @@ private slots:
         QPushButton *navigate=nullptr;
         for(auto b:w.findChildren<QPushButton *>())if(b->text()=="定位图形界面")navigate=b;
         QVERIFY(navigate);
-        auto locateFromSource=[&](const QString &section,int line){
+        auto locateFromSource=[&](int line){
             tabs->setCurrentIndex(tabs->count()-1);
             view->setTextCursor(QTextCursor(view->document()->findBlockByNumber(line-1)));
             navigate->click();
@@ -1035,7 +1068,7 @@ private slots:
             for(const auto &r:records)if(r.at.section==section){if(count++==nth)return r.at.line;}
             return -1;
         };
-        locateFromSource("TASKS",recordLine("TASKS",0));
+        locateFromSource(recordLine("TASKS",0));
         auto *taskTree=w.findChild<QTreeWidget *>("taskTree");
         QCOMPARE(w.currentPageId(),QString("tasks"));
         QCOMPARE(taskTree->currentItem()->text(0),QString("T1"));
@@ -1043,23 +1076,23 @@ private slots:
         QCOMPARE(w.currentPageId(),QString("source"));
         QCOMPARE(view->textCursor().blockNumber()+1,recordLine("TASKS",0));
         // Event
-        locateFromSource("EVENTS",recordLine("EVENTS"));
+        locateFromSource(recordLine("EVENTS"));
         QCOMPARE(w.currentPageId(),QString("tasks"));
         QCOMPARE(taskTree->currentItem()->text(0),QString("EV7"));
         // Resource
-        locateFromSource("RESOURCES",recordLine("RESOURCES"));
+        locateFromSource(recordLine("RESOURCES"));
         QCOMPARE(w.currentPageId(),QString("resources"));
         auto *resources=w.findChild<QTreeWidget *>("resourceTree");
         QCOMPARE(resources->currentItem()->text(0),QString("E1"));
         for(auto *a:resources->actions())if(a->objectName()=="locateSource")a->trigger();
         QCOMPARE(view->textCursor().blockNumber()+1,recordLine("RESOURCES"));
-        // Material -> site material list
-        locateFromSource("MATERIALS",recordLine("MATERIALS"));
-        QCOMPARE(w.currentPageId(),QString("site"));
+        // Material -> resource material list
+        locateFromSource(recordLine("MATERIALS"));
+        QCOMPARE(w.currentPageId(),QString("resources"));
         QCOMPARE(w.currentSubpageId(),QString("materials"));
-        QCOMPARE(w.findChild<QTreeWidget *>("siteMaterialsView")->currentItem()->text(0),QString("M1"));
+        QCOMPARE(w.findChild<QTreeWidget *>("resourceMaterialsView")->currentItem()->text(0),QString("M1"));
         // Process -> catalog process list -> source
-        locateFromSource("PROCESSES",recordLine("PROCESSES"));
+        locateFromSource(recordLine("PROCESSES"));
         QCOMPARE(w.currentPageId(),QString("catalog"));
         QCOMPARE(w.currentSubpageId(),QString("processes"));
         QCOMPARE(w.findChild<QTreeWidget *>("catalogProcessView")->currentItem()->text(0),QString("1"));
@@ -1067,18 +1100,18 @@ private slots:
         QCOMPARE(w.currentPageId(),QString("source"));
         QCOMPARE(view->textCursor().blockNumber()+1,recordLine("PROCESSES"));
         // Dependency derived explicit -> predecessor task
-        locateFromSource("DEPENDENCIES",recordLine("DEPENDENCIES"));
+        locateFromSource(recordLine("DEPENDENCIES"));
         QCOMPARE(w.currentPageId(),QString("tasks"));
         QCOMPARE(taskTree->currentItem()->text(0),QString("T1"));
         // Path node -> space table -> source
-        locateFromSource("PATH_NODES",recordLine("PATH_NODES"));
+        locateFromSource(recordLine("PATH_NODES"));
         QCOMPARE(w.currentPageId(),QString("space"));
         QCOMPARE(w.currentSubpageId(),QString("nodes"));
         QCOMPARE(w.findChild<QTreeWidget *>("spaceNodeView")->currentItem()->text(0),QString("1"));
         if(auto *b=visibleButton("定位 PFL 源码"))b->click();
         QCOMPARE(view->textCursor().blockNumber()+1,recordLine("PATH_NODES"));
         // Space state -> space table select exact record line
-        locateFromSource("SPACE_STATE",recordLine("SPACE_STATE"));
+        locateFromSource(recordLine("SPACE_STATE"));
         QCOMPARE(w.currentPageId(),QString("space"));
         QCOMPARE(w.currentSubpageId(),QString("states"));
         QVERIFY(w.findChild<QTreeWidget *>("spaceStateView")->currentItem());
@@ -2156,7 +2189,22 @@ private slots:
             std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(first));
             remembered(w,"first");
         }
-        // A deleted remembered project falls back to the next recent file, then to an empty window.
+        const auto legacy=dir.filePath("example.pf");
+        QVERIFY(QFile::copy(second,legacy));
+        {
+            std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(legacy));
+            QVERIFY(w && w->windowTitle().contains("example.pf"));
+        }
+        // Existing settings may only have the mixed .pf/.pfl history.
+        QSettings().remove("lastPflFile");
+        {
+            std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(QString()));
+            remembered(w,"first");
+        }
+        {
+            std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(second));
+            QVERIFY(w);
+        }
         QVERIFY(QFile::remove(second));
         {
             std::unique_ptr<QMainWindow> w(pf::ui::createPflWindow(QString()));
@@ -3021,6 +3069,29 @@ private slots:
             QCOMPARE(duration->value(),1.0);
             auto *forecast=dialog->findChild<QLabel *>("taskForecast");
             QVERIFY(forecast->text().contains("480"));
+            auto *tabs=dialog->findChild<QTabWidget *>("taskCategories");
+            tabs->setCurrentIndex(0);
+            QApplication::processEvents();
+            auto *crew=dialog->findChild<QLabel *>("crewRequirement");
+            const bool crewWide=crew->width()>tabs->width()*0.65;
+            tabs->setCurrentIndex(1);
+            QApplication::processEvents();
+            const bool durationWide=mode->width()>tabs->width()*0.65 &&
+                forecast->width()>tabs->width()*0.85 &&
+                forecast->height()>=forecast->heightForWidth(forecast->width());
+            for(auto [index,name]:std::initializer_list<std::pair<int,const char *>>{
+                    {2,"requirementTable"},{3,"conditionTree"},{6,"actualStatus"},{7,"scheduleResultDetails"}}){
+                tabs->setCurrentIndex(index);
+                QApplication::processEvents();
+                auto *field=dialog->findChild<QWidget *>(name);
+                const bool wide=field && field->isVisible() && field->width()>tabs->width()*0.65;
+                if(!wide)dialog->reject();
+                QVERIFY2(wide,name);
+            }
+            tabs->setCurrentIndex(1);
+            if(!crewWide || !durationWide)dialog->reject();
+            QVERIFY(crewWide);
+            QVERIFY(durationWide);
             QVERIFY(!dialog->findChild<QCheckBox *>("independentCrew")->isEnabled());
             auto *sync=dialog->findChild<QCheckBox *>("taskSyncProcess");
             QVERIFY(sync->isEnabled());
@@ -4793,10 +4864,11 @@ private slots:
         chartTabs->setCurrentIndex(0);QCOMPARE(gantt->dayWidth(),70.0);
         view("view_resources");QCOMPARE(w.currentPageId(),QString("resources"));QCOMPARE(w.currentSubpageId(),QString("crew"));
         auto *resourceTabs=w.findChild<QTabBar *>("resourceTabs");
-        QVERIFY(resourceTabs);QCOMPARE(resourceTabs->count(),4);
+        QVERIFY(resourceTabs);QCOMPARE(resourceTabs->count(),5);
         resourceTabs->setCurrentIndex(1);QCOMPARE(w.currentSubpageId(),QString("equipment"));
         resourceTabs->setCurrentIndex(2);QCOMPARE(w.currentSubpageId(),QString("calendar"));
         resourceTabs->setCurrentIndex(3);QCOMPARE(w.currentSubpageId(),QString("intervals"));
+        resourceTabs->setCurrentIndex(4);QCOMPARE(w.currentSubpageId(),QString("materials"));
         view("view_resources");QCOMPARE(resourceTabs->currentIndex(),0);
         view("view_catalog");QCOMPARE(w.currentPageId(),QString("catalog"));QCOMPARE(w.currentSubpageId(),QString("processes"));
         auto *catalogTabs=w.findChild<QTabWidget *>("catalogTabs");
@@ -5211,6 +5283,38 @@ private slots:
         QVERIFY(staySeen && confirmSeen);
         QVERIFY(managed.bytes().contains("新材"));
     }
+    void resourceTabDefaultsToCrew(){
+        QTemporaryDir dir;
+        QFile f(dir.filePath("resources.pfl"));QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                "[RESOURCES]\nC1 type=crew name=\"班组\"\nE5 type=equipment name=\"机械\"\nS3 type=workface name=\"作业面\"\n"
+                "[TASKS]\nT2 name=\"安装\" duration=1h\n"
+                "[MATERIALS]\nM1 name=\"水泥\" unit=t opening=1 opening_at=2026-11-02T08:00\n");
+        f.close();
+        pf::ui::PflWindow w;QVERIFY(w.load(f.fileName(),false,false));
+        auto *tabs=w.findChild<QTabWidget *>("contentTabs");
+        auto *categories=w.findChild<QTabBar *>("resourceTabs");
+        auto *tree=w.findChild<QTreeWidget *>("resourceTree");
+        QVERIFY(tabs && categories && tree);
+        QCOMPARE(tree->topLevelItemCount(),3);
+        auto visibleIds=[&]{
+            QStringList ids;
+            for(int i=0;i<tree->topLevelItemCount();++i){
+                auto *item=tree->topLevelItem(i);
+                if(!item->isHidden())ids<<item->text(0);
+            }
+            return ids;
+        };
+        tabs->setCurrentIndex(2);
+        QCOMPARE(categories->currentIndex(),0);
+        QCOMPARE(visibleIds(),QStringList{"C1"});
+        categories->setCurrentIndex(1);
+        QCOMPARE(visibleIds(),QStringList{"E5"});
+        tabs->setCurrentIndex(0);
+        tabs->setCurrentIndex(2);
+        QCOMPARE(categories->currentIndex(),0);
+        QCOMPARE(visibleIds(),QStringList{"C1"});
+    }
     void p21CalendarAndBottlenecks(){
         QTemporaryDir dir;
         QFile f(dir.filePath("overview.pfl"));QVERIFY(f.open(QIODevice::WriteOnly));
@@ -5269,16 +5373,16 @@ private slots:
         check(0,1,"tasks","taskTree","T2");
         check(0,2,"resources","resourceTree","E5");
         check(0,3,"space","spaceResourceView","S3");
-        check(0,4,"site","siteMaterialsView","M1");
-        check(1,4,"site","siteMaterialsView","M1");
+        check(0,4,"resources","resourceMaterialsView","M1");
+        check(1,4,"resources","resourceMaterialsView","M1");
         table->itemDoubleClicked(table->topLevelItem(1),2);
-        QCOMPARE(w.currentPageId(),QString("site"));
+        QCOMPARE(w.currentPageId(),QString("resources"));
         pf::ui::populateAnalysisPanels(nullptr,table,{},{});
         table->itemDoubleClicked(table->topLevelItem(0),1);
-        QCOMPARE(w.currentPageId(),QString("site"));
+        QCOMPARE(w.currentPageId(),QString("resources"));
         target.kind="task";target.id="T2";target.subpage="unknown";
         QString reason;QVERIFY(!w.navigateTo(target,&reason));QVERIFY(reason.contains("子页"));
-        QCOMPARE(w.currentPageId(),QString("site"));
+        QCOMPARE(w.currentPageId(),QString("resources"));
     }
     void p21PathSelector(){
         QTemporaryDir dir;
@@ -5382,7 +5486,7 @@ private slots:
         w.resize(1200,760);w.show();QTest::qWait(10);
         auto *rows=w.findChild<QTreeWidget *>("taskTree");
         auto *resourceTree=w.findChild<QTreeWidget *>("resourceTree");
-        auto *materials=w.findChild<QTreeWidget *>("siteMaterialsView");
+        auto *materials=w.findChild<QTreeWidget *>("resourceMaterialsView");
         auto *processes=w.findChild<QTreeWidget *>("catalogProcessView");
         auto *spaces=w.findChild<QTreeWidget *>("spaceResourceView");
         QVERIFY(rows&&resourceTree&&materials&&processes&&spaces);
@@ -5393,7 +5497,7 @@ private slots:
         QCOMPARE(rows->currentItem()->text(0),QString("T2"));
         pf::ui::PflWindow::NavigationTarget mat;mat.kind="material";mat.id="M2";
         QVERIFY2(w.navigateTo(mat,&reason),qPrintable(reason));
-        QCOMPARE(w.currentPageId(),QString("site"));QCOMPARE(w.currentSubpageId(),QString("materials"));
+        QCOMPARE(w.currentPageId(),QString("resources"));QCOMPARE(w.currentSubpageId(),QString("materials"));
         QCOMPARE(materials->currentItem()->text(0),QString("M2"));
         pf::ui::PflWindow::NavigationTarget crew;crew.kind="resource";crew.id="C2";
         QVERIFY2(w.navigateTo(crew,&reason),qPrintable(reason));
@@ -5451,7 +5555,7 @@ private slots:
             dialog->findChild<QPushButton *>("entityLocate")->click();
         });
         QVERIFY(w.openEntitySelector());
-        QCOMPARE(w.currentPageId(),QString("site"));QCOMPARE(w.currentSubpageId(),QString("materials"));
+        QCOMPARE(w.currentPageId(),QString("resources"));QCOMPARE(w.currentSubpageId(),QString("materials"));
         QCOMPARE(materials->currentItem()->text(0),QString("M2"));
         // Source draft guard blocks navigation until the user decides.
         auto *tabs=w.findChild<QTabWidget *>("contentTabs");

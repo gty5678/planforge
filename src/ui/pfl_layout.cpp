@@ -14,7 +14,7 @@
 #include <QProgressBar>
 #include <QToolButton>
 #include <QSplitter>
-#include <QFormLayout>
+#include "form_layout.h"
 #include <QComboBox>
 #include <QDateTimeEdit>
 #include <QTimeZone>
@@ -42,6 +42,8 @@ void PflWindow::instantiateTemplate(int id,bool route){
     QDialog options(this);
     options.setWindowTitle("实例参数");
     QFormLayout layout(&options);
+    configurePlanforgeForm(layout);
+    options.setMinimumWidth(560);
     QLineEdit label(initial);
     layout.addRow("实例名称",&label);
     QComboBox parent;
@@ -255,6 +257,8 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             menu->addAction(file,this,[this,file]{if(leave())load(file,false);});
     });
     finishCard->setObjectName("projectFinish");
+    finishCard->setFixedWidth(310);
+    finishCard->setAlignment(Qt::AlignCenter);
 
     auto *editor=source->findChild<QPlainTextEdit *>("pflSource");
     auto *undo=projectBar->addAction("撤销");
@@ -318,7 +322,6 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     bar->addAction(actionIcon("collapse"),"收起",this,[this]{depth->setValue(1);applyDepth();});
     auto *search=new QLineEdit;
     search->setObjectName("taskSearch");
-    search->setMaximumWidth(320);
     search->setPlaceholderText("任务名称 · 回车定位");
     bar->insertWidget(bar->actions().first(),search);
     auto *columnsAction=bar->addAction("列设置…",this,[this]{
@@ -359,7 +362,14 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     rows->moveRequested=[this](int id,auto parent,auto before){
         if(!resolveDraft(true))return;
         auto rev=doc.revision();
-        if(ok(doc.moveTask(id,parent,before)) && doc.revision()!=rev)refresh();
+        if(ok(doc.moveTask(id,parent,before)) && doc.revision()!=rev){
+            refresh();
+            if(auto *moved=taskRows.value(id)){
+                for(auto *ancestor=moved->parent();ancestor;ancestor=ancestor->parent())ancestor->setExpanded(true);
+                rows->setCurrentItem(moved);
+                rows->scrollToItem(moved);
+            }
+        }
     };
     auto *edit=bar->addAction("编辑任务",this,[this]{
         auto *item=rows->currentItem();
@@ -690,7 +700,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         QStringList names;
         for(const auto &key:defaults.order)if(defaults.visible.contains(key))names<<taskColumnByKey(key)->title;
         QMessageBox::information(this,"PFL 工程",
-            "先打开或新建工程。主窗口八个工作区：任务、进度图（横道图/双代号/单代号内部切换）、资源（班组/设备/资源日历/工作区间）、工序库、空间与路径、现场、分析（含只读结果历史）和 PFL 源码；高级工程记录在“工具 → 高级工程记录”。\n\n"
+            "先打开或新建工程。主窗口八个工作区：任务、进度图（横道图/双代号/单代号内部切换）、资源（班组/设备/资源日历/工作区间/材料）、工序库、空间与路径、现场、分析（含只读结果历史）和 PFL 源码；高级工程记录在“工具 → 高级工程记录”。\n\n"
             "任务表默认显示"+names.join("、")+"。点击表头排序，编号按事件、任务分组后按数字排序。列设置可显示计划顺序，恢复默认会重置顺序、可见性和宽度。工期按工日（480 分钟）/自然日（1440 分钟）/小时/分钟显示；工程量模式读取领域公式，汇总、未记录和未计算不推断。\n\n"
             "任务属性按分类页签组织：“应用”提交到内存并保持窗口，“应用并关闭”成功后关闭，“取消”丢弃未应用修改，只有“保存”写盘；跨分类修改为一次事务、一次撤销。列表管理器逐项提交，关闭前提示已保留修改或未提交草稿。\n\n"
             "图表中双击唯一命中的任务打开属性；右键可定位任务树、打开属性、查看前后置、排程原因、关联资源或定位 PFL 源码；重叠节点不猜测。任务树右键可定位三种图表并保留缩放。“视图 → 定位对象…”（Ctrl+Shift+L）按类型和编号/名称统一定位对象。\n\n"
@@ -749,7 +759,11 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
                         {"tasks","tree"},{"charts","gantt"},{"resources","crew"},{"catalog","processes"},
                         {"space","workfaces"},{"site","actuals"},{"analysis","report"},{"source","editor"}};
                     auto sub=defaults.value(it.key());
-                    if(resourceTabs)resourceTabs->setCurrentIndex(0);
+                    if(it.key()=="resources"){
+                        // The crew tab may already be selected, so currentChanged won't apply its filter.
+                        navigate(it.key(),sub);
+                        return;
+                    }
                     if(catalogTabs)catalogTabs->setCurrentIndex(0);
                     if(spaceTabs)spaceTabs->setCurrentIndex(0);
                     if(siteTabs)siteTabs->setCurrentIndex(0);

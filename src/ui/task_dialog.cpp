@@ -7,7 +7,7 @@
 #include <QDialogButtonBox>
 #include <QToolTip>
 #include <QDoubleSpinBox>
-#include <QFormLayout>
+#include "form_layout.h"
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -31,6 +31,13 @@
 #include <limits>
 
 namespace {
+QFormLayout *addTaskForm(QVBoxLayout *layout){
+    auto *form=new QFormLayout;
+    configurePlanforgeForm(*form);
+    layout->addLayout(form);
+    return form;
+}
+
 QString fieldValue(const pf::text::Record &r,const QString &key){
     return r.fields.value(key).value;
 }
@@ -160,7 +167,9 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     crewOccupancy_->addItem("工作区间（仅占用生产时间）","productive");crewOccupancy_->addItem("全程（含间歇）","full");
     crewOccupancy_->setCurrentIndex(std::max(0,crewOccupancy_->findData(task.crewOccupancy==pf::OccupancyMode::FullActivitySpan?"full":"productive")));
     crewOccupancy_->setToolTip("共享班组在任务全程还是仅生产区间被占用");
-    forecast_=new QLabel;forecast_->setObjectName("taskForecast");forecast_->setWordWrap(true);forecast_->setMinimumWidth(320);
+    forecast_=new QLabel;forecast_->setObjectName("taskForecast");forecast_->setWordWrap(true);forecast_->setTextFormat(Qt::PlainText);
+    forecast_->setContentsMargins(0,6,0,6);
+    forecast_->setMinimumHeight(2*forecast_->fontMetrics().lineSpacing()+12);
     syncProcess_=new QCheckBox("同步至所属工序标准");syncProcess_->setObjectName("taskSyncProcess");
     syncProcess_->setToolTip("把当前单位、单位/班组小时和效率写入“所属工序”的产能标准，之后引用该工序的任务沿用");
     trade_=new QComboBox;trade_->setObjectName("taskTrade");
@@ -168,7 +177,9 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     trade_->setEditable(true);
     if(trade_->findData(task.trade)<0)trade_->addItem(task.trade,task.trade);
     trade_->setCurrentIndex(std::max(0,trade_->findData(task.trade)));
-    crewRequirement_=new QLabel;crewRequirement_->setObjectName("crewRequirement");crewRequirement_->setWordWrap(true);crewRequirement_->setMinimumWidth(260);
+    crewRequirement_=new QLabel;crewRequirement_->setObjectName("crewRequirement");crewRequirement_->setWordWrap(true);crewRequirement_->setTextFormat(Qt::PlainText);
+    crewRequirement_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
+    crewRequirement_->setMinimumHeight(2*crewRequirement_->fontMetrics().lineSpacing()+8);
     independentCrew_=new QCheckBox("不参与共享班组调度");independentCrew_->setObjectName("independentCrew");
     independentCrew_->setChecked(task.independentCrew);
     independentCrew_->setToolTip("勾选后，此任务不参与班组分配及班组资源计算");
@@ -209,9 +220,9 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     initialTraffic_=traffic_->value();traffic_->setSuffix(" 容量");
     traffic_->setEnabled(occupancy_->currentData()=="reduce");
     connect(occupancy_,&QComboBox::currentIndexChanged,this,[this]{traffic_->setEnabled(occupancy_->currentData()=="reduce");});
-    notes_=new QPlainTextEdit(task.notes);notes_->setObjectName("taskNotes");notes_->setMaximumHeight(100);
-    spaces_=new QListWidget;spaces_->setObjectName("spatialResources");spaces_->setMaximumHeight(120);
-    resources_=new QListWidget;resources_->setObjectName("operationalResources");resources_->setMaximumHeight(120);
+    notes_=new QPlainTextEdit(task.notes);notes_->setObjectName("taskNotes");notes_->setMinimumHeight(90);
+    spaces_=new QListWidget;spaces_->setObjectName("spatialResources");
+    resources_=new QListWidget;resources_->setObjectName("operationalResources");
     requirementTable_=new QTableWidget(0,5);requirementTable_->setObjectName("requirementTable");
     requirementTable_->setHorizontalHeaderLabels({"资源","数量","占用阶段","阶段分钟","释放事件"});
     requirementTable_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);requirementTable_->setMinimumHeight(140);
@@ -294,7 +305,7 @@ void TaskDialog::selectCategory(const QString &focus){
 
 void TaskDialog::buildBasicPage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
-    basicForm_=new QFormLayout;layout->addLayout(basicForm_);layout->addStretch();
+    basicForm_=addTaskForm(layout);
     basicForm_->addRow("任务名称 *",name_);
     basicForm_->addRow("上级任务",parent_);
     basicForm_->addRow("活动类型",type_);
@@ -310,7 +321,7 @@ void TaskDialog::buildBasicPage(){
 }
 void TaskDialog::buildDurationPage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
-    form_=new QFormLayout;layout->addLayout(form_);layout->addStretch();
+    form_=addTaskForm(layout);layout->addStretch();
     form_->addRow("工期模式",mode_);
     durationPanel_=new QWidget;auto *row=new QHBoxLayout(durationPanel_);row->setContentsMargins(0,0,0,0);
     row->addWidget(duration_,1);row->addWidget(durationUnit_);
@@ -320,7 +331,7 @@ void TaskDialog::buildDurationPage(){
     form_->addRow("单位 / 班组小时",productivity_);
     form_->addRow("效率",efficiency_);
     form_->addRow("班组占用",crewOccupancy_);
-    form_->addRow("预计工期",forecast_);
+    form_->addRow(forecast_);
     form_->addRow(QString(),syncProcess_);
     syncPreview_=new QLabel;syncPreview_->setObjectName("syncProcessPreview");syncPreview_->setWordWrap(true);syncPreview_->setTextFormat(Qt::PlainText);
     form_->addRow(QString(),syncPreview_);
@@ -335,20 +346,20 @@ void TaskDialog::buildDurationPage(){
 }
 void TaskDialog::buildResourcePage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
-    resourceForm_=new QFormLayout;layout->addLayout(resourceForm_);layout->addStretch();
+    resourceForm_=addTaskForm(layout);
     resourceForm_->addRow("占用资源",resources_);
     resourceForm_->addRow("资源占用参数",requirementTable_);
     categoryTabs_->addTab(page,"班组与资源");
 }
 void TaskDialog::buildSpacePage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
-    spaceForm_=new QFormLayout;layout->addLayout(spaceForm_);layout->addStretch();
+    spaceForm_=addTaskForm(layout);
     spaceForm_->addRow("作业面/通行区域",spaces_);
     spaceForm_->addRow("施工对通行影响",occupancy_);
     spaceForm_->addRow("降低通行容量",traffic_);
     auto makeSpaceList=[&](QTreeWidget *&tree,QStringList headers){
         tree=new QTreeWidget;tree->setRootIsDecorated(false);tree->setAlternatingRowColors(true);
-        tree->setHeaderLabels(headers);tree->setMaximumHeight(120);
+        tree->setHeaderLabels(headers);
     };
     makeSpaceList(conditionTree_,{"任务","空间","前提","状态","备注"});
     makeSpaceList(effectTree_,{"任务","空间","完成效果","状态","备注"});
@@ -496,7 +507,7 @@ void TaskDialog::buildMaterialPage(){
 }
 void TaskDialog::buildActualPage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
-    actualForm_=new QFormLayout;layout->addLayout(actualForm_);
+    actualForm_=addTaskForm(layout);
     actualStatus_=new QComboBox;actualStatus_->setObjectName("actualStatus");
     for(const auto &[label,code]:QVector<QPair<QString,QString>>{{"未知","unknown"},{"未开始","not_started"},{"施工中","in_progress"},
                                                                     {"暂停","suspended"},{"已完成","completed"},{"已取消","cancelled"}})
@@ -547,7 +558,7 @@ void TaskDialog::buildActualPage(){
     layout->addWidget(workLabel);
     actualWorkTable_=new QTableWidget(0,2);actualWorkTable_->setObjectName("actualWorkTable");
     actualWorkTable_->setHorizontalHeaderLabels({"开始","结束"});actualWorkTable_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    actualWorkTable_->setMinimumHeight(110);layout->addWidget(actualWorkTable_);
+    actualWorkTable_->setMinimumHeight(110);layout->addWidget(actualWorkTable_,1);
     auto *addWork=new QPushButton("新增工作区间");addWork->setObjectName("addActualWork");
     auto *removeWork=new QPushButton("删除所选区间");removeWork->setObjectName("removeActualWork");
     connect(addWork,&QPushButton::clicked,this,[this]{
@@ -580,7 +591,10 @@ void TaskDialog::buildActualPage(){
     layout->addWidget(occLabel);
     occupancyTree_=new QTreeWidget;occupancyTree_->setObjectName("actualOccupancyTree");
     occupancyTree_->setRootIsDecorated(false);occupancyTree_->setHeaderLabels({"资源","开始","结束","占用量"});
-    occupancyTree_->setMaximumHeight(110);layout->addWidget(occupancyTree_);
+    occupancyTree_->setMinimumHeight(110);
+    occupancyTree_->header()->setSectionResizeMode(QHeaderView::Stretch);
+    occupancyTree_->header()->setStretchLastSection(false);
+    layout->addWidget(occupancyTree_,1);
     auto *addOcc=new QPushButton("新增占用");auto *editOcc=new QPushButton("编辑占用");auto *removeOcc=new QPushButton("删除占用");
     connect(addOcc,&QPushButton::clicked,this,[this]{
         if(summary_)return;
@@ -597,7 +611,6 @@ void TaskDialog::buildActualPage(){
         stage("ACTUAL_OCCUPANCY",occupancyRows_[i],false,true);
     });
     layout->addWidget(buttonRow({addOcc,editOcc,removeOcc}));
-    layout->addStretch();
     categoryTabs_->addTab(page,"施工实绩");
     refreshActualOccupancy();
 }
@@ -614,8 +627,8 @@ void TaskDialog::appendActualWorkRow(const QDateTime &start,const QDateTime &fin
 }
 void TaskDialog::buildResultPage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
-    resultForm_=new QFormLayout;layout->addLayout(resultForm_);
-    auto *stateLabel=new QLabel;stateLabel->setObjectName("scheduleResultState");stateLabel->setTextFormat(Qt::PlainText);
+    resultForm_=addTaskForm(layout);
+    auto *stateLabel=new QLabel;stateLabel->setObjectName("scheduleResultState");stateLabel->setWordWrap(true);stateLabel->setTextFormat(Qt::PlainText);
     stateLabel->setText(options_.scheduleState.isEmpty()?"未计算":options_.scheduleState);
     auto *details=new QPlainTextEdit;details->setObjectName("scheduleResultDetails");details->setReadOnly(true);
     details->setPlainText(options_.scheduleDetails.join("\n"));
@@ -624,7 +637,6 @@ void TaskDialog::buildResultPage(){
     resultForm_->addRow("预测与约束",details);
     auto *note=new QLabel("排程结果为只读预测，不修改模型；待排原因、约束和班组分配以最近一次有效排程为准。");
     note->setWordWrap(true);note->setTextFormat(Qt::PlainText);layout->addWidget(note);
-    layout->addStretch();
     categoryTabs_->addTab(page,"排程结果");
 }
 
@@ -1003,7 +1015,7 @@ void TaskDialog::updateProduction() {
         int minutes=0;QString message;
         if(productionForecast(minutes,message)){
             duration_->setValue(double(minutes)/durationFactor_);
-            forecast_->setText(QStringLiteral("预计工期：%1（%2 分钟）。%3").arg(durationText(minutes),QString::number(minutes),message));
+            forecast_->setText(QStringLiteral("预计工期：%1（%2 分钟）\n%3").arg(durationText(minutes),QString::number(minutes),message));
             forecast_->setStyleSheet(QString());
         }else{
             forecast_->setText(QStringLiteral("无法计算预计工期：")+message);
@@ -1018,7 +1030,7 @@ void TaskDialog::updateProduction() {
         else if(mode_->currentData()=="physical")
             forecast_->setText(QStringLiteral("物理时间：工期按自然连续时间计算，不受工作日历与休息日限制。"));
         else
-            forecast_->setText(QStringLiteral("固定工期：按左侧工期排程。切换到“工程量驱动”后按 工程量 ÷（单位/班组小时 × 效率）自动计算工期。"));
+            forecast_->setText(QStringLiteral("固定工期：按填写的工期排程。\n工程量驱动：工期 = 工程量 ÷（单位/班组小时 × 效率）。"));
         forecast_->setStyleSheet(QString());
     }
     duration_->setEnabled(canEditDuration && !quantityMode);
@@ -1027,7 +1039,7 @@ void TaskDialog::updateProduction() {
     else if(waiting)crewRequirement_->setText(QStringLiteral("等待/养护活动不要求施工班组，按自然连续时间占用空间。"));
     else if(!usesCrew)crewRequirement_->setText(QStringLiteral("此活动类型不要求施工班组。"));
     else if(independentCrew_->isChecked())crewRequirement_->setText(QStringLiteral("此任务不占用共享班组。"));
-    else crewRequirement_->setText(QStringLiteral("需要具备“%1”能力的班组；具体班组由排程器自动选择。").arg(trade_->currentText()));
+    else crewRequirement_->setText(QStringLiteral("排程器会自动选择具备“%1”能力的班组。").arg(trade_->currentText()));
 }
 bool TaskDialog::productionForecast(int &minutes,QString &message) const {
     bool okQuantity=false,okProductivity=false;

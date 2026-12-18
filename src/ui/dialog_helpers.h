@@ -2,7 +2,7 @@
 #include "appearance.h"
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QFormLayout>
+#include "form_layout.h"
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QMessageBox>
@@ -40,7 +40,7 @@ inline QPushButton *button(QHBoxLayout *layout,const QString &label,const QStrin
 inline void warn(QWidget *parent,const std::exception &error){QMessageBox::warning(parent,"操作失败",QString::fromUtf8(error.what()));}
 class Form:public QDialog {
 public:
-    explicit Form(const QString &title,QWidget *parent):QDialog(parent),form(new QFormLayout(this)){setWindowTitle(title);setMinimumWidth(500);setStyleSheet(pythonApplicationStyle());}
+    explicit Form(const QString &title,QWidget *parent):QDialog(parent),form(new QFormLayout(this)){configurePlanforgeForm(*form);setWindowTitle(title);setMinimumWidth(560);setStyleSheet(pythonApplicationStyle());}
     QFormLayout *form;
     void save(std::function<void()> operation) {
         auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);

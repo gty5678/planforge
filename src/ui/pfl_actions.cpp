@@ -65,7 +65,6 @@ void PflWindow::setupResources(QToolBar *bar){
     search->setPlaceholderText("搜索资源");
     search->setClearButtonEnabled(true);
     bar->insertWidget(toggle,search);
-    search->setMaximumWidth(240);
     auto *type=new QComboBox;
     type->setObjectName("resourceCategory");
     type->addItem("全部类别");

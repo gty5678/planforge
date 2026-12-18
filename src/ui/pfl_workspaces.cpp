@@ -43,9 +43,6 @@ void linkCell(QTreeWidgetItem *row,int column,const QString &kind,const QString 
 QString recordKey(const text::Record &r){
     return r.at.entity.isEmpty()?value(r,"@id"):r.at.entity;
 }
-bool recordMatches(const text::Record &r,const QString &id){
-    return id.isEmpty() || recordKey(r)==id || r.at.entity==id || value(r,"@id")==id || value(r,"@resource")==id || value(r,"@material")==id;
-}
 QString displayState(const text::Record &r){
     for(auto key:QStringList{"handed_over","accessible","restricted","protected","closed","accepted"})
         if(r.fields.contains(key))return displayValue(key)+"："+displayValue(value(r,key));
@@ -57,7 +54,7 @@ QString displayState(const text::Record &r){
 // validation: add/edit uses editBusiness and advanced operations reuse manage().
 class SectionView final:public QWidget {
 public:
-    SectionView(QWidget *host,text::ProjectDocument &doc,const QString &title,const QString &section,
+    SectionView(QWidget *host,text::ProjectDocument &doc,const QString &section,
                 const QStringList &headers,std::function<QStringList(const text::Record &,const text::ProjectDocument &)> cells,
                 std::function<void()> changed,std::function<void(const text::Record &)> locateSource,
                 std::function<bool(const text::Record &)> filter={})
@@ -186,16 +183,6 @@ private:
 };
 
 namespace {
-QList<int> ancestorsOf(const text::ProjectDocument &doc,int id){
-    QList<int> result;
-    auto input=doc.snapshot();
-    if(!input)return result;
-    QMap<int,int> parents;
-    for(const auto &a:input->model.tasks)if(a.parentId)parents[a.id]=*a.parentId;
-    for(auto p=parents.find(id);p!=parents.end();p=parents.find(p.value()))result<<p.value();
-    return result;
-}
-QString sectionTitle(const QString &s){return forms::titles.value(s,s);}
 QString fmtDate(const QString &s){return s.isEmpty()?QStringLiteral("未记录"):s;}
 }
 
@@ -256,6 +243,7 @@ QWidget *PflWindow::buildResourcesWorkspace(){
     resourceTabs->addTab("设备");
     resourceTabs->addTab("资源日历");
     resourceTabs->addTab("班组工作区间");
+    resourceTabs->addTab("材料");
     root->addWidget(resourceTabs);
     resourceStack=new QStackedWidget;
     root->addWidget(resourceStack,1);
@@ -306,6 +294,23 @@ QWidget *PflWindow::buildResourcesWorkspace(){
     resourceStack->addWidget(resourceListPage);
     resourceStack->addWidget(resourceCalendarPage);
     resourceStack->addWidget(resourceIntervalsPage);
+    auto *materials=new SectionView(resourcePages,doc,"MATERIALS",
+        {"编号","材料","单位","期初库存","期初时刻"},
+        [](const text::Record &r,const text::ProjectDocument &){
+            return QStringList{r.at.entity,value(r,"name"),value(r,"unit"),value(r,"opening"),fmtDate(value(r,"opening_at"))};
+        },[this]{refresh();},[this](const text::Record &r){
+            source->sync();
+            if(source->locateRecord(r))navigate("source","editor");
+            else statusBar()->showMessage("无法唯一定位源码",5000);
+        });
+    materials->extraButton("材料需求…",[this](const SectionView *){
+        if(auto *action=recordActions.value("MATERIAL_DEMANDS"))action->trigger();
+    });
+    resourceMaterialsView=materials->tree();
+    resourceMaterialsView->setObjectName("resourceMaterialsView");
+    resourceStack->addWidget(materials);
+    subpages.insert("resources/materials",resourceMaterialsView);
+    subpagePages.insert("resources/materials",materials);
     connect(filterCrew,&QCheckBox::toggled,this,[this]{filterIntervals();});
     connect(crewMonth,&QCalendarWidget::selectionChanged,this,[this]{filterIntervals();});
     connect(resourceTabs,&QTabBar::currentChanged,this,[this](int index){
@@ -321,6 +326,9 @@ QWidget *PflWindow::buildResourcesWorkspace(){
         }else if(index==2){
             resourceStack->setCurrentWidget(resourceCalendarPage);
             if(activePage=="resources")setActiveState("resources","calendar");
+        }else if(index==4){
+            resourceStack->setCurrentWidget(subpagePages.value("resources/materials"));
+            if(activePage=="resources")setActiveState("resources","materials");
         }else{
             resourceStack->setCurrentWidget(resourceIntervalsPage);
             if(activePage=="resources")setActiveState("resources","intervals");
@@ -355,7 +363,7 @@ QWidget *PflWindow::buildCatalogWorkspace(){
     auto makeSection=[&](const QString &title,const QString &section,const QStringList &headers,
                          std::function<QStringList(const text::Record &,const text::ProjectDocument &)> cells,
                          std::function<bool(const text::Record &)> filter={}){
-        auto *view=new SectionView(page,doc,title,section,headers,std::move(cells),changed,locateSource,std::move(filter));
+        auto *view=new SectionView(page,doc,section,headers,std::move(cells),changed,locateSource,std::move(filter));
         catalogTabs->addTab(view,title);
         return view;
     };
@@ -481,7 +489,7 @@ QWidget *PflWindow::buildSpaceWorkspace(){
     auto makeSection=[&](const QString &title,const QString &section,const QStringList &headers,
                          std::function<QStringList(const text::Record &,const text::ProjectDocument &)> cells,
                          std::function<bool(const text::Record &)> filter={}){
-        auto *view=new SectionView(page,doc,title,section,headers,std::move(cells),changed,locateSource,std::move(filter));
+        auto *view=new SectionView(page,doc,section,headers,std::move(cells),changed,locateSource,std::move(filter));
         spaceTabs->addTab(view,title);
         return view;
     };
@@ -490,7 +498,7 @@ QWidget *PflWindow::buildSpaceWorkspace(){
             return QStringList{r.at.entity,value(r,"name"),displayValue(value(r,"type")),value(r,"capacity"),value(r,"skills"),
                 displayValue(r.fields.contains("enabled")?value(r,"enabled"):QStringLiteral("true")),
                 displayValue(value(r,"type")=="workface"?"true":(r.fields.contains("is_workface")?value(r,"is_workface"):QStringLiteral("false"))),value(r,"notes")};
-        },[this,spatialIds](const text::Record &r){
+        },[spatialIds](const text::Record &r){
             auto ids=spatialIds();
             const auto type=value(r,"type").isEmpty()?QStringLiteral("resource"):value(r,"type");
             return type=="workface" || type=="access" || (value(r,"is_workface")=="true" && (type.isEmpty() || type=="resource")) || ids.contains(recordKey(r));
@@ -602,18 +610,13 @@ QWidget *PflWindow::buildSiteWorkspace(){
     materialLayout->setContentsMargins(0,0,0,0);
     auto *usageButton=new QPushButton("需求与实耗…");
     usageButton->setObjectName("siteMaterialUsage");
-    materialLayout->addWidget(actionBar({"MATERIALS","MATERIAL_DEMANDS","DELIVERIES","ACTUAL_CONSUMPTION"},{usageButton}));
+    materialLayout->addWidget(actionBar({"DELIVERIES","ACTUAL_CONSUMPTION"},{usageButton}));
     siteMaterialsView=new QTreeWidget;
     siteMaterialsView->setObjectName("siteMaterialsView");
     siteMaterialsView->setRootIsDecorated(false);siteMaterialsView->setAlternatingRowColors(true);
     siteMaterialsView->setHeaderLabels({"编号","材料","单位","期初库存","期初时刻"});
     materialLayout->addWidget(siteMaterialsView,1);
-    connect(siteMaterialsView,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item,int){
-        if(!item)return;
-        for(const auto &r:doc.records())if(r.at.section=="MATERIALS" && r.at.entity==item->text(0)){
-            editBusiness(this,doc,"MATERIALS",r);refresh();return;
-        }
-    });
+    connect(siteMaterialsView,&QTreeWidget::itemDoubleClicked,usageButton,&QPushButton::click);
     connect(usageButton,&QPushButton::clicked,this,[this]{
         auto *item=siteMaterialsView->currentItem();
         if(!item){QMessageBox::information(this,"需求与实耗","请先在材料列表选择一个材料。");return;}
@@ -801,6 +804,7 @@ void PflWindow::setActiveState(const QString &page,const QString &subpage){
     }else if(page=="resources"){
         if(activeSubpage=="crew" || activeSubpage=="equipment")activeContent=resourcesView;
         else if(activeSubpage=="calendar")activeContent=resourceCalendarPage;
+        else if(activeSubpage=="materials")activeContent=resourceMaterialsView;
         else activeContent=resourceIntervalsPage;
     }else if(page=="catalog")activeContent=subpages.value("catalog/"+activeSubpage,catalogTabs?catalogTabs->currentWidget():nullptr);
     else if(page=="space")activeContent=subpages.value("space/"+activeSubpage,spaceTabs?spaceTabs->currentWidget():nullptr);
@@ -829,7 +833,7 @@ void PflWindow::navigate(const QString &page,const QString &subpage){
         if(auto *pg=subpagePages.value("charts/"+want))chartTabs->setCurrentWidget(pg);
     }else if(page=="resources" && resourceTabs){
         QSignalBlocker inner(resourceTabs);
-        int index=want=="crew"?0:want=="equipment"?1:want=="calendar"?2:3;
+        int index=want=="crew"?0:want=="equipment"?1:want=="calendar"?2:want=="materials"?4:3;
         resourceTabs->setCurrentIndex(index);
         if(index<=1){
             resourceStack->setCurrentWidget(resourceListPage);
@@ -839,7 +843,7 @@ void PflWindow::navigate(const QString &page,const QString &subpage){
             }
             if(filterResources)filterResources();
         }else if(index==2)resourceStack->setCurrentWidget(resourceCalendarPage);
-        else resourceStack->setCurrentWidget(resourceIntervalsPage);
+        else resourceStack->setCurrentWidget(subpagePages.value("resources/"+want));
     }else if(page=="catalog" && catalogTabs){
         static const QStringList names{"processes","steps","step_links","links","instances","library"};
         int index=std::max(0,int(names.indexOf(want)));
@@ -940,7 +944,7 @@ void PflWindow::refreshWorkspaceViews(){
     QSet<SectionView *> views;
     for(auto *tree:QList<QTreeWidget *>{catalogProcessView,catalogStepView,catalogStepLinkView,catalogLinkView,
             spaceResourceView,spaceNodeView,spaceSegmentView,spaceRouteView,spaceStateView,spaceConditionView,spaceEffectView,
-            siteActualsView,siteMaterialsView,siteSpatialView}){
+            resourceMaterialsView,siteActualsView,siteMaterialsView,siteSpatialView}){
         if(!tree)continue;
         if(auto *view=dynamic_cast<SectionView *>(tree->parentWidget()))views.insert(view);
     }

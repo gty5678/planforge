@@ -56,11 +56,6 @@ bool selectTreeRecord(QTreeWidget *tree,const QString &id,int line,QString *reas
     if(reason)*reason=QStringLiteral("对象不存在、已删除或不在当前列表：")+id;
     return false;
 }
-bool selectTreeIdOrFirst(QTreeWidget *tree,const QString &id,QString *reason){
-    if(!tree){if(reason)*reason=QStringLiteral("目标工作区不可用");return false;}
-    if(id.isEmpty()){if(tree->topLevelItemCount()){tree->setCurrentItem(tree->topLevelItem(0));return true;}if(reason)*reason="列表为空";return false;}
-    return selectTreeRecord(tree,id,0,reason);
-}
 QList<int> ancestorsOf(const text::ProjectDocument &doc,int id){
     QList<int> result;
     auto input=doc.snapshot();
@@ -311,9 +306,9 @@ bool PflWindow::navigateTo(const NavigationTarget &target,QString *outsideReason
     if(kind=="material" || (kind=="record" && target.section=="MATERIALS")){
         const auto *res=findRecord(doc,"MATERIALS",id,target.line);
         if(!res)return fail("材料不存在或已删除："+id);
-        navigate("site","materials");
+        navigate("resources","materials");
         QString reason;
-        if(!selectTreeRecord(siteMaterialsView,recordKey(*res),target.line,&reason))return fail(reason);
+        if(!selectTreeRecord(resourceMaterialsView,recordKey(*res),target.line,&reason))return fail(reason);
         return true;
     }
     if(kind=="process" || (kind=="record" && (target.section=="PROCESSES"||target.section=="WORK_STEPS"||target.section=="STEP_LINKS"||target.section=="PROCESS_LINKS"))){

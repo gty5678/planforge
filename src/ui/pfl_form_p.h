@@ -10,7 +10,7 @@
 #include <QTimeZone>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QFormLayout>
+#include "form_layout.h"
 #include <QFileDialog>
 #include <QHeaderView>
 #include <QHBoxLayout>
@@ -78,6 +78,7 @@ public:
         auto *layout=new QVBoxLayout(this);
         auto *scroll=new QScrollArea;
         auto *page=new QWidget;
+        configurePlanforgeForm(*fields);
         page->setLayout(fields);
         scroll->setWidgetResizable(true);
         scroll->setWidget(page);
@@ -88,7 +89,7 @@ public:
         layout->addWidget(buttons);
         connect(buttons,&QDialogButtonBox::accepted,this,&QDialog::accept);
         connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);
-        resize(560,590);
+        resize(680,590);
     }
     void row(QString label,QWidget *widget){fields->addRow(label,widget);}
     QDateTimeEdit *dateTime(Record &r,QString key,QString label,bool optional=true){

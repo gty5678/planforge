@@ -55,20 +55,21 @@ void forms::calendarDialog(QWidget *parent,ProjectDocument &doc,QString resource
     else outer->addWidget(scroll);
     layout=new QVBoxLayout(exceptions);
     auto *form=new QFormLayout;
+    configurePlanforgeForm(*form);
     layout->addLayout(form);
     auto *month=new QCalendarWidget;
     month->setSelectedDate(input->model.projectStart.date());
     auto *dates=new QWidget;
     auto *pair=new QHBoxLayout(dates);
     pair->setContentsMargins(0,0,0,0);
-    pair->addWidget(month);
+    pair->addWidget(month,3);
     auto *modified=new QListWidget;
     modified->setObjectName("modifiedDates");
-    modified->setMaximumWidth(150);
+    modified->setMinimumWidth(125);
     modified->setToolTip("已修改日期，双击定位");
     for(const auto &r:existing)if(!modified->findItems(value(r,"@date"),Qt::MatchExactly).size())modified->addItem(value(r,"@date"));
     modified->sortItems();
-    pair->addWidget(modified);
+    pair->addWidget(modified,1);
     form->addRow("选择日期",dates);
     auto locate=[=](QListWidgetItem *item){month->setSelectedDate(QDate::fromString(item->text(),Qt::ISODate));};
     QObject::connect(modified,&QListWidget::itemDoubleClicked,month,locate);
@@ -413,7 +414,7 @@ void forms::calendarDialog(QWidget *parent,ProjectDocument &doc,QString resource
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     updateCurrent();
     updateSummary();
-    dialog.resize(620,680);
+    dialog.resize(760,680);
     dialog.exec();
 }
 }

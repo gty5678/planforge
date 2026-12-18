@@ -295,6 +295,7 @@ void PflWindow::refresh(){
         single->setPreparedData({});
     }
     finishCard->setText("暂无有效完工日期");
+    finishCard->setToolTip({});
     state->setText(previous && same?"结果已过期":"未排程");
     for(auto *chart:QList<ChartView *>{gantt,network,single})chart->setEnabled(false);
     statusBar()->showMessage("双击任务或事件编辑设置。排程结果待更新");
@@ -308,6 +309,7 @@ void PflWindow::watch(){
     watcher.addPath(QFileInfo(path).absolutePath());
     QSettings settings;
     settings.setValue("lastPfl",path);
+    if(path.endsWith(".pfl",Qt::CaseInsensitive))settings.setValue("lastPflFile",path);
     auto recent=settings.value("recentPfl").toStringList();
     recent.removeAll(path);
     recent.prepend(path);
@@ -621,12 +623,18 @@ QString lastProjectPath(){
     QSettings settings;
     QStringList candidates;
     const auto last=settings.value("lastPfl").toString();
+    const auto remembered=settings.value("lastPflFile").toString();
+    if(!remembered.isEmpty() && remembered!=last)candidates<<remembered;
     if(!last.isEmpty())candidates<<last;
     for(const auto &file:settings.value("recentPfl").toStringList())
         if(!file.isEmpty() && !candidates.contains(file))candidates<<file;
-    for(const auto &file:candidates)
-        if(QFileInfo(file).isFile())return file;
-    return {};
+    QString fallback;
+    for(const auto &file:candidates){
+        if(!QFileInfo(file).isFile())continue;
+        if(file.endsWith(".pfl",Qt::CaseInsensitive))return file;
+        if(fallback.isEmpty() && file.endsWith(".pf",Qt::CaseInsensitive))fallback=file;
+    }
+    return fallback;
 }
 }
 QMainWindow *createPflWindow(const QString &path){

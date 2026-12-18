@@ -118,7 +118,7 @@ void projectSettings(QWidget *parent,ProjectDocument &doc,SettingsPage page){
         shifts->setObjectName("sessions");
         shifts->setHorizontalHeaderLabels({"开始","结束"});
         shifts->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-        shifts->setFixedHeight(136);
+        shifts->setMinimumHeight(136);
         form.row("有效班次",shifts);
         auto *total=new QLabel;
         auto read=[&]{

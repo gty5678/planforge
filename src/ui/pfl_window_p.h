@@ -153,7 +153,7 @@ private:
     QWidget *analysisReportPage=nullptr,*analysisChainPage=nullptr,*analysisBottleneckPage=nullptr,*analysisComparePage=nullptr,*analysisHistoryPage=nullptr;
     QTreeWidget *controlChainTree=nullptr,*bottleneckTree=nullptr;
     QTreeWidget *resourceCalendarSummary=nullptr;
-    QTreeWidget *siteActualsView=nullptr,*siteMaterialsView=nullptr,*siteSpatialView=nullptr;
+    QTreeWidget *siteActualsView=nullptr,*resourceMaterialsView=nullptr,*siteMaterialsView=nullptr,*siteSpatialView=nullptr;
     QTreeWidget *catalogProcessView=nullptr,*catalogStepView=nullptr,*catalogStepLinkView=nullptr,*catalogLinkView=nullptr,*catalogInstanceView=nullptr;
     QTreeWidget *spaceResourceView=nullptr,*spaceNodeView=nullptr,*spaceSegmentView=nullptr,*spaceRouteView=nullptr,*spaceStateView=nullptr,*spaceConditionView=nullptr,*spaceEffectView=nullptr;
     QDialog *recordsWindow=nullptr;

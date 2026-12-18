@@ -1,0 +1,8 @@
+[FORMAT]
+version=1
+[PROJECT]
+start=2026-12-18T08:00
+[TASKS]
+T1 calendar=working duration=480min independent_crew=false name="12321" noisy=false notes="" priority=50 spatial=reduce trade="杂工" traffic_reduction=1 type=work manual_order=true sort_order=2
+T2 calendar=working duration=480min independent_crew=false name="232" noisy=false notes="" parent=T1 priority=50 spatial=reduce trade="杂工" traffic_reduction=1 type=work
+T3 calendar=working duration=480min independent_crew=false name="123434" noisy=false notes="" priority=50 spatial=reduce trade="杂工" traffic_reduction=1 type=work manual_order=true sort_order=1

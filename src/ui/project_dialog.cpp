@@ -6,7 +6,7 @@
 #include <QDateEdit>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
-#include <QFormLayout>
+#include "form_layout.h"
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
@@ -17,7 +17,7 @@
 
 ProjectDialog::ProjectDialog(pf::ProjectSettings p,QWidget *parent):QDialog(parent),original_(p) {
     setWindowTitle("项目设置");setMinimumWidth(650);setStyleSheet(pythonApplicationStyle());auto *tabs=new QTabWidget;
-    auto page=[&](const QString &title){auto *widget=new QWidget;auto *form=new QFormLayout(widget);tabs->addTab(widget,title);return form;};
+    auto page=[&](const QString &title){auto *widget=new QWidget;auto *form=new QFormLayout(widget);configurePlanforgeForm(*form);tabs->addTab(widget,title);return form;};
     auto *basic=page("基本控制");name_=new QLineEdit(p.planName);name_->setObjectName("planName");basic->addRow("计划名称",name_);
     auto date=[](QDate value){auto *edit=new QDateEdit(value.isValid()?value:QDate::currentDate());edit->setCalendarPopup(true);edit->setDisplayFormat("yyyy-MM-dd");return edit;};
     start_=date(p.projectStart);start_->setObjectName("projectStart");basic->addRow("无约束任务起始日期",start_);
