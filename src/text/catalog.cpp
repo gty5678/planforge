@@ -148,15 +148,10 @@ void compileCatalog(Input &input,const CatalogLocations &locations){
         }
         for(int i=0;i<std::min(before.unbound.size(),after.unbound.size());++i){
             int left=before.unbound[i],right=after.unbound[i];
-            auto a=children.value(left),b=children.value(right);
-            if(a.empty() && b.empty())generate(d,left,right,false);
-            else if((a.empty() || instances.contains(left)) && (b.empty() || instances.contains(right))){
-                if(a.empty())a.append(left);
-                if(b.empty())b.append(right);
-                for(int from:a)if(from==left || !outgoing.contains(from))
-                    for(int to:b)if(to==right || !incoming.contains(to))generate(d,from,to,false);
-            }
-            else if(a.size()==b.size())for(int j=0;j<a.size();++j)generate(d,a[j],b[j],false);
+            const auto exits=children.value(left,{left});
+            const auto entries=children.value(right,{right});
+            for(int from:exits)if(from==left || !outgoing.contains(from))
+                for(int to:entries)if(to==right || !incoming.contains(to))generate(d,from,to,false);
         }
     }
 }

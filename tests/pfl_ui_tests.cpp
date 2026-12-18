@@ -704,6 +704,82 @@ private slots:
         p.trigger("保存");ProjectDocument doc;QVERIFY(doc.open(p.path).empty());
         QCOMPARE(doc.bytes(),base.replace("T1 name=\"施工\"","T1 name=\"新汇总\""));
     }
+    void instanceDatesRoundTrip(){
+        ProgressiveWindow p;
+        QByteArray input=R"([FORMAT]
+version=1
+[PROJECT]
+start=2026-12-07T08:00
+[RESOURCES]
+C1 type=crew name="甲" skills=杂工
+C2 type=crew name="乙" skills=杂工
+R3 type=access name="通道" capacity=2
+E4 type=equipment name="吊机"
+[PATH_NODES]
+1 name="入口" type=entrance
+2 name="现场" type=workface
+[PATH_SEGMENTS]
+1 name="进场" from=1 to=2 resource=R3
+[ROUTES]
+1 name="往返"
+[ROUTE_STEPS]
+1 route=1 segment=1 sort_order=1 duration_minutes=10
+2 route=1 segment=1 reverse=true sort_order=2 duration_minutes=10
+[PROCESSES]
+1 name="双入口"
+[WORK_STEPS]
+1 process=1 name="钢筋" duration_minutes=60
+2 process=1 name="模板" duration_minutes=60
+[TASKS]
+T1 name="原施工" duration=8h crew_required=false
+[REQUIREMENTS]
+T1 E4
+)";
+        QVERIFY(p.open(input));
+        ProjectDocument doc;
+        for(int row:{-1,0,1}){
+            int dialogs=0;
+            ModalSteps steps("实例创建",[&](QDialog *form){
+                ++dialogs;
+                if(auto *choice=qobject_cast<QInputDialog *>(form)){
+                    auto *list=choice->findChild<QComboBox *>();
+                    QVERIFY(list);
+                    list->setCurrentIndex(row==1?1:0);
+                    choice->accept();
+                }else if(auto *box=qobject_cast<QMessageBox *>(form)){
+                    QCOMPARE(box->windowTitle(),QString("实例预览"));
+                    box->button(row<0?QMessageBox::Cancel:QMessageBox::Ok)->click();
+                }else{
+                    QCOMPARE(form->windowTitle(),QString("实例参数"));
+                    auto *parents=form->findChild<QComboBox *>();
+                    QVERIFY(parents && parents->findData(1)<0);
+                    for(auto *check:form->findChildren<QCheckBox *>())
+                        if(check->text()=="指定最早开始")check->setChecked(true);
+                    auto *date=form->findChild<QDateTimeEdit *>();
+                    QVERIFY(date && date->isEnabled());
+                    date->setDate(QDate(2026,12,row==1?10:9));
+                    form->accept();
+                }
+            });
+            p.trigger("从工序或路线生成任务");
+            QCOMPARE(dialogs,3);
+            p.trigger("保存");
+            QVERIFY(doc.open(p.path).empty());
+            if(row<0)QCOMPARE(doc.bytes(),input);
+        }
+        QCOMPARE(doc.snapshot()->model.tasks.size(),7);
+        TestCli cli;
+        QVERIFY(cli.run({"solve",p.path,"--json"}));
+        QCOMPARE(cli.exitCode(),0);
+        auto tasks=QJsonDocument::fromJson(cli.readAllStandardOutput()).object()["tasks"].toArray();
+        QMap<QString,QString> starts;
+        for(QJsonValue task:tasks)starts[task["id"].toString()]=task["forecast"]["start"].toString();
+        QCOMPARE(starts["T1"],"2026-12-07T08:00");
+        QCOMPARE(starts["T3"],"2026-12-09T08:00");
+        QCOMPARE(starts["T4"],"2026-12-09T08:00");
+        QCOMPARE(starts["T6"],"2026-12-10T08:00");
+        QCOMPARE(starts["T7"],"2026-12-10T08:10");
+    }
     void releaseInSequence_data(){
         QTest::addColumn<bool>("child");QTest::addColumn<bool>("batch");
         QTest::newRow("B10a")<<false<<false;

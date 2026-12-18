@@ -1590,6 +1590,9 @@ T4 name="B" process=2 instance=T4
 T5 name="一" parent=T4 process=2 instance=T4 duration=1h crew_required=false
 T6 name="二" parent=T4 process=2 instance=T4 duration=1h crew_required=false
 )";
+        auto grouped=parse(QByteArray(raw).replace(" instance=T1","").replace(" instance=T4",""));
+        QVERIFY(grouped.input);
+        QCOMPARE(grouped.input->model.dependencies.size(),4);
         auto handoff=parse(raw+R"(
 [EVENTS]
 EV7 name="交接" parent=T1 process=1 instance=T1 status=derived
