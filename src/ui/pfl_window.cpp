@@ -142,6 +142,7 @@ void PflWindow::refresh(){
     expiredSchedule=same && (previous.has_value() || expiredSchedule);
     displayedPath=path;
     if(!same){
+        loadEditingDepthPreferences(preferenceKey());
         QSignalBlocker block(automatic);
         automatic->setChecked(QSettings().value(preferenceKey()+"autoPlan",false).toBool());
         QSignalBlocker stop(depth);
@@ -279,6 +280,8 @@ void PflWindow::refresh(){
     if(filterResources)filterResources();
     refreshWorkspaceViews();
     if(updateTaskActions)updateTaskActions();
+    updateProjectUsageSummary();
+    applyEditingDepthUi(false);
     resourcesView->verticalScrollBar()->setValue(resourceScroll);
     QStringList legend;
     for(const auto &trade:input->catalog.trades)
@@ -329,6 +332,7 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
     if(!input)return;
     TaskDialog::Options options;
     options.dayStart=input->model.calendar.sessions.first().first;
+    options.features=editingDepth.features();
     options.trades=input->catalog.trades.values();
     options.processes=input->catalog.processes.values();
     QMap<int,Resource> resources;
@@ -623,6 +627,9 @@ void PflWindow::saveCopy(){
     }
     if(ok(doc.saveAs(target))){
         path=QFileInfo(target).canonicalFilePath();
+        // Save-as inherits the current display preference at the new path while
+        // the original path's stored preference stays untouched.
+        saveEditingDepthTo(preferenceKey());
         bindProject();
     }
 }

@@ -166,8 +166,19 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
         bool task=item && item->text(0).startsWith('T');
         child->setEnabled(task);
         auto caps=TaskCapabilities::forType(task?ActivityType::Construction:ActivityType::Milestone,item && item->childCount());
-        for(auto *a:{production,resources,materials,actual,start,progress,finish})a->setEnabled(item && caps.execution());
-        for(auto *a:{links,spaces})a->setEnabled(item && caps.leaf);
+        const auto features=editingDepth.features();
+        for(auto *a:{production})a->setEnabled(item && caps.execution());
+        const bool deepActual=features.testFlag(Feature::ActualProgress);
+        for(auto *a:{actual,start,progress,finish})a->setEnabled(item && caps.execution() && deepActual);
+        const bool deepResources=features.testAnyFlags(Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity);
+        resources->setEnabled(item && caps.execution() && deepResources);
+        materials->setEnabled(item && caps.execution() && features.testFlag(Feature::MaterialSupply));
+        const bool deepSpace=features.testAnyFlags(Feature::WorkfaceCapacity|Feature::SpaceState|
+            Feature::TransportPath|Feature::PhaseOccupancy);
+        links->setEnabled(item && caps.leaf && features.testFlag(Feature::Dependencies));
+        spaces->setEnabled(item && caps.leaf && deepSpace);
+        for(auto *a:{links,spaces})a->setEnabled(item && caps.leaf && ((a==links && features.testFlag(Feature::Dependencies)) ||
+            (a==spaces && features.testAnyFlags(Feature::WorkfaceCapacity|Feature::SpaceState|Feature::TransportPath|Feature::PhaseOccupancy))));
         split->setEnabled(task && resourcesView->property("explicitPool").toBool());
         flow->setEnabled(task && item->childCount() && resourcesView->property("explicitPool").toBool());
         for(auto *a:rows->actions())if(a->objectName().startsWith("locate") && a->objectName()!="locateSource")

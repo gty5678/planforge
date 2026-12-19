@@ -5,6 +5,7 @@
 #include "planforge/project_settings.h"
 #include "planforge/templates.h"
 #include "planforge/text/project_document.h"
+#include "editing_depth.h"
 class QLineEdit;
 class QComboBox;
 class QSpinBox;
@@ -37,6 +38,9 @@ public:
         pf::text::ProjectDocument::SummaryInfo summary;
         const pf::text::ProjectDocument *document=nullptr;
         int provisionalTaskId=0;
+        // Ordinary editing-depth feature set. Defaults to full depth so direct
+        // dialog users keep every page; PflWindow passes the active set.
+        pf::ui::Features features = pf::ui::presetFeatures(pf::ui::EditingDepth::L5);
         // Related-record editors reuse the shared business form in the owning window.
         std::function<bool(QWidget *,const pf::text::ProjectDocument &,const QString &,std::optional<pf::text::Record>,QVector<pf::text::ProjectDocument::Change> &,const QString &,bool)> batchRelated;
         std::function<void(QWidget *,const QString &,const QString &)> locateRelated;
@@ -177,6 +181,7 @@ private:
     bool initialHasActualStart_=false,initialHasActualFinish_=false,initialHasResume_=false;
     QDateTime initialActualStart_,initialActualFinish_,initialResume_;
     QString initialCompleted_,initialRemaining_,initialCrew_;
+    void addCategoryPage(QWidget *page,const QString &title);
     void buildBasicPage();
     void buildDurationPage();
     void buildResourcePage();
@@ -185,6 +190,12 @@ private:
     void buildMaterialPage();
     void buildActualPage();
     void buildResultPage();
+    void applyFeatureVisibility();
+    bool hasFeature(pf::ui::Feature feature) const { return features_.testFlag(feature); }
+    pf::ui::Features features_;
+    QWidget *earliestRow_=nullptr;
+    QPushButton *prerequisiteButton_=nullptr;
+    QLabel *usageSummary_=nullptr;
     void refreshTaskContext();
     void refreshSpaceConditions();
     void refreshSpaceEffects();

@@ -139,6 +139,11 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     busy->hide();
     solver.progress=[this](QString label){state->setText(label);};
     statusBar()->addPermanentWidget(state);
+    editingDepthStatusLabel=new QLabel(this);
+    editingDepthStatusLabel->setObjectName("editingDepthStatus");
+    editingDepthStatusLabel->setTextFormat(Qt::PlainText);
+    editingDepthStatusLabel->setToolTip("切换只改变界面显示，已设置的条件仍参与排程。");
+    statusBar()->addPermanentWidget(editingDepthStatusLabel);
     rows->setObjectName("taskTree");
     resourcesView->setObjectName("resourceTree");
     resourcesView->setHeaderLabels({"编号","名称","类别","容量","技能","启用","备注"});
@@ -316,6 +321,11 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     depth->setObjectName("taskDepth");
     depth->setSpecialValueText("全部层级");
     depth->setPrefix("层级 ");
+    depth->setToolTip("任务树展开层级，独立于编辑深度");
+    auto *depthLabel=new QLabel("任务树层级",bar);
+    depthLabel->setObjectName("taskDepthLabel");
+    depthLabel->setToolTip("任务树展开层级，独立于编辑深度");
+    bar->addWidget(depthLabel);
     bar->addWidget(depth);
     bar->addAction("重新应用当前层级",this,[this]{applyDepth();})->setObjectName("applyDepth");
     connect(depth,&QSpinBox::valueChanged,this,[this]{applyDepth();});
@@ -328,6 +338,9 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     auto *columnsAction=bar->addAction("列设置…",this,[this]{
         if(configureTaskColumns(this,rows,preferenceKey())){
             applyTaskColumns(rows,loadTaskColumns(preferenceKey()));
+            const auto features=editingDepth.features();
+            for(const auto &def:taskColumnDefs())
+                if(!columnVisible(def.logical,features))rows->header()->setSectionHidden(def.logical,true);
         }
     });
     columnsAction->setObjectName("taskColumns");
@@ -525,6 +538,50 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     button->setAccessibleName(solveAction->text());
     button->setObjectName("primary");
     projectBar->addWidget(finishCard);
+    // Editing depth controls: six-tick slider, current mode label, independent custom button.
+    editingDepthLabel=new QLabel("编辑深度",this);
+    editingDepthLabel->setObjectName("editingDepthLabel");
+    editingDepthSlider=new EditingDepthSlider(this);
+    editingDepthSlider->setObjectName("editingDepthSlider");
+    editingDepthCurrent=new QLabel(this);
+    editingDepthCurrent->setObjectName("editingDepthCurrent");
+    editingDepthCurrent->setTextFormat(Qt::PlainText);
+    editingDepthCurrent->setMinimumWidth(150);
+    editingDepthCurrent->setAlignment(Qt::AlignLeft|Qt::AlignVCenter);
+    editingDepthCustomButton=new QToolButton(this);
+    editingDepthCustomButton->setObjectName("editingDepthCustom");
+    editingDepthCustomButton->setText("自定义…");
+    editingDepthCustomButton->setToolTip("从当前预设复制功能集合，按模块调整并单独记忆。");
+    editingDepthCustomButton->setAutoRaise(false);
+    editingDepthCompactButton=new QToolButton(this);
+    editingDepthCompactButton->setObjectName("editingDepthCompact");
+    editingDepthCompactButton->setVisible(false);
+    editingDepthCompactButton->setToolTip("打开六档编辑深度滑条和自定义操作");
+    editingDepthPanel=new QWidget(this);
+    editingDepthPanel->setObjectName("editingDepthPanel");
+    auto *editingLayout=new QHBoxLayout(editingDepthPanel);
+    editingLayout->setContentsMargins(6,0,2,0);
+    editingLayout->setSpacing(4);
+    editingLayout->addWidget(editingDepthLabel);
+    editingLayout->addWidget(editingDepthSlider);
+    editingLayout->addWidget(editingDepthCurrent);
+    editingLayout->addWidget(editingDepthCustomButton);
+    editingLayout->addWidget(editingDepthCompactButton);
+    auto *editingBar=new QToolBar("编辑深度",this);
+    editingBar->setObjectName("editingDepthBar");
+    editingBar->setMovable(false);
+    editingBar->setIconSize(QSize(16,16));
+    auto *editingSpacer=new QWidget(editingBar);
+    editingSpacer->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
+    editingBar->addWidget(editingSpacer);
+    editingBar->addWidget(editingDepthPanel);
+    addToolBarBreak(Qt::TopToolBarArea);
+    addToolBar(Qt::TopToolBarArea,editingBar);
+    connect(editingDepthSlider,&EditingDepthSlider::previewRequested,this,[this](int value){previewEditingDepth(value);});
+    connect(editingDepthSlider,&EditingDepthSlider::commitRequested,this,[this](int value){commitEditingDepth(value);});
+    connect(editingDepthSlider,&EditingDepthSlider::cancelRequested,this,[this]{cancelEditingDepthPreview();});
+    connect(editingDepthCustomButton,&QToolButton::clicked,this,[this]{openEditingDepthCustomDialog();});
+    connect(editingDepthCompactButton,&QToolButton::clicked,this,[this]{openEditingDepthCompactPopup();});
     tool(taskBar,"DEPENDENCIES","relations");
     tool(taskBar,"CONSTRAINTS_OVERVIEW","overview");
     for(auto *view:QList<QTreeWidget *>{rows,resourcesView}){
@@ -631,16 +688,43 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     // View menu switches all eight work areas. Subpages remain reachable inside each work area.
     addView(viewMenu,"任务","tasks","tree")->setObjectName("view_tasks");
     addView(viewMenu,"进度图","charts","gantt")->setObjectName("view_charts");
-    addView(viewMenu,"资源","resources","crew")->setObjectName("view_resources");
-    addView(viewMenu,"工序库","catalog","processes")->setObjectName("view_catalog");
-    addView(viewMenu,"空间与路径","space","workfaces")->setObjectName("view_space");
-    addView(viewMenu,"现场","site","actuals")->setObjectName("view_site");
+    addView(viewMenu,"资源","resources","")->setObjectName("view_resources");
+    addView(viewMenu,"工序库","catalog","")->setObjectName("view_catalog");
+    addView(viewMenu,"空间与路径","space","")->setObjectName("view_space");
+    addView(viewMenu,"现场","site","")->setObjectName("view_site");
     addView(viewMenu,"分析","analysis","report")->setObjectName("view_analysis");
     addView(viewMenu,"PFL 源码","source","editor")->setObjectName("view_source");
     auto *entitySelector=viewMenu->addAction("定位对象…",this,[this]{openEntitySelector();});
     entitySelector->setObjectName("openEntitySelector");
     entitySelector->setShortcut(QKeySequence("Ctrl+Shift+L"));
     entitySelector->setToolTip("按类型、编号或名称定位任务、事件、资源、材料、工序或空间");
+    editingDepthMenu=viewMenu->addMenu("编辑深度");
+    editingDepthMenu->setObjectName("editingDepthMenu");
+    for(const auto &preset:editingDepthPresets()){
+        auto *action=editingDepthMenu->addAction(editingDepthDisplayName(preset.depth),this,
+            [this,value=preset.depth]{commitEditingDepth(int(value));});
+        action->setCheckable(true);
+        action->setObjectName(QString("editingDepthAction_%1").arg(preset.code));
+        action->setToolTip(preset.summary+"\n切换只改变界面显示，已设置的条件仍参与排程。");
+        editingDepthMenuActions.insert(int(preset.depth),action);
+    }
+    editingDepthMenu->addSeparator();
+    auto *customDepthAction=editingDepthMenu->addAction("自定义…",this,[this]{openEditingDepthCustomDialog();});
+    customDepthAction->setCheckable(true);
+    customDepthAction->setObjectName("editingDepthActionCustom");
+    editingDepthMenuActions.insert(-1,customDepthAction);
+    auto *moreSettings=editingDepthMenu->addAction("更多设置…",this,[this]{openMissingModulesDialog();});
+    moreSettings->setObjectName("editingDepthMore");
+    editingDepthMenu->addSeparator();
+    editingDepthSourcePin=editingDepthMenu->addAction("固定 PFL 源码页",this,[this](bool checked){
+        sourcePinnedByUser=checked;
+        saveEditingDepthPreferences();
+        applyEditingDepthUi(false);
+        if(checked) navigate("source","editor");
+    });
+    editingDepthSourcePin->setCheckable(true);
+    editingDepthSourcePin->setObjectName("editingDepthSourcePin");
+    viewMenu->setObjectName("viewMenu");
     auto *compatResources=new QAction("施工资源",this);
     compatResources->setObjectName("view_legacy_resources");
     connect(compatResources,&QAction::triggered,this,[this]{
@@ -740,7 +824,9 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             "独立估算按每有效小时保存综合产量，工日按 8 小时换算。转固定默认采用当前估算，可恢复本次手填值。资源设置和日历独立提交，取消绑定仍保留。\n\n"
             "普通细化可按行填写名称、时长和单位，勾选资源后调整顺序。汇总修改只影响本项，均分工期或同步班组、设备需勾选并预览。\n\n"
             "应用任务修改或单独新增资源后，请查看“排程结果”。显示已过期时，请重新计算。任务摘要随当前勾选更新，新增设备后还需勾选才能绑定。\n\n"
-            "先打开或新建工程。主窗口八个工作区：任务、进度图（横道图/双代号/单代号内部切换）、资源（班组/设备/资源日历/工作区间/材料）、工序库、空间与路径、现场、分析（含只读结果历史）和 PFL 源码；高级工程记录在“工具 → 高级工程记录”。\n\n"
+            "先打开或新建工程。主窗口注册八个工作区：任务、进度图（横道图/双代号/单代号内部切换）、资源（班组/设备/资源日历/工作区间/材料）、工序库、空间与路径、现场、分析（含只读结果历史）和 PFL 源码；高级工程记录在“工具 → 高级工程记录”。\n\n"
+            "工具栏“编辑深度”六档滑条默认 L1 逻辑计划：L0 基础计划（任务、甘特图、基础分析）、L1 逻辑计划、L2 时间计划、L3 资源计划（资源、工序库）、L4 现场计划（空间与路径、现场）、L5 动态计划（实际进度）。切换只改变普通界面入口的显示，不修改 PFL、不重置缩放或任务树展开；已设置的条件仍全部参与排程。PFL 源码在“视图”中按需打开，可在“视图 → 编辑深度”固定。滑块拖动只预览，松开一次应用，Esc 或失活取消。“自定义…”可按模块勾选并单独记忆。\n\n"
+            "任务表右侧“任务树层级”只控制任务树展开深度，与“编辑深度”相互独立。低档隐藏的高级字段仍保留在工程中，改任务名称不会影响它们。\n\n"
             "任务表默认显示"+names.join("、")+"。点击表头排序，编号按事件、任务分组后按数字排序。列设置可显示计划顺序，恢复默认会重置顺序、可见性和宽度。工期按工日（480 分钟）/自然日（1440 分钟）/小时/分钟显示；工程量模式读取领域公式，汇总、未记录和未计算不推断。\n\n"
             "任务属性按分类页签组织：“应用”提交到内存并保持窗口，“应用并关闭”成功后关闭，“取消”丢弃未应用修改，只有“保存”写盘；跨分类修改为一次事务、一次撤销。列表管理器逐项提交，关闭前提示已保留修改或未提交草稿。\n\n"
             "图表中双击唯一命中的任务打开属性；右键可定位任务树、打开属性、查看前后置、排程原因、关联资源或定位 PFL 源码；重叠节点不猜测。任务树右键可定位三种图表并保留缩放。“视图 → 定位对象…”（Ctrl+Shift+L）按类型和编号/名称统一定位对象。\n\n"
@@ -837,5 +923,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     // initialize defaults
     setActiveState("tasks","tree");
     applyTaskColumnPrefs();
+    updateProjectUsageSummary();
+    applyEditingDepthUi(false);
 }
 }

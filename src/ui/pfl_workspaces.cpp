@@ -828,12 +828,28 @@ void PflWindow::setActiveState(const QString &page,const QString &subpage){
 
 void PflWindow::navigate(const QString &page,const QString &subpage){
     if(!outerPages.contains(page))return;
+    const Features features=editingDepth.features();
     auto want=subpage;
+    if(want.isEmpty())want=defaultSubpage(page,features);
     if(want.isEmpty()){
         static const QHash<QString,QString> defaults{
             {"tasks","tree"},{"charts","gantt"},{"resources","crew"},{"catalog","processes"},
             {"space","workfaces"},{"site","actuals"},{"analysis","report"},{"source","editor"}};
         want=defaults.value(page);
+    }
+    // Ordinary entries stay hidden, while explicit navigation (summary links,
+    // object locator, View menu on-demand opening) may temporarily reveal the
+    // target page without changing the applied editing depth or preferences.
+    {
+        QSignalBlocker outerVisibility(tabs);
+        for(auto it=outerPages.cbegin();it!=outerPages.cend();++it){
+            const int index=tabs->indexOf(it.value());
+            if(index<0)continue;
+            bool visible=workspaceVisible(it.key(),features);
+            if(it.key()=="source")visible=sourcePinnedByUser || page=="source";
+            else if(it.key()==page)visible=true;
+            tabs->setTabVisible(index,visible);
+        }
     }
     QSignalBlocker outerBlock(tabs);
     tabs->setCurrentWidget(outerPages.value(page));

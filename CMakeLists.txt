@@ -47,7 +47,7 @@ if(PLANFORGE_BUILD_GUI)
   add_library(planforge_charts src/charts/chart_data.cpp src/charts/chart_view.cpp src/charts/gantt_widget.cpp src/charts/network_widget.cpp src/charts/png_export.cpp)
   target_include_directories(planforge_charts PUBLIC src)
   target_link_libraries(planforge_charts PUBLIC planforge_model Qt6::Widgets PRIVATE ${PLANFORGE_ZLIB_TARGET})
-  add_library(planforge_task_form src/ui/task_dialog.cpp src/ui/appearance.cpp src/ui/task_tree.cpp src/ui/icons.cpp)
+  add_library(planforge_task_form src/ui/task_dialog.cpp src/ui/appearance.cpp src/ui/task_tree.cpp src/ui/icons.cpp src/ui/editing_depth.cpp)
   qt_add_resources(planforge_task_form planforge_assets PREFIX "/planforge" BASE assets FILES assets/planforge_icon.png)
   target_link_libraries(planforge_task_form PUBLIC planforge_model planforge_document Qt6::Widgets)
   add_library(planforge_pfl_ui
@@ -55,7 +55,8 @@ if(PLANFORGE_BUILD_GUI)
     src/ui/pfl_window.cpp src/ui/pfl_window_p.h src/ui/pfl_layout.cpp src/ui/pfl_actions.cpp src/ui/pfl_source_editor.cpp src/ui/pfl_tools.cpp src/ui/pfl_search.cpp src/ui/pfl_diff_view.cpp src/ui/pfl_results.cpp src/ui/pfl_solver_process.cpp src/ui/pfl_cli_process.cpp
     src/ui/pfl_compare_dialog.cpp src/ui/pfl_comparison.cpp
     src/ui/pfl_calendar.cpp src/ui/pfl_history.cpp src/ui/pfl_forms.cpp src/ui/pfl_managers.cpp src/ui/pfl_catalog.cpp src/ui/pfl_relations.cpp
-    src/ui/pfl_display.cpp src/ui/pfl_workspaces.cpp src/ui/pfl_navigation.cpp)
+    src/ui/pfl_display.cpp src/ui/pfl_workspaces.cpp src/ui/pfl_navigation.cpp
+    src/ui/pfl_editing_depth.cpp src/ui/editing_depth_slider.cpp src/ui/editing_depth.h src/ui/editing_depth_slider.h)
   qt_add_resources(planforge_pfl_ui pfl_help PREFIX "/pfl" FILES docs/LANGUAGE_SPEC.md examples/README.md
     examples/progressive-03.pfl examples/progressive-04.pfl examples/progressive-05.pfl
     examples/progressive-05-alt.pfl examples/progressive-05-refined.pfl

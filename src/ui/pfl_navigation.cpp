@@ -614,6 +614,11 @@ void PflWindow::resourceRelatedDialog(const QString &resourceId){
 
 void PflWindow::applyTaskColumnPrefs(){
     applyTaskColumns(rows,loadTaskColumns(preferenceKey()));
+    if(rows && rows->header()){
+        const auto features=editingDepth.features();
+        for(const auto &def:taskColumnDefs())
+            if(!columnVisible(def.logical,features))rows->header()->setSectionHidden(def.logical,true);
+    }
 }
 
 bool PflWindow::eventFilter(QObject *watched,QEvent *event){

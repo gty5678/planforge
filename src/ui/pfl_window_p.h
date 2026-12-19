@@ -1,5 +1,8 @@
 #pragma once
 #include "pfl_window.h"
+#include "editing_depth.h"
+#include "editing_depth_slider.h"
+#include "pfl_display.h"
 #include "pfl_source_editor.h"
 #include "pfl_charts.h"
 #include "pfl_display.h"
@@ -14,10 +17,13 @@
 #include <QCloseEvent>
 #include <QFileSystemWatcher>
 #include <QHash>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QSpinBox>
+#include <QToolButton>
+#include <QMenu>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTabWidget>
@@ -85,8 +91,14 @@ public:
     QString currentSubpageId() const {return activeSubpage;}
     bool openEntitySelector();
     bool locateTaskInChart(int id,const QString &chartSubpage="gantt");
+    // Editing depth: controls only ordinary GUI entry visibility.
+    EditingDepth currentEditingDepth() const {return editingDepth.custom?editingDepth.lastPreset:editingDepth.applied;}
+    bool editingDepthIsCustom() const {return editingDepth.custom;}
+    Features editingDepthFeatures() const {return editingDepth.features();}
+    void applyEditingDepthPreset(EditingDepth depth);
 protected:
     bool eventFilter(QObject *watched,QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 private:
     text::ProjectDocument doc;
     SourceEditor *source=new SourceEditor(doc);
@@ -185,6 +197,33 @@ private:
     QString preferenceKey() const;
     void applyTaskColumnPrefs();
     void applyDepth();
+    // Editing depth subsystem
+    EditingDepthState editingDepth;
+    bool applyingEditingDepth=false;
+    bool sourcePinnedByUser=false;
+    bool editingDepthCustomDefined=false;
+    QString projectUsageSummary;
+    QWidget *editingDepthPanel=nullptr;
+    QLabel *editingDepthLabel=nullptr,*editingDepthCurrent=nullptr,*editingDepthStatusLabel=nullptr;
+    EditingDepthSlider *editingDepthSlider=nullptr;
+    QToolButton *editingDepthCustomButton=nullptr,*editingDepthCompactButton=nullptr;
+    QMenu *editingDepthMenu=nullptr;
+    QHash<int,QAction *> editingDepthMenuActions;
+    QAction *editingDepthSourcePin=nullptr;
+    void loadEditingDepthPreferences(const QString &key,bool useCurrentWhenEmpty=false);
+    void saveEditingDepthPreferences();
+    void saveEditingDepthTo(const QString &key);
+    void applyEditingDepthUi(bool persist=false);
+    void updateEditingDepthWidgets();
+    void updateProjectUsageSummary();
+    void previewEditingDepth(int value);
+    void commitEditingDepth(int value);
+    void cancelEditingDepthPreview();
+    void openEditingDepthCustomDialog();
+    void openEditingDepthCompactPopup();
+    void openMissingModulesDialog(Feature context=Feature::None);
+    QString editingDepthCurrentText() const;
+    Features activeFeatures() const {return editingDepth.features();}
     void updateActions();
     void filterIntervals();
     bool ok(const QVector<text::Diagnostic> &errors);
@@ -205,6 +244,6 @@ private:
     void showTaskScheduleReason(int id);
     void resourceRelatedDialog(const QString &resourceId);
     void openAdvancedRecords();
-    void closeEvent(QCloseEvent *e) override {if(leave()){if(!path.isEmpty())persistTaskColumns(rows,preferenceKey());setPending(false);source->sync(true);solver.cancel();e->accept();}else e->ignore();}
+    void closeEvent(QCloseEvent *e) override {if(leave()){if(!path.isEmpty()){auto saved=loadTaskColumns(preferenceKey());for(const auto &def:taskColumnDefs())if(!columnVisible(def.logical,editingDepth.features()))rows->header()->setSectionHidden(def.logical,!saved.visible.contains(def.key));persistTaskColumns(rows,preferenceKey());}setPending(false);source->sync(true);solver.cancel();e->accept();}else e->ignore();}
 };
 }
