@@ -175,13 +175,15 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     productivity_=new QLineEdit;productivity_->setObjectName("taskProductivity");productivity_->setPlaceholderText("如 1.5");productivity_->setMaxLength(64);
     if(production.unitsPerCrewHour>0)productivity_->setText(QString::number(production.unitsPerCrewHour,'g',17));
     efficiency_=new QDoubleSpinBox;efficiency_->setObjectName("taskEfficiency");efficiency_->setDecimals(6);efficiency_->setRange(0.0001,1.0);efficiency_->setSingleStep(0.05);
-    if(production.mode==pf::DurationMode::Estimate && production.efficiency!=efficiency_->value()){
-        // Keep source precision when opening an existing estimate.
+    if(pf::usesProduction(production.mode) && production.efficiency>0){
+        efficiency_->setMinimum(std::min(0.0001,production.efficiency));
+        efficiency_->setValue(production.efficiency);
         for(int precision=7;precision<=17 && efficiency_->value()!=production.efficiency;++precision){
             efficiency_->setDecimals(precision);
             efficiency_->setMinimum(std::min(0.0001,production.efficiency));
             efficiency_->setValue(production.efficiency);
         }
+        if(efficiency_->value()!=production.efficiency)materialized_.efficiency=production.efficiency;
     }
     efficiency_->setValue(production.efficiency>0 && production.efficiency<=1?production.efficiency:1.0);
     efficiency_->setToolTip("0 < 效率 ≤ 1，1 表示满效率");
@@ -372,7 +374,10 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
 
     for(auto *edit:QList<QLineEdit *>{quantity_,unit_,productivity_})
         connect(edit,&QLineEdit::textChanged,this,[this]{updateProduction();});
-    connect(efficiency_,&QDoubleSpinBox::valueChanged,this,[this]{updateProduction();});
+    connect(duration_,&QDoubleSpinBox::valueChanged,this,[this]{materialized_.duration.reset();});
+    connect(productivity_,&QLineEdit::textChanged,this,[this]{materialized_.productivity.reset();});
+    connect(trade_,&QComboBox::currentTextChanged,this,[this]{materialized_.trade.clear();});
+    connect(efficiency_,&QDoubleSpinBox::valueChanged,this,[this]{materialized_.efficiency.reset();updateProduction();});
     connect(period_,&QComboBox::currentIndexChanged,this,[this](int index){
         Q_UNUSED(index);
         if(rebuildingMode_)return;
@@ -2949,6 +2954,12 @@ pf::Activity TaskDialog::task() const {
         if(traffic_->value()!=initialTraffic_)t.trafficReduction=traffic_->value();
     }else{
         t.trafficReduction=original_.trafficReduction;
+    }
+    if(materialized_.duration)t.durationMinutes=*materialized_.duration;
+    if(!materialized_.trade.isEmpty())t.trade=materialized_.trade;
+    if(pf::usesProduction(t.production.mode)){
+        if(materialized_.productivity)t.production.unitsPerCrewHour=*materialized_.productivity;
+        if(materialized_.efficiency)t.production.efficiency=*materialized_.efficiency;
     }
     return t;
 }

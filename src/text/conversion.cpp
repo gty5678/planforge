@@ -337,7 +337,7 @@ void convert(const Document &records,ParseResult &out,Location root){
     QMap<int,Activity> tasks;
     QMap<int,Resource> resources;
     QMap<int,Material> materials;
-    QMap<int,Location> actualAt;
+    QMap<int,Location> actualAt,methodAtActual;
     QSet<int> summaries,used;
     QSet<QString> seen;
     Location siteAt=root;
@@ -478,7 +478,9 @@ void convert(const Document &records,ParseResult &out,Location root){
             if(v.occupancy==OccupancyMode::UntilReleaseEvent)v.releaseEventId=r.id("release","EV");
             if(m.availableResources)a.requirements.append(v.requirement());else a.resources.append(v);
         }else if(s=="ACTUALS"){
-            unique(r);auto &a=tasks[leaf()];actualAt[a.id]=r.row.at;actual(r,a.execution);
+            unique(r);auto &a=tasks[leaf()];actualAt[a.id]=r.row.at;
+            methodAtActual[a.id]=r.has("actual_method")?r.row.fields.value("actual_method").at:r.row.at;
+            actual(r,a.execution);
             if(r.has("actual_method")){
                 a.actualMethod=r.id("actual_method","XM");
                 require(a.methods.contains(a.actualMethod) && a.execution.actualStart.isValid(),"实际方式无效");
@@ -553,8 +555,10 @@ void convert(const Document &records,ParseResult &out,Location root){
                 }
             }
             if(a.methods.size()==1)errors.append({methodAt[a.id],"PFL500","施工方式至少两项"});
-            if(!a.methods.isEmpty() && a.execution.actualStart.isValid())
-                require(a.actualMethod && (a.selection.policy!=ModePolicy::Locked || a.selection.method==a.actualMethod),"actual_method 缺失或与锁定冲突");
+            if(!a.methods.isEmpty() && a.execution.actualStart.isValid() &&
+               (!a.actualMethod || (a.selection.policy==ModePolicy::Locked && a.selection.method!=a.actualMethod)))
+                errors.append({methodAtActual.value(a.id,input.locations[a.id]),"PFL500",
+                    a.actualMethod?"actual_method 与锁定冲突":"实绩缺少 actual_method"});
             a.execution.validate(boundary);forecastMinutes(a);
             std::sort(a.requirements.begin(),a.requirements.end(),[](auto &x,auto &y){return x.resourceId<y.resourceId;});
             std::sort(a.resources.begin(),a.resources.end(),[](auto &x,auto &y){return x.id<y.id;});

@@ -428,6 +428,43 @@ void PflWindow::choose(bool create){
     if(create && !selected.isEmpty() && QFileInfo(selected).suffix().isEmpty())selected+=".pfl";
     if(!selected.isEmpty() && leave())load(selected,create);
 }
+static QStringList inheritedChanges(const text::Input &before,const text::Input &after,int id){
+    QStringList changes;
+    auto findTask=[id](const text::Input &input)->const Activity *{
+        for(const auto &a:input.model.tasks)if(a.id==id)return &a;
+        return nullptr;
+    };
+    auto *old=findTask(before),*now=findTask(after);
+    if(!old || !now || old->methods.isEmpty() || now->methods.isEmpty())return changes;
+    auto pool=[](const text::Input &input){
+        QMap<int,Resource> resources;
+        if(input.model.availableResources)
+            for(const auto &r:*input.model.availableResources)resources.insert(r.id,r);
+        return resources;
+    };
+    const auto prior=pool(before),next=pool(after);
+    for(auto it=now->methods.cbegin();it!=now->methods.cend();++it){
+        const int method=it.key();
+        if(!old->methods.contains(method))continue;
+        const auto a=effectiveActivity(*old,method,prior),b=effectiveActivity(*now,method,next);
+        const auto &v=it.value(),&previous=old->methods.constFind(method).value();
+        QStringList fields;
+        auto compare=[&](QString label,QString from,QString to){
+            if(from!=to)fields<<label+" "+from+" → "+to;
+        };
+        auto number=[](double n){return QString::number(n,'g',17);};
+        if(!previous.duration && !v.duration && b.production.mode==DurationMode::Fixed)
+            compare("工期（分钟）",QString::number(a.durationMinutes),QString::number(b.durationMinutes));
+        if(previous.trade.isEmpty() && v.trade.isEmpty())compare("工种",a.trade,b.trade);
+        if(usesProduction(b.production.mode)){
+            if(!previous.productivity && !v.productivity)compare("小时产量",number(a.production.unitsPerCrewHour),number(b.production.unitsPerCrewHour));
+            if(!previous.efficiency && !v.efficiency)compare("效率",number(a.production.efficiency),number(b.production.efficiency));
+        }
+        if(!fields.isEmpty())changes<<QString("XM%1 ").arg(method)+v.name+"  "+fields.join("、");
+    }
+    return changes;
+}
+
 void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool overlay){
     if((activePage!="tasks" && !overlay) || editing)return;
     const auto target=activePage=="tasks" && rows->currentItem()?rows->currentItem()->data(0,Qt::UserRole):QVariant();
@@ -666,10 +703,13 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             dialog.focusError(errors.first());
             return false;
         }
-        if(!task.methods.isEmpty() && (task.durationMinutes!=edited.durationMinutes || task.trade!=edited.trade ||
-           task.production.efficiency!=edited.production.efficiency || task.production.unitsPerCrewHour!=edited.production.unitsPerCrewHour)){
-            QMessageBox preview(QMessageBox::Question,"施工方式继承变更","未覆盖的施工方式将采用新的共同工期、产量、效率或工种。请确认差异。",
+        const auto before=doc.snapshot(),after=draft.snapshot();
+        const auto changes=before && after?inheritedChanges(*before,*after,id):QStringList{};
+        if(!changes.isEmpty()){
+            QMessageBox preview(QMessageBox::Question,"施工方式继承变更","以下方式将继承新的共同参数：\n"+changes.join("\n"),
                                 QMessageBox::Ok|QMessageBox::Cancel,&dialog);
+            preview.setTextFormat(Qt::PlainText);
+            preview.setDefaultButton(QMessageBox::Cancel);
             previewDiff(preview,doc.bytes(),draft.bytes());
             if(preview.exec()!=QMessageBox::Ok || !valid())return false;
         }

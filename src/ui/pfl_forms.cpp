@@ -629,19 +629,15 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
                 f.setRowVisible(noisy,showDuration);
                 f.setRowVisible(duration,showDuration);
             };
-            QObject::connect(typeChoice.box,&QComboBox::currentIndexChanged,&f,[&f,calendarChoice,currentStepType,syncStepFields]{
-                if(currentStepType()=="wait"){
-                    const int elapsed=calendarChoice.box->findData("elapsed");
-                    if(calendarChoice.box->currentIndex()!=elapsed){
-                        QSignalBlocker block(calendarChoice.box);
-                        calendarChoice.box->setCurrentIndex(elapsed);
-                    }
-                }
+            // The hidden calendar remains the non-wait draft. Only a new wait
+            // or an explicit conversion to wait gets the elapsed default.
+            const bool wasWait=original && value(*original,"type")=="wait";
+            QObject::connect(typeChoice.box,&QComboBox::currentIndexChanged,&f,[&f,syncStepFields]{
                 syncStepFields();
                 f.adjustSize();
             });
-            f.addCollector([&r,currentStepType]{
-                if(currentStepType()=="wait")put(r,"calendar","elapsed");
+            f.addCollector([&r,currentStepType,wasWait]{
+                if(currentStepType()=="wait" && !wasWait)put(r,"calendar","elapsed");
             });
             syncStepFields();
         }

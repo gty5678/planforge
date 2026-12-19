@@ -99,9 +99,9 @@ void TaskDialog::buildMethods(){
 void TaskDialog::refreshMethods(){
     using pf::ui::Feature;
     const bool enabled=hasFeature(Feature::ExecutionModes);
-    const bool quantity=mode_->currentData()=="quantity";
+    const bool quantity=modeSelection_=="quantity";
     const bool applicable=!summary_ && (type_->currentData()=="work" || type_->currentData()=="logistics") &&
-                          (quantity || mode_->currentData()=="fixed");
+                          (quantity || modeSelection_=="fixed");
     const int count=methods_->rowCount();
     form_->setRowVisible(methodToggle_,count || (enabled && applicable));
     form_->setRowVisible(methodPanel_,count && expandedMethods_);
@@ -115,7 +115,7 @@ void TaskDialog::refreshMethods(){
     equipmentButton_->setToolTip(available?"选择专属设备或移入共同设备":"请先在资源计划中创建设备");
     methods_->setColumnHidden(1,quantity);
     for(int i:{2,3})methods_->setColumnHidden(i,!quantity || !hasFeature(Feature::CrewProductivity));
-    methods_->setColumnHidden(4,!hasFeature(Feature::Crew) || (!quantity && crewPolicy_->currentIndex()!=int(Activity::CrewPolicy::Shared)));
+    methods_->setColumnHidden(4,!hasFeature(Feature::Crew) || (!quantity && crewPolicy_->currentData()!="shared"));
     methods_->setColumnHidden(5,!equipment);
     QSignalBlocker table(methods_),target(methodTarget_);
     auto selected=methodTarget_->currentData().toString();
@@ -216,11 +216,40 @@ void TaskDialog::removeMethod(){
            (!value(3).isEmpty() && !(value(3).toDouble()>0 && value(3).toDouble()<=1))){
             QMessageBox::warning(this,"参数无效","请检查工期、产量和效率。");return;
         }
-        if(QMessageBox::question(this,"转为普通任务",QString("保留 %1 %2，工期（分钟）%3、小时产量 %4、效率 %5、工种 %6（空白继承），将 %7 转为共同设备。")
-            .arg(key(id),value(0),value(1),value(2),value(3),value(4),value(5)))!=QMessageBox::Yes)return;
+        ExecutionMode retained;
+        if(!value(1).isEmpty())retained.duration=value(1).toInt();
+        if(!value(2).isEmpty())retained.productivity=value(2).toDouble();
+        if(!value(3).isEmpty())retained.efficiency=value(3).toDouble();
+        retained.trade=value(4);
+        retained.requirements=equipmentByMethod_.value(id);
+        auto common=task();
+        common.resources.clear();common.requirements.clear();
+        for(int rid:resourceIds())common.requirements.append(ResourceRequirement{rid});
+        common.methods[id]=retained;
+        QMap<int,Resource> pool;
+        for(const auto &r:options_.resources)pool.insert(r.id,r);
+        Activity resolved;
+        try{
+            resolved=effectiveActivity(common,id,pool);
+        }catch(const std::exception &e){
+            QMessageBox::warning(this,"无法转为普通任务",QString::fromUtf8(e.what()));return;
+        }
+        const auto parameters=usesProduction(resolved.production.mode)
+            ?QString("小时产量 %1、效率 %2").arg(number(resolved.production.unitsPerCrewHour),number(resolved.production.efficiency))
+            :QString("工期 %1 分钟").arg(resolved.durationMinutes);
+        QString preview=QString("保留 %1 %2，%3，工种 %4。").arg(key(id),value(0),parameters,resolved.trade);
+        if(!value(5).isEmpty())preview+=QString("将 %1 转为共同设备。").arg(value(5));
+        if(QMessageBox::question(this,"转为普通任务",preview)!=QMessageBox::Yes)return;
         if(!value(1).isEmpty()){durationUnit_->setCurrentIndex(durationUnit_->findData(1));duration_->setValue(value(1).toInt());}
         if(!value(2).isEmpty()){period_->setCurrentIndex(0);productivity_->setText(value(2));}
-        if(!value(3).isEmpty())efficiency_->setValue(value(3).toDouble());
+        if(retained.efficiency){
+            for(int digits=efficiency_->decimals();digits<=17;++digits){
+                efficiency_->setDecimals(digits);
+                efficiency_->setMinimum(std::min(0.0001,*retained.efficiency));
+                efficiency_->setValue(*retained.efficiency);
+                if(efficiency_->value()==*retained.efficiency)break;
+            }
+        }
         if(!value(4).isEmpty())trade_->setCurrentText(value(4));
         for(const auto &q:equipmentByMethod_.value(id))for(int i=0;i<resources_->count();++i){
             auto *item=resources_->item(i);
@@ -228,6 +257,7 @@ void TaskDialog::removeMethod(){
             reqDemand_[q.resourceId]=number(q.demand);reqOccupancy_[q.resourceId]=q.occupancy;
             item->setCheckState(Qt::Checked);
         }
+        materialized_=retained;
         methods_->setRowCount(0);expandedMethods_=false;
     }else methods_->removeRow(row);
     methodsChanged_=true;refreshMethods();

@@ -91,6 +91,8 @@ private:
     QPushButton *methodToggle_=nullptr,*equipmentButton_=nullptr;
     QWidget *methodPanel_=nullptr;
     QComboBox *methodPolicy_=nullptr,*methodTarget_=nullptr,*actualMethod_=nullptr;
+    // Exact overrides survive filtered fields until the user edits them.
+    pf::ExecutionMode materialized_;
     bool methodsChanged_=false,expandedMethods_=false;
     pf::Activity original_;
     Options options_;

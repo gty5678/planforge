@@ -145,6 +145,30 @@ void sameAfterRename(const Input &original,Input renamed,Symbol symbol,int next)
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void actualMethodLocation(){
+        for(bool occupancy:{false,true}){
+            auto raw=sample("07-task-modes").replace("\r\n","\n").trimmed()+"\n\n[ACTUALS]\nT1 status=in_progress start=2026-12-07T08:00 remaining_minutes=10";
+            raw+=occupancy?"\n\n[ACTUAL_OCCUPANCY]\nT1 E1":"\n\n[ACTUAL_WORK]\nT1";
+            raw+=" start=2026-12-07T08:00 finish=2026-12-07T08:05\n";
+            auto p=parse(raw);
+            QVERIFY(!p.input);
+            const auto error=p.diagnostics.first();
+            QCOMPARE(error.at.section,QString("ACTUALS"));QCOMPARE(error.at.line,33);
+            QVERIFY(error.message.contains("actual_method"));
+            raw.replace("remaining_minutes=10","remaining_minutes=10 actual_method=XM1");
+            auto locked=raw;
+            p=parse(locked.replace("policy=auto","policy=locked method=XM2"));
+            QVERIFY(!p.input);QCOMPARE(p.diagnostics.first().at.line,33);
+            QVERIFY(p.diagnostics.first().at.column>1);
+            auto bad=raw;
+            p=parse(bad.replace("08:05","08:00"));
+            QVERIFY(!p.input);QCOMPARE(p.diagnostics.first().at.line,36);
+            raw.replace("[PROJECT]\n","[PROJECT]\ndata_date=2026-12-08\n");
+            p=parse(raw);QVERIFY2(p.input,qPrintable(p.diagnostics.value(0).message));
+            auto result=solve(*p.input);
+            QCOMPARE(result.methods.value(1),1);QCOMPARE(result.remainingMinutes.value(1),10);
+        }
+    }
     void methodSearch(){
         auto raw=sample("07-task-modes");
         auto input=parse(raw).input.value();

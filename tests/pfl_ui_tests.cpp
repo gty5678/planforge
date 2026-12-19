@@ -399,6 +399,190 @@ private slots:
         auto occupancy=result["occupancy"].toObject()["1"].toObject();
         QVERIFY(occupancy.contains("2"));QVERIFY(!occupancy.contains("1"));
     }
+    void methodInheritance(){
+        using namespace pf::ui;
+        for(int scenario:{0,1,2}){
+            ProgressiveWindow p;
+            QByteArray raw=R"([FORMAT]
+version=1
+[PROJECT]
+start=2026-12-07T08:00
+[TASKS]
+T1 name="wall" duration=6h crew_required=false
+[EXECUTION_MODES]
+XM1 task=T1 name="first"
+XM2 task=T1 name="second" duration=4h
+)";
+            if(scenario==2)raw.replace("first\"","first\" duration=6h");
+            QVERIFY(p.open(raw));auto &w=p.window;
+            w.applyEditingDepthPreset(EditingDepth::L3);
+            w.applyEditingDepthPreset(EditingDepth::L2);
+            const auto rev=w.documentRevision();const auto undo=w.undoDepth();
+            auto *tree=w.findChild<QTreeWidget *>("taskTree");
+            tree->setCurrentItem(tree->findItems("T1",Qt::MatchExactly).first());
+            int previews=0;
+            {
+                ModalSteps steps("继承预览",[&](QDialog *d){
+                    if(auto *box=qobject_cast<QMessageBox *>(d)){
+                        if(scenario || box->windowTitle()!="施工方式继承变更" || ++previews>2 ||
+                           !box->text().contains("XM1") || !box->text().contains("360 → 120") || box->text().contains("XM2")){
+                            steps.fail(box->text());return;
+                        }
+                        box->button(previews==1?QMessageBox::Cancel:QMessageBox::Ok)->click();return;
+                    }
+                    auto *save=d->findChild<QPushButton *>("saveTask");
+                    if(!save){steps.fail(d->windowTitle());return;}
+                    auto *duration=d->findChild<QDoubleSpinBox *>("durationValue");
+                    if(scenario==1)d->findChild<QLineEdit *>("taskName")->setText("renamed");
+                    else duration->setValue(2);
+                    save->click();
+                    if(scenario || !d->isVisible())return;
+                    QCOMPARE(w.documentBytes(),raw);QCOMPARE(w.documentRevision(),rev);QCOMPARE(w.undoDepth(),undo);
+                    QCOMPARE(duration->value(),2.);
+                    d->findChild<QTabWidget *>("taskCategories")->setCurrentIndex(1);
+                    d->findChild<QPushButton *>("executionModes")->click();
+                    QCoreApplication::processEvents();
+                    auto *table=d->findChild<QTableWidget *>("methodTable");
+                    if(!table->isVisible() || d->focusWidget()!=table){steps.fail("方式表格未获得焦点");return;}
+                    save->click();
+                });
+                w.findChild<QAction *>("editTaskAction")->trigger();
+            }
+            QCOMPARE(previews,scenario?0:2);
+            QCOMPARE(w.currentEditingDepth(),EditingDepth::L2);
+            QCOMPARE(w.undoDepth(),undo+1);
+            auto saved=w.documentBytes();
+            if(scenario==1)QVERIFY(saved.contains("renamed"));
+            auto result=pf::text::solve(pf::text::parse(saved).input.value());
+            QCOMPARE(result.methods.value(1),scenario?2:1);
+            QCOMPARE(result.forecast.value(1).finish.time(),QTime(scenario?12:10,0));
+            p.trigger("保存");QCOMPARE(readFileBytes(p.path),saved);
+            ProjectDocument reopened;QVERIFY(reopened.open(p.path).empty());QCOMPARE(reopened.bytes(),saved);
+            if(!scenario){
+                QSignalSpy done(&w,SIGNAL(scheduleFinished()));
+                p.trigger("计算排程");QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
+                QVERIFY(w.currentResultSignature()["complete"].toBool());
+            }
+            p.trigger("撤销");QCOMPARE(w.documentBytes(),raw);
+            auto original=pf::text::solve(pf::text::parse(raw).input.value());
+            QCOMPARE(original.methods.value(1),2);QCOMPARE(original.forecast.value(1).finish.time(),QTime(12,0));
+        }
+    }
+    void methodMaterialization(){
+        using namespace pf::ui;
+        for(bool quantity:{false,true}){
+            ProgressiveSettings settings;
+            auto path=settings.dir.filePath("convert.pfl");
+            QByteArray raw=R"([FORMAT]
+version=1
+[PROJECT]
+start=2026-12-07T08:00
+[RESOURCES]
+C1 type=crew name="A" skills=A
+C2 type=crew name="B" skills=B
+E3 type=equipment name="common"
+E4 type=equipment name="extra"
+[TASKS]
+T1 name="wall" trade=A mode=fixed duration=6h crew_required=true
+[REQUIREMENTS]
+T1 E3 demand=1 occupancy=productive
+[EXECUTION_MODES]
+XM1 task=T1 name="first"
+XM2 task=T1 name="second" trade=B
+[MODE_REQUIREMENTS]
+XM2 E4 demand=1 occupancy=productive
+)";
+            if(quantity){
+                raw.replace("mode=fixed duration=6h crew_required=true","mode=quantity quantity=1 unit=m2 productivity=100000 efficiency=0.0001");
+                raw.replace("trade=B","efficiency=0.00005");
+            }
+            ProjectDocument doc;
+            QVERIFY(ProjectDocument::writeNewFile(path,raw).empty());
+            auto errors=doc.open(path);QVERIFY2(errors.empty(),qPrintable(errors.value(0).message));
+            auto control=pf::text::solve(*doc.snapshot());
+            QCOMPARE(control.crewAssignments.value(1),1);
+            if(quantity)QCOMPARE(control.remainingMinutes.value(1),6);
+            TaskDialog::Options options;options.dayStart=QTime(8,0);options.document=&doc;
+            options.resources=*doc.snapshot()->model.availableResources;
+            options.features=quantity?presetFeatures(EditingDepth::L3):moduleFeatures({"executionModes"});
+            TaskDialog d(options,doc.snapshot()->model.tasks.first());
+            d.findChild<QPushButton *>("executionModes")->click();
+            auto *grid=d.findChild<QTableWidget *>("methodTable");
+            grid->selectRow(0);
+            QPushButton *remove=nullptr;
+            for(auto *b:d.findChildren<QPushButton *>())if(b->text()=="删除 / 转普通任务")remove=b;
+            QVERIFY(remove);
+            int prompts=0;
+            ModalSteps confirm("转换",[&](QDialog *dialog){
+                auto *box=qobject_cast<QMessageBox *>(dialog);
+                if(!box || !box->button(QMessageBox::Yes)){confirm.fail(dialog->windowTitle());return;}
+                const auto expected=quantity?"效率 "+QString::number(0.00005,'g',17):QString("工种 B");
+                if(!box->text().contains(expected)){confirm.fail(box->text());return;}
+                box->button(++prompts==1?QMessageBox::No:QMessageBox::Yes)->click();
+            });
+            const auto rev=doc.revision();const auto undo=doc.undoDepth();
+            remove->click();QCOMPARE(grid->rowCount(),2);
+            QCOMPARE(doc.bytes(),raw);QCOMPARE(doc.revision(),rev);QCOMPARE(doc.undoDepth(),undo);
+            remove->click();QCOMPARE(grid->rowCount(),0);
+            errors=doc.editTask(d.task(),d.resourceIds(),false,false,false,[&](const auto &rows){return d.relatedPlan(rows,"T1");});
+            QVERIFY2(errors.empty(),qPrintable(errors.value(0).message));
+            QCOMPARE(doc.revision(),rev+1);QCOMPARE(doc.undoDepth(),undo+1);
+            const auto saved=doc.bytes();
+            QVERIFY(doc.undo());QCOMPARE(doc.bytes(),raw);
+            QVERIFY(doc.redo());QCOMPARE(doc.bytes(),saved);
+            QVERIFY(doc.save().empty());
+            ProjectDocument reopened;QVERIFY(reopened.open(path).empty());QCOMPARE(reopened.bytes(),saved);
+            const auto input=reopened.snapshot();const auto a=input->model.tasks.first();
+            QVERIFY(a.methods.isEmpty());QCOMPARE(a.requirements.size(),2);
+            QCOMPARE(a.requirements.first().resourceId,3);QCOMPARE(a.requirements.last().resourceId,4);
+            auto result=pf::text::solve(*input);
+            QVERIFY(result.isComplete());
+            if(quantity){
+                QCOMPARE(a.production.efficiency,0.00005);QCOMPARE(result.remainingMinutes.value(1),12);
+            }else{
+                QCOMPARE(a.trade,QString("B"));QCOMPARE(result.crewAssignments.value(1),2);
+            }
+        }
+    }
+    void stepCalendarDraft(){
+        using namespace pf::ui;
+        using namespace pf::ui::forms;
+        for(int scenario:{0,1,2}){
+            QTemporaryDir dir;
+            auto path=dir.filePath("calendar.pfl");
+            QByteArray raw="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-04T15:00\n"
+                "[RESOURCES]\nC1 type=crew name=\"crew\" skills=杂工\n[PROCESSES]\n1 name=\"P\"\n"
+                "[WORK_STEPS]\n1 process=1 name=\"old\" type=work calendar=working duration_minutes=180\n";
+            if(scenario==1)raw.replace("type=work","type=wait");
+            ProjectDocument doc;
+            QVERIFY(ProjectDocument::writeNewFile(path,raw).empty());QVERIFY(doc.open(path).empty());
+            BusinessContext context;context.features=presetFeatures(EditingDepth::L3);
+            int visits=0;
+            ModalSteps steps("日历",[&](QDialog *d){
+                auto *type=d->findChild<QComboBox *>("type");
+                if(!type){steps.fail(d->windowTitle());return;}
+                if(scenario!=1)type->setCurrentIndex(type->findData("wait"));
+                if(scenario==0)type->setCurrentIndex(type->findData("work"));
+                d->findChild<QLineEdit *>("name")->setText("new");
+                if(++visits==1)d->reject();else d->accept();
+            });
+            for(int i=0;i<2;++i){
+                QCOMPARE(doc.bytes(),raw);
+                editBusiness(nullptr,doc,"WORK_STEPS",doc.records().last(),nullptr,{},false,false,false,context);
+            }
+            QCOMPARE(visits,2);QVERIFY(doc.bytes().contains("new"));
+            QVERIFY(doc.bytes().contains(scenario==2?"calendar=elapsed":"calendar=working"));
+            QVERIFY(doc.save().empty());
+            ProjectDocument reopened;QVERIFY(reopened.open(path).empty());
+            QCOMPARE(reopened.bytes(),doc.bytes());
+            auto errors=reopened.instantiate(1,false,"实例");
+            QVERIFY2(errors.empty(),qPrintable(errors.value(0).message));
+            const auto result=pf::text::solve(*reopened.snapshot());
+            QVERIFY(result.isComplete());
+            QCOMPARE(result.objectives.finish.date(),QDate(2026,12,scenario==2?4:7));
+            QCOMPARE(result.objectives.finish.time(),QTime(scenario==2?18:9,0));
+        }
+    }
     void methodTransaction(){
         ProgressiveSettings settings;
         auto path=settings.dir.filePath("methods.pfl");
