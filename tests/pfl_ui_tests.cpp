@@ -374,6 +374,18 @@ static QJsonObject runCliSolveNormalized(const QString &file,const QStringList &
     if(!finished){if(reason)*reason="CLI 未正常结束";return {};}
     return normalizedCliSolve(cli.readAllStandardOutput(),cli.exitCode(),requiredTaskIds,reason);
 }
+static QJsonObject cliTaskReport(const QString &file,bool *ok=nullptr){
+    if(ok)*ok=false;
+    TestCli cli;
+    if(!cli.run({"solve",file,"--json"},30000) || cli.exitCode()!=0)return {};
+    QJsonParseError parse{};
+    const auto root=QJsonDocument::fromJson(cli.readAllStandardOutput(),&parse).object();
+    if(parse.error!=QJsonParseError::NoError)return {};
+    const auto tasks=root.value("tasks").toArray();
+    if(tasks.isEmpty() || !tasks.first().isObject())return {};
+    if(ok)*ok=true;
+    return tasks.first().toObject();
+}
 class PflUiTests:public QObject {
     Q_OBJECT
 private slots:
@@ -424,7 +436,13 @@ XM2 task=T1 name="second" duration=4h
             {
                 ModalSteps steps("继承预览",[&](QDialog *d){
                     if(auto *box=qobject_cast<QMessageBox *>(d)){
-                        if(scenario || box->windowTitle()!="施工方式继承变更" || ++previews>2 ||
+                        // Qt on macOS keeps QMessageBox::windowTitle() empty regardless of the constructor title.
+                        const bool titleMatches=box->windowTitle()=="施工方式继承变更"
+#ifdef Q_OS_MACOS
+                            || box->windowTitle().isEmpty()
+#endif
+                            ;
+                        if(scenario || !titleMatches || ++previews>2 ||
                            !box->text().contains("XM1") || !box->text().contains("360 → 120") || box->text().contains("XM2")){
                             steps.fail(box->text());return;
                         }
@@ -542,6 +560,454 @@ XM2 E4 demand=1 occupancy=productive
             }else{
                 QCOMPARE(a.trade,QString("B"));QCOMPARE(result.crewAssignments.value(1),2);
             }
+        }
+    }
+    void methodConversionShortDuration(){
+        using namespace pf::ui;
+        auto fixture=[](int minutes){
+            QByteArray raw=R"([FORMAT]
+version=1
+[PROJECT]
+start=2026-12-07T08:00
+[RESOURCES]
+C1 type=crew name="A" skills=A
+E3 type=equipment name="common"
+E4 type=equipment name="extra"
+[TASKS]
+T1 name="wall" trade=A mode=fixed duration=6h crew_required=true
+[REQUIREMENTS]
+T1 E3 demand=1 occupancy=productive
+[EXECUTION_MODES]
+XM1 task=T1 name="first"
+XM2 task=T1 name="second" trade=A duration=DURATION
+[MODE_REQUIREMENTS]
+XM2 E4 demand=1 occupancy=productive
+)";
+            raw.replace("DURATION",QByteArray::number(minutes)+"min");
+            return raw;
+        };
+        for(int minutes:{1,2,4}){
+            ProgressiveWindow p;
+            const auto raw=fixture(minutes);
+            QVERIFY(p.open(raw));
+            auto &w=p.window;
+            w.resize(1320,820);QTest::qWait(10);
+            w.applyEditingDepthPreset(EditingDepth::L3);
+            bool ok=false;
+            const auto beforeCli=cliTaskReport(p.path,&ok);
+            QVERIFY2(ok,"转换前真实 CLI 失败");
+            QCOMPARE(beforeCli["method"].toString(),QString("XM2"));
+            QCOMPARE(beforeCli["effective_minutes"].toInt(),minutes);
+            QCOMPARE(beforeCli["forecast"].toObject().value("remaining_minutes").toInt(),minutes);
+            const auto rev=w.documentRevision();const auto undo=w.undoDepth();
+            auto *tree=w.findChild<QTreeWidget *>("taskTree");
+            QVERIFY(tree);
+            auto selectT1=[&]{
+                const auto items=tree->findItems("T1",Qt::MatchExactly);
+                QCOMPARE(items.size(),1);
+                tree->setCurrentItem(items.first());
+            };
+            int conversionPrompts=0;
+            {
+                ModalSteps steps("取消转换与表单",[&](QDialog *d){
+                    if(auto *box=qobject_cast<QMessageBox *>(d)){
+                        ++conversionPrompts;
+                        const auto text=box->text();
+                        if(!text.contains("保留 XM2 second") || !text.contains(QString("工期 %1 分钟").arg(minutes)) ||
+                           !text.contains("E4")){
+                            steps.fail(text);return;
+                        }
+                        box->button(conversionPrompts==1?QMessageBox::No:QMessageBox::Yes)->click();
+                        return;
+                    }
+                    auto *save=d->findChild<QPushButton *>("saveTask");
+                    if(!save){steps.fail(d->windowTitle());return;}
+                    auto *tabs=d->findChild<QTabWidget *>("taskCategories");
+                    tabs->setCurrentIndex(1);
+                    auto *toggle=d->findChild<QPushButton *>("executionModes");
+                    if(!toggle){steps.fail("缺少施工方式入口");return;}
+                    toggle->click();
+                    auto *grid=d->findChild<QTableWidget *>("methodTable");
+                    if(!grid || grid->rowCount()!=2){steps.fail("施工方式表行数异常");return;}
+                    grid->selectRow(0);
+                    QPushButton *remove=nullptr;
+                    for(auto *b:d->findChildren<QPushButton *>())if(b->text()=="删除 / 转普通任务")remove=b;
+                    if(!remove){steps.fail("缺少转换按钮");return;}
+                    remove->click();
+                    if(grid->rowCount()!=2){steps.fail("取消转换仍移除了方式");return;}
+                    QCOMPARE(w.documentBytes(),raw);QCOMPARE(w.documentRevision(),rev);QCOMPARE(w.undoDepth(),undo);
+                    QCOMPARE(readFileBytes(p.path),raw);
+                    grid->selectRow(0);
+                    remove->click();
+                    if(grid->rowCount()!=0){steps.fail("转换未清空方式表");return;}
+                    QCOMPARE(w.documentBytes(),raw);
+                    d->reject();
+                });
+                selectT1();
+                w.findChild<QAction *>("editTaskAction")->trigger();
+            }
+            QCOMPARE(conversionPrompts,2);
+            QCOMPARE(w.documentBytes(),raw);QCOMPARE(w.documentRevision(),rev);QCOMPARE(w.undoDepth(),undo);
+            QCOMPARE(readFileBytes(p.path),raw);
+
+            int confirmPrompts=0;
+            bool converted=false;
+            {
+                ModalSteps steps("确认转换并保存",[&](QDialog *d){
+                    if(auto *box=qobject_cast<QMessageBox *>(d)){
+                        ++confirmPrompts;
+                        const auto text=box->text();
+                        if(!text.contains("保留 XM2 second") || !text.contains(QString("工期 %1 分钟").arg(minutes)) ||
+                           !text.contains("E4")){
+                            steps.fail(text);return;
+                        }
+                        box->button(QMessageBox::Yes)->click();
+                        return;
+                    }
+                    auto *save=d->findChild<QPushButton *>("saveTask");
+                    if(!save){steps.fail(d->windowTitle());return;}
+                    auto *tabs=d->findChild<QTabWidget *>("taskCategories");
+                    tabs->setCurrentIndex(1);
+                    d->findChild<QPushButton *>("executionModes")->click();
+                    auto *grid=d->findChild<QTableWidget *>("methodTable");
+                    grid->selectRow(0);
+                    QPushButton *remove=nullptr;
+                    for(auto *b:d->findChildren<QPushButton *>())if(b->text()=="删除 / 转普通任务")remove=b;
+                    if(!remove){steps.fail("缺少转换按钮");return;}
+                    auto *duration=d->findChild<QDoubleSpinBox *>("durationValue");
+                    remove->click();
+                    if(grid->rowCount()!=0){steps.fail("方式表未清空");return;}
+                    QCOMPARE(duration->value(),double(minutes));
+                    converted=true;
+                    save->click();
+                });
+                selectT1();
+                w.findChild<QAction *>("editTaskAction")->trigger();
+            }
+            QVERIFY(converted);QCOMPARE(confirmPrompts,1);
+            QCOMPARE(w.documentRevision(),rev+1);QCOMPARE(w.undoDepth(),undo+1);
+            const auto saved=w.documentBytes();
+            QVERIFY(saved!=raw);
+            p.trigger("保存");
+            QCOMPARE(readFileBytes(p.path),saved);
+            ProjectDocument reopened;
+            QVERIFY(reopened.open(p.path).empty());
+            QCOMPARE(reopened.bytes(),saved);
+            for(const auto &row:reopened.records())
+                QVERIFY(row.at.section!="EXECUTION_MODES" && row.at.section!="MODE_REQUIREMENTS" && row.at.section!="MODE_SELECTION");
+            const auto input=reopened.snapshot();
+            const auto a=input->model.tasks.first();
+            QVERIFY(a.methods.isEmpty());QCOMPARE(a.durationMinutes,minutes);QCOMPARE(a.trade,QString("A"));
+            QCOMPARE(a.production.mode,pf::DurationMode::Fixed);
+            QCOMPARE(a.requirements.size(),2);
+            QCOMPARE(a.requirements.first().resourceId,3);
+            QCOMPARE(a.requirements.last().resourceId,4);
+            ok=false;
+            const auto afterCli=cliTaskReport(p.path,&ok);
+            QVERIFY2(ok,"转换后真实 CLI 失败");
+            QCOMPARE(afterCli["forecast"].toObject().value("remaining_minutes").toInt(),minutes);
+            QVERIFY(afterCli["occupancy"]==beforeCli["occupancy"]);
+            p.trigger("撤销");QCOMPARE(w.documentBytes(),raw);
+            p.trigger("重做");QCOMPARE(w.documentBytes(),saved);
+        }
+        // Manual duration edits after conversion use the ordinary form rule.
+        {
+            ProgressiveWindow p;
+            const auto raw=fixture(4);
+            QVERIFY(p.open(raw));
+            auto &w=p.window;
+            w.resize(1320,820);QTest::qWait(10);
+            w.applyEditingDepthPreset(EditingDepth::L3);
+            auto *tree=w.findChild<QTreeWidget *>("taskTree");
+            tree->setCurrentItem(tree->findItems("T1",Qt::MatchExactly).first());
+            const auto rev=w.documentRevision();const auto undo=w.undoDepth();
+            bool sawWarning=false;
+            {
+                ModalSteps steps("转换后手改工期",[&](QDialog *d){
+                    if(auto *box=qobject_cast<QMessageBox *>(d)){
+                        const auto text=box->text();
+                        if(text.contains("保留 XM2 second")){
+                            box->button(QMessageBox::Yes)->click();return;
+                        }
+                        if(text.contains("至少为 5 分钟")){
+                            sawWarning=true;box->button(QMessageBox::Ok)->click();return;
+                        }
+                        steps.fail(text);return;
+                    }
+                    auto *save=d->findChild<QPushButton *>("saveTask");
+                    if(!save){steps.fail(d->windowTitle());return;}
+                    d->findChild<QTabWidget *>("taskCategories")->setCurrentIndex(1);
+                    d->findChild<QPushButton *>("executionModes")->click();
+                    auto *grid=d->findChild<QTableWidget *>("methodTable");
+                    grid->selectRow(0);
+                    QPushButton *remove=nullptr;
+                    for(auto *b:d->findChildren<QPushButton *>())if(b->text()=="删除 / 转普通任务")remove=b;
+                    if(!remove){steps.fail("缺少转换按钮");return;}
+                    remove->click();
+                    QCOMPARE(grid->rowCount(),0);
+                    auto *duration=d->findChild<QDoubleSpinBox *>("durationValue");
+                    QCOMPARE(duration->value(),4.);
+                    duration->setValue(3);
+                    save->click();
+                    if(d->isVisible())d->reject();
+                });
+                w.findChild<QAction *>("editTaskAction")->trigger();
+            }
+            QVERIFY(sawWarning);
+            QCOMPARE(w.documentBytes(),raw);QCOMPARE(w.documentRevision(),rev);QCOMPARE(w.undoDepth(),undo);
+        }
+        // New ordinary tasks never get the conversion exception.
+        {
+            ProgressiveWindow p;
+            QByteArray raw=R"([FORMAT]
+version=1
+[PROJECT]
+start=2026-12-07T08:00
+[TASKS]
+T1 name="base" duration=1h crew_required=false
+)";
+            QVERIFY(p.open(raw));
+            auto &w=p.window;
+            w.resize(1320,820);QTest::qWait(10);
+            const auto rev=w.documentRevision();const auto undo=w.undoDepth();
+            for(int value:{0,1}){
+                int warnings=0;
+                {
+                    ModalSteps steps("新建任务下限",[&](QDialog *d){
+                        if(auto *box=qobject_cast<QMessageBox *>(d)){
+                            ++warnings;
+                            const auto text=box->text();
+                            if(!text.contains("任务") || !text.contains("至少为 5 分钟")){steps.fail(text);return;}
+                            box->button(QMessageBox::Ok)->click();return;
+                        }
+                        auto *save=d->findChild<QPushButton *>("saveTask");
+                        if(!save){steps.fail(d->windowTitle());return;}
+                        d->findChild<QLineEdit *>("taskName")->setText("新任务");
+                        auto *unit=d->findChild<QComboBox *>("durationUnit");
+                        unit->setCurrentIndex(unit->findData(1));
+                        d->findChild<QDoubleSpinBox *>("durationValue")->setValue(value);
+                        save->click();
+                        if(d->isVisible())d->reject();
+                    });
+                    p.trigger("新增同级任务");
+                }
+                QCOMPARE(warnings,1);
+                QCOMPARE(w.documentBytes(),raw);QCOMPARE(w.documentRevision(),rev);QCOMPARE(w.undoDepth(),undo);
+            }
+        }
+    }
+    void methodQuantityImpact(){
+        using namespace pf::ui;
+        auto fixture=[](bool inheritedProductivity){
+            QByteArray raw=R"([FORMAT]
+version=1
+[PROJECT]
+start=2026-12-07T08:00
+[RESOURCES]
+C1 type=crew name="A" skills=A
+E2 type=equipment name="common"
+E3 type=equipment name="extra"
+[TASKS]
+T1 name="wall" mode=quantity quantity=80 unit=m2 productivity=10 efficiency=1 crew_required=true trade=A
+[REQUIREMENTS]
+T1 E2 demand=1 occupancy=productive
+[EXECUTION_MODES]
+XM1 task=T1 name="slow" productivity=10
+XM2 task=T1 name="fast" productivity=20
+[MODE_REQUIREMENTS]
+XM2 E3 demand=1 occupancy=productive
+)";
+            if(inheritedProductivity)raw.replace("XM1 task=T1 name=\"slow\" productivity=10","XM1 task=T1 name=\"slow\"");
+            return raw;
+        };
+        for(bool inheritedProductivity:{false,true}){
+            ProgressiveWindow p;
+            const auto raw=fixture(inheritedProductivity);
+            QVERIFY(p.open(raw));auto &w=p.window;
+            w.resize(1320,820);QTest::qWait(10);
+            auto configureCustom=[&](std::function<void(QDialog *)> edit){
+                QTimer::singleShot(0,[&]{
+                    auto *dialog=w.findChild<QDialog *>("editingDepthCustomDialog");
+                    QVERIFY(dialog);
+                    edit(dialog);
+                    dialog->accept();
+                });
+                w.findChild<QToolButton *>("editingDepthCustom")->click();
+            };
+            configureCustom([](QDialog *dialog){
+                for(auto *box:dialog->findChildren<QCheckBox *>())
+                    if(box->objectName().startsWith("module_"))box->setChecked(false);
+                dialog->findChild<QCheckBox *>("module_crew")->setChecked(true);
+            });
+            QVERIFY(w.editingDepthIsCustom());
+            QVERIFY(w.editingDepthFeatures().testFlag(Feature::Crew));
+            QVERIFY(!w.editingDepthFeatures().testFlag(Feature::ExecutionModes));
+            auto checkLocked=[&](const QByteArray &bytes,const QString &label,int xm1,int xm2){
+                for(int method:{1,2}){
+                    const auto file=p.dir.filePath(label+QString::number(method)+".pfl");
+                    const auto text=bytes+QString("\n[MODE_SELECTION]\nT1 policy=locked method=XM%1\n").arg(method).toUtf8();
+                    QVERIFY(ProjectDocument::writeNewFile(file,text).empty());
+                    bool ok=false;const auto report=cliTaskReport(file,&ok);
+                    QVERIFY2(ok,qPrintable(label));
+                    QCOMPARE(report["method"].toString(),QString("XM%1").arg(method));
+                    QCOMPARE(report["effective_minutes"].toInt(),method==1?xm1:xm2);
+                }
+            };
+            checkLocked(raw,"before",480,240);
+            const auto rev=w.documentRevision();const auto undo=w.undoDepth();
+            auto *tree=w.findChild<QTreeWidget *>("taskTree");
+            tree->setCurrentItem(tree->findItems("T1",Qt::MatchExactly).first());
+            int previews=0;
+            {
+                ModalSteps steps("工程量影响预览",[&](QDialog *d){
+                    if(auto *box=qobject_cast<QMessageBox *>(d)){
+                        const auto text=box->text();
+                        if(++previews==1){
+                            if(!text.contains("XM1") || !text.contains("XM2") || !text.contains("80 → 160") ||
+                               !text.contains("480 → 960") || !text.contains("240 → 480") ||
+                               !text.contains("有效工时估算") || !text.contains("不等同排程完工时间")){
+                                steps.fail(text);return;
+                            }
+                            box->button(QMessageBox::Cancel)->click();return;
+                        }
+                        if(previews==2){
+                            if(!text.contains("80 → 160") || !text.contains("480 → 960") || !text.contains("240 → 480")){
+                                steps.fail(text);return;
+                            }
+                            box->button(QMessageBox::Ok)->click();return;
+                        }
+                        steps.fail(text);return;
+                    }
+                    auto *save=d->findChild<QPushButton *>("saveTask");
+                    if(!save){steps.fail(d->windowTitle());return;}
+                    d->findChild<QTabWidget *>("taskCategories")->setCurrentIndex(1);
+                    auto *quantity=d->findChild<QLineEdit *>("taskQuantity");
+                    if(!quantity || !quantity->isVisible() || !quantity->isEnabled()){steps.fail("工程量不可编辑");return;}
+                    QCOMPARE(quantity->text(),QString("80"));
+                    quantity->setText("160");
+                    save->click();
+                    QCOMPARE(previews,1);
+                    QCOMPARE(w.documentBytes(),raw);QCOMPARE(w.documentRevision(),rev);QCOMPARE(w.undoDepth(),undo);
+                    QCOMPARE(readFileBytes(p.path),raw);
+                    if(!quantity->isVisible() || !quantity->isEnabled()){steps.fail("取消后草稿不可修改");return;}
+                    quantity->setText("161");
+                    quantity->setText("160");
+                    save->click();
+                    if(d->isVisible()){steps.fail("确认后任务窗口未关闭");return;}
+                });
+                w.findChild<QAction *>("editTaskAction")->trigger();
+            }
+            QCOMPARE(previews,2);
+            QVERIFY(w.editingDepthIsCustom());
+            QVERIFY(!w.editingDepthFeatures().testFlag(Feature::ExecutionModes));
+            QCOMPARE(w.documentRevision(),rev+1);QCOMPARE(w.undoDepth(),undo+1);
+            const auto saved=w.documentBytes();
+            QVERIFY(saved!=raw);QVERIFY(saved.contains("quantity=160"));
+            p.trigger("保存");QCOMPARE(readFileBytes(p.path),saved);
+            ProjectDocument reopened;QVERIFY(reopened.open(p.path).empty());
+            QCOMPARE(reopened.bytes(),saved);
+            const auto input=reopened.snapshot();
+            const auto a=input->model.tasks.first();
+            QCOMPARE(a.production.mode,pf::DurationMode::QuantityDriven);
+            QCOMPARE(a.production.quantity,160.0);QCOMPARE(a.production.unit,QString("m2"));
+            QCOMPARE(a.production.unitsPerCrewHour,10.0);QCOMPARE(a.production.efficiency,1.0);
+            QCOMPARE(a.trade,QString("A"));
+            QVERIFY(a.methods.contains(1)&&a.methods.contains(2));
+            QCOMPARE(a.methods[1].name,QString("slow"));QCOMPARE(a.methods[2].name,QString("fast"));
+            QCOMPARE(a.methods[1].productivity.has_value(),!inheritedProductivity);
+            if(a.methods[1].productivity)QCOMPARE(*a.methods[1].productivity,10.0);
+            QCOMPARE(a.methods[2].productivity.value(),20.0);
+            QCOMPARE(a.requirements.size(),1);QCOMPARE(a.requirements.first().resourceId,2);
+            QVERIFY(a.methods[1].requirements.isEmpty());
+            QCOMPARE(a.methods[2].requirements.size(),1);QCOMPARE(a.methods[2].requirements.first().resourceId,3);
+            checkLocked(saved,"after",960,480);
+            p.trigger("撤销");QCOMPARE(w.documentBytes(),raw);
+            p.trigger("重做");QCOMPARE(w.documentBytes(),saved);
+        }
+        // Unit-only edit displays the semantic unit change without converting the entered quantity.
+        {
+            ProgressiveWindow p;
+            const auto raw=fixture(false);
+            QVERIFY(p.open(raw));auto &w=p.window;
+            w.resize(1320,820);QTest::qWait(10);
+            QTimer::singleShot(0,[&]{
+                auto *dialog=w.findChild<QDialog *>("editingDepthCustomDialog");
+                QVERIFY(dialog);
+                for(auto *box:dialog->findChildren<QCheckBox *>())
+                    if(box->objectName().startsWith("module_"))box->setChecked(false);
+                dialog->findChild<QCheckBox *>("module_crew")->setChecked(true);
+                dialog->accept();
+            });
+            w.findChild<QToolButton *>("editingDepthCustom")->click();
+            const auto rev=w.documentRevision();const auto undo=w.undoDepth();
+            auto *tree=w.findChild<QTreeWidget *>("taskTree");
+            tree->setCurrentItem(tree->findItems("T1",Qt::MatchExactly).first());
+            int previews=0;
+            {
+                ModalSteps steps("单位影响预览",[&](QDialog *d){
+                    if(auto *box=qobject_cast<QMessageBox *>(d)){
+                        const auto text=box->text();
+                        ++previews;
+                        if(!text.contains("XM1") || !text.contains("XM2") || !text.contains("单位 m2 → m3") ||
+                           text.contains("80 →") || text.contains("有效工时估算")){
+                            steps.fail(text);return;
+                        }
+                        box->button(previews==1?QMessageBox::Cancel:QMessageBox::Ok)->click();
+                        return;
+                    }
+                    auto *save=d->findChild<QPushButton *>("saveTask");
+                    if(!save){steps.fail(d->windowTitle());return;}
+                    d->findChild<QLineEdit *>("taskUnit")->setText("m3");
+                    save->click();
+                    if(previews==1){
+                        QCOMPARE(w.documentBytes(),raw);QCOMPARE(w.documentRevision(),rev);QCOMPARE(w.undoDepth(),undo);
+                        QCOMPARE(d->findChild<QLineEdit *>("taskQuantity")->text(),QString("80"));
+                        save->click();
+                    }
+                });
+                w.findChild<QAction *>("editTaskAction")->trigger();
+            }
+            QCOMPARE(previews,2);
+            const auto saved=w.documentBytes();
+            p.trigger("保存");
+            ProjectDocument reopened;QVERIFY(reopened.open(p.path).empty());
+            const auto a=reopened.snapshot()->model.tasks.first();
+            QCOMPARE(a.production.quantity,80.0);QCOMPARE(a.production.unit,QString("m3"));
+            QVERIFY(a.methods.contains(1)&&a.methods.contains(2));
+            QVERIFY(w.editingDepthIsCustom());
+        }
+        // Renaming does not trigger the new quantity/unit impact prompt.
+        {
+            ProgressiveWindow p;
+            const auto raw=fixture(false);
+            QVERIFY(p.open(raw));auto &w=p.window;
+            w.resize(1320,820);QTest::qWait(10);
+            QTimer::singleShot(0,[&]{
+                auto *dialog=w.findChild<QDialog *>("editingDepthCustomDialog");
+                QVERIFY(dialog);
+                for(auto *box:dialog->findChildren<QCheckBox *>())
+                    if(box->objectName().startsWith("module_"))box->setChecked(false);
+                dialog->findChild<QCheckBox *>("module_crew")->setChecked(true);
+                dialog->accept();
+            });
+            w.findChild<QToolButton *>("editingDepthCustom")->click();
+            auto *tree=w.findChild<QTreeWidget *>("taskTree");
+            tree->setCurrentItem(tree->findItems("T1",Qt::MatchExactly).first());
+            int dialogs=0;
+            ModalSteps steps("仅改名无提示",[&](QDialog *d){
+                if(auto *box=qobject_cast<QMessageBox *>(d)){++dialogs;steps.fail(box->text());return;}
+                auto *save=d->findChild<QPushButton *>("saveTask");
+                if(!save){steps.fail(d->windowTitle());return;}
+                d->findChild<QLineEdit *>("taskName")->setText("renamed");
+                save->click();
+            });
+            w.findChild<QAction *>("editTaskAction")->trigger();
+            QCOMPARE(dialogs,0);
+            const auto saved=w.documentBytes();
+            QVERIFY(saved.contains("renamed"));
+            const auto a=pf::text::parse(saved).input.value().model.tasks.first();
+            QVERIFY(a.methods.contains(1)&&a.methods.contains(2));
+            QCOMPARE(a.production.quantity,80.0);QCOMPARE(a.production.unit,QString("m2"));
         }
     }
     void stepCalendarDraft(){

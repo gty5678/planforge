@@ -3383,7 +3383,15 @@ bool TaskDialog::commitEdits(bool closeAfter){
     const auto name=name_->text().trimmed();
     const auto minimum=(original_.id && original_.durationMinutes>0 && original_.durationMinutes<5?1:5);
     const bool event=type_->currentData()=="milestone";
-    if(name.isEmpty() || (!event && duration_->isEnabled() && duration_->value()*durationFactor_<minimum-1e-7)){
+    // A fixed-duration method conversion has already resolved and validated its
+    // positive duration above. Validate that pending value here, without relaxing
+    // the ordinary 5-minute form rule. Any manual duration edit clears
+    // materialized_.duration and falls back to the normal rule.
+    const bool convertedFixed=materialized_.duration.has_value() &&
+        !pf::usesProduction(original_.production.mode);
+    const bool invalidDuration=!event && duration_->isEnabled() &&
+        (convertedFixed?*materialized_.duration<=0:duration_->value()*durationFactor_<minimum-1e-7);
+    if(name.isEmpty() || invalidDuration){
         QMessageBox::warning(this,"任务无效",event?QString("请填写名称。"):QString("请填写名称，非事件任务至少为 %1 分钟。").arg(minimum));
         if(name.trimmed().isEmpty()){categoryTabs_->setCurrentIndex(0);name_->setFocus();}
         else {categoryTabs_->setCurrentIndex(1);duration_->setFocus();}

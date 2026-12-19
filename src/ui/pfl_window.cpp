@@ -428,8 +428,9 @@ void PflWindow::choose(bool create){
     if(create && !selected.isEmpty() && QFileInfo(selected).suffix().isEmpty())selected+=".pfl";
     if(!selected.isEmpty() && leave())load(selected,create);
 }
-static QStringList inheritedChanges(const text::Input &before,const text::Input &after,int id){
+static QStringList inheritedChanges(const text::Input &before,const text::Input &after,int id,bool *effectiveEstimate=nullptr){
     QStringList changes;
+    if(effectiveEstimate)*effectiveEstimate=false;
     auto findTask=[id](const text::Input &input)->const Activity *{
         for(const auto &a:input.model.tasks)if(a.id==id)return &a;
         return nullptr;
@@ -443,6 +444,10 @@ static QStringList inheritedChanges(const text::Input &before,const text::Input 
         return resources;
     };
     const auto prior=pool(before),next=pool(after);
+    auto displayedMinutes=[](const Activity &task)->std::optional<int>{
+        try{return forecastMinutes(task);}
+        catch(const std::exception &){return std::nullopt;}
+    };
     for(auto it=now->methods.cbegin();it!=now->methods.cend();++it){
         const int method=it.key();
         if(!old->methods.contains(method))continue;
@@ -459,6 +464,15 @@ static QStringList inheritedChanges(const text::Input &before,const text::Input 
         if(usesProduction(b.production.mode)){
             if(!previous.productivity && !v.productivity)compare("小时产量",number(a.production.unitsPerCrewHour),number(b.production.unitsPerCrewHour));
             if(!previous.efficiency && !v.efficiency)compare("效率",number(a.production.efficiency),number(b.production.efficiency));
+            // Quantity and unit are common inputs for every quantity-driven
+            // method, including methods that explicitly override productivity.
+            compare("工程量",number(a.production.quantity),number(b.production.quantity));
+            compare("单位",a.production.unit,b.production.unit);
+            const auto oldMinutes=displayedMinutes(a),newMinutes=displayedMinutes(b);
+            if(oldMinutes && newMinutes && *oldMinutes!=*newMinutes){
+                compare("有效工时估算（分钟）",QString::number(*oldMinutes),QString::number(*newMinutes));
+                if(effectiveEstimate)*effectiveEstimate=true;
+            }
         }
         if(!fields.isEmpty())changes<<QString("XM%1 ").arg(method)+v.name+"  "+fields.join("、");
     }
@@ -704,9 +718,12 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             return false;
         }
         const auto before=doc.snapshot(),after=draft.snapshot();
-        const auto changes=before && after?inheritedChanges(*before,*after,id):QStringList{};
+        bool effectiveEstimate=false;
+        const auto changes=before && after?inheritedChanges(*before,*after,id,&effectiveEstimate):QStringList{};
         if(!changes.isEmpty()){
-            QMessageBox preview(QMessageBox::Question,"施工方式继承变更","以下方式将继承新的共同参数：\n"+changes.join("\n"),
+            auto text=QString("以下方式将继承新的共同参数：\n")+changes.join("\n");
+            if(effectiveEstimate)text+="\n有效工时估算仅按工程量、产率与效率计算，不含设备占用、资源冲突或日历等待，不等同排程完工时间。";
+            QMessageBox preview(QMessageBox::Question,"施工方式继承变更",text,
                                 QMessageBox::Ok|QMessageBox::Cancel,&dialog);
             preview.setTextFormat(Qt::PlainText);
             preview.setDefaultButton(QMessageBox::Cancel);
