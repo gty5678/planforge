@@ -1,4 +1,5 @@
 #include "task_capabilities.h"
+#include "disclosure_rules.h"
 #include "pfl_form_p.h"
 #include "task_dialog.h"
 #include <QApplication>
@@ -102,6 +103,7 @@ QWidget *buttonRow(std::initializer_list<QPushButton *> buttons){
 }
 }
 
+using namespace pf::ui;
 using pf::ui::SummaryNavigationItem;
 
 TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,bool lockParent):
@@ -143,30 +145,30 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     durationUnit_->addItem("工日",480);durationUnit_->addItem("自然日",1440);durationUnit_->addItem("小时",60);durationUnit_->addItem("分钟",1);
     durationUnit_->setCurrentIndex(std::max(0,durationUnit_->findData(durationFactor_)));
     connect(durationUnit_,&QComboBox::currentIndexChanged,this,[this]{
+        if(rebuildingMode_)return;
         const int newFactor=durationUnit_->currentData().toInt();
         const bool elapsed=calendar_ && (calendar_->currentData().toString()=="elapsed" || type_->currentData()=="wait");
-        if(newFactor==1440 && !elapsed){
-            QSignalBlocker block(durationUnit_);
-            durationUnit_->setCurrentIndex(std::max(0,durationUnit_->findData(durationFactor_)));
+        if(newFactor<=0 || (newFactor==1440 && !elapsed)){
+            rebuildDurationUnitModel();
             return;
         }
-        double current=duration_->value()*durationFactor_;
+        const qint64 totalMinutes=qRound64(duration_->value()*durationFactor_);
         durationFactor_=newFactor;
         duration_->setMaximum(double(std::numeric_limits<int>::max())/durationFactor_);
         duration_->setSingleStep(5.0/durationFactor_);
-        duration_->setValue(current/durationFactor_);
+        duration_->setValue(double(totalMinutes)/durationFactor_);
     });
     if(summary_)duration_->setToolTip("仅在明确选择均分时修改末级固定工期");
     const auto &production=task.production;
     const auto modeToken=production.mode==pf::DurationMode::Estimate?"estimate":production.mode==pf::DurationMode::QuantityDriven?"quantity":
         production.mode==pf::DurationMode::Physical?"physical":"fixed";
     mode_=new QComboBox;mode_->setObjectName("taskMode");
-    mode_->addItem("固定工期","fixed");mode_->addItem("工程量驱动","quantity");mode_->addItem("物理时间","physical");
-    mode_->addItem("独立工程量估算","estimate");
-    period_=new QComboBox;period_->setObjectName("productionPeriod");
-    period_->addItems({"每有效小时","每工日（8 小时）"});
-    mode_->setCurrentIndex(std::max(0,mode_->findData(modeToken)));
+    modeSelection_=modeToken;
     mode_->setToolTip("固定工期按指定工期排程；工程量驱动按 工程量 ÷（单位/班组小时 × 效率）自动计算工期；物理时间按自然连续时间计算");
+    period_=new QComboBox;period_->setObjectName("productionPeriod");
+    period_->addItem("每有效小时",1);period_->addItem("每工日（8 小时）",8);
+    periodMultiplier_=1;
+    period_->setCurrentIndex(0);
     quantity_=new QLineEdit;quantity_->setObjectName("taskQuantity");quantity_->setPlaceholderText("如 12");quantity_->setMaxLength(64);
     if(production.quantity>0)quantity_->setText(QString::number(production.quantity,'g',17));
     unit_=new QLineEdit;unit_->setObjectName("taskUnit");unit_->setPlaceholderText("如 t、m2、m3");unit_->setMaxLength(64);unit_->setText(production.unit);
@@ -201,10 +203,16 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     crewRequirement_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
     crewRequirement_->setMinimumHeight(2*crewRequirement_->fontMetrics().lineSpacing()+8);
     crewPolicy_=new QComboBox;crewPolicy_->setObjectName("crewPolicy");
-    crewPolicy_->addItems({"无需共享班组","独立施工","共享班组"});
-    crewPolicy_->setCurrentIndex(int(task.crewPolicy()));
+    crewPolicy_->addItem("无需共享班组","none");crewPolicy_->addItem("独立施工","independent");crewPolicy_->addItem("共享班组","shared");
+    crewPolicySelection_=task.crewPolicy()==pf::Activity::CrewPolicy::Shared?"shared":
+        task.crewPolicy()==pf::Activity::CrewPolicy::Independent?"independent":"none";
+    crewPolicy_->setCurrentIndex(std::max(0,crewPolicy_->findData(crewPolicySelection_)));
     connect(crewPolicy_,&QComboBox::activated,this,[this]{policyChosen_=true;});
-    connect(crewPolicy_,&QComboBox::currentIndexChanged,this,[this]{updateProduction();});
+    connect(crewPolicy_,&QComboBox::currentIndexChanged,this,[this](int index){
+        if(rebuildingMode_ || index<0)return;
+        crewPolicySelection_=crewPolicy_->itemData(index).toString();
+        updateProduction();
+    });
     advanced_=new QCheckBox("高级属性（工序、工种和班组）");
     advanced_->setObjectName("taskAdvanced");
     advanced_->setChecked(task.needsSharedCrew() || task.processTemplateId.has_value());
@@ -257,6 +265,7 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     buildDependencyPage();buildMaterialPage();buildActualPage();buildResultPage();
     connect(categoryTabs_,&QTabWidget::currentChanged,this,[this](int index){
         if(index!=5)restoreMaterialSearchIfNeeded();
+        if(index==2)refreshRequirementEventOptions();
     });
 
     auto *header=new QWidget;
@@ -365,28 +374,34 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
         connect(edit,&QLineEdit::textChanged,this,[this]{updateProduction();});
     connect(efficiency_,&QDoubleSpinBox::valueChanged,this,[this]{updateProduction();});
     connect(period_,&QComboBox::currentIndexChanged,this,[this](int index){
+        Q_UNUSED(index);
+        if(rebuildingMode_)return;
+        const int next=std::max(1,period_->currentData().toInt());
         bool ok=false;double rate=QLocale::c().toDouble(productivity_->text(),&ok);
-        if(ok)productivity_->setText(QString::number(index?rate*8:rate/8,'g',17));
+        if(ok && next!=periodMultiplier_)
+            productivity_->setText(QString::number(rate*double(next)/double(periodMultiplier_),'g',17));
+        periodMultiplier_=next;
         updateProduction();
     });
     connect(duration_,&QDoubleSpinBox::valueChanged,this,[this]{
-        if(convertingEstimate_ && mode_->currentData()=="fixed")updateProduction();
+        if(!rebuildingMode_ && convertingEstimate_ && modeSelection_=="fixed")updateProduction();
     });
-    connect(mode_,&QComboBox::currentIndexChanged,this,[this,previous=mode_->currentData().toString()]() mutable {
-        const auto next=mode_->currentData().toString();
+    connect(mode_,&QComboBox::currentIndexChanged,this,[this](int index){
+        if(rebuildingMode_ || index<0)return;
+        const auto next=mode_->itemData(index).toString();
+        if(next.isEmpty() || next==modeSelection_)return;
+        const auto previous=modeSelection_;
         if(next=="estimate" && previous=="fixed" && !convertingEstimate_)
-            manualDuration_=int(std::nearbyint(duration_->value()*durationFactor_));
+            manualDuration_=qRound64(duration_->value()*durationFactor_);
         if(previous=="estimate" && next!="estimate"){
             int minutes=0;QString error;
             if(!productionForecast(minutes,error)){
                 if(!productionApplyFailed_){
-                    QSignalBlocker guard(mode_);
-                    mode_->setCurrentIndex(mode_->findData("estimate"));
+                    modeSelection_=previous;
+                    rebuildProductionModeModel();
                     updateProduction();
                     return;
                 }
-                // After an apply failed, allow returning to a valid mode while
-                // keeping the invalid estimate draft for a later return.
                 convertingEstimate_=false;
             }else{
                 convertingEstimate_=true;
@@ -394,16 +409,17 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
             }
         }
         if(next=="estimate")productionApplyFailed_=false;
-        previous=next;
+        modeSelection_=next;
         updateProduction();
     });
     connect(process_,&QComboBox::currentIndexChanged,this,[this]{updateProduction();});
     connect(calendar_,&QComboBox::currentIndexChanged,this,[this]{updateProduction();});
     connect(type_,&QComboBox::currentIndexChanged,this,[this]{
         const bool originalCrew=TaskCapabilities::forType(original_.type,summary_).crew;
-        if((!original_.id || !originalCrew) && !policyChosen_ && mode_->currentData()!="quantity")
-            crewPolicy_->setCurrentIndex(int(type_->currentData()=="logistics"?
-                pf::Activity::CrewPolicy::Shared:pf::Activity::CrewPolicy::None));
+        if((!original_.id || !originalCrew) && !policyChosen_ && modeSelection_!="quantity"){
+            crewPolicySelection_=type_->currentData()=="logistics"?"shared":"none";
+            rebuildCrewPolicyModel(crewPolicySelection_);
+        }
         updateType();
     });
     connect(eventStatus_,&QComboBox::currentIndexChanged,this,[this]{updateType();});
@@ -874,6 +890,9 @@ void TaskDialog::buildBasicPage(){
 
     basicForm_->addRow("上级任务",parent_);
     basicForm_->addRow("活动类型",type_);
+    typeSummary_=new QLabel;typeSummary_->setObjectName("taskTypeSummary");typeSummary_->setWordWrap(true);typeSummary_->setTextFormat(Qt::PlainText);
+    basicForm_->addRow(QString(),typeSummary_);
+    basicForm_->setRowVisible(typeSummary_,false);
     basicForm_->addRow("事件状态",eventStatus_);
     basicForm_->addRow("事件时间",eventTime_);
     if(!summary_){
@@ -903,6 +922,18 @@ void TaskDialog::buildDurationPage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
     form_=addTaskForm(layout);layout->addStretch();
     form_->addRow("工期模式",mode_);
+    modeSummaryPanel_=new QWidget;
+    auto *modeSummaryLayout=new QHBoxLayout(modeSummaryPanel_);modeSummaryLayout->setContentsMargins(0,0,0,0);
+    modeSummary_=new QLabel;modeSummary_->setObjectName("taskModeSummary");modeSummary_->setTextFormat(Qt::PlainText);modeSummary_->setWordWrap(true);
+    modeDetailsButton_=new QPushButton("查看详情");modeDetailsButton_->setObjectName("taskModeSummaryDetails");modeDetailsButton_->setAutoDefault(false);modeDetailsButton_->setCheckable(true);
+    modeSummaryLayout->addWidget(modeSummary_,1);modeSummaryLayout->addWidget(modeDetailsButton_);
+    form_->addRow(QString(),modeSummaryPanel_);
+    modeDetails_=new QLabel;modeDetails_->setObjectName("taskModeDetails");modeDetails_->setTextFormat(Qt::PlainText);modeDetails_->setWordWrap(true);
+    form_->addRow(QString(),modeDetails_);
+    form_->setRowVisible(modeSummaryPanel_,false);form_->setRowVisible(modeDetails_,false);
+    connect(modeDetailsButton_,&QPushButton::clicked,this,[this](bool on){
+        form_->setRowVisible(modeDetails_,on && !modeDetails_->text().isEmpty());
+    });
     buildMethods();
     restoreDuration_=new QPushButton;
     restoreDuration_->setObjectName("restoreManualDuration");
@@ -976,6 +1007,11 @@ void TaskDialog::buildResourcePage(){
     resourceForm_=addTaskForm(layout);
     resourceForm_->addRow("共用设备或作业面",resources_);
     resourceForm_->addRow("资源占用参数",requirementTable_);
+    requirementHint_=new QLabel;
+    requirementHint_->setObjectName("requirementOccupancyHint");
+    requirementHint_->setWordWrap(true);requirementHint_->setTextFormat(Qt::PlainText);
+    resourceForm_->addRow("",requirementHint_);
+    resourceForm_->setRowVisible(requirementHint_,false);
     resourcePhaseHint_=new QLabel("当前仅开放阶段占用且尚未绑定资源：请先通过已有资源绑定入口绑定资源，再设置占用方式。");
     resourcePhaseHint_->setObjectName("resourcePhaseHint");
     resourcePhaseHint_->setWordWrap(true);resourcePhaseHint_->setTextFormat(Qt::PlainText);
@@ -1376,7 +1412,7 @@ void TaskDialog::refreshActualState(){
     if(!(caps.execution()||summary_))return;
     const auto state=actualStatus_->currentData().toString();
     const bool active=state=="in_progress"||state=="suspended";
-    const bool started=state=="in_progress"||state=="suspended"||state=="completed";
+    const bool started=active||state=="completed";
     const bool completed=state=="completed";
     const bool cancelled=state=="cancelled";
     const bool statusChanged=state!=executionToken(initialActualStatus_);
@@ -1388,12 +1424,14 @@ void TaskDialog::refreshActualState(){
     const bool hasCrew=actualCrew_->currentIndex()>0;
     const bool hasWork=actualWorkTable_->rowCount()>0;
     const bool hasOcc=occupancyTree_->topLevelItemCount()>0;
-    const bool showStart=started||cancelled||hasStartRecord;
-    const bool showFinish=completed||hasFinishRecord;
-    const bool showResume=state=="suspended"||hasResumeRecord;
-    const bool showCompleted=active||completed||hasCompleted;
-    const bool showRemaining=active||hasRemaining;
-    const bool showCrew=active||completed||hasCrew;
+    ActualStateInput input;
+    input.state=state;
+    input.hasStart=hasStartRecord;input.hasFinish=hasFinishRecord;input.hasResume=hasResumeRecord;
+    input.hasCompleted=hasCompleted;input.hasRemaining=hasRemaining;input.hasCrew=hasCrew;
+    input.hasWork=hasWork;input.hasOcc=hasOcc;
+    const auto vis=actualFieldVisibility(input);
+    const bool showStart=vis.start,showFinish=vis.finish,showResume=vis.resume;
+    const bool showCompleted=vis.completed,showRemaining=vis.remaining,showCrew=vis.crew;
     const bool intervalsAllowed=started||cancelled||hasWork||hasOcc;
     const bool showWork=intervalsAllowed&&(hasWork||actualWorkExpanded_);
     const bool showOcc=intervalsAllowed&&(hasOcc||actualOccupancyExpanded_);
@@ -1421,32 +1459,7 @@ void TaskDialog::refreshActualState(){
     actualOccupancySummary_->setText(QStringLiteral("已记录 %1 条实际占用").arg(occupancyTree_->topLevelItemCount()));
     actualWorkTable_->setMinimumHeight(showWork?110:0);
     occupancyTree_->setMinimumHeight(showOcc?110:0);
-    QStringList conflicts;
-    if(state=="unknown"||state=="not_started"){
-        if(hasStartRecord)conflicts<<"实际开始";
-        if(hasFinishRecord)conflicts<<"实际结束";
-        if(hasResumeRecord)conflicts<<"复工时刻";
-        if(hasRemaining)conflicts<<"人工剩余分钟";
-        if(hasCompleted)conflicts<<"完成量";
-        if(hasCrew)conflicts<<"实际班组";
-        if(hasWork)conflicts<<"实际工作区间";
-        if(hasOcc)conflicts<<"实际占用";
-    }else if(state=="in_progress"){
-        if(hasFinishRecord)conflicts<<"实际结束";
-        if(hasResumeRecord)conflicts<<"复工时刻";
-        if(!hasStartRecord)conflicts<<"实际开始(缺少必填记录)";
-    }else if(state=="suspended"){
-        if(hasFinishRecord)conflicts<<"实际结束";
-        if(!hasStartRecord)conflicts<<"实际开始(缺少必填记录)";
-    }else if(state=="completed"){
-        if(hasResumeRecord)conflicts<<"复工时刻";
-        if(hasRemaining)conflicts<<"人工剩余分钟";
-        if(!hasStartRecord)conflicts<<"实际开始(缺少必填记录)";
-    }else if(state=="cancelled"){
-        if(hasFinishRecord)conflicts<<"实际结束";
-        if(hasResumeRecord)conflicts<<"复工时刻";
-        if(hasRemaining)conflicts<<"人工剩余分钟";
-    }
+    const auto conflicts=vis.conflicts;
     actualStartEnabled_->setText(started?"记录（必填）":cancelled?"记录（可选）":"记录");
     actualFinishEnabled_->setText(completed?"记录（必填）":"记录");
     actualResumeEnabled_->setText(state=="suspended"?"记录（可选）":"记录");
@@ -1662,17 +1675,61 @@ QWidget *TaskDialog::requirementCell(const QString &resourceKey,int column) cons
     }
     return nullptr;
 }
+void TaskDialog::refreshRequirementEventOptions(){
+    if(buildingRequirements_ || !requirementTable_)return;
+    const bool previous=buildingRequirements_;
+    buildingRequirements_=true;
+    const QStringList keys=releaseEventKeys();
+    for(int row=0;row<requirementTable_->rowCount();++row){
+        auto *occupancyBox=qobject_cast<QComboBox *>(requirementTable_->cellWidget(row,2));
+        auto *releaseBox=qobject_cast<QComboBox *>(requirementTable_->cellWidget(row,4));
+        if(occupancyBox){
+            const int index=occupancyBox->findData("until_release");
+            if(index>=0){
+                if(auto *model=qobject_cast<QStandardItemModel *>(occupancyBox->model()))
+                    if(auto *item=model->item(index)){
+                        const auto flags=keys.isEmpty()?item->flags()&~Qt::ItemIsEnabled:item->flags()|Qt::ItemIsEnabled;
+                        item->setFlags(flags);
+                        occupancyBox->setItemData(index,keys.isEmpty()?QStringLiteral("请先创建可用的释放事件"):QString(),Qt::ToolTipRole);
+                    }
+            }
+        }
+        if(releaseBox){
+            QSignalBlocker block(releaseBox);
+            const QString desired=releaseBox->currentIndex()>=0?releaseBox->currentData().toString():QString();
+            releaseBox->clear();
+            for(const auto &key:keys)releaseBox->addItem(key,key);
+            if(!desired.isEmpty() && releaseBox->findData(desired)<0)
+                releaseBox->addItem(desired+QStringLiteral("（事件已失效）"),desired);
+            releaseBox->setCurrentIndex(desired.isEmpty()?-1:releaseBox->findData(desired));
+        }
+    }
+    buildingRequirements_=previous;
+    syncRequirementColumns();
+}
 void TaskDialog::syncRequirementColumns(){
     if(!requirementTable_)return;
     bool anyPhase=false,anyRelease=false;
+    const QStringList events=releaseEventKeys();
+    QStringList hintLines;
     for(int row=0;row<requirementTable_->rowCount();++row){
+        auto *item=requirementTable_->item(row,0);
+        const int resourceId=item?item->data(Qt::UserRole).toInt():0;
+        const QString resourceKey=resourceKeys_.value(resourceId);
+        const QString rowName=resourceNames_.value(resourceId,resourceKey);
         auto *occupancyBox=qobject_cast<QComboBox *>(requirementTable_->cellWidget(row,2));
         auto *phaseSpin=qobject_cast<QSpinBox *>(requirementTable_->cellWidget(row,3));
         auto *releaseBox=qobject_cast<QComboBox *>(requirementTable_->cellWidget(row,4));
-        if(!occupancyBox)continue;
+        if(!occupancyBox){
+            // Read-only hidden advanced occupancy summary row.
+            if(phaseSpin){phaseSpin->setEnabled(false);phaseSpin->setVisible(false);}
+            if(releaseBox){releaseBox->setEnabled(false);releaseBox->setVisible(false);}
+            continue;
+        }
         const auto mode=occupancyMode(occupancyBox->currentData().toString());
-        const bool phase=(mode==pf::OccupancyMode::StartPhase || mode==pf::OccupancyMode::FinishPhase);
-        const bool release=(mode==pf::OccupancyMode::UntilReleaseEvent);
+        const bool hasSelection=occupancyBox->currentIndex()>=0 && !occupancyBox->currentData().toString().isEmpty();
+        const bool phase=hasSelection && (mode==pf::OccupancyMode::StartPhase || mode==pf::OccupancyMode::FinishPhase);
+        const bool release=hasSelection && (mode==pf::OccupancyMode::UntilReleaseEvent);
         anyPhase|=phase;anyRelease|=release;
         if(phaseSpin){
             phaseSpin->setEnabled(phase);
@@ -1680,13 +1737,50 @@ void TaskDialog::syncRequirementColumns(){
             phaseSpin->setSpecialValueText(phase?QString():QStringLiteral("—"));
         }
         if(releaseBox){
+            const bool hasValidChoices=!events.isEmpty();
             releaseBox->setEnabled(release);
             releaseBox->setVisible(release);
-            releaseBox->setPlaceholderText(release?(releaseBox->count()?QStringLiteral("请选择事件"):QStringLiteral("请先创建事件")):QStringLiteral("—"));
+            releaseBox->setPlaceholderText(release?(hasValidChoices?QStringLiteral("请选择事件"):QStringLiteral("请先创建可用的释放事件")):QStringLiteral("—"));
+            if(release && !hasValidChoices){
+                releaseBox->setEnabled(false);
+                releaseBox->setToolTip(QStringLiteral("请先创建可用的释放事件"));
+                releaseBox->setAccessibleDescription(QStringLiteral("请先创建可用的释放事件"));
+            }else if(release){
+                releaseBox->setToolTip(QString());
+                releaseBox->setAccessibleDescription(QString());
+            }
+            const auto releaseKey=releaseBox->currentIndex()>=0?releaseBox->currentData().toString():QString();
+            if(release && !releaseKey.isEmpty() && !events.contains(releaseKey)){
+                const auto notice=QStringLiteral("释放事件 %1 已失效：请重新选择有效事件，或改选其他占用方式。").arg(releaseKey);
+                releaseBox->setToolTip(notice);
+                releaseBox->setAccessibleDescription(notice);
+                hintLines<<QStringLiteral("%1：%2").arg(rowName,notice);
+            }
+        }
+        // Disabled occupancy options stay visible with readable reason in the
+        // shared description below the table (not only a tooltip).
+        if(auto *model=qobject_cast<QStandardItemModel *>(occupancyBox->model())){
+            for(int i=0;i<occupancyBox->count();++i){
+                auto *opt=model->item(i);
+                if(!opt || (opt->flags()&Qt::ItemIsEnabled))continue;
+                const auto reason=occupancyBox->itemData(i,Qt::ToolTipRole).toString();
+                const auto line=QStringLiteral("%1：%2 — %3").arg(rowName,occupancyBox->itemText(i),
+                    reason.isEmpty()?QStringLiteral("当前暂不可用"):reason);
+                if(!hintLines.contains(line))hintLines<<line;
+            }
         }
     }
     requirementTable_->setColumnHidden(3,!anyPhase);
     requirementTable_->setColumnHidden(4,!anyRelease);
+    if(requirementHint_){
+        requirementHint_->setText(hintLines.join('\n'));
+        requirementHint_->setAccessibleName(hintLines.join(QStringLiteral("；")));
+        requirementHint_->setVisible(!hintLines.isEmpty());
+        requirementHint_->setToolTip(hintLines.join('\n'));
+        if(requirementHint_->parentWidget() && requirementHint_->parentWidget()->layout())
+            requirementHint_->parentWidget()->layout()->activate();
+    }
+    requirementTable_->setAccessibleDescription(hintLines.join(QStringLiteral("；")));
 }
 bool TaskDialog::locateRequirementRow(const QString &resourceKey,int column,const QString &fieldHint){
     if(!requirementTable_ || resourceKey.isEmpty()){
@@ -1726,9 +1820,26 @@ bool TaskDialog::locateRequirementRow(const QString &resourceKey,int column,cons
         else targetColumn=2;
     }
     if(targetColumn>=requirementTable_->columnCount())targetColumn=2;
+    QWidget *target=requirementTable_->cellWidget(match,targetColumn);
+    // Explicit diagnostic repair may reveal a hidden advanced branch's target
+    // editor for this visit; ordinary views remain read-only summaries.
+    if((targetColumn==3 || targetColumn==4) && target){
+        bool reveal=false;
+        if(auto *occupancyBox=qobject_cast<QComboBox *>(requirementTable_->cellWidget(match,2)))
+            reveal=occupancyBox->currentData().toString()=="until_release" || occupancyBox->currentData().toString()=="start" ||
+                   occupancyBox->currentData().toString()=="finish";
+        else
+            reveal=true; // hidden advanced summary row
+        if(reveal){
+            requirementTable_->setColumnHidden(targetColumn,false);
+            target->setVisible(true);
+            target->setEnabled(true);
+            if(auto *sub=qobject_cast<QComboBox *>(target))sub->setEnabled(true);
+        }
+    }
     requirementTable_->setCurrentCell(match,std::min(targetColumn,4));
     requirementTable_->scrollToItem(requirementTable_->item(match,0));
-    QWidget *focus=requirementTable_->cellWidget(match,targetColumn);
+    QWidget *focus=target;
     if(!focus || focus->isHidden() || !focus->isEnabled()){
         for(int fallback:{2,1,0,3,4}){
             auto *candidate=requirementTable_->cellWidget(match,fallback);
@@ -1737,8 +1848,10 @@ bool TaskDialog::locateRequirementRow(const QString &resourceKey,int column,cons
             }
         }
     }
-    if(!focus){focus=requirementTable_;requirementTable_->setFocus(Qt::OtherFocusReason);}
-    else focus->setFocus(Qt::OtherFocusReason);
+    if(!focus){
+        requirementTable_->setFocus(Qt::OtherFocusReason);
+        focus=requirementTable_;
+    }else focus->setFocus(Qt::OtherFocusReason);
     requirementFocusKey_=resourceKey;
     requirementFocusColumn_=targetColumn;
     return focus && !focus->isHidden() && focus->isEnabled();
@@ -1756,6 +1869,7 @@ void TaskDialog::rebuildRequirementTable(){
         }
     std::sort(selectedIds.begin(),selectedIds.end());
     QStringList releaseChoices=releaseEventKeys();
+    const bool hasValidEvents=!releaseChoices.isEmpty();
     requirementTable_->setRowCount(0);
     for(int resourceId:selectedIds){
         const auto resourceKey=resourceKeys_.value(resourceId);
@@ -1780,39 +1894,76 @@ void TaskDialog::rebuildRequirementTable(){
             reqReleaseEvent_[resourceId]=(hasExisting && binding->occupancy==pf::OccupancyMode::UntilReleaseEvent && binding->releaseEventId)
                 ?"EV"+QString::number(*binding->releaseEventId):QString();
         const auto occupancy=reqOccupancy_[resourceId];
+        const QString occupancyToken=token(occupancy);
         const bool phaseMode=occupancy==pf::OccupancyMode::StartPhase || occupancy==pf::OccupancyMode::FinishPhase;
         const bool releaseMode=occupancy==pf::OccupancyMode::UntilReleaseEvent;
         const int phase=occupancy==pf::OccupancyMode::StartPhase?reqStartMinutes_.value(resourceId,1):
             occupancy==pf::OccupancyMode::FinishPhase?reqFinishMinutes_.value(resourceId,1):1;
         const QString release=releaseMode?reqReleaseEvent_.value(resourceId):QString();
+        const auto modeDecision=requirementOccupancyOption(occupancyToken,features_,true,hasValidEvents,
+            QStringLiteral("请先创建可用的释放事件"));
+        const bool hiddenAdvanced=!modeDecision.visible();
         int row=requirementTable_->rowCount();requirementTable_->insertRow(row);
         auto *nameItem=new QTableWidgetItem(name);nameItem->setData(Qt::UserRole,resourceId);nameItem->setFlags(nameItem->flags()&~Qt::ItemIsEditable);
         requirementTable_->setItem(row,0,nameItem);
         auto *demandEdit=new QLineEdit(reqDemand_.value(resourceId));demandEdit->setObjectName("requirementDemand");
-        auto *occupancyBox=new QComboBox;occupancyBox->setObjectName("requirementOccupancy");
-        QVector<QPair<QString,QString>> occupancyChoices{{"全程","full"},{"工作区间","productive"}};
-        if(hasFeature(pf::ui::Feature::PhaseOccupancy)){
-            occupancyChoices << QPair<QString,QString>{"开始阶段","start"}
-                             << QPair<QString,QString>{"结束阶段","finish"}
-                             << QPair<QString,QString>{"直到释放","until_release"};
-        }else if(hasExisting){
-            const auto existingToken=token(binding->occupancy);
-            if(existingToken=="start")occupancyChoices << QPair<QString,QString>{"开始阶段","start"};
-            else if(existingToken=="finish")occupancyChoices << QPair<QString,QString>{"结束阶段","finish"};
-            else if(existingToken=="until_release")occupancyChoices << QPair<QString,QString>{"直到释放","until_release"};
+        QComboBox *occupancyBox=nullptr;
+        if(hiddenAdvanced){
+            const QString summaryText=[&]{
+                if(occupancy==pf::OccupancyMode::StartPhase)
+                    return QStringLiteral("开始阶段占用 · %1 分钟").arg(phase);
+                if(occupancy==pf::OccupancyMode::FinishPhase)
+                    return QStringLiteral("结束阶段占用 · %1 分钟").arg(phase);
+                if(occupancy==pf::OccupancyMode::UntilReleaseEvent){
+                    QString text=release.isEmpty()?QStringLiteral("未选择"):release;
+                    if(!release.isEmpty() && !releaseChoices.contains(release))text+=QStringLiteral("（事件已失效）");
+                    return QStringLiteral("直到释放 · 释放事件 %1").arg(text);
+                }
+                return occupancyLabel(occupancyToken);
+            }();
+            const QString detailText=QStringLiteral("只读摘要：%1。当前编辑深度未开放阶段占用；原值、引用及排程影响保留，不改变编辑深度。").arg(summaryText);
+            auto *summaryPanel=new QWidget;
+            auto *summaryLayout=new QHBoxLayout(summaryPanel);summaryLayout->setContentsMargins(2,0,2,0);summaryLayout->setSpacing(4);
+            auto *summaryLabel=new QLabel(summaryText);summaryLabel->setObjectName("requirementOccupancySummary");
+            summaryLabel->setTextFormat(Qt::PlainText);summaryLabel->setToolTip(detailText);
+            auto *detailsButton=new QPushButton(QStringLiteral("查看详情"));detailsButton->setObjectName("requirementOccupancyDetails");
+            detailsButton->setAutoDefault(false);detailsButton->setFlat(true);detailsButton->setFocusPolicy(Qt::StrongFocus);
+            summaryLayout->addWidget(summaryLabel,1);summaryLayout->addWidget(detailsButton);
+            summaryPanel->setFocusPolicy(Qt::StrongFocus);
+            summaryPanel->setAccessibleName(summaryText);
+            summaryPanel->setAccessibleDescription(detailText);
+            connect(detailsButton,&QPushButton::clicked,this,[this,detailText]{
+                if(summaryTempNotice_){summaryTempNotice_->setText(detailText);summaryTempNotice_->setVisible(true);}
+            });
+            requirementTable_->setCellWidget(row,2,summaryPanel);
+        }else{
+            occupancyBox=new QComboBox;occupancyBox->setObjectName("requirementOccupancy");
+            for(const auto &option:QStringList{"full","productive","start","finish","until_release"}){
+                const auto decision=requirementOccupancyOption(option,features_,true,hasValidEvents,
+                    QStringLiteral("请先创建可用的释放事件"));
+                if(!decision.visible())continue;
+                occupancyBox->addItem(occupancyLabel(option),option);
+                const int index=occupancyBox->count()-1;
+                if(!decision.enabled()){
+                    if(auto *model=qobject_cast<QStandardItemModel *>(occupancyBox->model()))
+                        if(auto *opt=model->item(index))opt->setFlags(opt->flags()&~Qt::ItemIsEnabled);
+                    occupancyBox->setItemData(index,decision.reason,Qt::ToolTipRole);
+                }
+            }
+            const int selected=occupancyBox->findData(occupancyToken);
+            occupancyBox->setCurrentIndex(selected);
+            if(selected<0)occupancyBox->setPlaceholderText(occupancyLabel(occupancyToken));
+            requirementTable_->setCellWidget(row,2,occupancyBox);
         }
-        for(const auto &[label,code]:occupancyChoices)occupancyBox->addItem(label,code);
-        occupancyBox->setCurrentIndex(std::max(0,occupancyBox->findData(token(occupancy))));
         auto *phaseSpin=new QSpinBox;phaseSpin->setObjectName("requirementPhase");phaseSpin->setRange(1,INT_MAX);phaseSpin->setValue(phaseMode?phase:1);
         phaseSpin->setSpecialValueText(phaseMode?QString():QStringLiteral("—"));
         auto *releaseBox=new QComboBox;releaseBox->setObjectName("requirementRelease");
         for(const auto &key:releaseChoices)releaseBox->addItem(key,key);
         if(releaseMode && !release.isEmpty() && releaseBox->findData(release)<0)
             releaseBox->addItem(release+QStringLiteral("（事件已失效）"),release);
-        releaseBox->setCurrentIndex(releaseMode?releaseBox->findData(release):-1);
-        releaseBox->setPlaceholderText(releaseMode?(releaseChoices.isEmpty()?QStringLiteral("请先创建事件"):QStringLiteral("请选择事件")):QStringLiteral("—"));
+        releaseBox->setCurrentIndex(releaseMode?(release.isEmpty()?-1:releaseBox->findData(release)):-1);
+        releaseBox->setPlaceholderText(releaseMode?(releaseChoices.isEmpty()?QStringLiteral("请先创建可用的释放事件"):QStringLiteral("请选择事件")):QStringLiteral("—"));
         requirementTable_->setCellWidget(row,1,demandEdit);
-        requirementTable_->setCellWidget(row,2,occupancyBox);
         requirementTable_->setCellWidget(row,3,phaseSpin);
         requirementTable_->setCellWidget(row,4,releaseBox);
         auto syncing=std::make_shared<bool>(false);
@@ -1834,8 +1985,9 @@ void TaskDialog::rebuildRequirementTable(){
                 reqReleaseEvent_[resourceId]=releaseBox->currentIndex()>=0?releaseBox->currentData().toString():QString();
             reqDirty_[resourceId]=true;
         });
-        connect(occupancyBox,&QComboBox::currentIndexChanged,this,[=]{
+        if(occupancyBox)connect(occupancyBox,&QComboBox::currentIndexChanged,this,[=,this]{
             if(buildingRequirements_)return;
+            if(occupancyBox->currentIndex()<0)return;
             const auto previous=reqOccupancy_.value(resourceId,pf::OccupancyMode::FullActivitySpan);
             if(previous==pf::OccupancyMode::StartPhase)reqStartMinutes_[resourceId]=phaseSpin->value();
             else if(previous==pf::OccupancyMode::FinishPhase)reqFinishMinutes_[resourceId]=phaseSpin->value();
@@ -1953,6 +2105,7 @@ void TaskDialog::stage(const QString &section,std::optional<pf::text::Record> or
     else if(section=="MATERIAL_DEMANDS")refreshMaterials();
     else if(section=="ACTUAL_OCCUPANCY")refreshActualOccupancy();
     else refreshSpaceRelated();
+    refreshRequirementEventOptions();
     refreshSummaries();
     if(!original)index=int(relatedRows(section).size())-1;
     if(auto *item=tree->topLevelItem(std::min(index,tree->topLevelItemCount()-1));item && !item->isHidden())
@@ -2074,6 +2227,106 @@ void TaskDialog::refreshActualOccupancy(){
     refreshActualState();
 }
 
+void TaskDialog::rebuildProductionModeModel(){
+    if(!mode_)return;
+    const auto caps=TaskCapabilities::forType(pf::activityType(type_?type_->currentData().toString():QStringLiteral("work")),summary_);
+    QStringList desired;
+    for(const auto &token:QStringList{"fixed","estimate","physical","quantity"}){
+        if(taskModeOption(token,features_,caps,summary_).enabled())desired<<token;
+    }
+    QSignalBlocker block(mode_);
+    rebuildingMode_=true;
+    mode_->clear();
+    for(const auto &token:desired)mode_->addItem(taskModeLabel(token),token);
+    if(desired.contains(modeSelection_)){
+        mode_->setCurrentIndex(mode_->findData(modeSelection_));
+    }else{
+        mode_->setCurrentIndex(-1);
+        mode_->setPlaceholderText(modeSelection_.isEmpty()?QStringLiteral("—"):taskModeLabel(modeSelection_)+QStringLiteral("（当前不可选）"));
+    }
+    QStringList names;
+    for(const auto &token:desired)names<<taskModeLabel(token);
+    mode_->setToolTip(names.isEmpty()?QStringLiteral("当前任务类型不适用工期模式"):
+        QStringLiteral("可选工期模式：")+names.join("、")+QStringLiteral("。已隐藏当前编辑深度或任务能力不提供的模式。"));
+    rebuildingMode_=false;
+}
+void TaskDialog::rebuildCrewPolicyModel(const QString &select){
+    if(!crewPolicy_)return;
+    if(!select.isEmpty())crewPolicySelection_=select;
+    const auto caps=TaskCapabilities::forType(pf::activityType(type_?type_->currentData().toString():QStringLiteral("work")),summary_);
+    const bool forcedShared=caps.production() && modeSelection_=="quantity" &&
+        taskModeOption("quantity",features_,caps,summary_).enabled();
+    QSignalBlocker block(crewPolicy_);
+    rebuildingMode_=true;
+    crewPolicy_->clear();
+    if(forcedShared){
+        crewPolicy_->addItem(QStringLiteral("共享班组（工程量驱动）"),QStringLiteral("shared"));
+        crewPolicy_->setCurrentIndex(0);
+    }else{
+        crewPolicy_->addItem(QStringLiteral("无需共享班组"),QStringLiteral("none"));
+        crewPolicy_->addItem(QStringLiteral("独立施工"),QStringLiteral("independent"));
+        crewPolicy_->addItem(QStringLiteral("共享班组"),QStringLiteral("shared"));
+        crewPolicy_->setCurrentIndex(std::max(0,crewPolicy_->findData(crewPolicySelection_)));
+    }
+    rebuildingMode_=false;
+}
+void TaskDialog::rebuildDurationUnitModel(){
+    if(!durationUnit_)return;
+    const bool wasRebuilding=rebuildingMode_;
+    rebuildingMode_=true;
+    const auto caps=TaskCapabilities::forType(pf::activityType(type_?type_->currentData().toString():QStringLiteral("work")),summary_);
+    const bool waiting=caps.waiting;
+    const bool elapsed=calendar_ && calendar_->currentData().toString()=="elapsed";
+    QVector<int> factors{480,60,1};
+    if(durationUnitOption(1440,features_,waiting,elapsed).enabled())factors.insert(1,1440);
+    if(durationFactor_==1440 && !durationUnitOption(1440,features_,waiting,elapsed).enabled()){
+        const qint64 minutes=qRound64(duration_->value()*durationFactor_);
+        durationFactor_=480;
+        duration_->setMaximum(double(std::numeric_limits<int>::max())/durationFactor_);
+        duration_->setSingleStep(5.0/durationFactor_);
+        duration_->setValue(double(minutes)/480.0);
+    }
+    QSignalBlocker block(durationUnit_);
+    rebuildingMode_=true;
+    durationUnit_->clear();
+    for(int factor:factors)durationUnit_->addItem(durationUnitLabel(factor),factor);
+    durationUnit_->setCurrentIndex(std::max(0,durationUnit_->findData(durationFactor_)));
+    rebuildingMode_=wasRebuilding;
+}
+void TaskDialog::rebuildTaskTypeVisibility(){
+    if(!type_ || !basicForm_)return;
+    const auto caps=TaskCapabilities::forType(pf::activityType(type_->currentData().toString()),summary_);
+    const bool visible=taskTypeOption(features_,caps,summary_).visible();
+    basicForm_->setRowVisible(type_,visible);
+    type_->setEnabled(visible);
+    if(!visible){
+        type_->setToolTip(QStringLiteral("当前编辑深度或汇总任务不提供活动类型转换；已有类型原值保留并继续参与排程。"));
+    }else{
+        type_->setToolTip(QString());
+    }
+    QString summaryText;
+    const QString token=type_->currentData().toString();
+    if(summary_){
+        summaryText=QStringLiteral("汇总任务（不直接参与排程，不提供类型切换）");
+    }else if(token!="work"){
+        summaryText=QStringLiteral("活动类型：")+taskTypeLabel(token)+QStringLiteral("（当前档位仅只读摘要，不提供类型切换；原类型继续参与排程）");
+    }
+    if(typeSummary_){
+        typeSummary_->setText(summaryText);
+        typeSummary_->setAccessibleName(summaryText);
+        typeSummary_->setVisible(!visible && !summaryText.isEmpty());
+        basicForm_->setRowVisible(typeSummary_,!visible && !summaryText.isEmpty());
+    }
+}
+QString modeDraftSummary(const QString &mode,const QString &quantity,const QString &unit,
+                         const QString &productivity,int periodMultiplier,double efficiency){
+    QString out=taskModeLabel(mode);
+    if(!quantity.trimmed().isEmpty())out+=" · "+quantity.trimmed()+(!unit.trimmed().isEmpty()?" "+unit.trimmed():"");
+    if(mode=="quantity")out+=QStringLiteral(" · 共享班组");
+    if(efficiency>0 && efficiency!=1.0)out+=QStringLiteral(" · 效率 ")+QString::number(efficiency,'g',12);
+    Q_UNUSED(productivity);Q_UNUSED(periodMultiplier);
+    return out;
+}
 void TaskDialog::updateType() {
     const auto caps=TaskCapabilities::forType(pf::activityType(type_->currentData().toString()),summary_);
     const bool event=caps.event,waiting=caps.waiting;
@@ -2081,39 +2334,33 @@ void TaskDialog::updateType() {
     for(int index:{3,4})categoryTabs_->setTabEnabled(index,caps.leaf);
     for(int index:{5,6})categoryTabs_->setTabEnabled(index,caps.execution());
     refreshActualState();
-    for(auto *widget:QList<QWidget *>{spaces_,occupancy_,traffic_})widget->setEnabled(!event);
-    traffic_->setEnabled(!event && occupancy_->currentData()=="reduce");
+    traffic_->setEnabled(!event && occupancy_->currentData()=="reduce" && spaceOccupancyOption(occupancy_->currentData().toString(),features_,caps,hasSelectedAccess()).enabled());
     if(!event && original_.type==pf::ActivityType::Milestone && duration_->value()==0)
         duration_->setValue(5.0/durationFactor_);
-    if(!waiting && previousCalendar_>=0){
+    if(!waiting && !previousCalendarToken_.isEmpty()){
         QSignalBlocker block(calendar_);
-        calendar_->setCurrentIndex(previousCalendar_);
-        previousCalendar_=-1;
+        const int index=calendar_->findData(previousCalendarToken_);
+        if(index>=0)calendar_->setCurrentIndex(index);
+        previousCalendarToken_.clear();
     }
-    // Event rows: hide duration and inapplicable production rows.
-    if(form_){
+    if(form_ && quickForm_)
         quickForm_->setRowVisible(durationPanel_,!event && (!summary_ || options_.summary.canDistribute));
-        form_->setRowVisible(calendar_,!event);
-        form_->setRowVisible(noisy_,!event);
-    }
     if(basicForm_){
-        basicForm_->setRowVisible(eventStatus_,event);
-        basicForm_->setRowVisible(eventTime_,event && (eventStatus_->currentData()=="planned" || eventStatus_->currentData()=="occurred"));
-    }
-    if(event){
-        calendar_->setEnabled(false);noisy_->setEnabled(false);
-        earliestEnabled_->setEnabled(false);earliest_->setEnabled(false);
-    }else{
-        calendar_->setEnabled(true);noisy_->setEnabled(true);
-        earliestEnabled_->setEnabled(true);earliest_->setEnabled(earliestEnabled_->isChecked());
+        const bool eventRows=event && !summary_;
+        basicForm_->setRowVisible(eventStatus_,eventRows);
+        basicForm_->setRowVisible(eventTime_,eventRows && (eventStatus_->currentData()=="planned" || eventStatus_->currentData()=="occurred"));
     }
     if(waiting){
-        if(previousCalendar_<0)previousCalendar_=calendar_->currentIndex();
-        // Waiting/curing is continuous natural time; user-visible fields follow the same rule.
+        if(previousCalendarToken_.isEmpty())previousCalendarToken_=calendar_->currentData().toString();
         QSignalBlocker block(calendar_);
         calendar_->setCurrentIndex(std::max(0,calendar_->findData("elapsed")));
         calendar_->setEnabled(false);
+    }else{
+        calendar_->setEnabled(!event && hasFeature(pf::ui::Feature::TimeConditions));
     }
+    noisy_->setEnabled(!event && !waiting && hasFeature(pf::ui::Feature::TimeConditions));
+    earliestEnabled_->setEnabled(!event && hasFeature(pf::ui::Feature::TimeConditions));
+    earliest_->setEnabled(earliestEnabled_->isEnabled() && earliestEnabled_->isChecked());
     eventStatus_->setEnabled(event);
     eventTime_->setEnabled(event && (eventStatus_->currentData()=="planned" || eventStatus_->currentData()=="occurred"));
     updateProduction();
@@ -2121,47 +2368,43 @@ void TaskDialog::updateType() {
 void TaskDialog::updateProduction() {
     const auto caps=TaskCapabilities::forType(pf::activityType(type_->currentData().toString()),summary_);
     const bool event=caps.event,waiting=caps.waiting,usesCrew=caps.crew;
-
-    const bool canEditDuration=(!summary_ || distribute_->isChecked()) && !event;
-    const bool showProduction=!summary_ && !event && !waiting;
-    const bool canQuantity=caps.production();
-    const bool crewFeature=hasFeature(pf::ui::Feature::Crew);
-    const bool timeFeature=hasFeature(pf::ui::Feature::TimeConditions);
+    const bool showProduction=!summary_ && !event && !waiting && caps.production();
     const bool processFeature=hasFeature(pf::ui::Feature::ProcessLibrary);
-    if(auto *model=qobject_cast<QStandardItemModel *>(mode_->model())){
-        for(const auto &key:{"quantity","estimate","physical"}){
-            const int index=mode_->findData(key);
-            if(auto *item=model->item(index)){
-                const bool allowed=canQuantity && (key=="estimate" ? true : key=="quantity" ? crewFeature : timeFeature);
-                const auto flags=allowed?item->flags()|Qt::ItemIsEnabled:item->flags()&~Qt::ItemIsEnabled;
-                if(item->flags()!=flags)item->setFlags(flags);
-            }
-        }
-    }
-    const QString modeToken=mode_->currentData().toString();
-    const bool quantityMode=canQuantity && modeToken=="quantity";
-    const bool estimate=canQuantity && modeToken=="estimate";
-    const bool physical=canQuantity && modeToken=="physical";
+    rebuildProductionModeModel();
+    rebuildCrewPolicyModel();
+    rebuildDurationUnitModel();
+
+    const bool modeVisible=showProduction && mode_ && mode_->currentIndex()>=0 &&
+        !mode_->currentData().toString().isEmpty();
+    const QString modeToken=modeSelection_;
+    const bool advancedFiltered=showProduction && !modeVisible;
+    const bool quantityMode=modeVisible && modeToken=="quantity";
+    const bool estimate=modeVisible && modeToken=="estimate";
+    const bool physical=modeVisible && modeToken=="physical";
     const bool calculated=quantityMode || estimate;
-    if(quantityMode && period_->currentIndex())period_->setCurrentIndex(0);
-    if(quantityMode && priorPolicy_<0){
-        priorPolicy_=crewPolicy_->currentIndex();
-        QSignalBlocker block(crewPolicy_);
-        crewPolicy_->setCurrentIndex(int(pf::Activity::CrewPolicy::Shared));
-    }else if(!quantityMode && priorPolicy_>=0){
-        QSignalBlocker block(crewPolicy_);
-        crewPolicy_->setCurrentIndex(priorPolicy_);
-        priorPolicy_=-1;
+    const bool readOnlyCalculated=advancedFiltered && (modeToken=="quantity" || modeToken=="estimate");
+    if(quantityMode && periodMultiplier_!=1){
+        bool ok=false;const double rate=QLocale::c().toDouble(productivity_->text(),&ok);
+        const int oldMultiplier=periodMultiplier_;
+        periodMultiplier_=1;
+        if(ok){
+            QSignalBlocker rateBlock(productivity_);
+            productivity_->setText(QString::number(rate/double(oldMultiplier),'g',17));
+        }
+        QSignalBlocker block(period_);
+        period_->setCurrentIndex(std::max(0,period_->findData(1)));
     }
-    const bool shared=quantityMode || crewPolicy_->currentIndex()==int(pf::Activity::CrewPolicy::Shared);
+    const bool shared=quantityMode || crewPolicySelection_=="shared";
     if(estimate && efficiency_->value()!=1.0 && efficiencyAdvanced_ && !efficiencyAdvanced_->isChecked()){
         QSignalBlocker block(efficiencyAdvanced_);
         efficiencyAdvanced_->setChecked(true);
     }
-    const bool syncAvailable=processFeature && quantityMode && process_->currentData().toInt()!=0;
+    const bool processSelected=process_->currentData().toInt()!=0;
+    const bool syncAvailable=processFeature && quantityMode && processSelected;
     QWidget *focusBefore=QApplication::focusWidget();
     if(form_){
-        quantityHint_->setText(estimate?"综合产量按每有效小时保存，班组数不改变估算。":"工程量驱动使用单班组小时产量，需要共享班组。");
+        quantityHint_->setText(estimate?QStringLiteral("综合产量按每有效小时保存，班组数不改变估算。"):
+            (modeToken=="quantity"?QStringLiteral("工程量驱动使用单班组小时产量，需要共享班组。"):QString()));
         form_->setRowVisible(mode_,productionRowBusinessAllowed(mode_));
         form_->setRowVisible(quantity_,productionRowBusinessAllowed(quantity_));
         form_->setRowVisible(unit_,productionRowBusinessAllowed(unit_));
@@ -2175,10 +2418,37 @@ void TaskDialog::updateProduction() {
         form_->setRowVisible(syncProcess_,productionRowBusinessAllowed(syncProcess_));
         form_->setRowVisible(syncPreview_,productionRowBusinessAllowed(syncPreview_));
         form_->setRowVisible(quantityHint_,productionRowBusinessAllowed(quantityHint_));
-        mode_->setEnabled(showProduction);
+        const bool showModeSummary=advancedFiltered;
+        form_->setRowVisible(modeSummaryPanel_,showModeSummary);
+        if(modeDetailsButton_)modeDetailsButton_->setVisible(showModeSummary);
+        if(modeDetails_ && !showModeSummary){
+            if(modeDetailsButton_)modeDetailsButton_->setChecked(false);
+            form_->setRowVisible(modeDetails_,false);
+        }
+        if(showModeSummary && modeSummary_){
+            const QString summary=modeDraftSummary(modeToken,quantity_->text(),unit_->text(),productivity_->text(),
+                periodMultiplier_,efficiency_->value());
+            modeSummary_->setText(summary);
+            modeSummary_->setAccessibleName(summary);
+            if(modeDetails_){
+                QStringList lines;
+                lines<<QStringLiteral("当前配置：")+modeSummary_->text();
+                lines<<QStringLiteral("工程数量：")+(quantity_->text().trimmed().isEmpty()?QStringLiteral("未填写"):quantity_->text().trimmed());
+                lines<<QStringLiteral("单位：")+(unit_->text().trimmed().isEmpty()?QStringLiteral("未填写"):unit_->text().trimmed());
+                lines<<QStringLiteral("产量：")+(productivity_->text().trimmed().isEmpty()?QStringLiteral("未填写"):productivity_->text().trimmed())
+                       +" / "+(periodMultiplier_==8?QStringLiteral("每工日"):QStringLiteral("每有效小时"));
+                lines<<QStringLiteral("效率：")+QString::number(efficiency_->value(),'g',12);
+                lines<<QStringLiteral("班组方式：共享班组");
+                lines<<QStringLiteral("当前编辑深度不提供该模式的编辑入口；原值及排程影响保留，切换更高编辑深度后可继续编辑。");
+                modeDetails_->setText(lines.join('\n'));
+                form_->setRowVisible(modeDetails_,modeDetailsButton_ && modeDetailsButton_->isChecked());
+            }
+        }
+        mode_->setEnabled(showProduction && !advancedFiltered);
         for(auto *w:QList<QWidget *>{quantity_,unit_,productivity_,efficiency_})w->setEnabled(calculated);
         period_->setEnabled(estimate);
-        crewOccupancy_->setEnabled(usesCrew && !physical);
+        crewOccupancy_->setEnabled(usesCrew && !physical && !advancedFiltered);
+        form_->setRowVisible(restoreDuration_,false);
     }
     if(efficiencySummary_){
         const double v=efficiency_->value();
@@ -2188,7 +2458,7 @@ void TaskDialog::updateProduction() {
         scheduleOptionsSummary_->setText(QStringLiteral("排程优先级：%1").arg(priority_->value()));
         scheduleOptionsSummary_->setVisible(!moreSchedule_->isChecked() && priority_->value()!=50);
     }
-    if(moreSchedule_)form_->setRowVisible(priority_,moreSchedule_->isChecked());
+    if(moreSchedule_&&form_)form_->setRowVisible(priority_,moreSchedule_->isChecked());
     if(earliestEnabled_ && earliest_)earliest_->setVisible(earliestEnabled_->isChecked() && !event);
     refreshSummaries();
     const bool expanded=advanced_->isChecked();
@@ -2201,39 +2471,25 @@ void TaskDialog::updateProduction() {
     crewPolicy_->setEnabled(!quantityMode && !event);
     syncProcess_->setEnabled(syncAvailable);
     if(!syncAvailable){QSignalBlocker block(syncProcess_);syncProcess_->setChecked(false);}
-    // Duration units: natural day is only meaningful for elapsed/waiting time.
-    if(auto *unitModel=qobject_cast<QStandardItemModel *>(durationUnit_->model())){
-        if(auto *item=unitModel->item(durationUnit_->findData(1440))){
-            const bool allowNatural=waiting || calendar_->currentData().toString()=="elapsed";
-            const auto flags=allowNatural?item->flags()|Qt::ItemIsEnabled:item->flags()&~Qt::ItemIsEnabled;
-            if(item->flags()!=flags)item->setFlags(flags);
-            if(!allowNatural && durationFactor_==1440){
-                const double minutes=duration_->value()*1440;
-                durationFactor_=480;
-                duration_->setMaximum(double(std::numeric_limits<int>::max())/durationFactor_);
-                duration_->setSingleStep(5.0/durationFactor_);
-                {QSignalBlocker block(durationUnit_);durationUnit_->setCurrentIndex(std::max(0,durationUnit_->findData(480)));}
-                duration_->setValue(minutes/480);
-            }
-        }
-    }
     if(syncPreview_){
         const int processId=process_->currentData().toInt();
         QString processName;
         for(const auto &entry:options_.processes)if(entry.id==processId)processName=entry.id?QString::number(entry.id)+" "+entry.name:entry.name;
-        if(syncAvailable){
+        if(processFeature && quantityMode && !processSelected){
+            syncPreview_->setText(QStringLiteral("请先选择工序模板"));
+        }else if(syncAvailable){
             syncPreview_->setText(QStringLiteral("同步预览：保存并勾选后将把工序 %1 的标准更新为 单位=%2，每班组小时产量=%3，效率=%4。")
                 .arg(processName,unit_->text().trimmed(),productivity_->text().trimmed(),QString::number(efficiency_->value(),'g',12)));
         }else{
             syncPreview_->setText(QStringLiteral("同步仅在选择所属工序并使用工程量驱动模式时可用；默认不勾选，不会修改工序标准。"));
         }
     }
-    if(calculated && !lastQuantityMode_)savedDurationMinutes_=int(std::nearbyint(duration_->value()*durationFactor_));
+    if(calculated && !lastQuantityMode_)savedDurationMinutes_=qRound64(duration_->value()*durationFactor_);
     lastQuantityMode_=calculated;
-    if(calculated){
+    if(calculated || readOnlyCalculated){
         int minutes=0;QString message;
         if(productionForecast(minutes,message)){
-            duration_->setValue(double(minutes)/durationFactor_);
+            if(calculated)duration_->setValue(double(minutes)/durationFactor_);
             forecast_->setText(QStringLiteral("预计工期：%1（%2 分钟）\n%3").arg(durationText(minutes),QString::number(minutes),message));
             forecast_->setStyleSheet(QString());
         }else{
@@ -2241,18 +2497,18 @@ void TaskDialog::updateProduction() {
             forecast_->setStyleSheet(QStringLiteral("color:#b3261e;"));
         }
     }else{
-        if(savedDurationMinutes_>0 && !event && canEditDuration)
+        if(savedDurationMinutes_>0 && !event && !waiting && !advancedFiltered)
             duration_->setValue(double(savedDurationMinutes_)/durationFactor_);
         savedDurationMinutes_=0;
         if(waiting)
             forecast_->setText(QStringLiteral("等待/养护：工期按自然连续时间计算，不受工作日历、休息日与班次限制。"));
-        else if(mode_->currentData()=="physical")
+        else if(physical)
             forecast_->setText(QStringLiteral("物理时间：工期按自然连续时间计算，不受工作日历与休息日限制。"));
         else
             forecast_->setText(QStringLiteral("固定工期：按填写的工期排程。\n工程量驱动：工期 = 工程量 ÷（单位/班组小时 × 效率）。"));
         forecast_->setStyleSheet(QString());
     }
-    const bool toFixed=convertingEstimate_ && mode_->currentData()=="fixed";
+    const bool toFixed=convertingEstimate_ && modeVisible && modeToken=="fixed";
     form_->setRowVisible(restoreDuration_,toFixed && manualDuration_>0);
     if(toFixed){
         restoreDuration_->setText(QString("恢复此前手填的 %1 分钟").arg(manualDuration_));
@@ -2262,12 +2518,13 @@ void TaskDialog::updateProduction() {
     const bool focusWasProduction=focusBefore && (focusBefore==mode_ || focusBefore==quantity_ || focusBefore==unit_ ||
         focusBefore==period_ || focusBefore==productivity_ || focusBefore==efficiency_ || focusBefore==crewOccupancy_ ||
         focusBefore==forecast_ || focusBefore==efficiencyAdvanced_ || focusBefore==syncProcess_ || focusBefore==quantityHint_ ||
-        focusBefore==restoreDuration_);
+        focusBefore==restoreDuration_ || focusBefore==modeSummaryPanel_);
     if(focusWasProduction && (!focusBefore->isVisible() || !focusBefore->isEnabled()) &&
        mode_ && mode_->isVisible() && mode_->isEnabled())
         mode_->setFocus(Qt::OtherFocusReason);
-    duration_->setEnabled(canEditDuration && !calculated);
-    durationUnit_->setEnabled(canEditDuration && !calculated);
+    const bool canEditDuration=(!summary_ || (distribute_ && distribute_->isChecked())) && !event;
+    duration_->setEnabled(canEditDuration && !calculated && !advancedFiltered);
+    durationUnit_->setEnabled(canEditDuration && !calculated && !advancedFiltered);
     if(summary_)crewRequirement_->setText(QStringLiteral("按各下级任务的班组设置排程。"));
     else if(waiting)crewRequirement_->setText(QStringLiteral("等待/养护活动不要求施工班组，按自然连续时间占用空间。"));
     else if(!usesCrew)crewRequirement_->setText(QStringLiteral("此活动类型不要求施工班组。"));
@@ -2293,27 +2550,29 @@ bool TaskDialog::productionRowBusinessAllowed(QWidget *row) const{
     if(!row || !form_)return false;
     const auto caps=TaskCapabilities::forType(pf::activityType(type_?type_->currentData().toString():QStringLiteral("work")),summary_);
     const bool event=caps.event,waiting=caps.waiting,usesCrew=caps.crew;
-    const bool showProduction=!summary_ && !event && !waiting;
-    const bool canQuantity=caps.production();
-    const QString modeToken=mode_?mode_->currentData().toString():QStringLiteral("fixed");
-    const bool quantityMode=canQuantity && modeToken=="quantity";
-    const bool estimate=canQuantity && modeToken=="estimate";
-    const bool physical=canQuantity && modeToken=="physical";
+    const bool showProduction=!summary_ && !event && !waiting && caps.production();
+    const bool processFeature=hasFeature(pf::ui::Feature::ProcessLibrary);
+    const bool modeVisible=showProduction && mode_ && mode_->currentIndex()>=0 &&
+        !mode_->currentData().toString().isEmpty();
+    const bool advancedFiltered=showProduction && !modeVisible;
+    const QString modeToken=modeSelection_;
+    const bool quantityMode=modeVisible && modeToken=="quantity";
+    const bool estimate=modeVisible && modeToken=="estimate";
+    const bool physical=modeVisible && modeToken=="physical";
     const bool calculated=quantityMode || estimate;
-    const bool shared=quantityMode || (crewPolicy_ && crewPolicy_->currentIndex()==int(pf::Activity::CrewPolicy::Shared));
+    const bool shared=quantityMode || crewPolicySelection_=="shared";
     const bool efficiencyExpanded=!estimate ||
         (efficiencyAdvanced_ && (efficiencyAdvanced_->isChecked() || efficiency_->value()!=1.0));
-    const bool processFeature=hasFeature(pf::ui::Feature::ProcessLibrary);
-    const bool syncAvailable=processFeature && quantityMode && process_ && process_->currentData().toInt()!=0;
-    if(row==mode_)return showProduction;
+    if(row==mode_)return showProduction && !advancedFiltered;
+    if(row==forecast_)return waiting || (showProduction && (estimate || quantityMode || physical || advancedFiltered));
+    if(advancedFiltered)return false;
     if(row==quantity_||row==unit_||row==productivity_)return showProduction && calculated;
     if(row==period_)return showProduction && estimate;
     if(row==efficiency_)return showProduction && calculated && efficiencyExpanded;
     if(row==efficiencyAdvanced_)return showProduction && estimate;
     if(row==efficiencySummary_)return showProduction && estimate && !efficiencyExpanded;
     if(row==crewOccupancy_)return showProduction && quantityMode && usesCrew && shared;
-    if(row==forecast_)return waiting || (showProduction && (estimate || quantityMode || physical));
-    if(row==syncProcess_||row==syncPreview_)return showProduction && syncAvailable;
+    if(row==syncProcess_||row==syncPreview_)return showProduction && quantityMode && processFeature;
     if(row==quantityHint_)return showProduction && calculated;
     return false;
 }
@@ -2381,16 +2640,22 @@ void TaskDialog::applyFeatureVisibility(){
                     categoryTabs_->setTabEnabled(index,true);
             }
         }
+        // Never leave focus on a hidden page.
         if(categoryTabs_->currentIndex()>=0 && !categoryTabs_->isTabVisible(categoryTabs_->currentIndex()))
             categoryTabs_->setCurrentIndex(0);
+        if(QWidget *focus=QApplication::focusWidget()){
+            for(int index=0;index<categoryTabs_->count();++index){
+                QWidget *page=categoryTabs_->widget(index);
+                if(page && page->isAncestorOf(focus) && !categoryTabs_->isTabVisible(index)){
+                    if(name_&&name_->isVisible())name_->setFocus(Qt::OtherFocusReason);
+                    break;
+                }
+            }
+        }
     }
-    if(type_){
-        type_->setEnabled(logic && !summary_);
-        if(!logic)
-            type_->setToolTip("当前编辑深度不提供活动类型转换；已有类型原值保留并继续参与排程。");
-    }
+    rebuildTaskTypeVisibility();
     if(basicForm_){
-        if(prerequisiteButton_)basicForm_->setRowVisible(prerequisiteButton_,logic);
+        if(prerequisiteButton_)basicForm_->setRowVisible(prerequisiteButton_,logic && !summary_);
         if(!processLib)basicForm_->setRowVisible(process_,false);
         if(!crew){
             basicForm_->setRowVisible(trade_,false);
@@ -2400,8 +2665,17 @@ void TaskDialog::applyFeatureVisibility(){
         }
         if(!crew && !processLib){
             basicForm_->setRowVisible(advanced_,false);
-        }else if(caps.execution()||summary_){
-            // Keep the advanced toggle reachable when at least one advanced group is enabled.
+            basicForm_->setRowVisible(process_,false);
+            basicForm_->setRowVisible(trade_,false);
+            basicForm_->setRowVisible(applyTrade_,false);
+            basicForm_->setRowVisible(crewRequirement_,false);
+            basicForm_->setRowVisible(crewPolicy_,false);
+            if(summary_){
+                if(syncCrew_)basicForm_->setRowVisible(syncCrew_,false);
+                if(syncResources_)basicForm_->setRowVisible(syncResources_,false);
+            }
+        }else{
+            basicForm_->setRowVisible(advanced_,true);
         }
     }
     if(form_){
@@ -2424,28 +2698,33 @@ void TaskDialog::applyFeatureVisibility(){
             form_->setRowVisible(priority_,false);
         }else{
             form_->setRowVisible(calendar_,!waiting);
-            if(earliestRow_)form_->setRowVisible(earliestRow_,true);
+            if(earliestRow_)form_->setRowVisible(earliestRow_,!waiting);
             form_->setRowVisible(noisy_,!waiting);
             if(workHoursLabel_)form_->setRowVisible(workHoursLabel_,!waiting);
-            if(moreSchedule_)form_->setRowVisible(moreSchedule_,true);
-            if(scheduleOptionsSummary_)form_->setRowVisible(scheduleOptionsSummary_,!moreSchedule_->isChecked() && priority_->value()!=50);
-            form_->setRowVisible(priority_,moreSchedule_->isChecked());
+            if(moreSchedule_)form_->setRowVisible(moreSchedule_,!waiting);
+            if(scheduleOptionsSummary_)form_->setRowVisible(scheduleOptionsSummary_,!waiting && !moreSchedule_->isChecked() && priority_->value()!=50);
+            form_->setRowVisible(priority_,!waiting && moreSchedule_->isChecked());
         }
     }
     if(resourceForm_){
         for(int i=0;i<resources_->count();++i){
             auto *item=resources_->item(i);
             const QString category=item->data(Qt::UserRole+1).toString();
-            const bool visible=category=="equipment"?equipment:true;
+            // Keep an existing checked binding visible even when its type is not
+            // being offered for new creation; filtering never drops existing objects.
+            const bool visible=category=="equipment"?(equipment || item->checkState()==Qt::Checked):true;
             item->setHidden(!visible);
         }
         for(int i=0;i<spaces_->count();++i){
             auto *item=spaces_->item(i);
-            item->setHidden(!space);
+            const bool existing=item->checkState()==Qt::Checked;
+            item->setHidden(!(space || existing));
         }
         const bool showResourcesList=equipment||crew;
+        const bool showSpacesList=workface||transport;
         const bool hasReqRows=requirementTable_ && requirementTable_->rowCount()>0;
         resourceForm_->setRowVisible(resources_,showResourcesList);
+        Q_UNUSED(showSpacesList);
         resourceForm_->setRowVisible(requirementTable_,(equipment||crew||workface||phase) && hasReqRows);
         if(resourcePhaseHint_){
             const bool hint=phase && !crew && !equipment && !workface;
@@ -2457,30 +2736,37 @@ void TaskDialog::applyFeatureVisibility(){
         if(crewEditor_)crewEditor_->setVisible(crew&&caps.crew&&caps.execution());
     }
     if(spaceForm_){
-        spaceForm_->setRowVisible(spaces_,workface||transport);
+        const bool showSpacesList=workface||transport;
+        spaceForm_->setRowVisible(spaces_,showSpacesList);
         const bool showRules=spaceState && caps.leaf && !event;
         spaceForm_->setRowVisible(conditionTree_,showRules);
         spaceForm_->setRowVisible(conditionButtons_,showRules);
         spaceForm_->setRowVisible(effectTree_,showRules);
         spaceForm_->setRowVisible(effectButtons_,showRules);
-        const bool accessApplicable=transport && caps.leaf && !event && hasSelectedAccess();
-        spaceForm_->setRowVisible(occupancy_,accessApplicable);
-        occupancy_->setEnabled(accessApplicable);
-        const bool reduction=accessApplicable && occupancy_->currentData()=="reduce";
+        const bool allowOccupancy=transport && caps.leaf && !event && !waiting;
+        const bool accessSelected=hasSelectedAccess();
+        spaceForm_->setRowVisible(occupancy_,allowOccupancy);
+        occupancy_->setEnabled(allowOccupancy && accessSelected);
+        const bool reduction=allowOccupancy && accessSelected && occupancy_->currentData()=="reduce";
         spaceForm_->setRowVisible(traffic_,reduction);
         traffic_->setEnabled(reduction);
         if(spaceHint_){
             QString hint;
-            if(phase && !workface && !spaceState && !transport)
+            if(allowOccupancy && !accessSelected)
+                hint=QStringLiteral("请先选择通道资源");
+            else if(phase && !workface && !spaceState && !transport)
                 hint=QStringLiteral("当前仅开放阶段占用：请先绑定资源，再在资源需求中设置开始阶段、结束阶段或直到释放；这里不开放设备或班组新建。");
-            else if(transport && !spaceState && !workface && !phase && !accessApplicable)
+            else if(transport && !spaceState && !workface && !phase && !accessSelected)
                 hint=QStringLiteral("仅开放运输路径：请先绑定通行区域资源，再设置通行影响。");
             spaceHint_->setText(hint);
-            spaceHint_->setVisible(!hint.isEmpty());
+            spaceHint_->setAccessibleName(hint);
+            spaceForm_->setRowVisible(spaceHint_,!hint.isEmpty());
         }
         spaces_->setEnabled(!event && caps.leaf);
         conditionTree_->setEnabled(!event && caps.leaf);
         effectTree_->setEnabled(!event && caps.leaf);
+        occupancy_->setToolTip(allowOccupancy && !accessSelected?QStringLiteral("请先选择通道资源"):QString());
+        occupancy_->setAccessibleDescription(allowOccupancy && !accessSelected?QStringLiteral("请先选择通道资源"):QString());
     }
     for(auto [form,row]:temporaryRows_){
         if(form && row && temporaryRowBusinessAllowed(row)){
@@ -2506,7 +2792,7 @@ bool TaskDialog::productionValidation(QString &field,QString &message) const {
     const QString productivityText=productivity_->text().trimmed();
     if(productivityText.isEmpty()){field="taskProductivity";message=QStringLiteral("请填写产量");return false;}
     bool okProductivity=false;
-    const double productivity=QLocale::c().toDouble(productivityText,&okProductivity)/(period_->currentIndex()?8:1);
+    const double productivity=QLocale::c().toDouble(productivityText,&okProductivity)/double(std::max(1,period_->currentData().toInt()));
     if(!okProductivity || !std::isfinite(productivity) || productivity<=0){field="taskProductivity";message=QStringLiteral("产量须为大于 0 的数字");return false;}
     const double efficiency=efficiency_->value();
     if(!(efficiency>0 && efficiency<=1)){field="taskEfficiency";message=QStringLiteral("效率须大于 0 且不超过 1");return false;}
@@ -2533,7 +2819,7 @@ bool TaskDialog::productionForecast(int &minutes,QString &message) const {
     if(!productionValidation(field,message))return false;
     bool okQuantity=false,okProductivity=false;
     const double quantity=QLocale::c().toDouble(quantity_->text().trimmed(),&okQuantity);
-    const double productivity=QLocale::c().toDouble(productivity_->text().trimmed(),&okProductivity)/(period_->currentIndex()?8:1);
+    const double productivity=QLocale::c().toDouble(productivity_->text().trimmed(),&okProductivity)/double(std::max(1,period_->currentData().toInt()));
     const QString unit=unit_->text().trimmed();
     const double efficiency=efficiency_->value();
     pf::Activity preview;
@@ -2546,55 +2832,124 @@ bool TaskDialog::productionForecast(int &minutes,QString &message) const {
 }
 bool TaskDialog::syncProcess() const {
     return syncProcess_ && syncProcess_->isEnabled() && syncProcess_->isChecked() &&
-        mode_->currentData().toString()=="quantity" && process_->currentData().toInt()!=0;
+        mode_ && mode_->currentIndex()>=0 && mode_->currentData().toString()=="quantity" &&
+        process_->currentData().toInt()!=0;
 }
 pf::Activity TaskDialog::task() const {
-    auto t=original_;t.name=name_->text();t.type=pf::activityType(type_->currentData().toString());
-    t.trade=trade_->currentText();t.calendar=pf::calendarType(calendar_->currentData().toString());t.noisy=noisy_->isChecked() && t.type!=pf::ActivityType::Milestone;
-    if(t.type==pf::ActivityType::Waiting){
+    auto t=original_;
+    t.name=name_->text();
+    const auto currentCaps=TaskCapabilities::forType(pf::activityType(type_->currentData().toString()),summary_);
+    const bool typeEditable=taskTypeOption(features_,currentCaps,summary_).enabled() &&
+        type_ && type_->currentIndex()>=0;
+    t.type=typeEditable?pf::activityType(type_->currentData().toString()):original_.type;
+    t.trade=hasFeature(pf::ui::Feature::Crew)?trade_->currentText():original_.trade;
+    const auto caps=TaskCapabilities::forType(t.type,summary_);
+    const bool event=caps.event,waiting=caps.waiting,usesCrew=caps.crew;
+    const bool timeConditions=hasFeature(pf::ui::Feature::TimeConditions);
+    const bool calendarAvailable=timeConditions && !event && !waiting;
+    if(waiting){
         // Preserve the original representation on unrelated edits to legacy waiting tasks.
-        if(original_.id && original_.type==t.type && int(std::nearbyint(duration_->value()*durationFactor_))==original_.durationMinutes)
+        if(original_.id && original_.type==t.type && qRound64(duration_->value()*durationFactor_)==original_.durationMinutes)
             t.calendar=original_.calendar;
         else t.calendar=pf::CalendarType::Elapsed;
+    }else if(calendarAvailable && calendar_ && calendar_->currentIndex()>=0){
+        t.calendar=pf::calendarType(calendar_->currentData().toString());
+    }else{
+        t.calendar=original_.calendar;
     }
+    const bool noisyAvailable=timeConditions && !event && !waiting;
+    t.noisy=(noisyAvailable?noisy_->isChecked():original_.noisy) && t.type!=pf::ActivityType::Milestone;
+    // Crew policy uses a stable business token; empty/unsupported indices never
+    // become "no shared crew".
     if(t.type==pf::ActivityType::Construction || t.type==pf::ActivityType::Logistics){
-        const auto policy=pf::Activity::CrewPolicy(crewPolicy_->currentIndex());
-        if(policy!=original_.crewPolicy())t.setCrewPolicy(policy);
+        if(crewPolicy_ && crewPolicy_->currentIndex()>=0){
+            const auto token=crewPolicy_->currentData().toString();
+            if(!token.isEmpty()){
+                const auto policy=token=="shared"?pf::Activity::CrewPolicy::Shared:
+                    token=="independent"?pf::Activity::CrewPolicy::Independent:pf::Activity::CrewPolicy::None;
+                if(policy!=original_.crewPolicy())t.setCrewPolicy(policy);
+            }
+        }
     }else if(t.type!=original_.type)t.setCrewPolicy(pf::Activity::CrewPolicy::None);
-    if(editsSplitTotal() || (!summary_ && t.type!=pf::ActivityType::Milestone))
-        t.durationMinutes=int(std::nearbyint(duration_->value()*durationFactor_));
-    else if(!summary_)
-        t.durationMinutes=0;
-    const auto caps=TaskCapabilities::forType(t.type,summary_);
-    if(caps.execution()){
-        const bool usesCrew=caps.crew;
-        const QString mode=mode_->currentData().toString();
-        t.crewOccupancy=crewOccupancy_->currentData().toString()=="full"?pf::OccupancyMode::FullActivitySpan:pf::OccupancyMode::ProductiveTime;
-        if((mode=="quantity" || mode=="estimate") && usesCrew){
-            t.production.mode=mode=="quantity"?pf::DurationMode::QuantityDriven:pf::DurationMode::Estimate;
-            t.production.quantity=QLocale::c().toDouble(quantity_->text().trimmed());
-            t.production.unit=unit_->text().trimmed();
-            t.production.unitsPerCrewHour=QLocale::c().toDouble(productivity_->text().trimmed())/(period_->currentIndex()?8:1);
-            t.production.efficiency=efficiency_->value();
-            if(mode=="quantity")t.setCrewPolicy(pf::Activity::CrewPolicy::Shared);
-            int minutes=0;QString message;
-            const auto &old=original_.production;
-            if(old.mode==t.production.mode && old.quantity==t.production.quantity && old.unit==t.production.unit &&
-               old.unitsPerCrewHour==t.production.unitsPerCrewHour && old.efficiency==t.production.efficiency)
-                t.durationMinutes=original_.durationMinutes;
-            else if(productionForecast(minutes,message))t.durationMinutes=minutes;
-        }else{
-            t.production.mode=mode=="physical"?pf::DurationMode::Physical:pf::DurationMode::Fixed;
+
+    const bool productionCapable=caps.production();
+    const bool modeSelectable=productionCapable && mode_ && mode_->currentIndex()>=0 &&
+        !mode_->currentData().toString().isEmpty();
+    const QString mode=modeSelectable?mode_->currentData().toString():QString();
+    const bool advancedFiltered=productionCapable && !modeSelectable &&
+        original_.type==t.type && (modeSelection_=="quantity"||modeSelection_=="physical");
+    if(advancedFiltered){
+        // Hidden advanced mode at a lower depth: keep original production and
+        // duration semantics intact on unrelated edits such as renaming.
+        t.production=original_.production;
+        t.durationMinutes=original_.durationMinutes;
+        t.crewOccupancy=original_.crewOccupancy;
+    }else{
+        if(editsSplitTotal() || (!summary_ && t.type!=pf::ActivityType::Milestone))
+            t.durationMinutes=int(std::nearbyint(duration_->value()*durationFactor_));
+        else if(!summary_)
+            t.durationMinutes=0;
+        if(caps.execution()){
+            if(usesCrew && crewOccupancy_){
+                const auto token=crewOccupancy_->currentData().toString();
+                if(!token.isEmpty())t.crewOccupancy=token=="full"?pf::OccupancyMode::FullActivitySpan:pf::OccupancyMode::ProductiveTime;
+            }
+            if(productionCapable){
+                if(mode=="quantity" || mode=="estimate"){
+                    t.production.mode=mode=="quantity"?pf::DurationMode::QuantityDriven:pf::DurationMode::Estimate;
+                    t.production.quantity=QLocale::c().toDouble(quantity_->text().trimmed());
+                    t.production.unit=unit_->text().trimmed();
+                    const int multiplier=period_->currentIndex()>=0?std::max(1,period_->currentData().toInt()):1;
+                    t.production.unitsPerCrewHour=QLocale::c().toDouble(productivity_->text().trimmed())/double(multiplier);
+                    t.production.efficiency=efficiency_->value();
+                    if(mode=="quantity")t.setCrewPolicy(pf::Activity::CrewPolicy::Shared);
+                    int minutes=0;QString message;
+                    const auto &old=original_.production;
+                    if(old.mode==t.production.mode && old.quantity==t.production.quantity && old.unit==t.production.unit &&
+                       old.unitsPerCrewHour==t.production.unitsPerCrewHour && old.efficiency==t.production.efficiency)
+                        t.durationMinutes=original_.durationMinutes;
+                    else if(productionForecast(minutes,message))t.durationMinutes=minutes;
+                }else{
+                    t.production.mode=mode=="physical"?pf::DurationMode::Physical:pf::DurationMode::Fixed;
+                }
+            }else if(original_.type!=t.type){
+                t.production.mode=pf::DurationMode::Fixed;
+            }else{
+                t.production=original_.production;
+            }
+        }else if(original_.type==t.type){
+            t.production=original_.production;
         }
     }
-    int parent=parent_->currentData().toInt();t.parentId=parent?std::optional<int>(parent):std::nullopt;
-    t.earliestStart=earliestEnabled_->isChecked()?pf::civil(earliest_->date(),earliest_->time()):QDateTime();
-    t.eventStatus=t.type==pf::ActivityType::Milestone?pf::eventStatus(eventStatus_->currentData().toString()):pf::EventStatus::Derived;
-    t.eventTime=(t.eventStatus==pf::EventStatus::Planned || t.eventStatus==pf::EventStatus::Occurred)?pf::civil(eventTime_->date(),eventTime_->time()):QDateTime();
-    t.priority=priority_->value();
-    int process=process_->currentData().toInt();t.processTemplateId=process?std::optional<int>(process):std::nullopt;
-    t.notes=notes_->toPlainText();t.spatialOccupancy=pf::spatialOccupancy(occupancy_->currentData().toString());
-    if(traffic_->value()!=initialTraffic_)t.trafficReduction=traffic_->value();
+    int parent=parent_->currentIndex()>=0?parent_->currentData().toInt():original_.parentId.value_or(0);
+    t.parentId=parent?std::optional<int>(parent):std::nullopt;
+    const bool earliestAvailable=timeConditions && !event && !waiting;
+    t.earliestStart=earliestAvailable && earliestEnabled_ && earliestEnabled_->isChecked() &&
+        earliest_ ?pf::civil(earliest_->date(),earliest_->time()):original_.earliestStart;
+    if(t.type==pf::ActivityType::Milestone && eventStatus_ && eventStatus_->currentIndex()>=0){
+        t.eventStatus=pf::eventStatus(eventStatus_->currentData().toString());
+        t.eventTime=(t.eventStatus==pf::EventStatus::Planned || t.eventStatus==pf::EventStatus::Occurred) && eventTime_
+            ?pf::civil(eventTime_->date(),eventTime_->time()):QDateTime();
+    }else if(t.type!=pf::ActivityType::Milestone){
+        t.eventStatus=pf::EventStatus::Derived;
+        t.eventTime=QDateTime();
+    }
+    t.priority=(timeConditions && !event && !waiting)?priority_->value():original_.priority;
+    if(hasFeature(pf::ui::Feature::ProcessLibrary) && caps.execution() && process_ && process_->currentIndex()>=0){
+        int process=process_->currentData().toInt();
+        t.processTemplateId=process?std::optional<int>(process):std::nullopt;
+    }else{
+        t.processTemplateId=original_.processTemplateId;
+    }
+    t.notes=notes_->toPlainText();
+    const bool spatialAvailable=spaceOccupancyOption("normal",features_,caps,true).visible() && occupancy_ &&
+        occupancy_->isEnabled() && occupancy_->currentIndex()>=0;
+    t.spatialOccupancy=spatialAvailable?pf::spatialOccupancy(occupancy_->currentData().toString()):original_.spatialOccupancy;
+    if(spatialAvailable && t.spatialOccupancy==pf::SpatialOccupancy::Reduce && traffic_ && traffic_->isEnabled()){
+        if(traffic_->value()!=initialTraffic_)t.trafficReduction=traffic_->value();
+    }else{
+        t.trafficReduction=original_.trafficReduction;
+    }
     return t;
 }
 QVector<int> TaskDialog::resourceIds() const {
@@ -3024,8 +3379,10 @@ bool TaskDialog::commitEdits(bool closeAfter){
         return false;
     }
     const auto caps=TaskCapabilities::forType(pf::activityType(type_->currentData().toString()),summary_);
-    const bool calculated=mode_->currentData()=="quantity" || mode_->currentData()=="estimate";
-    if(!caps.production() && !summary_ && calculated){
+    const QString effectiveMode=mode_&&mode_->currentIndex()>=0?mode_->currentData().toString():modeSelection_;
+    const bool modeSelectable=!effectiveMode.isEmpty() && mode_&&mode_->currentIndex()>=0;
+    const bool calculated=modeSelectable && (effectiveMode=="quantity" || effectiveMode=="estimate");
+    if(!caps.production() && !summary_ && (calculated || modeSelection_=="quantity" || modeSelection_=="estimate")){
         QMessageBox::warning(this,"类型不兼容","请返回施工或物流类型，先调整工程量驱动模式。");
         return false;
     }
@@ -3042,7 +3399,7 @@ bool TaskDialog::commitEdits(bool closeAfter){
         }
     }
     productionApplyFailed_=false;
-    if((convertingEstimate_ || original_.production.mode==pf::DurationMode::Estimate) && mode_->currentData()!="estimate"){
+    if((convertingEstimate_ || original_.production.mode==pf::DurationMode::Estimate) && effectiveMode!="estimate"){
         if(original_.execution.status!=pf::ExecutionStatus::Unknown || actualStatus_->currentData()!="unknown" || event){
             mode_->setCurrentIndex(mode_->findData("estimate"));
             QMessageBox::warning(this,"保留估算","请先在施工实绩页核对已完量和剩余工期，并保留普通任务类型。");return false;
@@ -3060,12 +3417,12 @@ bool TaskDialog::commitEdits(bool closeAfter){
         return false;
     }
     if(!caps.crew && original_.type!=pf::activityType(type_->currentData().toString()) &&
-       (crewPolicy_->currentIndex()==int(pf::Activity::CrewPolicy::Independent) || crewOccupancy_->currentData()=="full")){
+       (crewPolicy_->currentData().toString()=="independent" || crewOccupancy_->currentData().toString()=="full")){
         QMessageBox::warning(this,"类型不兼容","请先在原活动类型中调整班组占用设置。");
         return false;
     }
     if(event && original_.type!=pf::ActivityType::Milestone &&
-       (mode_->currentData()=="physical" || !resourceIds().empty() || occupancy_->currentData()=="close" || traffic_->value()!=1.0 || noisy_->isChecked())){
+       (effectiveMode=="physical" || !resourceIds().empty() || occupancy_->currentData().toString()=="close" || traffic_->value()!=1.0 || noisy_->isChecked())){
         QMessageBox::warning(this,"类型不兼容","请返回原类型，先解除资源、物理工期或施工限制。");
         return false;
     }
@@ -3074,7 +3431,6 @@ bool TaskDialog::commitEdits(bool closeAfter){
         if(!actualValid_){
             selectCategory("actuals");
             const auto state=actualStatus_->currentData().toString();
-            const bool active=state=="in_progress"||state=="suspended";
             if((state=="in_progress"||state=="suspended"||state=="completed")&&!actualStartEnabled_->isChecked())
                 actualStartEnabled_->setFocus(Qt::OtherFocusReason);
             else if(state=="completed"&&!actualFinishEnabled_->isChecked())
@@ -3127,8 +3483,9 @@ void TaskDialog::adoptCommit(int assignedId){
     }
     updateProduction();
     policyChosen_=false;
-    if(current.production.mode==pf::DurationMode::QuantityDriven)priorPolicy_=int(current.crewPolicy());
-    crewPolicy_->setCurrentIndex(int(current.crewPolicy()));
+    crewPolicySelection_=current.crewPolicy()==pf::Activity::CrewPolicy::Shared?"shared":
+        current.crewPolicy()==pf::Activity::CrewPolicy::Independent?"independent":"none";
+    rebuildCrewPolicyModel(crewPolicySelection_);
     provisionalOwner_=pf::text::activityId(current);
     if(options_.document)originalRows_=options_.document->records();
     pending_.clear();removedActualWork_.clear();reqDirty_.clear();

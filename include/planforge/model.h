@@ -89,7 +89,6 @@ struct SiteConditions {
     QVector<Material> materials;
     QVector<StockEntry> stock;
 };
-QStringList stockLabels();
 QStringList spaceLabels();
 enum class ExecutionStatus { Unknown, NotStarted, InProgress, Suspended, Completed, Cancelled };
 enum class DurationMode { Fixed, QuantityDriven, Physical, Estimate };
@@ -133,7 +132,6 @@ ActivityType activityType(const QString &value);
 EventStatus eventStatus(const QString &value);
 LagCalendar lagCalendar(const QString &value);
 SpatialOccupancy spatialOccupancy(const QString &value);
-QString cleanTaskName(QString name);
 
 enum class ModePolicy { Auto, Prefer, Locked };
 struct ModeSelection {

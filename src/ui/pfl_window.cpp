@@ -13,6 +13,7 @@
 #include <QApplication>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QMenuBar>
 #include <QStatusBar>
 #include <QDialogButtonBox>
 #include <QHeaderView>
@@ -95,6 +96,29 @@ void PflWindow::applyFeatureGating(){
         }
         menu->menuAction()->setVisible(anyVisible);
         menu->menuAction()->setEnabled(anyVisible);
+    }
+    // Keep separators meaningful everywhere: no leading, trailing or doubled
+    // separators around hidden actions.
+    auto tidyMenu=[&](QMenu *menu){
+        const auto actions=menu->actions();
+        int nextVisible=-1;
+        QVector<int> nextIndex(actions.size(),-1);
+        for(int i=actions.size()-1;i>=0;--i){
+            if(!actions[i]->isSeparator() && actions[i]->isVisible())nextVisible=i;
+            nextIndex[i]=nextVisible;
+        }
+        bool seenVisible=false;
+        for(int i=0;i<actions.size();++i){
+            auto *action=actions[i];
+            if(!action->isSeparator()){if(action->isVisible())seenVisible=true;continue;}
+            const bool hasBefore=seenVisible;
+            const bool hasAfter=nextIndex[i]>=0;
+            action->setVisible(hasBefore && hasAfter);
+        }
+    };
+    for(auto *menu:findChildren<QMenu *>())tidyMenu(menu);
+    if(auto *bar=menuBar()){
+        for(auto *action:bar->actions())if(action->menu())tidyMenu(action->menu());
     }
 }
 void PflWindow::updateActions(){
@@ -434,16 +458,25 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
     options.descendants=descendants;
     options.document=&doc;
     options.provisionalTaskId=id?0:doc.nextId("TASKS");
-    options.batchRelated=[](QWidget *owner,const text::ProjectDocument &stage,const QString &section,
+    const auto depthFeatures=editingDepth.features();
+    BusinessContext relatedContext;
+    relatedContext.features=depthFeatures;
+    options.batchRelated=[relatedContext](QWidget *owner,const text::ProjectDocument &stage,const QString &section,
                                 std::optional<text::Record> original,QVector<text::ProjectDocument::Change> &batch,
                                 const QString &ownerKey,bool incoming){
         auto working=stage;
-        forms::editBusiness(owner,working,section,original,&batch,ownerKey,incoming);
+        // Clicking an explicit add/edit entry inside the task form is an active
+        // edit entry; grant only that record section's required scope for this
+        // one dialog without changing the long-term depth or other entries.
+        BusinessContext sectionContext=relatedContext;
+        if(sectionContext.features)
+            sectionContext.features=*sectionContext.features | sectionFeature(section);
+        forms::editBusiness(owner,working,section,original,&batch,ownerKey,incoming,false,false,sectionContext);
         return !batch.isEmpty();
     };
-    options.locateRelated=[this](QWidget *owner,const QString &section,const QString &ruleId){
+    options.locateRelated=[this,relatedContext](QWidget *owner,const QString &section,const QString &ruleId){
         for(const auto &r:doc.records())if(r.at.section==section && r.at.entity==ruleId){
-            forms::editBusiness(owner,doc,section,r,nullptr,{},false,true);
+            forms::editBusiness(owner,doc,section,r,nullptr,{},false,true,false,relatedContext);
             break;
         }
     };
@@ -591,18 +624,7 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             // Only the resource form can modify this preview. commitPreview checks its
             // session, single revision step and exact predecessor bytes.
             auto preview=doc;
-            BusinessContext resourceCtx;
-            const auto features=editingDepth.features();
-            if(features.testFlag(Feature::Crew))resourceCtx.allowedResourceTypes<<"crew";
-            if(features.testFlag(Feature::Equipment))resourceCtx.allowedResourceTypes<<"equipment";
-            if(features.testFlag(Feature::WorkfaceCapacity))resourceCtx.allowedResourceTypes<<QString("workface")<<"resource";
-            if(features.testFlag(Feature::TransportPath))resourceCtx.allowedResourceTypes<<"access";
-            if(resourceCtx.allowedResourceTypes.isEmpty())
-                resourceCtx.allowedResourceTypes={"crew","equipment","access","workface","inspector","resource"};
-            else if(!resourceCtx.allowedResourceTypes.contains("inspector"))resourceCtx.allowedResourceTypes<<"inspector";
-            resourceCtx.defaultResourceType=resourceCtx.allowedResourceTypes.contains("equipment")?
-                QStringLiteral("equipment"):resourceCtx.allowedResourceTypes.value(0);
-            resourceCtx.createResourceType=resourceCtx.defaultResourceType;
+            const auto resourceCtx=resourceBusinessContext(editingDepth.features(),activeSubpage);
             manage(&dialog,preview,"RESOURCES",resourceKey,0,{}, {},resourceCtx);
             if(preview.revision()==expected.revision || !valid())return;
             if(!doc.commitPreview(std::move(preview))){

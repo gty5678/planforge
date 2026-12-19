@@ -992,7 +992,7 @@ bool PflWindow::eventFilter(QObject *watched,QEvent *event){
         deps->setEnabled(editable && features.testFlag(Feature::Dependencies));
         deps->setVisible(features.testFlag(Feature::Dependencies));
         if(reason)reason->setEnabled(current.has_value());
-        if(!features.testAnyFlags(Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity)){
+        if(!features.testAnyFlags(Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity|Feature::PhaseOccupancy)){
             resources->setVisible(false);
             resources->setEnabled(false);
         }

@@ -9,15 +9,16 @@
 
 namespace pf::ui {
 using namespace forms;
-namespace {
-BusinessContext resourceContext(Features features,const QString &subpage){
+BusinessContext resourceBusinessContext(Features features,const QString &subpage){
     QStringList allowed;
     if(features.testFlag(Feature::Crew))allowed<<"crew";
     if(features.testFlag(Feature::Equipment))allowed<<"equipment";
     if(features.testFlag(Feature::WorkfaceCapacity))allowed<<QString("workface")<<"resource";
     if(features.testFlag(Feature::TransportPath))allowed<<"access";
-    if(allowed.isEmpty())allowed={"crew","equipment","access","workface","inspector","resource"};
-    else if(!allowed.contains("inspector"))allowed<<"inspector";
+    // When any resource-owning module is open, keep the existing inspector
+    // creation path; it has no separate depth of its own. An explicit empty
+    // module set stays empty instead of falling back to every resource type.
+    if(!allowed.isEmpty() && !allowed.contains("inspector"))allowed<<"inspector";
     QString preferred;
     if(subpage=="crew" && allowed.contains("crew"))preferred="crew";
     else if(subpage=="equipment" && allowed.contains("equipment"))preferred="equipment";
@@ -27,8 +28,8 @@ BusinessContext resourceContext(Features features,const QString &subpage){
     context.allowedResourceTypes=allowed;
     context.defaultResourceType=preferred;
     context.createResourceType=preferred;
+    context.features=features;
     return context;
-}
 }
 
 // Use a snapshot of the menu labels. Only dispatch after rechecking the document and selection.
@@ -67,6 +68,12 @@ void PflWindow::contextActions(QTreeWidget *tree,QList<QAction *> actions){
             if(!a->isVisible() || !a->isEnabled())continue;
             commands[menu.addAction(a->icon(),a->text())]=a;
         }
+        while(!commands.isEmpty() && !menu.actions().isEmpty() && menu.actions().last()->isSeparator())
+            menu.removeAction(menu.actions().last());
+        if(commands.isEmpty()){
+            event->accept();
+            return;
+        }
         auto point=keyboard?tree->visualItemRect(tree->currentItem()).center():event->pos();
         auto *command=commands.value(menu.exec(tree->viewport()->mapToGlobal(point)));
         if(command && command->isEnabled() && before==context() && tree->currentItem() &&
@@ -104,7 +111,8 @@ void PflWindow::setupResources(QToolBar *bar){
         auto *item=resourceActive?resourcesView->currentItem():nullptr;
         if(item && item->isHidden())item=nullptr;
         bool explicitPool=resourceActive && resourcesView->property("explicitPool").toBool();
-        add->setEnabled(explicitPool);
+        const auto createContext=resourceBusinessContext(editingDepthAppliedFeatures(),activeSubpage);
+        add->setEnabled(explicitPool && !createContext.allowedResourceTypes.isEmpty());
         for(auto *action:{edit,remove,calendar,toggle})action->setEnabled(explicitPool && item);
         tasks->setEnabled(item!=nullptr);
         toggle->setText(item && item->text(5)=="否"?"启用资源":"停用资源");
@@ -146,7 +154,7 @@ void PflWindow::setupResources(QToolBar *bar){
         }
         QScopedValueRollback lock(editing,true);
         if(action==add || action==edit)manage(this,doc,"RESOURCES",action==add?"+":id,0,{}, {},
-            resourceContext(editingDepth.features(),activeSubpage));
+            resourceBusinessContext(editingDepth.features(),activeSubpage));
         else if(action==calendar)calendarEditor(this,doc,id);
         else for(const auto &r:doc.records())if(r.at.section=="RESOURCES" && r.at.entity==id){
             Change change{r,{}};
@@ -187,7 +195,7 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
     auto *start=category("记录开工","reportStart");
     auto *progress=category("填报进度","reportProgress");
     auto *finish=category("标记完工","reportFinish");
-    registerActionGate(resources,Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity,true,false);
+    registerActionGate(resources,Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity|Feature::PhaseOccupancy,true,false);
     registerActionGate(spaces,Feature::WorkfaceCapacity|Feature::SpaceState|Feature::TransportPath|Feature::PhaseOccupancy,true,false);
     registerActionGate(links,Feature::Dependencies,true,false);
     registerActionGate(materials,Feature::MaterialSupply,true,false);
@@ -206,7 +214,7 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
         for(auto *a:{production})a->setEnabled(item && caps.execution() && allowed(a));
         const bool deepActual=features.testFlag(Feature::ActualProgress);
         for(auto *a:{actual,start,progress,finish})a->setEnabled(item && caps.execution() && deepActual && allowed(a));
-        const bool deepResources=features.testAnyFlags(Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity);
+        const bool deepResources=features.testAnyFlags(Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity|Feature::PhaseOccupancy);
         resources->setEnabled(item && caps.execution() && deepResources && allowed(resources));
         materials->setEnabled(item && caps.execution() && features.testFlag(Feature::MaterialSupply) && allowed(materials));
         const bool deepSpace=features.testAnyFlags(Feature::WorkfaceCapacity|Feature::SpaceState|

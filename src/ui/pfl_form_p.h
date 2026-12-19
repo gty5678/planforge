@@ -1,6 +1,7 @@
 #pragma once
 #include "pfl_forms.h"
 #include "editing_depth.h"
+#include "disclosure_rules.h"
 #include <QCalendarWidget>
 #include <QCheckBox>
 #include <QTextCharFormat>
@@ -22,6 +23,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
+#include <QStandardItemModel>
 #include <QTableWidget>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -75,9 +77,15 @@ class Form:public QDialog {
     QVector<std::function<void()>> collect;
     QMap<QWidget *,QWidget *> rowWidgets;
     QMap<QWidget *,std::function<bool()>> applicable;
+    QHash<QWidget *,bool> rowState;
     bool active(QWidget *w) const {
+        if(!w)return false;
+        auto *target=rowWidgets.value(w,w);
+        if(rowState.value(w,true)==false || rowState.value(target,true)==false)return false;
         auto it=applicable.constFind(w);
-        return it==applicable.cend() || it.value()();
+        if(it!=applicable.cend() && !it.value())return false;
+        auto rowIt=applicable.constFind(target);
+        return rowIt==applicable.cend() || rowIt.value()();
     }
 public:
     // Optional hook run before each collection pass. Dialog editors use it to
@@ -102,6 +110,8 @@ public:
         resize(680,590);
     }
     void row(QString label,QWidget *widget){fields->addRow(label,widget);}
+    void rawRow(QString label,QWidget *widget){row(label,widget);rowWidgets[widget]=widget;}
+    bool isActive(QWidget *w) const{return active(w);}
     void setApplicable(QWidget *widget,std::function<bool()> predicate){
         if(!widget)return;
         applicable.insert(widget,predicate);
@@ -111,6 +121,8 @@ public:
     void setRowVisible(QWidget *widget,bool visible){
         if(!widget)return;
         auto *target=rowWidgets.value(widget,widget);
+        rowState[widget]=visible;
+        rowState[target]=visible;
         fields->setRowVisible(target,visible);
         target->setVisible(visible);
     }
@@ -186,8 +198,104 @@ public:
         rowWidgets[box]=box;
         collect.append([this,box,key,initial,&r]{
             if(!active(box))return;
-            if(box->currentData().toString()!=initial)put(r,key,box->currentData().toString());
+            if(box->currentIndex()<0)return;
+            const auto current=box->currentData().toString();
+            if(current.isEmpty())return;
+            if(current!=initial)put(r,key,current);
         });
+    }
+    struct ControlledChoice {
+        QComboBox *box=nullptr;
+        QLabel *summary=nullptr;
+        QPushButton *detailsButton=nullptr;
+        QLabel *details=nullptr;
+        QLabel *hint=nullptr;
+    };
+    // Controlled selector: raw value, selectable options and read-only summary are
+    // tracked separately. Hidden options are absent from the model; disabled
+    // options stay selectable-by-sight (greyed) with a readable reason. A stored
+    // value that is not in the visible option set is preserved untouched and
+    // shown as a read-only summary with on-demand details.
+    ControlledChoice controlledChoice(Record &r,QString key,QString label,
+            const QVector<QPair<QString,OptionDecision>> &options,const QString &fallback={},
+            std::function<QString(const QString &)> summaryText={},
+            std::function<QString(const QString &)> detailsText={}){
+        ControlledChoice result;
+        auto *box=new QComboBox;
+        box->setObjectName(key);
+        result.box=box;
+        const bool present=r.fields.contains(key);
+        const QString initial=present?value(r,key):fallback;
+        QString initialState="hidden";
+        QStringList disabledReasons;
+        for(const auto &[option,decision]:options){
+            if(decision.state==OptionState::Hidden)continue;
+            box->addItem(displayValue(option),option);
+            const int index=box->count()-1;
+            if(!decision.enabled()){
+                if(auto *model=qobject_cast<QStandardItemModel *>(box->model()))
+                    if(auto *item=model->item(index))item->setFlags(item->flags()&~Qt::ItemIsEnabled);
+                box->setItemData(index,decision.reason,Qt::ToolTipRole);
+                const QString line=displayValue(option)+"："+decision.reason;
+                if(!disabledReasons.contains(line))disabledReasons<<line;
+                if(option==initial)initialState="disabled";
+            }else if(option==initial){
+                initialState="enabled";
+            }
+        }
+        int currentIndex=-1;
+        if(initialState=="enabled" || initialState=="disabled")currentIndex=box->findData(initial);
+        if(currentIndex<0){
+            box->setPlaceholderText(initial.isEmpty()?QStringLiteral("未设置"):
+                (summaryText?summaryText(initial):displayValue(initial)));
+        }
+        box->setCurrentIndex(currentIndex);
+        row(label,box);
+        rowWidgets[box]=box;
+        auto *summaryPanel=new QWidget;
+        auto *summaryLayout=new QHBoxLayout(summaryPanel);
+        summaryLayout->setContentsMargins(0,0,0,0);
+        auto *summaryLabel=new QLabel;summaryLabel->setObjectName(key+"Summary");
+        summaryLabel->setTextFormat(Qt::PlainText);summaryLabel->setWordWrap(true);
+        auto *detailsButton=new QPushButton("查看详情");
+        detailsButton->setObjectName(key+"SummaryDetails");
+        detailsButton->setAutoDefault(false);detailsButton->setCheckable(true);
+        summaryLayout->addWidget(summaryLabel,1);summaryLayout->addWidget(detailsButton);
+        auto *detailsLabel=new QLabel;detailsLabel->setObjectName(key+"Details");
+        detailsLabel->setTextFormat(Qt::PlainText);detailsLabel->setWordWrap(true);
+        auto *hintLabel=new QLabel;hintLabel->setObjectName(key+"Hint");
+        hintLabel->setTextFormat(Qt::PlainText);hintLabel->setWordWrap(true);
+        row("",summaryPanel);row("",detailsLabel);row("",hintLabel);
+        rowWidgets[summaryPanel]=summaryPanel;rowWidgets[detailsLabel]=detailsLabel;rowWidgets[hintLabel]=hintLabel;
+        result.summary=summaryLabel;result.detailsButton=detailsButton;result.details=detailsLabel;result.hint=hintLabel;
+        const bool hiddenStored=!initial.isEmpty() && initialState=="hidden";
+        if(hiddenStored){
+            box->setEnabled(false);
+            box->setToolTip(QStringLiteral("当前编辑深度不提供该选项；原值保留为只读摘要。"));
+        }
+        const QString summaryValue=summaryText?summaryText(initial):displayValue(initial);
+        summaryLabel->setText(hiddenStored?summaryValue+"　[查看详情]":QString());
+        setRowVisible(summaryPanel,hiddenStored);
+        detailsLabel->setText(hiddenStored?(detailsText?detailsText(initial):summaryValue):QString());
+        setRowVisible(detailsLabel,false);
+        QObject::connect(detailsButton,&QPushButton::clicked,this,[detailsLabel](bool on){
+            detailsLabel->setVisible(on&&!detailsLabel->text().isEmpty());
+        });
+        if(!disabledReasons.isEmpty()){
+            hintLabel->setText(disabledReasons.join("；"));
+            hintLabel->setAccessibleName(disabledReasons.join("；"));
+            box->setAccessibleDescription(disabledReasons.join("；"));
+        }
+        setRowVisible(hintLabel,!disabledReasons.isEmpty());
+        collect.append([this,box,key,initial,&r,hiddenStored]{
+            if(!active(box))return;
+            if(hiddenStored)return; // read-only summary preserves the raw value
+            if(box->currentIndex()<0)return;
+            const auto current=box->currentData().toString();
+            if(current.isEmpty())return;
+            if(current!=initial)put(r,key,current);
+        });
+        return result;
     }
     QCheckBox *flag(Record &r,QString key,QString label,bool fallback=false){
         auto *box=new QCheckBox;
@@ -256,7 +364,7 @@ void removeTemplate(QDialog &,ProjectDocument &,const Record &);
 bool confirmExecution(QWidget *,const ProjectDocument &,const ProjectDocument &);
 bool submitRecords(QWidget *,ProjectDocument &,quint64,QVector<Change>,bool *retryable=nullptr);
 void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr,QString owner={},bool incoming=false,bool readOnly=false,bool receive=false,const BusinessContext &context={});
-void batchSite(QWidget *,ProjectDocument &,QString);
+void batchSite(QWidget *,ProjectDocument &,QString,const BusinessContext &context={});
 void shareEquipment(QWidget *,ProjectDocument &,int,Features features=presetFeatures(EditingDepth::L5));
 void refineTask(QWidget *,ProjectDocument &,int,Features features=presetFeatures(EditingDepth::L5));
 void orderedLinks(QWidget *,ProjectDocument &,const QVector<int> &,bool);

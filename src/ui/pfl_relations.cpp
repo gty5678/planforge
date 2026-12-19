@@ -75,12 +75,20 @@ void forms::shareEquipment(QWidget *parent,ProjectDocument &doc,int current,Feat
         QMessageBox::warning(parent,"绑定草稿失效","工程或磁盘文件已变化，请重新打开绑定窗口。");
         return true;
     };
+    BusinessContext resourceContext;
+    resourceContext.features=features;
+    if(!features.testFlag(Feature::Equipment) && !features.testFlag(Feature::WorkfaceCapacity)){
+        const auto allowed=resourceBusinessContext(features,{});
+        resourceContext.allowedResourceTypes=allowed.allowedResourceTypes;
+        resourceContext.defaultResourceType=allowed.defaultResourceType;
+        resourceContext.createResourceType=allowed.createResourceType;
+    }
     auto configure=[&](bool dates){
         if(stale()){form.reject();return;}
         const auto id=resource->currentData().toString();
         auto edit=doc;
         if(dates)calendarEditor(&form,edit,id);
-        else manage(&form,edit,"RESOURCES",id);
+        else manage(&form,edit,"RESOURCES",id,0,{}, {},resourceContext);
         if(stale()){form.reject();return;}
         if(edit.revision()==doc.revision())return;
         if(!doc.commitPreview(std::move(edit)) || !reload(id)){
@@ -521,7 +529,7 @@ void forms::batchLinks(QWidget *parent,ProjectDocument &doc,bool reverse){
     confirm.setDefaultButton(QMessageBox::Cancel);
     if(confirm.exec()==QMessageBox::Ok)acceptPreview(parent,doc,std::move(draft));
 }
-void overview(QWidget *parent,ProjectDocument &doc){
+void overview(QWidget *parent,ProjectDocument &doc,const BusinessContext &context){
     auto input=doc.snapshot();
     if(!input)return;
     QDialog dialog(parent);
@@ -576,7 +584,7 @@ void overview(QWidget *parent,ProjectDocument &doc){
         if(titles.contains(s)){
             auto id=item->data(0,Qt::UserRole).toString();
             if(!QStringList{"STEP_LINKS","PROCESS_LINKS","RESOURCES","PROCESSES","PATH_SEGMENTS","ROUTES","MATERIALS"}.contains(s))id.clear();
-            manage(&dialog,doc,s,id);
+            manage(&dialog,doc,s,id,0,{}, {},context);
             dialog.accept();
         }else if(s=="PROJECT" || s=="CALENDAR"){projectSettings(&dialog,doc);dialog.accept();}
         else if(s=="CALENDAR_EXCEPTIONS"){calendarEditor(&dialog,doc);dialog.accept();}

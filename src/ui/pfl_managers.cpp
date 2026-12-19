@@ -390,12 +390,12 @@ QString manage(QWidget *parent,ProjectDocument &doc,QString section,QString sele
         return b;
     };
     if(section=="DEPENDENCIES" && !taskKey.isEmpty()){
-        button("添加前置任务",[&](int){editBusiness(&dialog,doc,section,{},nullptr,taskKey,true);});
-        button("添加后置任务",[&](int){editBusiness(&dialog,doc,section,{},nullptr,taskKey);});
+        button("添加前置任务",[&](int){editBusiness(&dialog,doc,section,{},nullptr,taskKey,true,false,false,context);});
+        button("添加后置任务",[&](int){editBusiness(&dialog,doc,section,{},nullptr,taskKey,false,false,false,context);});
     }else button("新增",[&](int){editBusiness(&dialog,doc,section,{},nullptr,taskKey,false,false,false,context);});
     if(taskKey.isEmpty() && (section.startsWith("ACTUAL") || section.startsWith("SPACE_") ||
        section=="MATERIAL_DEMANDS" || section=="DELIVERIES" || section=="REQUIREMENTS"))
-        button("批量新增",[&](int){batchSite(&dialog,doc,section);});
+        button("批量新增",[&](int){batchSite(&dialog,doc,section,context);});
     if(section=="DEPENDENCIES" && taskKey.isEmpty()){
         button("作业面串联",[&](int){sequenceDialog(&dialog,doc);})->setObjectName("addWorkfaceSequence");
         button("一对多",[&](int){batchLinks(&dialog,doc,false);});
@@ -410,7 +410,7 @@ QString manage(QWidget *parent,ProjectDocument &doc,QString section,QString sele
         if(i<0 || list->selectedItems().size()!=1 || value(entries[i],"status")!="expected"){
             QMessageBox::information(&dialog,"转为实收","请选中一条预计到货记录。");return;
         }
-        editBusiness(&dialog,doc,section,entries[i],nullptr,taskKey,false,false,true);
+        editBusiness(&dialog,doc,section,entries[i],nullptr,taskKey,false,false,true,context);
     })->setObjectName("receiveDelivery");
     auto *edit=button("编辑",[&](int i){if(i>=0 && list->selectedItems().size()==1)editBusiness(&dialog,doc,section,entries[i],nullptr,taskKey,false,false,false,context);});
     QObject::connect(list,&QTreeWidget::itemDoubleClicked,edit,&QPushButton::click);
@@ -419,7 +419,7 @@ QString manage(QWidget *parent,ProjectDocument &doc,QString section,QString sele
         button("到货记录",[&](int i){
             if(i<0)return;
             auto key=entries[i].at.entity;
-            manage(&dialog,doc,"DELIVERIES",{},0,{},key);
+            manage(&dialog,doc,"DELIVERIES",{},0,{},key,context);
             reload();
         });
         button("需求与实耗",[&](int i){

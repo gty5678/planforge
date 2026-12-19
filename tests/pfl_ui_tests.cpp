@@ -52,6 +52,8 @@ using pf::LagCalendar;
 #include <QPushButton>
 #include <QtTest>
 #include <QWheelEvent>
+#include <QToolTip>
+#include <QHelpEvent>
 
 #ifdef Q_OS_WIN
 #include <QElapsedTimer>
@@ -1433,6 +1435,7 @@ T1 E4
         auto *pool=w.findChild<QTreeWidget *>("resourceTree");
         QVERIFY(!work->isEnabled() && !add->isEnabled());
         QVERIFY(w.load(f.fileName(),false,false));
+        w.applyEditingDepthPreset(pf::ui::EditingDepth::L5);
         rows->setCurrentItem(rows->findItems("EV7",Qt::MatchExactly).first());
         QVERIFY(!work->isEnabled());
         rows->setCurrentItem(rows->findItems("T5",Qt::MatchExactly).first());
@@ -1589,6 +1592,7 @@ T1 E4
         file.close();
         pf::ui::PflWindow w;
         QVERIFY(w.load(file.fileName(),false));
+        w.applyEditingDepthPreset(pf::ui::EditingDepth::L5);
         w.resize(800,560);
         w.show();
         auto *rows=w.findChild<QTreeWidget *>("taskTree");
@@ -4236,14 +4240,15 @@ T1 E4
             form->findChild<QPushButton *>("applyTask")->click();
             auto *mode=form->findChild<QComboBox *>("taskMode");
             mode->setCurrentIndex(mode->findData("fixed"));
-            QCOMPARE(form->findChild<QComboBox *>("crewPolicy")->currentIndex(),2);
+            QCOMPARE(form->findChild<QComboBox *>("crewPolicy")->currentData().toString(),"shared");
         });
         p.trigger("保存");QVERIFY(doc.open(p.path).empty());
         const auto task=doc.snapshot()->model.tasks.first();
         QVERIFY(task.needsSharedCrew());QCOMPARE(task.production.mode,pf::DurationMode::QuantityDriven);
         p.edit([](QDialog *form){
             QCOMPARE(form->findChild<QComboBox *>("taskMode")->currentData().toString(),"quantity");
-            QCOMPARE(form->findChild<QComboBox *>("crewPolicy")->currentIndex(),2);
+            QCOMPARE(form->findChild<QComboBox *>("crewPolicy")->currentData().toString(),"shared");
+            QCOMPARE(form->findChild<QComboBox *>("crewPolicy")->count(),1);
         });
     }
     void progressiveDerivedLinks(){
@@ -4840,14 +4845,14 @@ T1 E4
             QCOMPARE(dialog->findChild<QLineEdit *>("taskProductivity")->text(),QString("1.5"));
             QVERIFY(dialog->findChild<QCheckBox *>("taskSyncProcess")->isEnabled());
             auto *type=dialog->findChild<QComboBox *>("taskType");
-            auto *modeModel=qobject_cast<QStandardItemModel *>(mode->model());
-            QVERIFY(modeModel);
             mode->setCurrentIndex(mode->findData("fixed"));
             QVERIFY(dialog->findChild<QDoubleSpinBox *>("durationValue")->isEnabled());
             type->setCurrentIndex(type->findData("inspection"));
-            QVERIFY(!(modeModel->item(mode->findData("quantity"))->flags()&Qt::ItemIsEnabled));
+            QCOMPARE(mode->findData("quantity"),-1);
+            QCOMPARE(mode->findData("physical"),-1);
             type->setCurrentIndex(type->findData("work"));
-            QVERIFY(modeModel->item(mode->findData("quantity"))->flags()&Qt::ItemIsEnabled);
+            QVERIFY(mode->findData("quantity")>=0);
+            QVERIFY(mode->findData("physical")>=0);
             dialog->findChild<QPushButton *>("saveTask")->click();
         });
         rows->itemDoubleClicked(rows->topLevelItem(0),2);
@@ -5506,6 +5511,7 @@ T1 E4
             QVERIFY(file.open(QIODevice::WriteOnly));file.write(initial);file.close();
             pf::ui::PflWindow w;
             QVERIFY(w.load(file.fileName(),false));
+            w.applyEditingDepthPreset(pf::ui::EditingDepth::L5);
             w.show();
             auto *rows=w.findChild<QTreeWidget *>("taskTree");
             auto *src=w.findChild<QPlainTextEdit *>("pflSource");
@@ -5767,7 +5773,10 @@ T1 E4
                 auto *box=form->findChild<QComboBox *>("@id");
                 if(owner.isEmpty())box->setCurrentIndex(box->findData(id));
                 if(box->isEnabled()!=owner.isEmpty() || box->currentData()!=id){form->reject();return;}
-                auto *flag=form->findChild<QComboBox *>("closed");
+                auto *property=form->findChild<QComboBox *>("spaceProperty");
+                auto *flag=form->findChild<QComboBox *>("spaceValue");
+                QVERIFY(property && flag);
+                property->setCurrentIndex(property->findData("closed"));
                 flag->setCurrentIndex(flag->findData(old?"false":"true"));
                 form->findChild<QLineEdit *>("at")->setText("2026-11-02T08:00");
                 form->accept();
@@ -5933,7 +5942,8 @@ T1 E4
             QTimer::singleShot(0,[]{
                 auto *form=qobject_cast<QDialog *>(QApplication::activeModalWidget());
                 form->reject();
-                QCOMPARE(form->findChild<QComboBox *>("accessible")->currentData().toString(),"true");
+                QCOMPARE(form->findChild<QComboBox *>("spaceProperty")->currentData().toString(),"accessible");
+                QCOMPARE(form->findChild<QComboBox *>("spaceValue")->currentData().toString(),"true");
             });
             table->itemDoubleClicked(table->currentItem(),1);
             dialog->reject();
@@ -6469,6 +6479,7 @@ T1 E4
         file.close();
         pf::ui::PflWindow w;
         QVERIFY(w.load(path,false));
+        w.applyEditingDepthPreset(pf::ui::EditingDepth::L5);
         w.resize(1000,780);
         w.show();
         auto *rows=w.findChild<QTreeWidget *>("taskTree");
@@ -6631,6 +6642,7 @@ T1 E4
         originalFile.close();
         pf::ui::PflWindow w;
         QVERIFY(w.load(path,false));
+        w.applyEditingDepthPreset(pf::ui::EditingDepth::L5);
         w.show();
         auto *rows=w.findChild<QTreeWidget *>("taskTree");
         auto *src=w.findChild<QPlainTextEdit *>("pflSource");
@@ -8469,10 +8481,16 @@ T1 E4
             auto *type=d->findChild<QComboBox *>("taskType");
             QVERIFY(mode && type);
             QVERIFY(!type->isEnabled());
-            const auto *model=qobject_cast<QStandardItemModel *>(mode->model());
-            QVERIFY(model);
-            QVERIFY(!model->item(mode->findData("quantity"))->flags().testFlag(Qt::ItemIsEnabled));
-            QVERIFY(model->item(mode->findData("estimate"))->flags().testFlag(Qt::ItemIsEnabled));
+            // L0 hides the task-type row entirely; existing special types keep a
+            // read-only summary instead of a type switcher.
+            QVERIFY(!type->isVisible());
+            bool typeLabelVisible=false;
+            for(auto *label:d->findChildren<QLabel *>())if(label->text()=="活动类型")typeLabelVisible=label->isVisible();
+            QVERIFY(!typeLabelVisible);
+            QCOMPARE(mode->findData("quantity"),-1);
+            QCOMPARE(mode->findData("physical"),-1);
+            QVERIFY(mode->findData("estimate")>=0);
+            QVERIFY(mode->findData("fixed")>=0);
             QVERIFY(!d->findChild<QCheckBox *>("taskAdvanced") || !d->findChild<QCheckBox *>("taskAdvanced")->isVisible());
         });
         inspect(EditingDepth::L3,[&](QDialog *d){
@@ -8487,8 +8505,8 @@ T1 E4
             auto *type=d->findChild<QComboBox *>("taskType");
             QVERIFY(mode && type);
             QVERIFY(type->isEnabled());
-            const auto *model=qobject_cast<QStandardItemModel *>(mode->model());
-            QVERIFY(model->item(mode->findData("quantity"))->flags().testFlag(Qt::ItemIsEnabled));
+            QVERIFY(mode->findData("quantity")>=0);
+            QVERIFY(mode->findData("physical")>=0);
         });
     }
     void editingDepthIsolationRoundTrip(){
@@ -10115,6 +10133,17 @@ T1 E4
         QCOMPARE(hovered.count(),6);
         QCOMPARE(commits.count(),0);
         QCOMPARE(previews.count(),0);
+        // Delayed Qt ToolTip events must keep the per-tick hint instead of
+        // alternating with the static widget tooltip (the two-tip flicker).
+        const QPoint hoverPos=at(2);
+        QTest::mouseMove(slider,hoverPos);QCoreApplication::processEvents();
+        const QString tickTip=QToolTip::text();
+        QVERIFY2(tickTip.contains("用途") && tickTip.contains("新增"),qPrintable(tickTip));
+        QHelpEvent help(QEvent::ToolTip,hoverPos,slider->mapToGlobal(hoverPos));
+        QCoreApplication::sendEvent(slider,&help);
+        QVERIFY(help.isAccepted());
+        QCOMPARE(QToolTip::text(),tickTip);
+        QCOMPARE(slider->hoveredValue(),2);
         QCOMPARE(w.runtimeCounters().depthPreferenceWrites,quint64(0));
         // S05: window deactivation cancels and ignores late release.
         QTest::mousePress(slider,Qt::LeftButton,Qt::NoModifier,at(1));
@@ -12008,6 +12037,19 @@ T1 E4
             QVERIFY(!d->findChild<QTreeWidget *>("effectTree")->isVisible());
             auto *occupancy=d->findChild<QComboBox *>("spatialOccupancy");
             auto *traffic=d->findChild<QDoubleSpinBox *>("trafficReduction");
+            // Allowed by the module but no access resource selected: visible,
+            // disabled, with a readable prerequisite reason.
+            auto *spatial=d->findChild<QListWidget *>("spatialResources");
+            for(int i=0;i<spatial->count();++i)spatial->item(i)->setCheckState(Qt::Unchecked);
+            QCoreApplication::processEvents();
+            QVERIFY(occupancy->isVisible());
+            QVERIFY(!occupancy->isEnabled());
+            auto *spaceHint=d->findChild<QLabel *>("spaceModuleHint");
+            QVERIFY(spaceHint && spaceHint->isVisible() && spaceHint->text().contains(QString::fromUtf8("请先选择通道资源")));
+            for(int i=0;i<spatial->count();++i)if(spatial->item(i)->data(Qt::UserRole+2).toString()=="access")
+                spatial->item(i)->setCheckState(Qt::Checked);
+            QCoreApplication::processEvents();
+            QVERIFY(occupancy->isEnabled());
             occupancy->setCurrentIndex(occupancy->findData("normal"));
             QVERIFY(occupancy->isVisible());
             QVERIFY(!traffic->isVisible());
@@ -13126,17 +13168,29 @@ T1 E4
                 if(table->item(i,0)->text().contains("E2"))rowE2=i;
             }
             QVERIFY(rowE1>=0 && rowE2>=0);
-            auto *mode1=qobject_cast<QComboBox *>(table->cellWidget(rowE1,2));
             auto *mode2=qobject_cast<QComboBox *>(table->cellWidget(rowE2,2));
-            QVERIFY(mode1 && mode2);
-            QCOMPARE(mode1->currentData().toString(),QString("start"));
+            QVERIFY(mode2);
             QCOMPARE(mode2->currentData().toString(),QString("full"));
             QVERIFY(mode2->findData("start")<0 && mode2->findData("finish")<0 && mode2->findData("until_release")<0);
             QCOMPARE(mode2->count(),2);
-            QVERIFY(mode1->findData("finish")<0 && mode1->findData("until_release")<0);
-            QVERIFY(mode1->findData("start")>=0);
+            // Existing start-phase configuration is a read-only summary at L3:
+            // the normal option list does not contain start/finish/until_release,
+            // and the raw value remains preserved on save.
+            auto *summaryPanel=table->cellWidget(rowE1,2);
+            QVERIFY(summaryPanel);
+            QVERIFY(!qobject_cast<QComboBox *>(summaryPanel));
+            auto *summaryLabel=summaryPanel->findChild<QLabel *>("requirementOccupancySummary");
+            QVERIFY(summaryLabel && summaryLabel->text().contains(QString::fromUtf8("开始阶段占用")) &&
+                    summaryLabel->text().contains("60"));
+            auto *detailsButton=summaryPanel->findChild<QPushButton *>("requirementOccupancyDetails");
+            QVERIFY(detailsButton);
+            detailsButton->click();QCoreApplication::processEvents();
+            auto *notice=d.findChild<QLabel *>("summaryTempNotice");
+            QVERIFY(notice && notice->isVisible() && notice->text().contains(QString::fromUtf8("只读摘要")) &&
+                    notice->text().contains("60"));
             auto *phase=qobject_cast<QSpinBox *>(table->cellWidget(rowE1,3));
-            QVERIFY(phase && phase->value()==60 && !table->isColumnHidden(3));
+            QVERIFY(phase && phase->value()==60);
+            QVERIFY(table->isColumnHidden(3));
             auto *ops=d.findChild<QListWidget *>("operationalResources");
             for(int i=0;i<ops->count();++i)if(ops->item(i)->text().contains(QString::fromUtf8("塔吊")))ops->item(i)->setCheckState(Qt::Checked);
             QCOMPARE(table->rowCount(),3);
@@ -13817,6 +13871,684 @@ T1 E4
             QString reason;
             QVERIFY2(!runCliSolveNormalized(originalPath,{},&reason).isEmpty(),qPrintable(reason));
             QVERIFY2(!runCliSolveNormalized(path,{},&reason).isEmpty(),qPrintable(reason));
+        }
+    }
+
+    void unifiedDisclosureOptionRules(){
+        using namespace pf::ui;
+        pf::Activity work;work.id=1;work.name="甲";work.durationMinutes=480;work.type=pf::ActivityType::Construction;
+        const auto caps=TaskCapabilities::forType(work.type,false);
+        const auto base=alwaysFeatures();
+        QCOMPARE(taskModeOption("fixed",base,caps,false).state,OptionState::Enabled);
+        QCOMPARE(taskModeOption("estimate",base,caps,false).state,OptionState::Enabled);
+        QCOMPARE(taskModeOption("physical",base,caps,false).state,OptionState::Hidden);
+        QCOMPARE(taskModeOption("quantity",base,caps,false).state,OptionState::Hidden);
+        const auto l2=presetFeatures(EditingDepth::L2);
+        QCOMPARE(taskModeOption("physical",l2,caps,false).state,OptionState::Enabled);
+        QCOMPARE(taskModeOption("quantity",l2,caps,false).state,OptionState::Hidden);
+        const auto l3=presetFeatures(EditingDepth::L3);
+        QCOMPARE(taskModeOption("quantity",l3,caps,false).state,OptionState::Enabled);
+        const auto onlyEquipment=resolveEditingFeatures(true,EditingDepth::L1,{"equipment"});
+        QCOMPARE(taskModeOption("quantity",onlyEquipment,caps,false).state,OptionState::Hidden);
+        QCOMPARE(taskModeOption("physical",onlyEquipment,caps,false).state,OptionState::Hidden);
+        const auto onlyCrew=resolveEditingFeatures(true,EditingDepth::L1,{"crew"});
+        QCOMPARE(taskModeOption("quantity",onlyCrew,caps,false).state,OptionState::Enabled);
+        QCOMPARE(taskModeOption("physical",onlyCrew,caps,false).state,OptionState::Hidden);
+        const auto onlyTime=resolveEditingFeatures(true,EditingDepth::L1,{"calendar"});
+        QCOMPARE(taskModeOption("physical",onlyTime,caps,false).state,OptionState::Enabled);
+        QCOMPARE(taskModeOption("quantity",onlyTime,caps,false).state,OptionState::Hidden);
+        pf::Activity inspected=work;inspected.type=pf::ActivityType::Inspection;
+        const auto inspectedCaps=TaskCapabilities::forType(inspected.type,false);
+        QCOMPARE(taskModeOption("fixed",l3,inspectedCaps,false).state,OptionState::Hidden);
+        QCOMPARE(taskModeOption("estimate",l3,inspectedCaps,false).state,OptionState::Hidden);
+        QCOMPARE(taskTypeOption(l2,caps,false).state,OptionState::Enabled);
+        QCOMPARE(taskTypeOption(base,caps,false).state,OptionState::Hidden);
+        QCOMPARE(durationUnitOption(1440,l3,false,false).state,OptionState::Hidden);
+        QCOMPARE(durationUnitOption(1440,l3,false,true).state,OptionState::Enabled);
+        QCOMPARE(durationUnitOption(1440,l3,true,false).state,OptionState::Enabled);
+        QCOMPARE(requirementOccupancyOption("start",l3,true,true).state,OptionState::Hidden);
+        QCOMPARE(requirementOccupancyOption("productive",l3,true,true).state,OptionState::Enabled);
+        const auto l4=presetFeatures(EditingDepth::L4);
+        QCOMPARE(requirementOccupancyOption("start",l4,true,true).state,OptionState::Enabled);
+        const auto noEvent=requirementOccupancyOption("until_release",l4,true,false);
+        QCOMPARE(noEvent.state,OptionState::Disabled);
+        QCOMPARE(noEvent.reason,QString::fromUtf8("请先创建可用的释放事件"));
+        QCOMPARE(requirementOccupancyOption("until_release",l4,true,true).state,OptionState::Enabled);
+        const auto noAccess=spaceOccupancyOption("reduce",l4,caps,false);
+        QCOMPARE(noAccess.state,OptionState::Disabled);
+        QCOMPARE(noAccess.reason,QString::fromUtf8("请先选择通道资源"));
+        QCOMPARE(spaceOccupancyOption("reduce",l4,caps,true).state,OptionState::Enabled);
+        QCOMPARE(spaceOccupancyOption("reduce",l3,caps,true).state,OptionState::Hidden);
+        ActualStateInput actual;actual.state="in_progress";actual.hasStart=true;
+        auto vis=actualFieldVisibility(actual);
+        QVERIFY(vis.start && vis.completed && vis.remaining && vis.crew && !vis.finish && !vis.resume);
+        QVERIFY(actualStateConflicts(actual).isEmpty());
+        actual.state="unknown";actual.hasCompleted=true;
+        vis=actualFieldVisibility(actual);
+        QVERIFY(vis.conflicts.contains(QString::fromUtf8("完成量")));
+        QCOMPARE(workStepFieldOption("status","work").state,OptionState::Hidden);
+        QCOMPARE(workStepFieldOption("status","milestone").state,OptionState::Enabled);
+        QCOMPARE(workStepFieldOption("calendar","wait").state,OptionState::Hidden);
+        QCOMPARE(sectionOption("ACTUALS",base).state,OptionState::Hidden);
+        QCOMPARE(sectionOption("ACTUALS",std::nullopt).state,OptionState::Enabled);
+        QCOMPARE(sectionOption("DELIVERIES",l4).state,OptionState::Enabled);
+    }
+    void unifiedDisclosureTaskFormModes(){
+        using namespace pf::ui;
+        pf::Activity task;task.id=1;task.name="甲";task.durationMinutes=480;
+        task.type=pf::ActivityType::Construction;task.calendar=pf::CalendarType::Working;
+        auto makeOptions=[&](Features features,bool summary=false){
+            TaskDialog::Options options;options.features=features;options.dayStart=QTime(8,0);
+            if(summary)options.descendants={2};
+            return options;
+        };
+        auto modeKeys=[](QComboBox *mode){
+            QStringList keys;
+            for(int i=0;i<mode->count();++i)keys<<mode->itemData(i).toString();
+            return keys;
+        };
+        // A01: L0/L1 new construction leaf task only exposes fixed/estimate;
+        // L0 hides the type row, L1 allows type switching.
+        {
+            TaskDialog d0(makeOptions(presetFeatures(EditingDepth::L0)),task);
+            d0.show();QTest::qWait(3);
+            auto *mode=d0.findChild<QComboBox *>("taskMode");
+            auto *type=d0.findChild<QComboBox *>("taskType");
+            QVERIFY(mode&&type);
+            QCOMPARE(modeKeys(mode),QStringList({"fixed","estimate"}));
+            QVERIFY(!type->isVisible());
+            bool labelVisible=false;
+            for(auto *label:d0.findChildren<QLabel *>())if(label->text()=="活动类型")labelVisible=label->isVisible();
+            QVERIFY(!labelVisible);
+            d0.reject();
+        }
+        {
+            TaskDialog d1(makeOptions(presetFeatures(EditingDepth::L1)),task);
+            d1.show();QTest::qWait(3);
+            auto *mode=d1.findChild<QComboBox *>("taskMode");
+            auto *type=d1.findChild<QComboBox *>("taskType");
+            QCOMPARE(modeKeys(mode),QStringList({"fixed","estimate"}));
+            QVERIFY(type->isVisible()&&type->isEnabled());
+            d1.reject();
+        }
+        // A02: L2 adds physical, L3 adds quantity; repeated type round trips do not duplicate entries.
+        {
+            TaskDialog d2(makeOptions(presetFeatures(EditingDepth::L2)),task);
+            auto *mode2=d2.findChild<QComboBox *>("taskMode");
+            QCOMPARE(modeKeys(mode2),QStringList({"fixed","estimate","physical"}));
+            QCOMPARE(mode2->findData("quantity"),-1);
+            d2.reject();
+            TaskDialog d3(makeOptions(presetFeatures(EditingDepth::L3)),task);
+            d3.show();QTest::qWait(3);
+            auto *mode=d3.findChild<QComboBox *>("taskMode");
+            auto *type=d3.findChild<QComboBox *>("taskType");
+            QCOMPARE(modeKeys(mode),QStringList({"fixed","estimate","physical","quantity"}));
+            type->setCurrentIndex(type->findData("inspection"));
+            QCoreApplication::processEvents();
+            QCOMPARE(mode->findData("quantity"),-1);
+            QVERIFY(mode->isHidden());
+            auto *duration=d3.findChild<QDoubleSpinBox *>("durationValue");
+            QVERIFY(duration&&!duration->isHidden());
+            type->setCurrentIndex(type->findData("work"));
+            QCoreApplication::processEvents();
+            QCOMPARE(mode->findData("quantity"),mode->count()-1);
+            QCOMPARE(mode->count(),4);
+            QCOMPARE(modeKeys(mode),QStringList({"fixed","estimate","physical","quantity"}));
+            d3.reject();
+        }
+        // A03: custom modules use feature flags, not preset numbers.
+        {
+            auto check=[&](const QStringList &modules,const QStringList &expected){
+                TaskDialog d(makeOptions(resolveEditingFeatures(true,EditingDepth::L1,modules)),task);
+                auto *mode=d.findChild<QComboBox *>("taskMode");
+                QCOMPARE(modeKeys(mode),expected);
+                d.reject();
+            };
+            check({"crew"},{"fixed","estimate","quantity"});
+            check({"calendar"},{"fixed","estimate","physical"});
+            check({"equipment"},{"fixed","estimate"});
+        }
+        // A04: type journey hides inapplicable candidates/labels and restores drafts on return.
+        {
+            TaskDialog d(makeOptions(presetFeatures(EditingDepth::L5)),task);
+            d.show();QTest::qWait(3);
+            auto *type=d.findChild<QComboBox *>("taskType");
+            auto *mode=d.findChild<QComboBox *>("taskMode");
+            auto *quantity=d.findChild<QLineEdit *>("taskQuantity");
+            auto *unit=d.findChild<QLineEdit *>("taskUnit");
+            auto *productivity=d.findChild<QLineEdit *>("taskProductivity");
+            auto *eventStatus=d.findChild<QComboBox *>("eventStatus");
+            auto *eventTime=d.findChild<QDateTimeEdit *>("eventTime");
+            auto *calendar=d.findChild<QComboBox *>("taskCalendar");
+            auto *tabs=d.findChild<QTabWidget *>("taskCategories");
+            QVERIFY(type&&mode&&quantity&&unit&&productivity&&eventStatus&&eventTime&&calendar&&tabs);
+            mode->setCurrentIndex(mode->findData("quantity"));
+            quantity->setText("5");unit->setText("t");productivity->setText("2");
+            QVERIFY(!mode->isHidden()&&!quantity->isHidden());
+            type->setCurrentIndex(type->findData("inspection"));QCoreApplication::processEvents();
+            QVERIFY(mode->isHidden()&&quantity->isHidden()&&unit->isHidden()&&productivity->isHidden());
+            QVERIFY(eventStatus->isHidden()&&eventTime->isHidden());
+            type->setCurrentIndex(type->findData("wait"));QCoreApplication::processEvents();
+            QVERIFY(mode->isHidden()&&quantity->isHidden()&&calendar->isHidden());
+            QCOMPARE(d.task().type,pf::ActivityType::Waiting);
+            QCOMPARE(d.task().calendar,pf::CalendarType::Elapsed);
+            type->setCurrentIndex(type->findData("milestone"));QCoreApplication::processEvents();
+            QVERIFY(mode->isHidden()&&quantity->isHidden());
+            QVERIFY(!eventStatus->isHidden());
+            eventStatus->setCurrentIndex(eventStatus->findData("planned"));QCoreApplication::processEvents();
+            QVERIFY(!eventTime->isHidden());
+            eventStatus->setCurrentIndex(eventStatus->findData("derived"));QCoreApplication::processEvents();
+            QVERIFY(eventTime->isHidden());
+            type->setCurrentIndex(type->findData("work"));QCoreApplication::processEvents();
+            QCOMPARE(modeKeys(mode),QStringList({"fixed","estimate","physical","quantity"}));
+            QCOMPARE(mode->currentData().toString(),QString("quantity"));
+            QCOMPARE(quantity->text(),QString("5"));
+            QCOMPARE(unit->text(),QString("t"));
+            QCOMPARE(productivity->text(),QString("2"));
+            QVERIFY(!quantity->isHidden()&&!mode->isHidden());
+            d.reject();
+            TaskDialog summary(makeOptions(presetFeatures(EditingDepth::L5),true),task);
+            summary.show();QTest::qWait(3);
+            auto *summaryType=summary.findChild<QComboBox *>("taskType");
+            auto *summaryMode=summary.findChild<QComboBox *>("taskMode");
+            auto *summaryLabel=summary.findChild<QLabel *>("taskTypeSummary");
+            QVERIFY(summaryType->isHidden()&&summaryMode->isHidden());
+            QVERIFY(summaryLabel&&summaryLabel->isVisible()&&summaryLabel->text().contains(QString::fromUtf8("汇总任务")));
+            summary.reject();
+        }
+        // A05: natural-day candidate follows elapsed/waiting and unit changes preserve total minutes.
+        {
+            TaskDialog d(makeOptions(presetFeatures(EditingDepth::L5)),task);
+            auto *unit=d.findChild<QComboBox *>("durationUnit");
+            auto *duration=d.findChild<QDoubleSpinBox *>("durationValue");
+            auto *calendar=d.findChild<QComboBox *>("taskCalendar");
+            auto unitKeys=[&]{QStringList keys;for(int i=0;i<unit->count();++i)keys<<QString::number(unit->itemData(i).toInt());return keys;};
+            QCOMPARE(unitKeys(),QStringList({"480","60","1"}));
+            calendar->setCurrentIndex(calendar->findData("elapsed"));
+            QCoreApplication::processEvents();
+            QCOMPARE(unitKeys(),QStringList({"480","1440","60","1"}));
+            unit->setCurrentIndex(unit->findData(1440));
+            QCOMPARE(d.task().durationMinutes,480);
+            unit->setCurrentIndex(unit->findData(60));
+            QVERIFY(qAbs(duration->value()-8.0)<1e-9);
+            QCOMPARE(d.task().durationMinutes,480);
+            unit->setCurrentIndex(unit->findData(480));
+            QVERIFY(qAbs(duration->value()-1.0)<1e-9);
+            calendar->setCurrentIndex(calendar->findData("working"));
+            QCoreApplication::processEvents();
+            QCOMPARE(unitKeys(),QStringList({"480","60","1"}));
+            QVERIFY(qAbs(duration->value()-1.0)<1e-9);
+            QCOMPARE(d.task().durationMinutes,480);
+            auto *type=d.findChild<QComboBox *>("taskType");
+            type->setCurrentIndex(type->findData("wait"));
+            QCoreApplication::processEvents();
+            QCOMPARE(unitKeys(),QStringList({"480","1440","60","1"}));
+            d.reject();
+        }
+    }
+    void unifiedDisclosureRequirementsAndSpace(){
+        using namespace pf::ui;
+        using namespace pf::ui::forms;
+        QTemporaryDir dir;
+        const QByteArray fixture="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+            "[RESOURCES]\nE1 type=equipment name=\"泵\"\nE2 type=equipment name=\"吊车\"\n"
+            "[EVENTS]\nEV9 name=\"移交\" status=planned time=2026-11-03T08:00\n"
+            "[TASKS]\nT1 name=\"甲\" duration=4h\n"
+            "[REQUIREMENTS]\nT1 E1 demand=2 occupancy=start phase_minutes=60\nT1 E2 demand=1\n";
+        // A06: low depth generic REQUIREMENTS matches TaskDialog option filtering and read-only summary.
+        {
+            ProjectDocument doc;const auto path=dir.filePath("generic-low.pfl");
+            QVERIFY(ProjectDocument::writeNewFile(path,fixture).empty());
+            QVERIFY(doc.open(path).empty());
+            BusinessContext context;context.features=presetFeatures(EditingDepth::L3);
+            int seen=0;
+            ModalSteps steps("generic low requirement",[&](QDialog *d){
+                if(auto *box=qobject_cast<QMessageBox *>(d)){box->button(QMessageBox::Ok)->click();return;}
+                auto *occupancy=d->findChild<QComboBox *>("occupancy");
+                auto *summary=d->findChild<QLabel *>("occupancySummary");
+                auto *details=d->findChild<QLabel *>("occupancyDetails");
+                auto *detailsButton=d->findChild<QPushButton *>("occupancySummaryDetails");
+                auto *demand=d->findChild<QLineEdit *>("demand");
+                if(!occupancy||!summary||!details||!detailsButton||!demand)return;
+                ++seen;
+                QCOMPARE(occupancy->findData("start"),-1);
+                QCOMPARE(occupancy->findData("finish"),-1);
+                QCOMPARE(occupancy->findData("until_release"),-1);
+                QCOMPARE(occupancy->count(),2);
+                QVERIFY(!occupancy->isEnabled());
+                QVERIFY2(summary->isVisible()&&summary->text().contains(QString::fromUtf8("开始阶段占用"))&&summary->text().contains("60"),
+                         qPrintable(QString("visible=%1 text=%2").arg(summary->isVisible()).arg(summary->text())));
+                QVERIFY(!details->isVisible());
+                detailsButton->click();QCoreApplication::processEvents();
+                QVERIFY(details->isVisible()&&details->text().contains("60")&&details->text().contains(QString::fromUtf8("只读")));
+                demand->setText("3");
+                d->accept();
+            });
+            auto record=[&]()->std::optional<pf::text::Record>{
+                for(const auto &r:doc.records())if(r.at.section=="REQUIREMENTS"&&value(r,"@resource")=="E1")return r;
+                return {};
+            };
+            editBusiness(nullptr,doc,"REQUIREMENTS",record(),nullptr,{},false,false,false,context);
+            QCOMPARE(seen,1);
+            const auto after=doc.snapshot()->model.tasks.first();
+            const pf::ResourceRequirement *editedReq=nullptr;
+            for(const auto &req:after.requirements)if(req.resourceId==1)editedReq=&req;
+            QVERIFY(editedReq);
+            QCOMPARE(editedReq->occupancy,pf::OccupancyMode::StartPhase);
+            QCOMPARE(editedReq->phaseMinutes,60);
+            QCOMPARE(editedReq->demand,3.0);
+            QVERIFY(doc.undo());
+        }
+        // L3 + PhaseOccupancy exposes all five candidates in the generic form too.
+        {
+            ProjectDocument doc;const auto path=dir.filePath("generic-phase.pfl");
+            QVERIFY(ProjectDocument::writeNewFile(path,fixture).empty());
+            QVERIFY(doc.open(path).empty());
+            BusinessContext context;context.features=presetFeatures(EditingDepth::L3)|Feature::PhaseOccupancy;
+            auto record=[&]()->std::optional<pf::text::Record>{
+                for(const auto &r:doc.records())if(r.at.section=="REQUIREMENTS"&&value(r,"@resource")=="E1")return r;
+                return {};
+            };
+            int seen=0;
+            ModalSteps steps("generic phase requirement",[&](QDialog *d){
+                auto *occupancy=d->findChild<QComboBox *>("occupancy");
+                if(!occupancy)return;
+                ++seen;
+                QCOMPARE(occupancy->findData("full")>=0,true);
+                QCOMPARE(occupancy->findData("productive")>=0,true);
+                QCOMPARE(occupancy->findData("start")>=0,true);
+                QCOMPARE(occupancy->findData("finish")>=0,true);
+                QCOMPARE(occupancy->findData("until_release")>=0,true);
+                QCOMPARE(occupancy->currentData().toString(),QString("start"));
+                d->reject();
+            });
+            editBusiness(nullptr,doc,"REQUIREMENTS",record(),nullptr,{},false,false,false,context);
+            QCOMPARE(seen,1);
+        }
+        // A07: no valid release event disables until_release with a visible reason; adding an event enables it.
+        {
+            const QByteArray noEvents="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                "[RESOURCES]\nE1 type=equipment name=\"泵\"\n[TASKS]\nT1 name=\"甲\" duration=4h\n"
+                "[REQUIREMENTS]\nT1 E1 demand=1 occupancy=productive\n";
+            ProjectDocument doc;const auto path=dir.filePath("no-release-event.pfl");
+            QVERIFY(ProjectDocument::writeNewFile(path,noEvents).empty());
+            QVERIFY(doc.open(path).empty());
+            BusinessContext context;context.features=presetFeatures(EditingDepth::L4);
+            auto record=[&]()->std::optional<pf::text::Record>{
+                for(const auto &r:doc.records())if(r.at.section=="REQUIREMENTS")return r;
+                return {};
+            };
+            int seen=0;
+            ModalSteps steps("requirement no event",[&](QDialog *d){
+                if(auto *box=qobject_cast<QMessageBox *>(d)){box->button(QMessageBox::Ok)->click();return;}
+                auto *occupancy=d->findChild<QComboBox *>("occupancy");
+                if(!occupancy)return;
+                ++seen;
+                const int idx=occupancy->findData("until_release");
+                QVERIFY(idx>=0);
+                auto *model=qobject_cast<QStandardItemModel *>(occupancy->model());
+                QVERIFY(model&&model->item(idx));
+                QVERIFY(!(model->item(idx)->flags()&Qt::ItemIsEnabled));
+                auto *hint=d->findChild<QLabel *>("occupancyHint");
+                QVERIFY(hint&&hint->isVisible()&&hint->text().contains(QString::fromUtf8("请先创建可用的释放事件")));
+                QVERIFY(!occupancy->findChild<QObject *>("release"));
+                d->reject();
+            });
+            editBusiness(nullptr,doc,"REQUIREMENTS",record(),nullptr,{},false,false,false,context);
+            QCOMPARE(seen,1);
+            // Task dialog with the same depth shows the disabled candidate and readable row hint.
+            TaskDialog::Options options;options.document=&doc;options.dayStart=QTime(8,0);
+            options.features=presetFeatures(EditingDepth::L4);
+            options.resources=*doc.snapshot()->model.availableResources;
+            TaskDialog td(options,doc.snapshot()->model.tasks.first());
+            td.show();QTest::qWait(5);
+            td.findChild<QTabWidget *>("taskCategories")->setCurrentIndex(2);
+            auto *table=td.findChild<QTableWidget *>("requirementTable");
+            auto *mode=qobject_cast<QComboBox *>(table->cellWidget(0,2));
+            QVERIFY(mode);
+            const int until=mode->findData("until_release");
+            QVERIFY(until>=0);
+            auto *modeModel=qobject_cast<QStandardItemModel *>(mode->model());
+            QVERIFY(modeModel&&modeModel->item(until));
+            QVERIFY(!(modeModel->item(until)->flags()&Qt::ItemIsEnabled));
+            auto *hint=td.findChild<QLabel *>("requirementOccupancyHint");
+            QVERIFY(hint&&hint->isVisible()&&hint->text().contains(QString::fromUtf8("请先创建可用的释放事件")));
+            QVERIFY(table->isColumnHidden(4));
+            td.reject();
+            // Adding an event enables until_release without creating a release binding first.
+            const QByteArray withEvent="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                "[RESOURCES]\nE1 type=equipment name=\"泵\"\n[EVENTS]\nEV9 name=\"移交\" status=planned time=2026-11-03T08:00\n"
+                "[TASKS]\nT1 name=\"甲\" duration=4h\n[REQUIREMENTS]\nT1 E1 demand=1 occupancy=productive\n";
+            ProjectDocument eventDoc;const auto eventPath=dir.filePath("with-release-event.pfl");
+            QVERIFY(ProjectDocument::writeNewFile(eventPath,withEvent).empty());
+            QVERIFY(eventDoc.open(eventPath).empty());
+            TaskDialog::Options eventOptions;eventOptions.document=&eventDoc;eventOptions.dayStart=QTime(8,0);
+            eventOptions.features=presetFeatures(EditingDepth::L4);
+            eventOptions.resources=*eventDoc.snapshot()->model.availableResources;
+            TaskDialog td2(eventOptions,eventDoc.snapshot()->model.tasks.first());
+            td2.show();QTest::qWait(5);
+            td2.findChild<QTabWidget *>("taskCategories")->setCurrentIndex(2);
+            auto *table2=td2.findChild<QTableWidget *>("requirementTable");
+            auto *mode2=qobject_cast<QComboBox *>(table2->cellWidget(0,2));
+            const int until2=mode2->findData("until_release");
+            QVERIFY(until2>=0);
+            auto *modeModel2=qobject_cast<QStandardItemModel *>(mode2->model());
+            QVERIFY(modeModel2->item(until2)->flags()&Qt::ItemIsEnabled);
+            mode2->setCurrentIndex(until2);QCoreApplication::processEvents();
+            auto *release=qobject_cast<QComboBox *>(table2->cellWidget(0,4));
+            QVERIFY(release&&!release->isHidden());
+            QCOMPARE(release->count(),1);
+            QCOMPARE(release->itemData(0).toString(),QString("EV9"));
+            td2.reject();
+            // Invalid referenced event preserves its id and reports repair text, never auto-selecting another value.
+            pf::Activity task;task.id=1;task.name="甲";task.durationMinutes=240;task.type=pf::ActivityType::Construction;
+            pf::Resource pump;pump.id=1;pump.type=pf::ResourceType::Equipment;pump.name="泵";
+            pf::ResourceRequirement req;req.resourceId=1;req.demand=1;req.occupancy=pf::OccupancyMode::UntilReleaseEvent;req.releaseEventId=7;
+            task.requirements.append(req);
+            TaskDialog::Options invalidOptions;invalidOptions.dayStart=QTime(8,0);
+            invalidOptions.features=presetFeatures(EditingDepth::L4);
+            invalidOptions.resources={pump};
+            TaskDialog invalid(invalidOptions,task);
+            invalid.show();QTest::qWait(5);
+            invalid.findChild<QTabWidget *>("taskCategories")->setCurrentIndex(2);
+            auto *invalidTable=invalid.findChild<QTableWidget *>("requirementTable");
+            auto *invalidRelease=qobject_cast<QComboBox *>(invalidTable->cellWidget(0,4));
+            QVERIFY(invalidRelease);
+            QCOMPARE(invalidRelease->currentData().toString(),QString("EV7"));
+            QVERIFY(invalidRelease->currentText().contains(QString::fromUtf8("失效")));
+            auto *invalidHint=invalid.findChild<QLabel *>("requirementOccupancyHint");
+            QVERIFY(invalidHint&&invalidHint->isVisible()&&invalidHint->text().contains("EV7")&&
+                    invalidHint->text().contains(QString::fromUtf8("已失效")));
+            invalid.reject();
+        }
+        // A08: low-depth rename preserves high-depth production, occupancy, spatial and actual records.
+        {
+            const QByteArray rich="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00 data_date=2026-11-03\n"
+                "[RESOURCES]\nC1 type=crew name=\"班\" skills=杂工\nR2 type=access name=\"通道\"\n"
+                "[TASKS]\nT1 name=\"甲\" mode=quantity quantity=120 unit=m2 productivity=5 trade=杂工 crew_required=true spatial=close traffic_reduction=0.5\n"
+                "[REQUIREMENTS]\nT1 R2 demand=1 occupancy=start phase_minutes=30\n"
+                "[ACTUALS]\nT1 status=in_progress start=2026-11-02T08:00\n"
+                "[ACTUAL_WORK]\nT1 start=2026-11-02T08:00 finish=2026-11-02T09:00\n";
+            ProjectDocument doc;const auto path=dir.filePath("low-depth-rename.pfl");
+            QVERIFY(ProjectDocument::writeNewFile(path,rich).empty());
+            QVERIFY(doc.open(path).empty());
+            const auto before=doc.bytes();
+            const quint64 rev=doc.revision();const auto undo=doc.undoDepth();
+            TaskDialog::Options options;options.document=&doc;options.dayStart=QTime(8,0);
+            options.features=presetFeatures(EditingDepth::L1);
+            options.resources=*doc.snapshot()->model.availableResources;
+            TaskDialog d(options,doc.snapshot()->model.tasks.first());
+            d.show();QTest::qWait(5);
+            auto *tabs=d.findChild<QTabWidget *>("taskCategories");
+            tabs->setCurrentIndex(1);QCoreApplication::processEvents();
+            auto *mode=d.findChild<QComboBox *>("taskMode");
+            QCOMPARE(mode->findData("quantity"),-1);
+            QVERIFY(mode->isHidden());
+            auto *summary=d.findChild<QLabel *>("taskModeSummary");
+            auto *details=d.findChild<QLabel *>("taskModeDetails");
+            auto *detailsButton=d.findChild<QPushButton *>("taskModeSummaryDetails");
+            QVERIFY(summary&&summary->isVisible());
+            QVERIFY(summary->text().contains(QString::fromUtf8("工程量驱动"))&&summary->text().contains("120 m2")&&
+                    summary->text().contains(QString::fromUtf8("共享班组")));
+            detailsButton->click();QCoreApplication::processEvents();
+            QVERIFY(details->isVisible()&&details->text().contains("120")&&details->text().contains(QString::fromUtf8("只读"))==false);
+            QCOMPARE(doc.bytes(),before);QCOMPARE(doc.revision(),rev);QCOMPARE(doc.undoDepth(),undo);
+            QVERIFY(!tabs->isTabVisible(2));
+            auto *table=d.findChild<QTableWidget *>("requirementTable");
+            QVERIFY(table&&table->rowCount()==1);
+            auto *summaryPanel=table->cellWidget(0,2);
+            QVERIFY(summaryPanel&&!qobject_cast<QComboBox *>(summaryPanel));
+            auto *reqSummary=summaryPanel->findChild<QLabel *>("requirementOccupancySummary");
+            QVERIFY(reqSummary&&reqSummary->text().contains(QString::fromUtf8("开始阶段占用"))&&reqSummary->text().contains("30"));
+            auto *quantity=d.findChild<QLineEdit *>("taskQuantity");
+            quantity->setText("999"); // hidden field edit by bypass must not overwrite stored semantics
+            d.findChild<QLineEdit *>("taskName")->setText(QString::fromUtf8("乙"));
+            int commits=0;
+            d.commit=[&]{
+                ++commits;
+                auto edited=d.task();edited.id=1;
+                return doc.editTask(edited,d.resourceIds(),false,false,false,[&](const pf::text::Document &records){
+                    return d.relatedPlan(records,"T1");
+                }).empty();
+            };
+            d.findChild<QPushButton *>("saveTask")->click();
+            QCOMPARE(commits,1);
+            QCOMPARE(doc.revision(),rev+1);
+            const auto after=doc.bytes();
+            QVERIFY2(after.contains("name=\"乙\"")||after.contains(QString::fromUtf8("name=\"乙\"").toUtf8()),qPrintable(QString::fromUtf8(after)));
+            QVERIFY(after.contains("mode=quantity"));
+            QVERIFY(after.contains("quantity=120"));
+            QVERIFY(after.contains("spatial=close"));
+            QVERIFY(after.contains("traffic_reduction=0.5"));
+            QVERIFY(after.contains("occupancy=start"));
+            QVERIFY(after.contains("phase_minutes=30"));
+            QVERIFY(after.contains("status=in_progress"));
+            QVERIFY(after.contains("ACTUAL_WORK")||after.contains("T1 start="));
+            const auto input=doc.snapshot();
+            QVERIFY(input);
+            const auto &saved=input->model.tasks.first();
+            QCOMPARE(saved.production.mode,pf::DurationMode::QuantityDriven);
+            QCOMPARE(saved.production.quantity,120.0);
+            QCOMPARE(saved.spatialOccupancy,pf::SpatialOccupancy::Close);
+            QVERIFY(qAbs(saved.trafficReduction-0.5)<1e-9);
+            QCOMPARE(saved.requirements.first().occupancy,pf::OccupancyMode::StartPhase);
+            QCOMPARE(saved.requirements.first().phaseMinutes,30);
+            QCOMPARE(saved.execution.status,pf::ExecutionStatus::InProgress);
+            QVERIFY(doc.undo());QCOMPARE(doc.bytes(),before);
+        }
+    }
+    void unifiedDisclosureGenericSpaceAndActions(){
+        using namespace pf::ui;
+        using namespace pf::ui::forms;
+        QTemporaryDir dir;
+        // Space single-property editor keeps unset distinct from false and preserves re-selection.
+        {
+            ProjectDocument doc;const auto path=dir.filePath("space-single.pfl");
+            const QByteArray fixture="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                "[RESOURCES]\nS1 type=workface name=\"现场\"\n";
+            QVERIFY(ProjectDocument::writeNewFile(path,fixture).empty());
+            QVERIFY(doc.open(path).empty());
+            BusinessContext context;context.features=presetFeatures(EditingDepth::L4);
+            int visits=0;
+            ModalSteps steps("space single property",[&](QDialog *d){
+                if(auto *box=qobject_cast<QMessageBox *>(d)){box->button(QMessageBox::Ok)->click();return;}
+                auto *prop=d->findChild<QComboBox *>("spaceProperty");
+                auto *value=d->findChild<QComboBox *>("spaceValue");
+                auto *space=d->findChild<QComboBox *>("@id");
+                auto *at=d->findChild<QLineEdit *>("at");
+                if(!prop||!value||!space||!at)return;
+                ++visits;
+                if(visits==1){
+                    QVERIFY(!prop->findChild<QObject *>("closed"));
+                    space->setCurrentIndex(space->findData("S1"));
+                    prop->setCurrentIndex(prop->findData("closed"));
+                    QVERIFY(value->findData("")>=0&&value->findData("false")>=0);
+                    value->setCurrentIndex(value->findData("false"));
+                    at->setText("2026-11-02T08:00");
+                    d->accept();
+                }else{
+                    QCOMPARE(prop->currentData().toString(),QString("closed"));
+                    QCOMPARE(value->currentData().toString(),QString("false"));
+                    QVERIFY(value->currentData().toString()!=QString());
+                    d->reject();
+                }
+            });
+            editBusiness(nullptr,doc,"SPACE_STATE",{},nullptr,{},false,false,false,context);
+            QCOMPARE(visits,1);
+            const auto &records=doc.records();
+            bool found=false;
+            for(const auto &r:records)if(r.at.section=="SPACE_STATE"){
+                found=true;
+                QCOMPARE(value(r,"closed"),QString("false"));
+                for(auto key:QStringList{"handed_over","accessible","restricted","protected","accepted"})
+                    QVERIFY(!r.fields.contains(key));
+            }
+            QVERIFY(found);
+            std::optional<pf::text::Record> saved;
+            for(const auto &r:doc.records())if(r.at.section=="SPACE_STATE")saved=r;
+            editBusiness(nullptr,doc,"SPACE_STATE",saved,nullptr,{},false,false,false,context);
+            QCOMPARE(visits,2);
+        }
+        // WORK_STEPS template semantics: waiting steps are continuous, event fields only for milestones.
+        {
+            ProjectDocument doc;const auto path=dir.filePath("work-steps.pfl");
+            const QByteArray fixture="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                "[PROCESSES]\n1 name=\"主体\"\n";
+            QVERIFY(ProjectDocument::writeNewFile(path,fixture).empty());
+            QVERIFY(doc.open(path).empty());
+            BusinessContext context;context.features=presetFeatures(EditingDepth::L3);
+            int visits=0;
+            ModalSteps steps("work steps semantics",[&](QDialog *d){
+                if(auto *box=qobject_cast<QMessageBox *>(d)){box->button(QMessageBox::Ok)->click();return;}
+                auto *name=d->findChild<QLineEdit *>("name");
+                auto *process=d->findChild<QComboBox *>("process");
+                auto *type=d->findChild<QComboBox *>("type");
+                auto *calendar=d->findChild<QComboBox *>("calendar");
+                auto *status=d->findChild<QComboBox *>("status");
+                auto *duration=d->findChild<QLineEdit *>("duration_minutes");
+                if(!name||!process||!type||!calendar||!status||!duration)return;
+                ++visits;
+                if(visits==1){
+                    name->setText("等待步骤");
+                    process->setCurrentIndex(std::max(0,process->findData("1")));
+                    type->setCurrentIndex(type->findData("wait"));QCoreApplication::processEvents();
+                    QVERIFY(calendar->isHidden());
+                    QVERIFY(status->isHidden());
+                    d->accept();
+                }else{
+                    name->setText("事件步骤");
+                    process->setCurrentIndex(std::max(0,process->findData("1")));
+                    type->setCurrentIndex(type->findData("milestone"));QCoreApplication::processEvents();
+                    QVERIFY(!status->isHidden());
+                    QVERIFY(calendar->isVisible());
+                    QVERIFY(duration->isHidden());
+                    QVERIFY(status->findData("planned")<0);
+                    QVERIFY(status->findData("occurred")<0);
+                    QVERIFY(status->findData("pending")>=0);
+                    status->setCurrentIndex(status->findData("pending"));
+                    d->accept();
+                }
+            });
+            editBusiness(nullptr,doc,"WORK_STEPS",{},nullptr,{},false,false,false,context);
+            editBusiness(nullptr,doc,"WORK_STEPS",{},nullptr,{},false,false,false,context);
+            QCOMPARE(visits,2);
+            const auto input=doc.snapshot();QVERIFY(input);
+            QCOMPARE(input->catalog.steps.size(),2);
+            bool waitOk=false,milestoneOk=false;
+            for(const auto &step:input->catalog.steps){
+                if(step.type==pf::ActivityType::Waiting){
+                    waitOk=step.calendar==pf::CalendarType::Elapsed;
+                }
+                if(step.type==pf::ActivityType::Milestone){
+                    milestoneOk=step.eventStatus==pf::EventStatus::Pending;
+                }
+            }
+            QVERIFY(waitOk&&milestoneOk);
+        }
+        // DELIVERIES expected basis explains missing source events and supports time-only expected.
+        {
+            ProjectDocument doc;const auto path=dir.filePath("deliveries.pfl");
+            const QByteArray fixture="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+                "[MATERIALS]\nM1 name=\"水泥\" unit=t opening=8 opening_at=2026-11-02T08:00\n";
+            QVERIFY(ProjectDocument::writeNewFile(path,fixture).empty());
+            QVERIFY(doc.open(path).empty());
+            BusinessContext context;context.features=presetFeatures(EditingDepth::L4);
+            int visits=0;
+            ModalSteps steps("delivery expected time",[&](QDialog *d){
+                if(auto *box=qobject_cast<QMessageBox *>(d)){box->button(QMessageBox::Ok)->click();return;}
+                auto *material=d->findChild<QComboBox *>("@id");
+                auto *status=d->findChild<QComboBox *>("status");
+                auto *basis=d->findChild<QComboBox *>("deliveryTimeBasis");
+                auto *hint=d->findChild<QLabel *>("deliverySourceHint");
+                if(!material||!status||!basis||!hint)return;
+                ++visits;
+                material->setCurrentIndex(std::max(0,material->findData("M1")));
+                status->setCurrentIndex(status->findData("expected"));
+                QCoreApplication::processEvents();
+                auto *model=qobject_cast<QStandardItemModel *>(basis->model());
+                const int sourceIdx=basis->findData("source");
+                QVERIFY(sourceIdx>=0&&model&&model->item(sourceIdx));
+                QVERIFY(!(model->item(sourceIdx)->flags()&Qt::ItemIsEnabled));
+                basis->setCurrentIndex(basis->findData("time"));
+                auto *timeEnable=d->findChild<QCheckBox *>("timeEnabled");
+                QVERIFY(timeEnable);
+                timeEnable->setChecked(true);
+                d->findChild<QDateTimeEdit *>("time")->setDateTime(pf::civil(QDate(2026,11,3),QTime(8,0)));
+                d->findChild<QLineEdit *>("quantity")->setText("2");
+                d->accept();
+            });
+            editBusiness(nullptr,doc,"DELIVERIES",{},nullptr,{},false,false,false,context);
+            QCOMPARE(visits,1);
+            const auto input=doc.snapshot();QVERIFY(input);
+            QCOMPARE(input->model.site.stock.size(),1);
+            QCOMPARE(input->model.site.stock.first().kind,pf::StockKind::Expected);
+            QVERIFY(input->model.site.stock.first().time.isValid());
+            QCOMPARE(input->model.site.stock.first().taskId,0);
+        }
+        // Low-depth PFL window summary visibility and menu separator hygiene.
+        {
+            ProgressiveSettings settings;
+            const auto path=settings.dir.filePath("low-depth-summary.pfl");
+            const QByteArray rich="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00 data_date=2026-11-03\n"
+                "[RESOURCES]\nC1 type=crew name=\"班\" skills=杂工\nR2 type=access name=\"通道\"\n"
+                "[TASKS]\nT1 name=\"甲\" mode=quantity quantity=120 unit=m2 productivity=5 trade=杂工 crew_required=true spatial=close traffic_reduction=0.5\n"
+                "[REQUIREMENTS]\nT1 R2 demand=1 occupancy=start phase_minutes=30\n"
+                "[ACTUALS]\nT1 status=in_progress start=2026-11-02T08:00\n";
+            QVERIFY(ProjectDocument::writeNewFile(path,rich).empty());
+            PflWindow w{CLI_PATH};QVERIFY(w.load(path,false));
+            w.applyEditingDepthPreset(EditingDepth::L1);
+            w.resize(1320,820);w.show();QTest::qWait(20);
+            auto *rows=w.findChild<QTreeWidget *>("taskTree");
+            QVERIFY(rows&&rows->topLevelItemCount()>0);
+            rows->setCurrentItem(rows->topLevelItem(0));
+            const auto rev=w.documentRevision();const auto bytes=w.documentBytes();
+            bool checkedSummary=false,checkedDetails=false;
+            ModalSteps steps("low depth summary",[&](QDialog *d){
+                if(d->objectName()!="taskEditor"){if(auto *box=qobject_cast<QMessageBox *>(d))box->reject();return;}
+                auto *usage=d->findChild<QLabel *>("taskUsageSummary");
+                QVERIFY(usage);
+                QVERIFY2(usage->text().contains(QString::fromUtf8("隐藏约束")),qPrintable(usage->text()));
+                QVERIFY2(usage->text().contains(QString::fromUtf8("工程量驱动"))||usage->text().contains(QString::fromUtf8("开始阶段占用")),qPrintable(usage->text()));
+                bool linkFound=false;
+                for(auto *button:d->findChildren<QPushButton *>())
+                    if(button->objectName().startsWith("summaryLink")&&button->isVisible()&&
+                       button->text().contains(QString::fromUtf8("开始阶段占用"))&&button->text().contains("30")) linkFound=true;
+                QVERIFY2(linkFound,qPrintable(usage->text()));
+                auto *tabs=d->findChild<QTabWidget *>("taskCategories");
+                tabs->setCurrentIndex(1);QCoreApplication::processEvents();
+                auto *modeSummary=d->findChild<QLabel *>("taskModeSummary");
+                auto *modeDetails=d->findChild<QLabel *>("taskModeDetails");
+                auto *detailsButton=d->findChild<QPushButton *>("taskModeSummaryDetails");
+                QVERIFY(modeSummary&&modeSummary->isVisible());
+                QVERIFY2(modeSummary->text().contains(QString::fromUtf8("工程量驱动"))&&modeSummary->text().contains(QString::fromUtf8("共享班组")),
+                         qPrintable(modeSummary->text()));
+                detailsButton->click();QCoreApplication::processEvents();
+                QVERIFY(modeDetails->isVisible()&&modeDetails->text().contains("120"));
+                QCOMPARE(w.documentRevision(),rev);QCOMPARE(w.documentBytes(),bytes);
+                checkedSummary=true;checkedDetails=true;
+                d->reject();
+            });
+            w.findChild<QAction *>("editTaskAction")->trigger();QTest::qWait(20);
+            QVERIFY(checkedSummary&&checkedDetails);
+            QCOMPARE(w.documentRevision(),rev);QCOMPARE(w.documentBytes(),bytes);
+            // Menu hygiene: no visible leading/trailing or doubled separators.
+            for(int depth=0;depth<=5;++depth){
+                w.applyEditingDepthPreset(EditingDepth(depth));QTest::qWait(5);
+                for(auto *menu:w.findChildren<QMenu *>()){
+                    if(!menu->isVisible()&&menu->menuAction()&&!menu->menuAction()->isVisible())continue;
+                    const auto actions=menu->actions();
+                    int lastVisible=-1;
+                    for(int i=0;i<actions.size();++i){
+                        if(!actions[i]->isVisible())continue;
+                        if(actions[i]->isSeparator()){
+                            QVERIFY2(lastVisible>=0,qPrintable(menu->objectName()+" leading separator"));
+                            QVERIFY2(!actions[lastVisible]->isSeparator(),qPrintable(menu->objectName()+" doubled separator"));
+                        }
+                        lastVisible=i;
+                    }
+                    if(lastVisible>=0)QVERIFY(!actions[lastVisible]->isSeparator());
+                }
+            }
         }
     }
 

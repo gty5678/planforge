@@ -2,6 +2,7 @@
 #include "pfl_display.h"
 #include "pfl_forms.h"
 #include "pfl_form_p.h"
+#include "disclosure_rules.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -201,11 +202,24 @@ QString PflWindow::taskConditionSummary(const Activity &task,const text::Input &
     }
     if(!features.testFlag(Feature::TimeConditions) && (task.earliestStart.isValid() || task.noisy))
         hidden<<"时间条件";
+    if(!features.testFlag(Feature::Crew) && task.production.mode==DurationMode::QuantityDriven)
+        hidden<<"工程量驱动";
+    if(!features.testFlag(Feature::TimeConditions) && task.production.mode==DurationMode::Physical)
+        hidden<<"物理时间";
     for(const auto &q:task.requirements){
         const auto r=pool.value(q.resourceId);
         if(r.type==ResourceType::Equipment && !features.testFlag(Feature::Equipment))hidden<<"设备";
         if(r.servesAsWorkface() && !features.testFlag(Feature::WorkfaceCapacity) &&
            !features.testFlag(Feature::SpaceState))hidden<<"作业面容量";
+        if(!features.testFlag(Feature::PhaseOccupancy) &&
+           (q.occupancy==OccupancyMode::StartPhase || q.occupancy==OccupancyMode::FinishPhase ||
+            q.occupancy==OccupancyMode::UntilReleaseEvent)){
+            const QString label=q.occupancy==OccupancyMode::StartPhase?QStringLiteral("开始阶段占用"):
+                q.occupancy==OccupancyMode::FinishPhase?QStringLiteral("结束阶段占用"):QStringLiteral("直到释放");
+            if(q.phaseMinutes>0 && q.occupancy!=OccupancyMode::UntilReleaseEvent)
+                hidden<<QStringLiteral("%1 %2 分钟").arg(label).arg(q.phaseMinutes);
+            else hidden<<label;
+        }
     }
     for(const auto &r:task.resources){
         if(r.type==ResourceType::Equipment && !features.testFlag(Feature::Equipment))hidden<<"设备";
@@ -252,6 +266,7 @@ QString PflWindow::taskConditionSummary(const Activity &task,const text::Input &
     return parts.join(" · ");
 }
 QVector<SummaryNavigationItem> PflWindow::taskConditionItems(const Activity &task,const text::Input &input) const{
+    const Features features=editingDepth.features();
     QVector<SummaryNavigationItem> items;
     QSet<QString> seen;
     auto add=[&](const QString &label,NavigationTarget target,const QString &category,const QString &field,
@@ -275,23 +290,33 @@ QVector<SummaryNavigationItem> PflWindow::taskConditionItems(const Activity &tas
             add(QString("XM%1 · %2 · %3").arg(id).arg(v.name,r.name),target,"duration","executionModes",target.id,false,"方式专属设备");
         }
     }
-    auto addResource=[&](const Resource &r){
+    auto addResource=[&](const Resource &r,const QString &suffix={}){
         if(r.id<=0)return;
         const QString rid=text::resourceId(r);
         if(r.type==ResourceType::Equipment){
             NavigationTarget target;target.kind="resource";target.id=rid;
-            add("设备 "+rid+(r.name.isEmpty()?QString():" "+r.name),target,"resources","requirementTable",rid,false,"资源需求 / 设备条件");
+            add("设备 "+rid+(r.name.isEmpty()?QString():" "+r.name)+suffix,target,"resources","requirementTable",rid,false,"资源需求 / 设备条件");
         }else if(r.servesAsWorkface() || r.type==ResourceType::Access){
             NavigationTarget target;target.kind="resource";target.id=rid;
-            add("作业面 "+rid+(r.name.isEmpty()?QString():" "+r.name),target,"spatial","spatialResources",rid,false,"作业面条件");
+            add("作业面 "+rid+(r.name.isEmpty()?QString():" "+r.name)+suffix,target,"spatial","spatialResources",rid,false,"作业面条件");
         }else if(r.type==ResourceType::Crew){
             NavigationTarget target;target.kind="resource";target.id=rid;
-            add("班组 "+rid+(r.name.isEmpty()?QString():" "+r.name),target,"resources","requirementTable",rid,false,"资源需求 / 班组条件");
+            add("班组 "+rid+(r.name.isEmpty()?QString():" "+r.name)+suffix,target,"resources","requirementTable",rid,false,"资源需求 / 班组条件");
         }
     };
     for(const auto &q:task.requirements){
         const auto it=pool.constFind(q.resourceId);
-        if(it!=pool.cend())addResource(it.value());
+        if(it==pool.cend())continue;
+        QString suffix;
+        if(!features.testFlag(Feature::PhaseOccupancy) &&
+           (q.occupancy==OccupancyMode::StartPhase || q.occupancy==OccupancyMode::FinishPhase ||
+            q.occupancy==OccupancyMode::UntilReleaseEvent)){
+            const QString label=q.occupancy==OccupancyMode::StartPhase?QStringLiteral("开始阶段占用"):
+                q.occupancy==OccupancyMode::FinishPhase?QStringLiteral("结束阶段占用"):QStringLiteral("直到释放");
+            suffix=QStringLiteral("（")+label+(q.phaseMinutes>0 && q.occupancy!=OccupancyMode::UntilReleaseEvent?
+                QStringLiteral(" · %1 分钟").arg(q.phaseMinutes):QString())+QStringLiteral("）");
+        }
+        addResource(it.value(),suffix);
     }
     for(const auto &r:task.resources)addResource(r);
     // Material demands owned by this task (in-form hidden field preferred).

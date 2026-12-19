@@ -40,7 +40,7 @@
 | 同级/子任务、编辑、删除、分段、流水、模板创建 | MainWindow / Window、task_repository | 树与窗口操作回归、分段/工期分配/关系迁移数据库契约；本轮补齐模板创建层级 |
 | 拖放层级、空白/Esc 清选、展开、定位、排序 | DraggableTaskTree / TaskTree、Window | 存储移动契约与现有树测试；本轮补齐重复选择展开深度；当前构建未做原生拖放走查 |
 | 任务、工期单位、资源、噪音、日期、事件、模板工种 | TaskDialog / ui/task_dialog | 单位精度、事件零工期、汇总、资源保存及继承测试；C++ 长表单带滚动区 |
-| 项目设置三页、工作制度、策略和自动/手动模式 | ProjectSettingsDialog / ProjectDialog | 设置读取/写回、日历、重排回归；C++ 额外提供计划名称 |
+| 项目设置三页、工作制度、策略和自动/手动模式 | ProjectSettingsDialog / ProjectDialog（现行 PFL 项目表单见 ui/pfl_forms.cpp） | 设置读取/写回、日历、重排回归；C++ 额外提供计划名称 |
 | 模板及步骤编辑、内部/跨模板规则、实例列表 | ProcessLibraryDialog、ProcessTemplateEditDialog、WorkTemplateStepEditDialog、TemplateRelationEditDialog / TemplateLibraryDialog | 完整模板工作流、规则重建、手工优先、删除保留实例契约；本轮恢复步骤小时输入 |
 | 工种新增、颜色、改名、删除保护 | TradeManagerDialog / manageTrades | GUI 新增改名、存储级联及在用删除保护测试 |
 | 班组/人员、设备、能力、容量、启停 | ResourceManagerDialog、ResourceEditDialog / manageResources、editResource | 分组、能力保存及资源契约；主窗口在管理器关闭后统一重排 |

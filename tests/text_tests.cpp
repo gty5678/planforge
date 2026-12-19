@@ -1047,7 +1047,12 @@ T2 -> T3
         auto previous=*target.snapshot();
         auto result=solve(previous);
         QVERIFY(result.publishable());
-        QVERIFY(target.setDuration(1,120).empty());
+        auto durationBytes=target.candidate();
+        auto editedTask=target.snapshot()->model.tasks.first();
+        editedTask.durationMinutes=120;
+        auto durationErrors=durationBytes.editTask(editedTask,{},false,false,false,{});
+        QVERIFY2(durationErrors.empty(),qPrintable(durationErrors.isEmpty()?"":durationErrors.first().message));
+        QVERIFY(target.commitCandidate(target.revision(),durationBytes,"编辑任务 T1").empty());
         auto edited=target.bytes();
         QStringList preview;
         auto revision=target.revision();
@@ -1233,8 +1238,10 @@ T1   name="甲" trade="安装"  # 原文
         QCOMPARE(doc.snapshot()->catalog.stepLinks[2].predecessor,3);
         QCOMPARE(doc.snapshot()->model.tasks.size(),3);
         QVERIFY(doc.undo());
-        auto detach=doc.detachProcess(1);
-        QVERIFY(doc.applyChanges(doc.revision(),detach).isEmpty());
+        auto detachPlan=doc.planDetachProcess(1,true);
+        QVERIFY2(detachPlan.diagnostics.isEmpty(),qPrintable(detachPlan.diagnostics.isEmpty()?"":detachPlan.diagnostics.first().message));
+        QVERIFY(!detachPlan.changes.isEmpty());
+        QVERIFY(doc.applyChanges(doc.revision(),detachPlan.changes).isEmpty());
         QCOMPARE(doc.snapshot()->model.tasks.size(),3);
         QCOMPARE(doc.snapshot()->model.dependencies.size(),1);
         QCOMPARE(doc.snapshot()->model.dependencies.first().predecessor,2);
@@ -1317,6 +1324,104 @@ T1   name="甲" trade="安装"  # 原文
         QVERIFY_THROWS_EXCEPTION(std::invalid_argument,decodeBounded("YQ==",0));
         QVERIFY_THROWS_EXCEPTION(std::invalid_argument,decodeBounded("!!!!",3));
     }
+    void desktopDurationTransaction(){
+        QTemporaryDir dir;
+        const QString path=dir.filePath("工期.pfl");
+        QByteArray original="\xef\xbb\xbf"+header+
+            "[RESOURCES]\n"
+            "C1 type=crew name=\"班组\"\n"
+            "S2 type=workface name=\"作业面\"\n"
+            "[TRADES]\n"
+            "name=\"木工\" color=\"#123456\"\n"
+            "[TASKS]\n"
+            "  T1 name=\"工 # 一\" trade=\"木工\" duration=2h crew_required=false # 保留\n"
+            "  T2 name=\"缺省工期\" crew_required=false # 缺省\n"
+            "  T3 name=\"子项\" duration=1h crew_required=false # 子项\n"
+            "[REQUIREMENTS]\n"
+            "T1 S2 demand=1\n"
+            "[DEPENDENCIES]\n"
+            "T1 -> T3 lag_days=1 calendar=workday category=legal source=manual\n";
+        original.replace("\n","\r\n");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(original),original.size());
+        file.close();
+        ProjectDocument doc;
+        QVERIFY(doc.open(path).isEmpty());
+        QCOMPARE(doc.snapshot()->model.tasks.size(),3);
+        const auto taskById=[&](int id){
+            auto snapshot=doc.snapshot();
+            if(snapshot)for(const auto &a:snapshot->model.tasks)if(a.id==id)return a;
+            return Activity{};
+        };
+        auto task=taskById(1);
+        QCOMPARE(task.requirements.size(),1);
+        QCOMPARE(task.resources.size(),0);
+        QVector<int> resources{task.requirements.first().resourceId};
+        task.durationMinutes=90;
+        auto draft=doc.candidate();
+        auto errors=draft.editTask(task,resources,false,false,false,{});
+        QVERIFY2(errors.empty(),qPrintable(errors.isEmpty()?"":errors.first().message));
+        QCOMPARE(doc.bytes(),original);
+        QVERIFY(doc.commitCandidate(doc.revision(),draft,"编辑任务 T1").empty());
+        auto expected=QByteArray(original).replace("duration=2h","duration=90min");
+        QCOMPARE(doc.bytes(),expected);
+        QCOMPARE(doc.snapshot()->model.tasks.first().durationMinutes,90);
+        QCOMPARE(doc.snapshot()->model.tasks.first().requirements.size(),1);
+        QCOMPARE(doc.snapshot()->model.dependencies.size(),1);
+        const QStringList expectedComments{"# 保留","# 缺省","# 子项"};
+        QCOMPARE(doc.snapshot()->comments,expectedComments);
+        auto revision=doc.revision();
+        auto depth=doc.undoDepth();
+        auto invalid=task;
+        invalid.durationMinutes=0;
+        auto bad=draft;
+        auto invalidErrors=bad.editTask(invalid,resources,false,false,false,{});
+        QVERIFY(!invalidErrors.isEmpty());
+        QCOMPARE(doc.bytes(),expected);
+        QCOMPARE(doc.revision(),revision);
+        QCOMPARE(doc.undoDepth(),depth);
+        QVERIFY(doc.save().isEmpty());
+        QCOMPARE(QFileInfo(file).size(),qint64(expected.size()));
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.bytes(),original);
+        QVERIFY(doc.redo());
+        QCOMPARE(doc.bytes(),expected);
+        // A task whose row omits duration gets the field inserted without touching neighbours.
+        auto omitted=taskById(2);
+        QCOMPARE(omitted.durationMinutes,480);
+        omitted.durationMinutes=45;
+        auto omittedDraft=doc.candidate();
+        errors=omittedDraft.editTask(omitted,{},false,false,false,{});
+        QVERIFY2(errors.empty(),qPrintable(errors.isEmpty()?"":errors.first().message));
+        QVERIFY(doc.commitCandidate(doc.revision(),omittedDraft,"编辑任务 T2").empty());
+        auto inserted=doc.bytes();
+        QVERIFY(inserted.contains("  T2 name=\"缺省工期\" crew_required=false duration=45min # 缺省\r\n"));
+        QCOMPARE(doc.snapshot()->model.tasks[1].durationMinutes,45);
+        QCOMPARE(doc.snapshot()->model.tasks[2].durationMinutes,60);
+        QCOMPARE(doc.snapshot()->model.dependencies.size(),1);
+        // A candidate prepared before another edit cannot overwrite the new document.
+        auto stale=doc.candidate();
+        auto staleTask=taskById(1);
+        staleTask.durationMinutes=120;
+        QVERIFY(stale.editTask(staleTask,resources,false,false,false,{}).empty());
+        auto branch=doc.candidate();
+        auto child=taskById(3);
+        child.durationMinutes=30;
+        auto childDraftErrors=branch.editTask(child,{},false,false,false,{});
+        QVERIFY2(childDraftErrors.empty(),qPrintable(childDraftErrors.isEmpty()?"":childDraftErrors.first().message));
+        QVERIFY(doc.commitCandidate(doc.revision(),branch,"编辑任务 T3").empty());
+        auto branchBytes=doc.bytes();
+        auto branchRevision=doc.revision();
+        QVERIFY(!doc.commitCandidate(doc.revision(),stale,"编辑任务 T1").empty());
+        QCOMPARE(doc.bytes(),branchBytes);
+        QCOMPARE(doc.revision(),branchRevision);
+        QVERIFY(doc.save().isEmpty());
+        QVERIFY(doc.open(path).isEmpty());
+        QCOMPARE(doc.bytes(),branchBytes);
+        QCOMPARE(doc.snapshot()->model.tasks.first().durationMinutes,90);
+        QCOMPARE(doc.snapshot()->model.tasks.last().durationMinutes,30);
+    }
     void documentTransaction(){
         QTemporaryDir dir;
         const QString path=dir.filePath("工程.pfl");
@@ -1332,11 +1437,23 @@ T1   name="甲" trade="安装"  # 原文
         auto formatted=encode(*doc.snapshot());
         QVERIFY(formatted.startsWith("# 保留\n"));
         QCOMPARE(encode(*parse(formatted).input),formatted);
-        QVERIFY(doc.setDuration(1,90).isEmpty());
+        const auto beforeEdit=doc.snapshot()->model.tasks.first();
+        auto editDraft=doc.candidate();
+        auto edited=beforeEdit;
+        edited.durationMinutes=90;
+        QVector<int> editResources;
+        for(const auto &q:edited.requirements)editResources<<q.resourceId;
+        QVERIFY(doc.bytes().contains("duration=2h"));
+        auto editErrors=editDraft.editTask(edited,editResources,false,false,false,{});
+        QVERIFY2(editErrors.empty(),qPrintable(editErrors.isEmpty()?"":editErrors.first().message));
+        QVERIFY(doc.commitCandidate(doc.revision(),editDraft,"编辑任务 T1").empty());
         QVERIFY(doc.dirty());
         QCOMPARE(doc.bytes(),QByteArray(original).replace("2h","90min"));
         auto revision=doc.revision();
-        QVERIFY(!doc.setDuration(1,0).isEmpty());
+        auto invalidDraft=doc.candidate();
+        auto invalidTask=edited;
+        invalidTask.durationMinutes=0;
+        QVERIFY(!invalidDraft.editTask(invalidTask,editResources,false,false,false,{}).isEmpty());
         QCOMPARE(doc.revision(),revision);
         QVERIFY(doc.undo());
         QVERIFY(!doc.dirty());

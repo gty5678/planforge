@@ -227,26 +227,6 @@ QVector<Diagnostic> ProjectDocument::open(const QString &path){
     }
     return errors;
 }
-QVector<Diagnostic> ProjectDocument::setDuration(int taskId,int minutes){
-    const auto id="T"+QString::number(taskId);
-    for(const auto &row:std::as_const(syntax_)){
-        if(row.at.section!="TASKS" || row.at.entity!=id)continue;
-        const bool insert=!row.fields.contains("duration");
-        const auto loc=row.fields.value(insert?"@id":"duration").at;
-        qsizetype lineStart=0;
-        for(int i=1;i<loc.line;++i)lineStart=bytes_.indexOf('\n',lineStart)+1;
-        const auto end=bytes_.indexOf('\n',lineStart);
-        const auto line=QString::fromUtf8(bytes_.mid(lineStart,end<0?-1:end-lineStart));
-        const auto start=loc.column-1+(insert?loc.length:0);
-        const auto prefix=QStringView(line).first(start);
-        Edit edit{lineStart+prefix.toUtf8().size(),
-                  insert?QByteArray():line.mid(start,loc.length).toUtf8(),
-                  (insert?QByteArray(" duration="):QByteArray())+QByteArray::number(minutes)+"min"};
-        edit.name="修改任务工期 "+id;
-        return apply(std::move(edit));
-    }
-    return {{{path_,"TASKS",id},"PFL300","找不到任务"}};
-}
 namespace {
 QByteArray renderRecord(const Record &record){
     QStringList parts;
@@ -758,24 +738,13 @@ struct SplitEdgeSpec {
     LagCalendar calendar=LagCalendar::CalendarDay;
     QString category="process",source="manual";
 };
-QString textToken(LagCalendar calendar){return token(calendar);}
 QString normalizedExplicitSource(QString source){
     if(source.isEmpty())return "manual";
     if(source=="process_template" || source=="work_template")return "manual";
     return source;
 }
 Record dependencyRecord(const SplitEdgeSpec &e){
-    Record r;
-    r.at.section="DEPENDENCIES";
-    r.at.entity=e.predecessor;
-    r.fields["@id"].value=e.predecessor;
-    r.fields["@arrow"].value="->";
-    r.fields["@to"].value=e.successor;
-    r.fields["lag_days"].value=QString::number(e.lagDays,'g',17);
-    r.fields["calendar"].value=textToken(e.calendar);
-    r.fields["category"].value=e.category;
-    r.fields["source"].value=normalizedExplicitSource(e.source);
-    return r;
+    return dependencyEdgeRecord(e.predecessor,e.successor,e.lagDays,e.calendar,e.category,normalizedExplicitSource(e.source));
 }
 void normalizeDependencySource(Record &row){
     auto it=row.fields.find("source");

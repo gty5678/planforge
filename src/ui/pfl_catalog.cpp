@@ -235,7 +235,7 @@ static void routeDraft(QWidget *parent,ProjectDocument &doc,QString owner,Docume
     dialog.resize(530,420);dialog.exec();
 }
 
-QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::function<void(int,bool)> instantiate,std::function<void(text::Record)> locate,QString focus){
+QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::function<void(int,bool)> instantiate,std::function<void(text::Record)> locate,QString focus,const BusinessContext &context){
     QDialog dialog(parent);
     dialog.setWindowTitle(site?"现场空间":"工序库");
     auto *root=new QVBoxLayout(&dialog);
@@ -347,21 +347,21 @@ QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::fun
             table->resizeColumnToContents(1);
         };
         refreshPages<<reload;
-        button(actions,"新增",[&,key]{manage(&dialog,doc,key,"+");refresh();});
+        button(actions,"新增",[&,key]{manage(&dialog,doc,key,"+",0,{}, {},context);refresh();});
         auto *open=button(actions,"编辑",[&,key,table]{if(auto *item=table->currentItem()){
             const auto line=item->data(0,Qt::UserRole).toInt();
             for(const auto &r:doc.records())if(r.at.section==key && r.at.line==line){
-                editBusiness(&dialog,doc,key,r);
+                editBusiness(&dialog,doc,key,r,nullptr,{},false,false,false,context);
                 break;
             }
             refresh();
         }});
         QObject::connect(table,&QTreeWidget::itemDoubleClicked,open,&QPushButton::click);
-        button(actions,"管理与删除",[&,key]{manage(&dialog,doc,key);refresh();});
+        button(actions,"管理与删除",[&,key]{manage(&dialog,doc,key,{},0,{}, {},context);refresh();});
         if(key=="RESOURCES"){
             button(actions,"资源日历",[&,table]{if(auto *item=table->currentItem()){calendarEditor(&dialog,doc,item->text(0));refresh();}});
             button(actions,"空间状态",[&,table]{
-                if(auto *item=table->currentItem())manage(&dialog,doc,"SPACE_STATE",{},0,{},item->text(0));
+                if(auto *item=table->currentItem())manage(&dialog,doc,"SPACE_STATE",{},0,{},item->text(0),context);
                 refresh();
             });
             button(actions,"关联任务",[&,table]{
@@ -384,23 +384,23 @@ QString catalogWorkspace(QWidget *parent,ProjectDocument &doc,bool site,std::fun
     Record current;
     auto change=[&](bool edit){
         if(id().isEmpty())return;
-        if(edit)editBusiness(&dialog,doc,section,current);
+        if(edit)editBusiness(&dialog,doc,section,current,nullptr,{},false,false,false,context);
         else removeTemplate(dialog,doc,current);
         refresh();
     };
     button(master,"新增",[&]{auto n=doc.nextId(section);auto rev=doc.revision();
-        editBusiness(&dialog,doc,section,{});
+        editBusiness(&dialog,doc,section,{},nullptr,{},false,false,false,context);
         if(rev!=doc.revision()){search->clear();refresh();
             for(int i=0;i<list->count();++i)if(list->item(i)->data(Qt::UserRole).toInt()==n)list->setCurrentRow(i);}
     });
     auto *modify=button(master,"属性",[&]{change(true);});
     auto *remove=button(master,"删除",[&]{change(false);});
-    auto *add=button(tools,"新增",[&]{editBusiness(&dialog,doc,kind(),{},nullptr,id());refresh();});
+    auto *add=button(tools,"新增",[&]{editBusiness(&dialog,doc,kind(),{},nullptr,id(),false,false,false,context);refresh();});
     auto *edit=button(tools,"编辑",[&]{
         int i=tree->indexOfTopLevelItem(tree->currentItem());
         if(i<0)return;
         if(kind()=="TASKS"){target=details[i].at.entity;dialog.accept();return;}
-        editBusiness(&dialog,doc,kind(),details[i],nullptr,id());refresh();
+        editBusiness(&dialog,doc,kind(),details[i],nullptr,id(),false,false,false,context);refresh();
     });
     QObject::connect(tree,&QTreeWidget::itemDoubleClicked,edit,&QPushButton::click);
     auto *del=button(tools,"删除所选",[&]{
