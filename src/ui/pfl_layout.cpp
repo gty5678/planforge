@@ -32,6 +32,26 @@
 #include <QDialog>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
+#include <QPainter>
+
+namespace {
+// Keeps the full mode/preview text available to accessibility and tests while
+// painting an elided string inside a fixed width. Otherwise long drag previews
+// resize the toolbar on every tick and make the whole control strip jump.
+class ElidingLabel final : public QLabel {
+public:
+    using QLabel::QLabel;
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.setFont(font());
+        painter.setPen(palette().color(QPalette::WindowText));
+        const QRect area = contentsRect();
+        const QString shown = fontMetrics().elidedText(text(), Qt::ElideRight, area.width());
+        painter.drawText(area, int(alignment()) | Qt::TextSingleLine, shown);
+    }
+};
+}
 
 namespace pf::ui {
 void PflWindow::instantiateTemplate(int id,bool route){
@@ -605,10 +625,11 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     editingDepthLabel->setObjectName("editingDepthLabel");
     editingDepthSlider=new EditingDepthSlider(this);
     editingDepthSlider->setObjectName("editingDepthSlider");
-    editingDepthCurrent=new QLabel(this);
+    editingDepthCurrent=new ElidingLabel(this);
     editingDepthCurrent->setObjectName("editingDepthCurrent");
     editingDepthCurrent->setTextFormat(Qt::PlainText);
-    editingDepthCurrent->setMinimumWidth(150);
+    editingDepthCurrent->setFixedWidth(200);
+    editingDepthCurrent->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     editingDepthCurrent->setAlignment(Qt::AlignLeft|Qt::AlignVCenter);
     editingDepthCustomButton=new QToolButton(this);
     editingDepthCustomButton->setObjectName("editingDepthCustom");
