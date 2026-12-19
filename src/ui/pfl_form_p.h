@@ -1,5 +1,6 @@
 #pragma once
 #include "pfl_forms.h"
+#include "editing_depth.h"
 #include <QCalendarWidget>
 #include <QCheckBox>
 #include <QTextCharFormat>
@@ -29,7 +30,7 @@ namespace pf::ui {
 using namespace text;
 namespace forms {
 using Change=ProjectDocument::Change;
-void calendarDialog(QWidget *,ProjectDocument &,QString,QWidget *,std::function<bool(QVector<Change> &)>);
+void calendarDialog(QWidget *,ProjectDocument &,QString,QWidget *,std::function<bool(QVector<Change> &)>,QDate focusDate=QDate());
 inline bool checked(QWidget *parent,const QVector<Diagnostic> &errors){
     if(errors.empty())return true;
     QMessageBox::warning(parent,"无法提交",errors.first().message);
@@ -72,7 +73,16 @@ inline QStringList spatialCells(const Record &r){
 class Form:public QDialog {
     QFormLayout *fields=new QFormLayout;
     QVector<std::function<void()>> collect;
+    QMap<QWidget *,QWidget *> rowWidgets;
+    QMap<QWidget *,std::function<bool()>> applicable;
+    bool active(QWidget *w) const {
+        auto it=applicable.constFind(w);
+        return it==applicable.cend() || it.value()();
+    }
 public:
+    // Optional hook run before each collection pass. Dialog editors use it to
+    // rebuild the candidate from the seed captured at the start of this edit.
+    std::function<void()> prepareCandidate;
     Form(QWidget *parent,QString title):QDialog(parent){
         setWindowTitle(title);
         auto *layout=new QVBoxLayout(this);
@@ -92,6 +102,24 @@ public:
         resize(680,590);
     }
     void row(QString label,QWidget *widget){fields->addRow(label,widget);}
+    void setApplicable(QWidget *widget,std::function<bool()> predicate){
+        if(!widget)return;
+        applicable.insert(widget,predicate);
+        if(auto *other=rowWidgets.value(widget,nullptr); other && other!=widget)
+            applicable.insert(other,std::move(predicate));
+    }
+    void setRowVisible(QWidget *widget,bool visible){
+        if(!widget)return;
+        auto *target=rowWidgets.value(widget,widget);
+        fields->setRowVisible(target,visible);
+        target->setVisible(visible);
+    }
+    void setRowLabel(QWidget *widget,const QString &text){
+        auto *label=fields->labelForField(rowWidgets.value(widget,widget));
+        if(auto *qlabel=qobject_cast<QLabel *>(label))qlabel->setText(text);
+    }
+    void addCollector(std::function<void()> collector){collect.append(std::move(collector));}
+    QFormLayout *rowLayout() const{return fields;}
     QDateTimeEdit *dateTime(Record &r,QString key,QString label,bool optional=true){
         auto *edit=new QDateTimeEdit;
         edit->setObjectName(key);
@@ -118,9 +146,13 @@ public:
             rowLayout->addWidget(edit,1);
         }
         row(label,panel);
-        collect.append([=,&r]{
+        rowWidgets[edit]=panel;
+        if(enable)rowWidgets[enable]=panel;
+        collect.append([this,edit,panel,enable,optional,key,label,checked,initial,&r]{
+            if(!active(edit) && !active(panel))return;
+            bool record=!optional || enable->isChecked();
             QString v;
-            if(!optional || enable->isChecked()){
+            if(record){
                 auto dt=edit->dateTime();
                 if(checked && dt==initial)return;
                 v=text::timestamp(pf::civil(dt.date(),dt.time()));
@@ -136,7 +168,9 @@ public:
         w->setObjectName(key);
         w->setPlaceholderText(hint);
         row(label,w);
-        collect.append([=,&r]{
+        rowWidgets[w]=w;
+        collect.append([this,w,key,quoted,&r]{
+            if(!active(w))return;
             if(w->isModified() || w->text()!=value(r,key))put(r,key,w->text(),quoted);
         });
         return w;
@@ -149,19 +183,24 @@ public:
         for(const auto &option:options)box->addItem(displayValue(option),option);
         box->setCurrentIndex(options.indexOf(initial));
         row(label,box);
-        collect.append([=,&r]{
+        rowWidgets[box]=box;
+        collect.append([this,box,key,initial,&r]{
+            if(!active(box))return;
             if(box->currentData().toString()!=initial)put(r,key,box->currentData().toString());
         });
     }
-    void flag(Record &r,QString key,QString label,bool fallback=false){
+    QCheckBox *flag(Record &r,QString key,QString label,bool fallback=false){
         auto *box=new QCheckBox;
         box->setObjectName(key);
         bool initial=r.fields.contains(key)?value(r,key)=="true":fallback;
         box->setChecked(initial);
         row(label,box);
-        collect.append([=,&r]{
+        rowWidgets[box]=box;
+        collect.append([this,box,key,initial,&r]{
+            if(!active(box))return;
             if(box->isChecked()!=initial)put(r,key,box->isChecked()?"true":"false");
         });
+        return box;
     }
     QComboBox *reference(Record &r,QString key,QString label,const Document &source,QStringList sections){
         auto *box=new QComboBox;
@@ -176,14 +215,16 @@ public:
         if(!current.isEmpty() && box->findData(current)<0)box->addItem(current+"（未登记）",current);
         box->setCurrentIndex(std::max(0,box->findData(current)));
         row(label,box);
-        collect.append([=,&r]{
+        rowWidgets[box]=box;
+        collect.append([this,box,key,&r]{
+            if(!active(box))return;
             auto i=box->findText(box->currentText());
             if(i>=0)put(r,key,box->itemData(i).toString());
             else put(r,key,box->currentText());
         });
         return box;
     }
-    void readFields(){for(auto &f:collect)f();}
+    void readFields(){if(prepareCandidate)prepareCandidate();for(auto &f:collect)f();}
     bool submit(){
         if(exec()!=Accepted)return false;
         if(auto *ok=findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);ok && !ok->isEnabled())return false;
@@ -213,11 +254,11 @@ inline bool confirmDisable(QWidget *parent,const ProjectDocument &doc,const QStr
 }
 void removeTemplate(QDialog &,ProjectDocument &,const Record &);
 bool confirmExecution(QWidget *,const ProjectDocument &,const ProjectDocument &);
-bool submitRecords(QWidget *,ProjectDocument &,quint64,QVector<Change>);
-void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr,QString owner={},bool incoming=false,bool readOnly=false,bool receive=false);
+bool submitRecords(QWidget *,ProjectDocument &,quint64,QVector<Change>,bool *retryable=nullptr);
+void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr,QString owner={},bool incoming=false,bool readOnly=false,bool receive=false,const BusinessContext &context={});
 void batchSite(QWidget *,ProjectDocument &,QString);
-void shareEquipment(QWidget *,ProjectDocument &,int);
-void refineTask(QWidget *,ProjectDocument &,int);
+void shareEquipment(QWidget *,ProjectDocument &,int,Features features=presetFeatures(EditingDepth::L5));
+void refineTask(QWidget *,ProjectDocument &,int,Features features=presetFeatures(EditingDepth::L5));
 void orderedLinks(QWidget *,ProjectDocument &,const QVector<int> &,bool);
 void batchLinks(QWidget *,ProjectDocument &,bool);
 void sequenceDialog(QWidget *,ProjectDocument &);

@@ -49,7 +49,7 @@ if(PLANFORGE_BUILD_GUI)
   target_link_libraries(planforge_charts PUBLIC planforge_model Qt6::Widgets PRIVATE ${PLANFORGE_ZLIB_TARGET})
   add_library(planforge_legacy_charts src/charts/legacy_data.cpp)
   target_link_libraries(planforge_legacy_charts PUBLIC planforge_charts planforge_core)
-  add_library(planforge_task_form src/ui/task_dialog.cpp src/ui/appearance.cpp src/ui/task_tree.cpp src/ui/icons.cpp)
+  add_library(planforge_task_form src/ui/task_dialog.cpp src/ui/task_methods.cpp src/ui/editing_depth.cpp src/ui/appearance.cpp src/ui/task_tree.cpp src/ui/icons.cpp)
   qt_add_resources(planforge_task_form planforge_assets PREFIX "/planforge" BASE assets FILES assets/planforge_icon.png)
   target_link_libraries(planforge_task_form PUBLIC planforge_model planforge_document Qt6::Widgets)
   add_library(planforge_pfl_ui
@@ -57,7 +57,7 @@ if(PLANFORGE_BUILD_GUI)
     src/ui/pfl_window.cpp src/ui/pfl_window_p.h src/ui/pfl_layout.cpp src/ui/pfl_actions.cpp src/ui/pfl_source_editor.cpp src/ui/pfl_tools.cpp src/ui/pfl_search.cpp src/ui/pfl_diff_view.cpp src/ui/pfl_results.cpp src/ui/pfl_solver_process.cpp src/ui/pfl_cli_process.cpp
     src/ui/pfl_compare_dialog.cpp src/ui/pfl_comparison.cpp
     src/ui/pfl_calendar.cpp src/ui/pfl_history.cpp src/ui/pfl_forms.cpp src/ui/pfl_managers.cpp src/ui/pfl_catalog.cpp src/ui/pfl_relations.cpp
-    src/ui/pfl_display.cpp src/ui/pfl_workspaces.cpp src/ui/pfl_navigation.cpp)
+    src/ui/pfl_display.cpp src/ui/pfl_workspaces.cpp src/ui/pfl_navigation.cpp src/ui/pfl_editing_depth.cpp src/ui/editing_depth_slider.cpp)
   qt_add_resources(planforge_pfl_ui pfl_help PREFIX "/pfl" FILES docs/LANGUAGE_SPEC.md examples/README.md
     examples/progressive-03.pfl examples/progressive-04.pfl examples/progressive-05.pfl
     examples/progressive-05-alt.pfl examples/progressive-05-refined.pfl
@@ -124,6 +124,9 @@ if(BUILD_TESTING)
     qt_add_executable(pfl_ui_tests tests/pfl_ui_tests.cpp)
     set_target_properties(pfl_ui_tests PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
     target_link_libraries(pfl_ui_tests PRIVATE planforge_pfl_ui planforge_text Qt6::Test)
+    if(MSVC)
+      target_compile_options(pfl_ui_tests PRIVATE /bigobj)
+    endif()
     set(ui_test_args -o -,txt)
     if(WIN32 AND DEFINED ENV{GITHUB_ACTIONS})
       list(APPEND ui_test_args -v2 -o Testing/Temporary/pfl_ui_trace.txt,txt)

@@ -10,7 +10,7 @@ SolverProcess::SolverProcess(QString program,int watchdogMs,qint64 maxOutput)
     cli.started=[this]{
         if(qEnvironmentVariableIsSet("PF_UI_TRACE"))qInfo()<<QDateTime::currentMSecsSinceEpoch()<<"solve started"<<cli.pid();
         phase=State::Running;
-        if(active && !active->request.existing && solveStarted)solveStarted();
+        if(!probingMethods && active && !active->request.existing && solveStarted)solveStarted();
     };
     cli.stderrChunk=[this](QByteArray err){progressBytes(err);};
     cli.completed=[this](CliReply reply){finish(std::move(reply));};
@@ -39,6 +39,7 @@ void SolverProcess::launch(){
     auto &r=active->request;
     phase=State::Starting;
     discard=State::Idle;
+    probingMethods=false;
     snapshot.clear();expectedResult.clear();
     errors.clear();error.clear();line.clear();
     try{
@@ -88,6 +89,11 @@ void SolverProcess::startChild(){
     const auto &r=active->request;
     phase=State::Starting;
     try{
+        if(!r.existing && std::any_of(r.input.model.tasks.cbegin(),r.input.model.tasks.cend(),[](const Activity &a){return !a.methods.isEmpty();})){
+            probingMethods=true;
+            cli.start({"--capabilities","--json"});
+            return;
+        }
         if(r.existing)writeSnapshot(*directory,"result.json",expectedResult);
         cli.start({r.existing?"present":"solve",snapshot,"--progress","--json","--result",resultPath,"--view",viewPath});
     }catch(const std::exception &e){
@@ -121,6 +127,16 @@ void SolverProcess::finish(CliReply reply){
     if(qEnvironmentVariableIsSet("PF_UI_TRACE"))qInfo()<<QDateTime::currentMSecsSinceEpoch()<<"solve finished"<<reply.code<<reply.error;
     if(!active || worker)return;
     error=reply.error;
+    if(std::exchange(probingMethods,false)){
+        if(discard==State::Idle && reply.code==0 && error.isEmpty() &&
+           QJsonDocument::fromJson(reply.output).object()["features"].toArray().contains("task_execution_modes_v1")){
+            cli.start({"solve",snapshot,"--progress","--json","--result",resultPath,"--view",viewPath});
+        }else{
+            error="CLI 未声明施工方式支持，请使用配套的新版 planforge-cli";
+            complete({},-1);
+        }
+        return;
+    }
     if(!line.startsWith("PF_PROGRESS "))errors+=line.left(512);
     int code=reply.code;
     if(discard!=State::Idle || !error.isEmpty()){

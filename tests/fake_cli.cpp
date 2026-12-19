@@ -19,6 +19,10 @@ int main(int argc,char **argv){
     _setmode(_fileno(stdout),_O_BINARY);
 #endif
     auto args=app.arguments().mid(1);
+    if(args.first()=="--capabilities"){
+        fputs(R"({"features":["solve","present","view","progress-v1"]})",stdout);
+        return 0;
+    }
     QFile input(args.at(1));
     if(!input.open(QIODevice::ReadOnly))return 3;
     auto raw=input.readAll();
@@ -35,6 +39,14 @@ int main(int argc,char **argv){
         fputs(("PF_PROGRESS "+QByteArray(5000,'x')+"\n").constData(),stderr);
     }
     if(raw.contains("stall"))QThread::sleep(30);
+    if(args.first()!="compare" && raw.contains("# solveHold=")){
+        auto marker=QString::fromUtf8(raw.mid(raw.indexOf("# solveHold=")+12)).trimmed();
+        marker=marker.section('\n',0,0);
+        QFile ready(marker);
+        if(!ready.open(QIODevice::NewOnly|QIODevice::WriteOnly))return 6;
+        ready.write("ready");ready.close();
+        for(int i=0;i<1500 && !QFile::exists(marker+".go");++i)QThread::msleep(10);
+    }
     if(raw.contains("crash")){
 #ifdef Q_OS_WIN
         std::_Exit(0xC0000005);

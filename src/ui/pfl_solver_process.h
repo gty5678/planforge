@@ -35,6 +35,7 @@ public:
     qint64 pid() const {return cli.pid();}
 private:
     struct Job {Request request; Callback done;};
+    bool probingMethods=false;
     State phase=State::Idle,discard=State::Idle;
     quint64 sequence=0;
     std::optional<Job> pending,active;

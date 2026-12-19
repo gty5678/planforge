@@ -9,6 +9,27 @@
 
 namespace pf::ui {
 using namespace forms;
+namespace {
+BusinessContext resourceContext(Features features,const QString &subpage){
+    QStringList allowed;
+    if(features.testFlag(Feature::Crew))allowed<<"crew";
+    if(features.testFlag(Feature::Equipment))allowed<<"equipment";
+    if(features.testFlag(Feature::WorkfaceCapacity))allowed<<QString("workface")<<"resource";
+    if(features.testFlag(Feature::TransportPath))allowed<<"access";
+    if(allowed.isEmpty())allowed={"crew","equipment","access","workface","inspector","resource"};
+    else if(!allowed.contains("inspector"))allowed<<"inspector";
+    QString preferred;
+    if(subpage=="crew" && allowed.contains("crew"))preferred="crew";
+    else if(subpage=="equipment" && allowed.contains("equipment"))preferred="equipment";
+    else if(allowed.contains("equipment"))preferred="equipment";
+    else preferred=allowed.value(0);
+    BusinessContext context;
+    context.allowedResourceTypes=allowed;
+    context.defaultResourceType=preferred;
+    context.createResourceType=preferred;
+    return context;
+}
+}
 
 // Use a snapshot of the menu labels. Only dispatch after rechecking the document and selection.
 class RowMenu final:public QObject {
@@ -38,8 +59,13 @@ void PflWindow::contextActions(QTreeWidget *tree,QList<QAction *> actions){
         connect(tree,&QTreeWidget::currentItemChanged,&menu,&QMenu::close);
         QHash<QAction *,QAction *> commands;
         for(auto *a:actions){
-            if(!a){menu.addSeparator();continue;}
-            if(a->isEnabled())commands[menu.addAction(a->icon(),a->text())]=a;
+            if(!a){
+                if(!commands.isEmpty() && !menu.actions().isEmpty() && !menu.actions().last()->isSeparator())
+                    menu.addSeparator();
+                continue;
+            }
+            if(!a->isVisible() || !a->isEnabled())continue;
+            commands[menu.addAction(a->icon(),a->text())]=a;
         }
         auto point=keyboard?tree->visualItemRect(tree->currentItem()).center():event->pos();
         auto *command=commands.value(menu.exec(tree->viewport()->mapToGlobal(point)));
@@ -52,7 +78,9 @@ void PflWindow::setupResources(QToolBar *bar){
     auto *add=bar->addAction("新增资源");
     add->setObjectName("addResource");
     auto *edit=bar->addAction("编辑资源");
+    edit->setObjectName("editResource");
     auto *remove=bar->addAction("删除资源");
+    remove->setObjectName("removeResource");
     auto *calendar=bar->addAction("资源日历");
     calendar->setObjectName("resourceCalendar");
     auto *toggle=bar->addAction("停用资源");
@@ -117,7 +145,8 @@ void PflWindow::setupResources(QToolBar *bar){
             return;
         }
         QScopedValueRollback lock(editing,true);
-        if(action==add || action==edit)manage(this,doc,"RESOURCES",action==add?"+":id);
+        if(action==add || action==edit)manage(this,doc,"RESOURCES",action==add?"+":id,0,{}, {},
+            resourceContext(editingDepth.features(),activeSubpage));
         else if(action==calendar)calendarEditor(this,doc,id);
         else for(const auto &r:doc.records())if(r.at.section=="RESOURCES" && r.at.entity==id){
             Change change{r,{}};
@@ -158,24 +187,47 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
     auto *start=category("记录开工","reportStart");
     auto *progress=category("填报进度","reportProgress");
     auto *finish=category("标记完工","reportFinish");
+    registerActionGate(resources,Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity,true,false);
+    registerActionGate(spaces,Feature::WorkfaceCapacity|Feature::SpaceState|Feature::TransportPath|Feature::PhaseOccupancy,true,false);
+    registerActionGate(links,Feature::Dependencies,true,false);
+    registerActionGate(materials,Feature::MaterialSupply,true,false);
+    registerActionGate(actual,Feature::ActualProgress,true,false);
+    for(auto *action:{start,progress,finish})registerActionGate(action,Feature::ActualProgress,true,false);
     updateTaskActions=[=,this]{
         auto *item=activePage=="tasks"?rows->currentItem():nullptr;
+        const auto features=editingDepth.features();
+        auto allowed=[&](QAction *action){return actionFeatureAllowed(action);};
         sibling->setEnabled(activePage=="tasks" && !path.isEmpty());
         edit->setEnabled(item!=nullptr);
         remove->setEnabled(item!=nullptr);
         bool task=item && item->text(0).startsWith('T');
         child->setEnabled(task);
         auto caps=TaskCapabilities::forType(task?ActivityType::Construction:ActivityType::Milestone,item && item->childCount());
-        for(auto *a:{production,resources,materials,actual,start,progress,finish})a->setEnabled(item && caps.execution());
-        for(auto *a:{links,spaces})a->setEnabled(item && caps.leaf);
-        split->setEnabled(task && resourcesView->property("explicitPool").toBool());
-        flow->setEnabled(task && item->childCount() && resourcesView->property("explicitPool").toBool());
+        for(auto *a:{production})a->setEnabled(item && caps.execution() && allowed(a));
+        const bool deepActual=features.testFlag(Feature::ActualProgress);
+        for(auto *a:{actual,start,progress,finish})a->setEnabled(item && caps.execution() && deepActual && allowed(a));
+        const bool deepResources=features.testAnyFlags(Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity);
+        resources->setEnabled(item && caps.execution() && deepResources && allowed(resources));
+        materials->setEnabled(item && caps.execution() && features.testFlag(Feature::MaterialSupply) && allowed(materials));
+        const bool deepSpace=features.testAnyFlags(Feature::WorkfaceCapacity|Feature::SpaceState|
+            Feature::TransportPath|Feature::PhaseOccupancy);
+        links->setEnabled(item && caps.leaf && features.testFlag(Feature::Dependencies) && allowed(links));
+        spaces->setEnabled(item && caps.leaf && deepSpace && allowed(spaces));
+        split->setEnabled(task && resourcesView->property("explicitPool").toBool() && allowed(split));
+        flow->setEnabled(task && item->childCount() && resourcesView->property("explicitPool").toBool() && allowed(flow));
         for(auto *a:rows->actions())if(a->objectName().startsWith("locate") && a->objectName()!="locateSource")
             a->setEnabled(item && current && taskRows.contains(item->data(0,Qt::UserRole).toInt()));
     };
-    connect(rows,&QTreeWidget::currentItemChanged,this,updateTaskActions);
+    connect(rows,&QTreeWidget::currentItemChanged,this,[this]{
+        if(updateTaskActions)updateTaskActions();
+        applyFeatureGating();
+    });
     QList<QAction *> rowActions{edit,sibling,child,remove,nullptr,production,resources,spaces,links,materials,actual,start,progress,finish,
                          nullptr,split,flow,nullptr};
+    for(auto *a:rows->actions()){
+        if(a->objectName()=="refineTask" || a->objectName()=="shareEquipment" || a->objectName()=="generateFromTemplate")
+            rowActions<<a;
+    }
     for(auto *a:rows->actions())if(a->objectName().startsWith("locate") && a->objectName()!="locateSource")rowActions<<a;
     contextActions(rows,rowActions);
 }

@@ -23,7 +23,7 @@ void calendarEditor(QWidget *parent,ProjectDocument &doc,QString resource){
     else calendarDialog(parent,doc,resource,nullptr,{});
 }
 void forms::calendarDialog(QWidget *parent,ProjectDocument &doc,QString resource,QWidget *regular,
-                           std::function<bool(QVector<Change> &)> collect){
+                           std::function<bool(QVector<Change> &)> collect,QDate focusDate){
     auto input=doc.snapshot();
     if(!input)return;
     auto source=doc.records();
@@ -414,6 +414,14 @@ void forms::calendarDialog(QWidget *parent,ProjectDocument &doc,QString resource
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     updateCurrent();
     updateSummary();
+    if(focusDate.isValid()){
+        month->setSelectedDate(focusDate);
+        for(int i=0;i<modified->count();++i)if(modified->item(i)->text()==focusDate.toString(Qt::ISODate)){
+            modified->setCurrentRow(i);modified->scrollToItem(modified->item(i));break;
+        }
+        updateCurrent();updateSummary();
+    }
+    dialog.setObjectName("calendarDialog");
     dialog.resize(760,680);
     dialog.exec();
 }

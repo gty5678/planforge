@@ -1,5 +1,9 @@
 #pragma once
 #include "pfl_window.h"
+#include "editing_depth.h"
+#include "editing_depth_slider.h"
+#include "navigation_target.h"
+#include "pfl_display.h"
 #include "pfl_source_editor.h"
 #include "pfl_charts.h"
 #include "pfl_display.h"
@@ -14,15 +18,20 @@
 #include <QCloseEvent>
 #include <QFileSystemWatcher>
 #include <QHash>
+#include <QJsonObject>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QSpinBox>
+#include <QToolButton>
+#include <QMenu>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
 #include <QToolBar>
+#include <QPointer>
 
 namespace pf::ui {
 class TaskItem final:public QTreeWidgetItem {
@@ -60,20 +69,35 @@ signals:
     void scheduleStarted();
     void scheduleFinished();
     void scheduleFailed(QString diagnostic);
+    void solveCancelled(bool stale);
+    void projectSaved(QString path);
+    void documentTransaction(QString operation);
+    void undoCommand();
+    void redoCommand();
 public:
     static inline const QString ActualsPage=QStringLiteral("actuals");
     enum RecordRole {RecordId=Qt::UserRole,RecordLine,RecordSection,RecordKey};
     static QStringList navigationKey(const text::Record &row);
-    struct NavigationTarget {
-        QString kind;      // task, event, resource, material, process, space, rule, record
-        QString id;        // typed stable identifier (T1, EV2, C1, M1, ...)
-        QString subpage;   // optional destination subpage
-        QString section;   // optional record section for raw records/rules
-        int line=0;        // current-document fallback
-        QStringList recordKey; // positional arguments and interval/time for repeated entries
-        bool readOnly=false;
-        QString sourceTag; // history/archive context; never edits the current project
+    struct RuntimeCounters {
+        quint64 solveStarts=0, solveCancels=0, solveStaleCancels=0, saves=0, transactions=0,
+                undoCommands=0, redoCommands=0, depthApplies=0, depthPreferenceWrites=0;
     };
+    RuntimeCounters runtimeCounters() const{return counters;}
+    QByteArray documentBytes() const{return doc.bytes();}
+    quint64 documentRevision() const{return doc.revision();}
+    bool documentDirty() const{return doc.dirty();}
+    qsizetype undoDepth() const{return doc.undoDepth();}
+    bool canRedo() const{return doc.canRedo();}
+    QString lastOperation() const{return doc.lastOperation();}
+    QString documentPath() const{return path;}
+    QString projectUsageSummaryText() const{return projectUsageSummary;}
+    bool hasCurrentResult() const{return current.has_value();}
+    bool currentResultValid() const;
+    bool editingDepthTemporaryActive() const{return temporaryView.active;}
+    QString editingDepthTemporaryTarget() const{return temporaryView.returnPage+"/"+temporaryView.returnSubpage;}
+    QString taskConditionSummaryFor(int taskId) const;
+    QJsonObject currentResultSignature() const;
+    using NavigationTarget=pf::ui::NavigationTarget;
     explicit PflWindow(QString program={},int watchdogMs=-1);
     int checkEngine();
     bool load(const QString &selected,bool create,bool allowRepair=true);
@@ -85,8 +109,18 @@ public:
     QString currentSubpageId() const {return activeSubpage;}
     bool openEntitySelector();
     bool locateTaskInChart(int id,const QString &chartSubpage="gantt");
+    // Editing depth: controls only ordinary GUI entry visibility.
+    EditingDepth currentEditingDepth() const {return editingDepth.custom?editingDepth.lastPreset:editingDepth.applied;}
+    bool editingDepthIsCustom() const {return editingDepth.custom;}
+    Features editingDepthFeatures() const {return editingDepth.features();}
+    Features editingDepthAppliedFeatures() const {
+        const Features base=alwaysFeatures();
+        return editingDepth.custom?(editingDepth.customSet|base):presetFeatures(editingDepth.applied);
+    }
+    void applyEditingDepthPreset(EditingDepth depth);
 protected:
     bool eventFilter(QObject *watched,QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 private:
     text::ProjectDocument doc;
     SourceEditor *source=new SourceEditor(doc);
@@ -100,6 +134,7 @@ private:
     enum class Guard {Cancel,Continue,Applied};
     Guard guardDraft(QString advice={});
     bool resolveDraft(bool targeted=false);
+    void locateSourceRecord(const text::Record &record);
     void bindProject();
     void setPending(bool needed);
     std::optional<Context> pending;
@@ -167,8 +202,69 @@ private:
     QString activePage="tasks",activeSubpage="tree";
     QWidget *activeContent=nullptr;
     void addRoute(const QString &page,const QString &subpage,QWidget *content);
-    void navigate(const QString &page,const QString &subpage={});
+    void navigate(const QString &page,const QString &subpage={},bool explicitTarget=false);
     void setActiveState(const QString &page,const QString &subpage);
+    bool beginTemporaryView(const QString &page,const QString &subpage,Features required,
+                            const QString &focusObject={});
+    void endTemporaryView();
+    void openWorkfaceCapacityManager();
+    void updateTemporaryBar();
+    QString rememberedSubpage(const QString &page) const;
+    void syncOuterTabVisibility();
+    void applyFeatureGating();
+    void registerActionGate(QAction *action,Features anyOf,bool hideWhenBlocked=true,bool autoEnable=true);
+    void setActionBusiness(QAction *action,std::function<bool()> business);
+    void registerDerivedMenu(QMenu *menu);
+    bool actionFeatureAllowed(QAction *action) const;
+    bool actionBusinessAllowed(QAction *action) const;
+    struct ActionGate {Features anyOf=Feature::None;bool hide=true;bool autoEnable=true;std::function<bool()> business;};
+    QHash<QAction *,ActionGate> actionGates;
+    QList<QMenu *> derivedMenus;
+    bool routing=false;
+    QHash<QString,QString> pageSubpageMemory;
+    QHash<QString,QStringList> pageSubpageHistory;
+    struct TemporaryView {
+        bool active=false;
+        QString returnPage,returnSubpage,returnFocus;
+        int returnTaskId=0;
+        Features added=Feature::None;
+        bool sourcePinnedBefore=false;
+        QString targetPage,targetSubpage;
+        QString returnTreeName,returnTreeKey;
+    };
+    TemporaryView temporaryView;
+    struct NavigationSnapshot {
+        EditingDepthState editingDepth;
+        TemporaryView temporaryView;
+        QString activePage,activeSubpage;
+        QHash<QString,QString> treePaths;
+        QPointer<QWidget> focusWidget;
+        int resourceCategoryIndex=0;
+        QString resourceSearchText;
+        bool sourcePinnedByUser=false;
+        QHash<QString,QString> pageSubpageMemory;
+        QHash<QString,QStringList> pageSubpageHistory;
+    };
+    NavigationSnapshot captureNavigationState() const;
+    void restoreNavigationState(const NavigationSnapshot &snapshot);
+    void scheduleEditingFocus(const QString &focusObject);
+    QTreeWidget *primaryTreeFor(const QString &page,const QString &subpage) const;
+    QString treeSelectionKey(QTreeWidgetItem *item) const;
+    quint64 navigationFocusToken=0;
+    bool restoringNavigation=false;
+    QWidget *temporaryBar=nullptr;
+    QLabel *temporaryLabel=nullptr;
+    QToolButton *temporaryReturnButton=nullptr;
+    QAction *workfaceCapacityAction=nullptr;
+    RuntimeCounters counters;
+    std::function<void()> suspendedTaskResume;
+    quint64 observedRevision=0;
+    bool suppressTransactionCounter=false;
+    std::function<void()> updateFindShortcut;
+    quint64 usageRevision=~quint64(0);
+    quint64 usageResultGeneration=~quint64(0);
+    quint64 resultGeneration=0;
+    QByteArray usageResultKey;
     QWidget *addPage(QWidget *content,QToolBar *bar);
     void showPage(QWidget *content);
     QWidget *currentPageContent() const{return activeContent;}
@@ -184,6 +280,40 @@ private:
     QString preferenceKey() const;
     void applyTaskColumnPrefs();
     void applyDepth();
+    // Editing depth subsystem
+    EditingDepthState editingDepth;
+    bool applyingEditingDepth=false;
+    bool sourcePinnedByUser=false;
+    bool editingDepthCustomDefined=false;
+    QString projectUsageSummary;
+    QString scheduleEvidenceNote;
+    QWidget *editingDepthPanel=nullptr;
+    QLabel *editingDepthLabel=nullptr,*editingDepthCurrent=nullptr,*editingDepthStatusLabel=nullptr;
+    EditingDepthSlider *editingDepthSlider=nullptr;
+    QToolButton *editingDepthCustomButton=nullptr,*editingDepthCompactButton=nullptr;
+    QMenu *editingDepthMenu=nullptr;
+    QHash<int,QAction *> editingDepthMenuActions;
+    QAction *editingDepthSourcePin=nullptr;
+    void loadEditingDepthPreferences(const QString &key,bool useCurrentWhenEmpty=false);
+    void saveEditingDepthPreferences();
+    void saveEditingDepthTo(const QString &key);
+    void applyEditingDepthUi(bool persist=false);
+    void updateEditingDepthWidgets();
+    void updateProjectUsageSummary();
+    QString taskConditionSummary(const Activity &task, const text::Input &input) const;
+    QVector<SummaryNavigationItem> taskConditionItems(const Activity &task, const text::Input &input) const;
+    void updateTaskConditionSummaries();
+    void resumeSuspendedTaskDialog();
+    void previewEditingDepth(int value);
+    void commitEditingDepth(int value);
+    void cancelEditingDepthPreview();
+    void openEditingDepthCustomDialog();
+    void openEditingDepthCompactPopup();
+    void openMissingModulesDialog(Feature context=Feature::None);
+    QString editingDepthCurrentText() const;
+    QString editingDepthPreviewSummary(EditingDepth target) const;
+    QString editingDepthPreviewDetails(EditingDepth target) const;
+    Features activeFeatures() const {return editingDepth.features();}
     void updateActions();
     void filterIntervals();
     bool ok(const QVector<text::Diagnostic> &errors);
@@ -204,6 +334,6 @@ private:
     void showTaskScheduleReason(int id);
     void resourceRelatedDialog(const QString &resourceId);
     void openAdvancedRecords();
-    void closeEvent(QCloseEvent *e) override {if(leave()){if(!path.isEmpty())persistTaskColumns(rows,preferenceKey());setPending(false);source->sync(true);solver.cancel();e->accept();}else e->ignore();}
+    void closeEvent(QCloseEvent *e) override {if(leave()){if(!path.isEmpty()){auto saved=loadTaskColumns(preferenceKey());for(const auto &def:taskColumnDefs())if(!columnVisible(def.logical,editingDepth.features()))rows->header()->setSectionHidden(def.logical,!saved.visible.contains(def.key));persistTaskColumns(rows,preferenceKey());}setPending(false);source->sync(true);solver.cancel();e->accept();}else e->ignore();}
 };
 }

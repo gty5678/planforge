@@ -1,5 +1,6 @@
 #include "pfl_display.h"
 #include "pfl_form_p.h"
+#include "planforge/text/pfl.h"
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QHeaderView>
@@ -12,6 +13,15 @@
 #include <cmath>
 
 namespace pf::ui {
+QMap<int, Resource> displayResourcePool(const text::Input &input){
+    QMap<int, Resource> pool;
+    if(input.model.availableResources)
+        for(const auto &resource:*input.model.availableResources)pool[resource.id]=resource;
+    else
+        for(const auto &activity:input.model.tasks)
+            for(const auto &resource:activity.resources)pool[resource.id]=resource;
+    return pool;
+}
 const QVector<TaskColumnDef> &taskColumnDefs(){
     static const QVector<TaskColumnDef> defs={
         {0,"id",QStringLiteral("编号"),false},
@@ -324,5 +334,13 @@ QString formatRemainingDuration(const pf::Activity &task,const ScheduleResult *r
     }
     if(detail)*detail=QStringLiteral("预计剩余工期：未计算（尚未开始且没有有效排程结果）");
     return QStringLiteral("未计算");
+}
+double plannedDurationSortKey(const pf::Activity &task,bool summary){
+    if(summary || task.type==pf::ActivityType::Milestone)return -1;
+    if(usesProduction(task.production.mode)){
+        try{auto forecast=pf::forecastMinutes(task);if(forecast)return double(*forecast);}catch(const std::exception &){ }
+        return -1;
+    }
+    return double(task.durationMinutes);
 }
 }

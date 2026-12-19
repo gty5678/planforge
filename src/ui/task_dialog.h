@@ -5,6 +5,9 @@
 #include "planforge/project_settings.h"
 #include "planforge/templates.h"
 #include "planforge/text/project_document.h"
+#include "editing_depth.h"
+#include "navigation_target.h"
+#include <QPointer>
 class QLineEdit;
 class QComboBox;
 class QSpinBox;
@@ -23,7 +26,9 @@ class QPushButton;
 
 // Categorized object-level task/event property editor. All related edits are kept on a
 // private staged document and committed with the task in one ProjectDocument transaction.
+using pf::ui::SummaryNavigationItem;
 class TaskDialog:public QDialog {
+    Q_OBJECT
 public:
     void showFieldEvidence(const QJsonObject &row);
     void beginReport(bool complete);
@@ -36,14 +41,23 @@ public:
         QTime dayStart;
         pf::text::ProjectDocument::SummaryInfo summary;
         const pf::text::ProjectDocument *document=nullptr;
+        int predictedMethod=0;
         int provisionalTaskId=0;
+        // Ordinary editing-depth feature set. Defaults to full depth so direct
+        // dialog users keep every page; PflWindow passes the active set.
+        pf::ui::Features features = pf::ui::presetFeatures(pf::ui::EditingDepth::L5);
         // Related-record editors reuse the shared business form in the owning window.
         std::function<bool(QWidget *,const pf::text::ProjectDocument &,const QString &,std::optional<pf::text::Record>,QVector<pf::text::ProjectDocument::Change> &,const QString &,bool)> batchRelated;
         std::function<void(QWidget *,const QString &,const QString &)> locateRelated;
+        std::function<QString(const pf::Activity &)> conditionSummaryProvider;
+        std::function<QVector<SummaryNavigationItem>(const pf::Activity &)> summaryItemsProvider;
     };
+    void setConditionItems(const QVector<SummaryNavigationItem> &items);
+    void resumeAfterNavigation();
     TaskDialog(const Options &options,pf::Activity task,QWidget *parent=nullptr,bool lockParent=false);
     void enableResourceCreation(std::function<void(QString)> create);
     void setSchedule(const QString &state,const QStringList &details);
+    void setConditionSummary(const QString &summary,const QVector<SummaryNavigationItem> &items={});
     void appendResourceCandidates(const QVector<pf::Resource> &resources);
     pf::Activity task() const;
     QVector<int> resourceIds() const;
@@ -58,6 +72,8 @@ public:
     void selectCategory(const QString &focus);
     std::function<bool()> commit;
     void adoptCommit(int assignedId);
+signals:
+    void navigationRequested(const pf::ui::NavigationTarget &target);
 private:
     struct ActualWorkRow {
         std::optional<pf::text::Record> before;
@@ -65,6 +81,17 @@ private:
         QDateTimeEdit *finish=nullptr;
         bool removed=false;
     };
+    void buildMethods();
+    void refreshMethods();
+    void editMethodEquipment();
+    void removeMethod();
+    pf::text::Document methodRecords(const QString &taskKey) const;
+    QMap<int,QVector<pf::ResourceRequirement>> equipmentByMethod_;
+    QTableWidget *methods_=nullptr;
+    QPushButton *methodToggle_=nullptr,*equipmentButton_=nullptr;
+    QWidget *methodPanel_=nullptr;
+    QComboBox *methodPolicy_=nullptr,*methodTarget_=nullptr,*actualMethod_=nullptr;
+    bool methodsChanged_=false,expandedMethods_=false;
     pf::Activity original_;
     Options options_;
     pf::text::Document originalRows_;
@@ -92,7 +119,9 @@ private:
     QLabel *forecast_;
     QLabel *syncPreview_=nullptr;
     QLabel *resourceNote_=nullptr;
+    QLabel *efficiencySummary_=nullptr,*scheduleOptionsSummary_=nullptr,*workHoursLabel_=nullptr;
     QCheckBox *syncProcess_;
+    QCheckBox *efficiencyAdvanced_=nullptr,*moreSchedule_=nullptr;
     QFormLayout *form_=nullptr; // duration & productivity page
     QFormLayout *basicForm_=nullptr,*resourceForm_=nullptr,*spaceForm_=nullptr,*materialForm_=nullptr,*actualForm_=nullptr,*resultForm_=nullptr;
     QList<QWidget *> productionRows_;
@@ -100,6 +129,7 @@ private:
     QWidget *durationPanel_=nullptr;
     int previousCalendar_=-1;
     bool lastQuantityMode_=false;
+    bool productionApplyFailed_=false;
     int savedDurationMinutes_=0;
     QTime dayStart_;
     QSpinBox *priority_;
@@ -132,7 +162,28 @@ private:
     QMap<int,pf::OccupancyMode> reqOccupancy_;
     QMap<int,int> reqPhase_;
     QMap<int,QString> reqRelease_;
+    // Per-resource stable drafts so switching occupancy mode is reversible.
+    QMap<int,int> reqStartMinutes_;
+    QMap<int,int> reqFinishMinutes_;
+    QMap<int,QString> reqReleaseEvent_;
+    QString requirementFocusKey_;
+    int requirementFocusColumn_=-1;
     void rebuildRequirementTable();
+    bool validReleaseEvent(const QString &key) const;
+    QStringList releaseEventKeys() const;
+    void syncRequirementColumns();
+    bool locateRequirementRow(const QString &resourceKey,int column,const QString &fieldHint={});
+    void captureRequirementFocus();
+    void restoreRequirementFocus();
+    QWidget *requirementCell(const QString &resourceKey,int column) const;
+    bool confirmRequirementParameterRemoval(const QString &taskKey,const pf::text::Document &records);
+    QString materialSearchBackup_;
+    QString materialSearchTempKey_;
+    bool materialSearchTemporary_=false;
+    void restoreMaterialSearchIfNeeded(const QString &keepKey={});
+    void reportFormLocateIssue(const QString &message);
+    void selectExactTreeRow(QTreeWidget *tree,const QString &rowKey,bool &ok,int &matches);
+    bool locateRequirementInForm(const QString &resourceKey,int column,const QString &fieldHint,const QString &group,const QString &rowLabel);
     // dependency editor
     struct DependencyRow {
         bool incoming=false;
@@ -173,10 +224,21 @@ private:
     QVector<pf::text::Record> removedActualWork_;
     QVector<pf::text::Record> occupancyRows_;
     QTreeWidget *occupancyTree_=nullptr;
+    QWidget *actualStartRow_=nullptr,*actualFinishRow_=nullptr,*actualResumeRow_=nullptr;
+    QWidget *actualWorkButtons_=nullptr,*actualOccupancyButtons_=nullptr;
+    QLabel *actualHint_=nullptr,*actualWorkLabel_=nullptr,*actualOccupancyLabel_=nullptr;
+    QLabel *actualWorkSummary_=nullptr,*actualOccupancySummary_=nullptr,*actualValidationNotice_=nullptr;
+    QPushButton *addActualWorkButton_=nullptr,*removeActualWorkButton_=nullptr;
+    QPushButton *addActualOccupancyButton_=nullptr,*editActualOccupancyButton_=nullptr,*removeActualOccupancyButton_=nullptr;
+    bool actualWorkExpanded_=false,actualOccupancyExpanded_=false;
+    QPushButton *actualRestoreStatusButton_=nullptr;
+    bool actualValid_=true;
+    void refreshActualState();
     pf::ExecutionStatus initialActualStatus_=pf::ExecutionStatus::Unknown;
     bool initialHasActualStart_=false,initialHasActualFinish_=false,initialHasResume_=false;
     QDateTime initialActualStart_,initialActualFinish_,initialResume_;
     QString initialCompleted_,initialRemaining_,initialCrew_;
+    void addCategoryPage(QWidget *page,const QString &title);
     void buildBasicPage();
     void buildDurationPage();
     void buildResourcePage();
@@ -185,6 +247,33 @@ private:
     void buildMaterialPage();
     void buildActualPage();
     void buildResultPage();
+    void applyFeatureVisibility();
+    bool hasFeature(pf::ui::Feature feature) const { return features_.testFlag(feature); }
+    pf::ui::Features features_;
+    QWidget *earliestRow_=nullptr;
+    QPushButton *prerequisiteButton_=nullptr;
+    QLabel *usageSummary_=nullptr;
+    QWidget *summaryBlock_=nullptr,*summaryLinks_=nullptr;
+    QLabel *summaryTempNotice_=nullptr;
+    QVector<SummaryNavigationItem> summaryItems_;
+    QSet<int> temporaryTabs_;
+    QList<QPair<QFormLayout*,QWidget*>> temporaryRows_;
+    QPointer<QWidget> lastSummaryFocus_;
+    QString lastSummaryKey_;
+    QString conditionSummary_;
+    bool conditionSummarySet_=false;
+    void rebuildSummaryLinks();
+    bool locateSummaryItem(const SummaryNavigationItem &item);
+    void activateSummaryItem(const SummaryNavigationItem &item);
+    void revealTemporaryRow(QFormLayout *form,QWidget *row);
+    void selectTreeLike(QTreeWidget *tree,const QString &key);
+    void revealTemporaryTab(int index);
+    bool productionRowBusinessAllowed(QWidget *row) const;
+    bool temporaryRowBusinessAllowed(QWidget *row) const;
+    bool temporaryTabBusinessAllowed(int index) const;
+    bool hasSelectedAccess() const;
+    QWidget *conditionButtons_=nullptr,*effectButtons_=nullptr,*resourceCreationPanel_=nullptr;
+    QLabel *spaceHint_=nullptr,*resourcePhaseHint_=nullptr;
     void refreshTaskContext();
     void refreshSpaceConditions();
     void refreshSpaceEffects();
@@ -197,6 +286,9 @@ private:
     void updateType();
     void updateProduction();
     bool productionForecast(int &minutes,QString &message) const;
+    bool productionValidation(QString &field,QString &message) const;
+    void focusProductionField(const QString &field);
+    void refreshScheduleRowVisibility();
     void save();
     void applyOnly();
     bool commitEdits(bool closeAfter);

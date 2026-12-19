@@ -33,12 +33,77 @@ void PflWindow::applyDepth(){
     else rows->expandToDepth(depth->value()-2);
     if(!path.isEmpty())QSettings().setValue(preferenceKey()+"depth",depth->value());
 }
+void PflWindow::registerActionGate(QAction *action,Features anyOf,bool hideWhenBlocked,bool autoEnable){
+    if(!action)return;
+    ActionGate gate;
+    gate.anyOf=anyOf;
+    gate.hide=hideWhenBlocked;
+    gate.autoEnable=autoEnable;
+    actionGates.insert(action,gate);
+}
+void PflWindow::setActionBusiness(QAction *action,std::function<bool()> business){
+    auto it=actionGates.find(action);
+    if(it==actionGates.end()){
+        // Ungated actions (core capabilities) can still carry a business condition.
+        ActionGate gate;
+        gate.anyOf=Feature::None;
+        gate.hide=false;
+        gate.autoEnable=true;
+        it=actionGates.insert(action,gate);
+    }
+    it->business=std::move(business);
+}
+void PflWindow::registerDerivedMenu(QMenu *menu){
+    if(menu && !derivedMenus.contains(menu))derivedMenus<<menu;
+}
+bool PflWindow::actionFeatureAllowed(QAction *action) const{
+    const auto it=actionGates.constFind(action);
+    if(it==actionGates.cend())return true;
+    if(it->anyOf==Feature::None)return true;
+    return (editingDepth.features() & it->anyOf)!=Feature::None;
+}
+bool PflWindow::actionBusinessAllowed(QAction *action) const{
+    const auto it=actionGates.constFind(action);
+    if(it==actionGates.cend() || !it->business)return true;
+    return it->business();
+}
+void PflWindow::applyFeatureGating(){
+    const Features features=editingDepth.features();
+    for(auto it=actionGates.cbegin();it!=actionGates.cend();++it){
+        QAction *action=it.key();
+        if(!action)continue;
+        const bool allowed=it->anyOf==Feature::None || (features & it->anyOf)!=Feature::None;
+        if(it->hide)action->setVisible(allowed);
+        if(!allowed){
+            action->setEnabled(false);
+            continue;
+        }
+        if(it->autoEnable){
+            // Business conditions are recomputed on every refresh so raising the
+            // depth again never strands an action disabled by a previous apply.
+            const bool business=!it->business || it->business();
+            action->setEnabled(!path.isEmpty() && business);
+        }
+    }
+    // A parent menu is visible only when at least one of its own actions is
+    // visible; the toolbar/menu handle, context menu and shortcuts share it.
+    for(auto *menu:derivedMenus){
+        bool anyVisible=false;
+        for(auto *action:menu->actions()){
+            if(action->isSeparator())continue;
+            if(action->isVisible())anyVisible=true;
+        }
+        menu->menuAction()->setVisible(anyVisible);
+        menu->menuAction()->setEnabled(anyVisible);
+    }
+}
 void PflWindow::updateActions(){
     for(auto *action:projectActions)action->setEnabled(!path.isEmpty());
     validateDraft->setEnabled(source->findChild<QPushButton *>("sourceValidate")->isEnabled());
     updateHistory();
     if(updateResourceActions)updateResourceActions();
     if(updateTaskActions)updateTaskActions();
+    applyFeatureGating();
     approveAction->setEnabled(current && current->status==ScheduleStatus::Feasible);
     saveResult->setEnabled(current.has_value());
     exportAction->setEnabled(current && activePage=="charts" && (activeSubpage=="gantt" || activeSubpage=="dual" || activeSubpage=="single"));
@@ -126,22 +191,40 @@ void PflWindow::refresh(){
     auto timing=qScopeGuard([&]{
         if(timer.isValid())qInfo()<<"P11REFRESH"<<doc.bytes().size()<<timer.nsecsElapsed()/1000;
     });
+    if(observedRevision==0)observedRevision=doc.revision();
+    else if(doc.revision()!=observedRevision){
+        observedRevision=doc.revision();
+        if(!suppressTransactionCounter){
+            ++counters.transactions;
+            emit documentTransaction(doc.lastOperation());
+        }
+    }
     source->sync();
     rows->viewGeneration=++generation;
+    const auto solverState=solver.state();
+    if(solverState==SolverProcess::State::Starting || solverState==SolverProcess::State::Running ||
+       solverState==SolverProcess::State::Validating){
+        ++counters.solveStaleCancels;
+        emit solveCancelled(true);
+    }
     solver.cancel(SolverProcess::State::Stale);
     setPending(false);
     cancelAction->setEnabled(false);
     auto previous=std::move(current);
     current.reset();
+    ++resultGeneration;
     chartPages.clear();
     analysis->clear();
     analysis->setColumnCount(1);
     analysis->setHeaderLabels({"未计算 · 请查看状态栏"});
     updateActions();
     bool same=displayedPath==path;
+    if(previous && same)scheduleEvidenceNote="结果已过期（工程已修改），限制原因未更新";
+    if(!same)scheduleEvidenceNote.clear();
     expiredSchedule=same && (previous.has_value() || expiredSchedule);
     displayedPath=path;
     if(!same){
+        loadEditingDepthPreferences(preferenceKey());
         QSignalBlocker block(automatic);
         automatic->setChecked(QSettings().value(preferenceKey()+"autoPlan",false).toBool());
         QSignalBlocker stop(depth);
@@ -179,11 +262,8 @@ void PflWindow::refresh(){
     title();
     const auto input=doc.snapshot();
     if(!input)return;
-    QMap<int,Resource> pool;
-    if(input->model.availableResources)for(const auto &r:*input->model.availableResources)pool[r.id]=r;
+    auto pool=displayResourcePool(*input);
     resourcesView->setProperty("explicitPool",input->model.availableResources.has_value());
-    if(!input->model.availableResources)
-        for(const auto &a:input->model.tasks)for(const auto &r:a.resources)pool[r.id]=r;
     auto ordered=input->model.tasks;
     std::sort(ordered.begin(),ordered.end(),[](const Activity &a,const Activity &b){
         return std::tie(a.sortOrder,a.id)<std::tie(b.sortOrder,b.id);
@@ -228,11 +308,7 @@ void PflWindow::refresh(){
         // Typed sort keys (never compare formatted display strings for numbers/dates).
         item->setData(1,Qt::UserRole+1,a.name);
         item->setData(7,Qt::UserRole+1,a.trade);
-        double durationKey=-1;
-        if(!summary && a.type!=ActivityType::Milestone){
-            if(usesProduction(a.production.mode)){try{auto f=forecastMinutes(a);if(f)durationKey=*f;}catch(...){} }
-            else durationKey=a.durationMinutes;
-        }
+        double durationKey=plannedDurationSortKey(a,summary);
         item->setData(2,Qt::UserRole+1,durationKey);
         item->setData(3,Qt::UserRole+1,QDateTime());
         item->setData(4,Qt::UserRole+1,QDateTime());
@@ -286,6 +362,8 @@ void PflWindow::refresh(){
     if(filterResources)filterResources();
     refreshWorkspaceViews();
     if(updateTaskActions)updateTaskActions();
+    updateProjectUsageSummary();
+    applyEditingDepthUi(false);
     resourcesView->verticalScrollBar()->setValue(resourceScroll);
     QStringList legend;
     for(const auto &trade:input->catalog.trades)
@@ -336,6 +414,7 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
     if(!input)return;
     TaskDialog::Options options;
     options.dayStart=input->model.calendar.sessions.first().first;
+    options.features=editingDepth.features();
     options.trades=input->catalog.trades.values();
     options.processes=input->catalog.processes.values();
     QMap<int,Resource> resources;
@@ -368,10 +447,53 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             break;
         }
     };
+    options.conditionSummaryProvider=[this](const Activity &current){
+        const auto latest=doc.snapshot();
+        return latest?taskConditionSummary(current,*latest):QString();
+    };
+    options.summaryItemsProvider=[this](const Activity &current){
+        const auto latest=doc.snapshot();
+        return latest?taskConditionItems(current,*latest):QVector<SummaryNavigationItem>{};
+    };
     if(!descendants.isEmpty())options.summary=doc.summaryInfo(id);
+    if(current && !current->stale && current->inputDigest==text::fingerprint(*input))
+        options.predictedMethod=current->methods.value(id);
     TaskDialog dialog(options,task,this);
     dialog.setObjectName("taskEditor");
+    QPointer<TaskDialog> dialogGuard(&dialog);
+    connect(&dialog,&TaskDialog::navigationRequested,this,[this,dialogGuard](const NavigationTarget &target){
+        auto *active=dialogGuard.data();
+        if(!active)return;
+        // Preserve drafts/selection while the modal form is suspended for a
+        // cross-workspace temporary view or management dialog.
+        const bool wasModal=active->windowModality()!=Qt::NonModal;
+        active->hide();
+        active->setWindowModality(Qt::NonModal);
+        auto restore=[this,dialogGuard,wasModal]{
+            auto *d=dialogGuard.data();
+            if(!d)return;
+            d->setWindowModality(wasModal?Qt::ApplicationModal:Qt::NonModal);
+            d->show();d->raise();d->activateWindow();
+            static_cast<TaskDialog *>(d)->resumeAfterNavigation();
+        };
+        suspendedTaskResume=restore;
+        const bool ok=navigateTo(target);
+        if(!ok || !temporaryView.active){
+            auto resume=std::move(suspendedTaskResume);
+            suspendedTaskResume=nullptr;
+            if(!ok && doc.revision()!=0){/* no document change on failure */}
+            if(ok && doc.changedOnDisk()){/* handled by watcher */}
+            if(resume)resume();
+        }
+    });
     auto showSchedule=[this,&dialog,&id]{
+        if(const auto latest=doc.snapshot()){
+            for(const auto &currentTask:latest->model.tasks)
+                if(currentTask.id==id){
+                    dialog.setConditionSummary(taskConditionSummary(currentTask,*latest),taskConditionItems(currentTask,*latest));
+                    break;
+                }
+        }
         QMap<int,QString> resourceNames,taskKeys;
         QStringList bound;
         if(const auto snapshot=doc.snapshot()){
@@ -401,6 +523,15 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
         if(id){
             const auto evidenceRow=taskRows.value(id)?taskRows.value(id)->data(0,Qt::UserRole+20).toJsonObject():QJsonObject{};
             dialog.showFieldEvidence(evidenceRow);
+            const QMap<QString,QString> states{{"actual","实绩固定"},{"excluded_by_actual","实绩排除"},
+                {"excluded_by_lock","锁定排除"},{"selected","当前选用"},{"untried","未尝试"},{"unrecorded","未记录"},
+                {"later_project_finish","已试完整方案完工较晚"},{"conflict_observed","尝试时有冲突"},{"tried","已尝试"}};
+            for(const auto &value:evidenceRow["method_alternatives"].toArray()){
+                const auto v=value.toObject();
+                auto label=v["method"].toString()+" "+v["name"].toString()+" · "+states.value(v["state"].toString(),"未记录");
+                if(v.contains("earliest_project_finish"))label+=" · 相关完整方案最早完工 "+v["earliest_project_finish"].toString();
+                details<<label;
+            }
             if(evidenceRow["kind"]=="activity"){
                 QStringList coverage;
                 for(auto [family,title]:scopeNames.asKeyValueRange())
@@ -460,7 +591,19 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             // Only the resource form can modify this preview. commitPreview checks its
             // session, single revision step and exact predecessor bytes.
             auto preview=doc;
-            manage(&dialog,preview,"RESOURCES",resourceKey);
+            BusinessContext resourceCtx;
+            const auto features=editingDepth.features();
+            if(features.testFlag(Feature::Crew))resourceCtx.allowedResourceTypes<<"crew";
+            if(features.testFlag(Feature::Equipment))resourceCtx.allowedResourceTypes<<"equipment";
+            if(features.testFlag(Feature::WorkfaceCapacity))resourceCtx.allowedResourceTypes<<QString("workface")<<"resource";
+            if(features.testFlag(Feature::TransportPath))resourceCtx.allowedResourceTypes<<"access";
+            if(resourceCtx.allowedResourceTypes.isEmpty())
+                resourceCtx.allowedResourceTypes={"crew","equipment","access","workface","inspector","resource"};
+            else if(!resourceCtx.allowedResourceTypes.contains("inspector"))resourceCtx.allowedResourceTypes<<"inspector";
+            resourceCtx.defaultResourceType=resourceCtx.allowedResourceTypes.contains("equipment")?
+                QStringLiteral("equipment"):resourceCtx.allowedResourceTypes.value(0);
+            resourceCtx.createResourceType=resourceCtx.defaultResourceType;
+            manage(&dialog,preview,"RESOURCES",resourceKey,0,{}, {},resourceCtx);
             if(preview.revision()==expected.revision || !valid())return;
             if(!doc.commitPreview(std::move(preview))){
                 QMessageBox::warning(&dialog,"提交资源失败","工程版本已改变，请重新打开任务表单。");
@@ -495,7 +638,18 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             },dialog.syncCrew(),dialog.syncResources());
         if(!errors.empty()){
             dialog.focusError(errors.first());
-            return ok(errors);
+            ok(errors);
+            // Dismissing the modal warning must not steal focus from the
+            // revealed hidden field; re-apply reveal/focus after the message box.
+            dialog.focusError(errors.first());
+            return false;
+        }
+        if(!task.methods.isEmpty() && (task.durationMinutes!=edited.durationMinutes || task.trade!=edited.trade ||
+           task.production.efficiency!=edited.production.efficiency || task.production.unitsPerCrewHour!=edited.production.unitsPerCrewHour)){
+            QMessageBox preview(QMessageBox::Question,"施工方式继承变更","未覆盖的施工方式将采用新的共同工期、产量、效率或工种。请确认差异。",
+                                QMessageBox::Ok|QMessageBox::Cancel,&dialog);
+            previewDiff(preview,doc.bytes(),draft.bytes());
+            if(preview.exec()!=QMessageBox::Ok || !valid())return false;
         }
         if(!forms::confirmExecution(&dialog,doc,draft) || !valid())return false;
         if(dialog.isSummary() && draft.bytes()!=doc.bytes() && (dialog.editsSplitTotal() ||
@@ -629,7 +783,12 @@ void PflWindow::saveCopy(){
         return;
     }
     if(ok(doc.saveAs(target))){
+        ++counters.saves;
+        emit projectSaved(target);
         path=QFileInfo(target).canonicalFilePath();
+        // Save-as inherits the current display preference at the new path while
+        // the original path's stored preference stays untouched.
+        saveEditingDepthTo(preferenceKey());
         bindProject();
     }
 }
@@ -641,6 +800,15 @@ bool PflWindow::load(const QString &selected,bool create,bool allowRepair){
         return false;
     }
     if(!resolveDraft())return false;
+    // Switching projects aborts any in-flight slider gesture and clears a
+    // temporary expansion so a late release or old view never leaks across.
+    if(editingDepthSlider && editingDepthSlider->gestureActive())
+        editingDepthSlider->cancelGesture();
+    if(editingDepth.preview)cancelEditingDepthPreview();
+    if(temporaryView.active){
+        temporaryView=TemporaryView{};
+        editingDepth.temporary=Feature::None;
+    }
     auto errors=create?doc.create(selected):doc.open(selected);
     if(!errors.empty() && (create || !allowRepair || !repairFile(selected))){
         if(create)ok(errors);
@@ -648,6 +816,7 @@ bool PflWindow::load(const QString &selected,bool create,bool allowRepair){
         return false;
     }
     path=QFileInfo(selected).canonicalFilePath();
+    scheduleEvidenceNote.clear();
     bindProject();return true;
 }
 bool PflWindow::repairFile(const QString &file){

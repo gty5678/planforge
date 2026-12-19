@@ -1,6 +1,7 @@
 #include "task_capabilities.h"
 #include "pfl_form_p.h"
 #include "task_dialog.h"
+#include <QApplication>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QCheckBox>
@@ -20,6 +21,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScreen>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStandardItemModel>
@@ -100,10 +102,15 @@ QWidget *buttonRow(std::initializer_list<QPushButton *> buttons){
 }
 }
 
+using pf::ui::SummaryNavigationItem;
+
 TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,bool lockParent):
-    QDialog(parent),original_(task),options_(options){
+    QDialog(parent),original_(task),options_(options),features_(options.features){
     setWindowTitle(task.id?QStringLiteral("编辑任务/事件"):QStringLiteral("新增任务/事件"));
-    resize(860,820);setMinimumWidth(620);setStyleSheet(pythonApplicationStyle());
+    QScreen *screen=parent?parent->screen():QGuiApplication::primaryScreen();
+    const QRect available=screen?screen->availableGeometry():QRect();
+    const int initialHeight=available.isValid()?std::clamp(int(available.height()*0.82),520,760):700;
+    resize(860,initialHeight);setMinimumSize(620,420);setStyleSheet(pythonApplicationStyle());
     if(options_.document)originalRows_=options_.document->records();
     provisionalOwner_=QString("T")+QString::number(options_.provisionalTaskId>0?options_.provisionalTaskId:options_.document?options_.document->nextId("TASKS"):1);
     for(const auto &resource:options_.resources){
@@ -237,7 +244,7 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     traffic_->setRange(0,std::max(9999.,task.trafficReduction));traffic_->setValue(task.trafficReduction);
     initialTraffic_=traffic_->value();traffic_->setSuffix(" 容量");
     traffic_->setEnabled(occupancy_->currentData()=="reduce");
-    connect(occupancy_,&QComboBox::currentIndexChanged,this,[this]{traffic_->setEnabled(occupancy_->currentData()=="reduce");});
+    connect(occupancy_,&QComboBox::currentIndexChanged,this,[this]{applyFeatureVisibility();});
     notes_=new QPlainTextEdit(task.notes);notes_->setObjectName("taskNotes");notes_->setMinimumHeight(90);
     spaces_=new QListWidget;spaces_->setObjectName("spatialResources");
     resources_=new QListWidget;resources_->setObjectName("operationalResources");
@@ -248,6 +255,9 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     categoryTabs_=new QTabWidget;categoryTabs_->setObjectName("taskCategories");
     buildBasicPage();buildDurationPage();buildResourcePage();buildSpacePage();
     buildDependencyPage();buildMaterialPage();buildActualPage();buildResultPage();
+    connect(categoryTabs_,&QTabWidget::currentChanged,this,[this](int index){
+        if(index!=5)restoreMaterialSearchIfNeeded();
+    });
 
     auto *header=new QWidget;
     auto *headerLayout=new QHBoxLayout(header);
@@ -256,7 +266,29 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     relatedNotice_=new QLabel;relatedNotice_->setObjectName("relatedNotice");relatedNotice_->setTextFormat(Qt::PlainText);relatedNotice_->setStyleSheet("color:#8a5a00;");
     applyStatus_=new QLabel;applyStatus_->setObjectName("taskApplyNotice");applyStatus_->setTextFormat(Qt::PlainText);
     applyStatus_->setStyleSheet("color:#1b5e20;");
-    headerLayout->addWidget(taskContext_,1);headerLayout->addWidget(applyStatus_);headerLayout->addWidget(relatedNotice_);
+    usageSummary_=new QLabel;usageSummary_->setObjectName("taskUsageSummary");usageSummary_->setTextFormat(Qt::PlainText);
+    usageSummary_->setStyleSheet("color:#455a64;");
+    summaryBlock_=new QWidget;
+    summaryBlock_->setObjectName("taskSummaryBlock");
+    auto *summaryLayout=new QVBoxLayout(summaryBlock_);
+    summaryLayout->setContentsMargins(0,0,0,0);summaryLayout->setSpacing(2);
+    summaryLayout->addWidget(usageSummary_);
+    summaryLinks_=new QWidget;
+    summaryLinks_->setObjectName("taskSummaryLinks");
+    auto *linksLayout=new QHBoxLayout(summaryLinks_);
+    linksLayout->setContentsMargins(0,0,0,0);linksLayout->setSpacing(8);
+    linksLayout->addStretch();
+    summaryLayout->addWidget(summaryLinks_);
+    summaryLinks_->setVisible(false);
+    summaryTempNotice_=new QLabel;
+    summaryTempNotice_->setObjectName("summaryTempNotice");
+    summaryTempNotice_->setTextFormat(Qt::PlainText);
+    summaryTempNotice_->setWordWrap(true);
+    summaryTempNotice_->setStyleSheet("color:#0d47a1;");
+    summaryTempNotice_->setVisible(false);
+    summaryLayout->addWidget(summaryTempNotice_);
+    headerLayout->addWidget(taskContext_,1);headerLayout->addWidget(summaryBlock_);
+    headerLayout->addWidget(applyStatus_);headerLayout->addWidget(relatedNotice_);
     refreshTaskContext();
     connect(name_,&QLineEdit::textChanged,this,[this]{refreshTaskContext();});
 
@@ -347,14 +379,21 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
         if(previous=="estimate" && next!="estimate"){
             int minutes=0;QString error;
             if(!productionForecast(minutes,error)){
-                QSignalBlocker guard(mode_);
-                mode_->setCurrentIndex(mode_->findData("estimate"));
-                updateProduction();
-                return;
+                if(!productionApplyFailed_){
+                    QSignalBlocker guard(mode_);
+                    mode_->setCurrentIndex(mode_->findData("estimate"));
+                    updateProduction();
+                    return;
+                }
+                // After an apply failed, allow returning to a valid mode while
+                // keeping the invalid estimate draft for a later return.
+                convertingEstimate_=false;
+            }else{
+                convertingEstimate_=true;
+                savedDurationMinutes_=minutes;
             }
-            convertingEstimate_=true;
-            savedDurationMinutes_=minutes;
         }
+        if(next=="estimate")productionApplyFailed_=false;
         previous=next;
         updateProduction();
     });
@@ -369,12 +408,21 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     });
     connect(eventStatus_,&QComboBox::currentIndexChanged,this,[this]{updateType();});
     connect(trade_,&QComboBox::currentTextChanged,this,[this]{updateType();});
-    connect(spaces_,&QListWidget::itemChanged,this,[this]{if(!buildingRequirements_)rebuildRequirementTable();});
-    connect(resources_,&QListWidget::itemChanged,this,[this]{if(!buildingRequirements_)rebuildRequirementTable();});
+    connect(spaces_,&QListWidget::itemChanged,this,[this]{
+        if(buildingRequirements_)return;
+        rebuildRequirementTable();
+        applyFeatureVisibility();
+    });
+    connect(resources_,&QListWidget::itemChanged,this,[this]{
+        if(buildingRequirements_)return;
+        rebuildRequirementTable();
+        applyFeatureVisibility();
+    });
     appendResourceCandidates(options.resources);
     updateType();
     if(summary_)type_->setEnabled(false);
     selectCategory("basic");
+    applyFeatureVisibility();
 }
 
 QString TaskDialog::ownerKey() const {
@@ -404,12 +452,390 @@ void TaskDialog::refreshSummaries(){
         (!actualCrew_->currentText().trimmed().isEmpty() && actualCrew_->currentText()!="—");
     showCount(actualLink_,"施工实绩",caps.execution()?int(actual)+actualWorkTable_->rowCount()+occupancyTree_->topLevelItemCount():0);
 }
+void TaskDialog::setConditionSummary(const QString &summary,const QVector<SummaryNavigationItem> &items){
+    conditionSummary_=summary;
+    conditionSummarySet_=true;
+    summaryItems_=items;
+    rebuildSummaryLinks();
+    if(!usageSummary_)return;
+    usageSummary_->setText(conditionSummary_);
+    usageSummary_->setToolTip(conditionSummary_);
+    usageSummary_->setVisible(!conditionSummary_.isEmpty() || !summaryItems_.isEmpty());
+    if(usageSummary_->parentWidget() && usageSummary_->parentWidget()->layout())
+        usageSummary_->parentWidget()->layout()->activate();
+}
+void TaskDialog::setConditionItems(const QVector<SummaryNavigationItem> &items){
+    summaryItems_=items;
+    rebuildSummaryLinks();
+}
+void TaskDialog::rebuildSummaryLinks(){
+    if(!summaryLinks_)return;
+    auto *layout=qobject_cast<QHBoxLayout *>(summaryLinks_->layout());
+    if(!layout)return;
+    while(QLayoutItem *entry=layout->takeAt(0)){
+        if(auto *widget=entry->widget())widget->deleteLater();
+        delete entry;
+    }
+    auto safe=[](QString text){
+        for(QChar &c:text)if(!c.isLetterOrNumber() && c!='_' && c!='-')c='_';
+        return text;
+    };
+    for(int i=0;i<summaryItems_.size();++i){
+        const auto item=summaryItems_[i];
+        auto *button=new QPushButton(item.label,summaryLinks_);
+        // Include the record key / field so several hidden conditions that share
+        // the same owning task stay individually addressable (mouse and keyboard).
+        QStringList nameParts{"summaryLink",safe(item.target.kind.isEmpty()?"field":item.target.kind)};
+        if(!item.target.id.isEmpty())nameParts<<safe(item.target.id);
+        if(!item.field.isEmpty())nameParts<<safe(item.field);
+        if(!item.rowKey.isEmpty() && item.rowKey!=item.target.id)nameParts<<safe(item.rowKey);
+        if(nameParts.size()==2)nameParts<<"item"+QString::number(i);
+        button->setObjectName(nameParts.join('_'));
+        button->setProperty("navKind",item.target.kind);
+        button->setProperty("navId",item.target.id);
+        button->setProperty("navSubpage",item.target.subpage);
+        button->setProperty("navSection",item.target.section);
+        button->setProperty("navRecordKey",item.target.recordKey);
+        button->setProperty("targetField",item.field);
+        button->setProperty("targetCategory",item.category);
+        button->setProperty("rowKey",item.rowKey);
+        button->setProperty("inForm",item.inForm);
+        button->setAccessibleName("定位条件："+item.label);
+        button->setToolTip(item.inForm
+            ? QStringLiteral("在原表单临时展开并聚焦：")+item.label
+            : QStringLiteral("定位到：")+item.label);
+        button->setStyleSheet("QPushButton{border:none;background:transparent;color:#1565c0;text-decoration:underline;padding:0 2px;text-align:left;} QPushButton:focus{border:1px dotted #1565c0;}");
+        button->setAutoDefault(false);
+        button->setFocusPolicy(Qt::StrongFocus);
+        connect(button,&QPushButton::clicked,this,[this,item,button]{
+            lastSummaryFocus_=button;
+            lastSummaryKey_=button->objectName();
+            activateSummaryItem(item);
+        });
+        layout->addWidget(button);
+    }
+    layout->addStretch();
+    summaryLinks_->setVisible(!summaryItems_.isEmpty());
+}
+void TaskDialog::revealTemporaryRow(QFormLayout *form,QWidget *row){
+    if(!form || !row)return;
+    if(!temporaryRowBusinessAllowed(row))return;
+    if(!temporaryRows_.contains({form,row}))temporaryRows_.append({form,row});
+    form->setRowVisible(row,true);
+    row->setVisible(true);
+}
+void TaskDialog::revealTemporaryTab(int index){
+    if(!categoryTabs_ || index<0 || index>=categoryTabs_->count())return;
+    temporaryTabs_.insert(index);
+    categoryTabs_->setTabVisible(index,true);
+    categoryTabs_->setTabEnabled(index,true);
+}
+void TaskDialog::resumeAfterNavigation(){
+    if(lastSummaryFocus_ && lastSummaryFocus_->isVisible()){
+        lastSummaryFocus_->setFocus(Qt::OtherFocusReason);
+        return;
+    }
+    if(!lastSummaryKey_.isEmpty()){
+        if(auto *button=findChild<QPushButton *>(lastSummaryKey_); button && button->isVisible()){
+            lastSummaryFocus_=button;
+            button->setFocus(Qt::OtherFocusReason);
+            return;
+        }
+    }
+    name_->setFocus(Qt::OtherFocusReason);
+}
+void TaskDialog::activateSummaryItem(const SummaryNavigationItem &item){
+    if(item.inForm && locateSummaryItem(item))return;
+    if(item.target.kind.isEmpty() && item.target.id.isEmpty() && item.target.section.isEmpty())return;
+    emit navigationRequested(item.target);
+}
+void TaskDialog::restoreMaterialSearchIfNeeded(const QString &keepKey){
+    if(!materialSearchTemporary_ || !materialSearch_)return;
+    if(!keepKey.isEmpty() && keepKey==materialSearchTempKey_)return;
+    const auto backup=materialSearchBackup_;
+    materialSearchTemporary_=false;
+    materialSearchTempKey_.clear();
+    materialSearchBackup_.clear();
+    materialSearch_->setText(backup);
+}
+void TaskDialog::reportFormLocateIssue(const QString &message){
+    if(summaryTempNotice_){summaryTempNotice_->setText(message);summaryTempNotice_->setVisible(true);}
+}
+void TaskDialog::selectExactTreeRow(QTreeWidget *tree,const QString &rowKey,bool &ok,int &matches){
+    ok=false;matches=0;
+    if(!tree)return;
+    QTreeWidgetItem *match=nullptr;
+    if(!rowKey.isEmpty()){
+        for(int i=0;i<tree->topLevelItemCount();++i){
+            auto *item=tree->topLevelItem(i);
+            if(item->data(0,Qt::UserRole+1).toString()==rowKey){++matches;match=item;}
+        }
+        if(matches==0)for(int i=0;i<tree->topLevelItemCount();++i){
+            auto *item=tree->topLevelItem(i);
+            if(item->data(0,Qt::UserRole).toString()==rowKey || item->text(0)==rowKey || item->text(0).startsWith(rowKey+" ")){
+                ++matches;match=item;
+            }
+        }
+    }
+    if(matches==1 && match){
+        tree->setCurrentItem(match);
+        tree->scrollToItem(match);
+        ok=true;
+    }else{
+        tree->clearSelection();
+        tree->setCurrentItem(nullptr);
+    }
+}
+bool TaskDialog::locateRequirementInForm(const QString &resourceKey,int column,const QString &fieldHint,const QString &group,const QString &rowLabel){
+    if(!categoryTabs_)return false;
+    revealTemporaryTab(2);
+    if(resourceForm_ && requirementTable_){
+        revealTemporaryRow(resourceForm_,requirementTable_);
+        resourceForm_->setRowVisible(requirementTable_,requirementTable_->rowCount()>0);
+    }
+    applyFeatureVisibility();
+    categoryTabs_->setCurrentIndex(2);
+    syncRequirementColumns();
+    if(!locateRequirementRow(resourceKey,column,fieldHint))return false;
+    reportFormLocateIssue(QStringLiteral("临时展开：%1 / %2（仅本次查看，不改变编辑深度）")
+        .arg(group.isEmpty()?QStringLiteral("班组与资源"):group,
+             rowLabel.isEmpty()?QStringLiteral("资源需求行"):rowLabel));
+    return true;
+}
+bool TaskDialog::locateSummaryItem(const SummaryNavigationItem &item){
+    if(!categoryTabs_)return false;
+    const QHash<QString,int> indexes{{"basic",0},{"duration",1},{"resources",2},{"spatial",3},
+        {"dependencies",4},{"materials",5},{"actuals",6},{"results",7}};
+    const int index=indexes.value(item.category,-1);
+    if(index<0 || index>=categoryTabs_->count())return false;
+    if(item.category!="materials" && materialSearchTemporary_)restoreMaterialSearchIfNeeded();
+    revealTemporaryTab(index);
+    categoryTabs_->setCurrentIndex(index);
+    QWidget *focus=nullptr;
+    QString group;
+    QString rowLabel;
+    bool alreadyFocused=false;
+    if(item.category=="basic"){
+        const QString field=item.field;
+        if(field=="taskTrade" || field=="taskProcess" || field=="taskCrewPolicy" || field=="taskAdvanced" ||
+           field=="processTemplate" || field=="crewPolicy" || field=="trade"){
+            revealTemporaryRow(basicForm_,advanced_);
+            advanced_->setVisible(true);
+            advanced_->setChecked(true);
+            group=QStringLiteral("基本属性 / 高级属性（工序、工种和班组）");
+            if(field=="processTemplate" || field=="taskProcess"){
+                revealTemporaryRow(basicForm_,process_);focus=process_;rowLabel="所属工序行";
+            }else if(field=="taskTrade" || field=="trade"){
+                revealTemporaryRow(basicForm_,trade_);revealTemporaryRow(basicForm_,crewRequirement_);
+                focus=trade_;rowLabel="工种行";
+            }else{
+                revealTemporaryRow(basicForm_,crewPolicy_);revealTemporaryRow(basicForm_,crewRequirement_);
+                focus=crewPolicy_;rowLabel="班组方式行";
+            }
+        }else if(field=="taskName"){
+            focus=name_;group="基本属性";rowLabel="任务名称";
+        }
+    }else if(item.category=="duration"){
+        const QString field=item.field;
+        group=QStringLiteral("工期与生产率");
+        if(field=="earliestStart" || field=="earliestEnabled" || field=="taskCalendar" || field=="calendar"){
+            revealTemporaryRow(form_,calendar_);
+            revealTemporaryRow(form_,earliestRow_);
+            const bool calendarField=(field=="taskCalendar" || field=="calendar");
+            focus=calendarField?static_cast<QWidget *>(calendar_):static_cast<QWidget *>(earliest_);
+            rowLabel=calendarField?"时间类型行":"日期约束行";
+        }else if(field=="taskNoisy" || field=="noisy"){
+            revealTemporaryRow(form_,noisy_);focus=noisy_;rowLabel="噪音限制行";
+        }else if(field=="durationValue" || field=="duration"){
+            focus=duration_;rowLabel="工期行";
+        }else if(field=="taskQuantity"){
+            revealTemporaryRow(form_,quantity_);focus=quantity_;rowLabel="工程量行";
+        }else if(field=="taskUnit"){
+            revealTemporaryRow(form_,unit_);focus=unit_;rowLabel="单位行";
+        }else if(field=="taskProductivity"){
+            revealTemporaryRow(form_,productivity_);focus=productivity_;rowLabel="产量行";
+        }else if(field=="taskEfficiency"){
+            revealTemporaryRow(form_,efficiency_);focus=efficiency_;rowLabel="效率行";
+        }else if(field=="executionModes"){
+            expandedMethods_=true;refreshMethods();
+            focus=methods_;rowLabel="施工方式";
+        }else if(field=="taskMode"){
+            focus=mode_;rowLabel="工期模式行";
+        }else if(field=="taskForecast"){
+            focus=forecast_;rowLabel="预计工期行";
+        }else{
+            revealTemporaryRow(form_,calendar_);revealTemporaryRow(form_,earliestRow_);
+            focus=earliestEnabled_;rowLabel="日期约束行";
+        }
+    }else if(item.category=="dependencies"){
+        group="前后置关系";rowLabel="关系列表";
+        bool ok=false;int matches=0;
+        selectExactTreeRow(dependencyTree_,item.rowKey,ok,matches);
+        if(item.rowKey.isEmpty() && dependencyTree_)dependencyTree_->setCurrentItem(nullptr);
+        focus=dependencyTree_;
+    }else if(item.category=="materials"){
+        group="材料需求";rowLabel="材料需求行";
+        const QString key=item.rowKey.isEmpty()?item.target.id:item.rowKey;
+        if(key.isEmpty()){
+            reportFormLocateIssue(QStringLiteral("无法唯一定位材料需求：缺少材料记录键，留在材料需求分组。"));
+            if(materialTree_){materialTree_->clearSelection();materialTree_->setFocus(Qt::OtherFocusReason);}
+            return true;
+        }
+        restoreMaterialSearchIfNeeded(key);
+        if(materialTree_)materialTree_->setVisible(true);
+        bool ok=false;int matches=0;
+        selectExactTreeRow(materialTree_,key,ok,matches);
+        if(matches==0){
+            reportFormLocateIssue(QStringLiteral("无法定位材料需求 %1：目标不存在或已删除，留在材料需求分组。").arg(key));
+            if(materialTree_)materialTree_->setFocus(Qt::OtherFocusReason);
+            return true;
+        }
+        if(matches>1){
+            reportFormLocateIssue(QStringLiteral("无法唯一定位材料需求 %1：存在 %2 条匹配，请先核对记录键。").arg(key).arg(matches));
+            if(materialTree_)materialTree_->setFocus(Qt::OtherFocusReason);
+            return true;
+        }
+        if(materialTree_ && materialTree_->currentItem() && materialTree_->currentItem()->isHidden()){
+            if(!materialSearchTemporary_){
+                materialSearchBackup_=materialSearch_?materialSearch_->text():QString();
+                materialSearchTempKey_=key;
+                materialSearchTemporary_=true;
+            }
+            if(materialSearch_)materialSearch_->clear();
+            if(materialTree_->currentItem())materialTree_->scrollToItem(materialTree_->currentItem());
+        }
+        focus=materialTree_;
+    }else if(item.category=="spatial"){
+        group="作业面与空间";
+        if(item.field=="conditionTree" || item.field=="effectTree"){
+            auto *tree=item.field=="conditionTree"?conditionTree_:effectTree_;
+            rowLabel=item.field=="conditionTree"?"空间前提行":"完成效果行";
+            if(tree && spaceForm_)revealTemporaryRow(spaceForm_,tree);
+            applyFeatureVisibility();
+            bool ok=false;int matches=0;
+            selectExactTreeRow(tree,item.rowKey,ok,matches);
+            if(!ok){
+                if(item.rowKey.isEmpty())
+                    reportFormLocateIssue(QStringLiteral("无法唯一定位%1：缺少记录键，留在作业面与空间分组。").arg(rowLabel));
+                else if(matches==0)
+                    reportFormLocateIssue(QStringLiteral("无法定位%1 %2：目标不存在或已删除，留在作业面与空间分组。").arg(rowLabel,item.rowKey));
+                else
+                    reportFormLocateIssue(QStringLiteral("无法唯一定位%1 %2：存在 %3 条匹配，请先核对记录键。").arg(rowLabel,item.rowKey).arg(matches));
+                if(tree)tree->setFocus(Qt::OtherFocusReason);
+                return true;
+            }
+            focus=tree;
+        }else{
+            rowLabel="空间行";
+            if(spaces_ && spaceForm_)revealTemporaryRow(spaceForm_,spaces_);
+            focus=spaces_;
+        }
+    }else if(item.category=="resources"){
+        group="班组与资源";rowLabel="资源行";
+        if(item.field=="operationalResources" || item.field=="resources"){
+            focus=resources_;
+        }else if(item.field=="requirementTable"){
+            revealTemporaryRow(resourceForm_,requirementTable_);
+            resourceForm_->setRowVisible(requirementTable_,true);
+            if(item.rowKey.isEmpty()){
+                reportFormLocateIssue(QStringLiteral("无法唯一定位资源需求：缺少资源记录键，留在班组与资源分组。"));
+                requirementTable_->clearSelection();
+                requirementTable_->setFocus(Qt::OtherFocusReason);
+                return true;
+            }
+            if(!locateRequirementRow(item.rowKey,2,item.hint)){
+                requirementTable_->setFocus(Qt::OtherFocusReason);
+                return true;
+            }
+            alreadyFocused=true;
+            rowLabel="资源需求行";
+        }else{
+            focus=resources_;
+        }
+    }else if(item.category=="actuals"){
+        group="施工实绩";rowLabel="实绩行";
+        const QString field=item.field;
+        if(field=="actualRemaining")focus=static_cast<QWidget *>(actualRemaining_);
+        else if(field=="actualCompleted")focus=static_cast<QWidget *>(actualCompleted_);
+        else if(field=="actualCrew")focus=static_cast<QWidget *>(actualCrew_);
+        else if(field=="actualWork" || field=="actualWorkTable")focus=static_cast<QWidget *>(actualWorkTable_);
+        else if(field=="actualOccupancy" || field=="occupancyTree")focus=static_cast<QWidget *>(occupancyTree_);
+        else if(field=="actualStart")focus=static_cast<QWidget *>(actualStart_);
+        else if(field=="actualFinish")focus=static_cast<QWidget *>(actualFinish_);
+        else if(field=="actualResume")focus=static_cast<QWidget *>(actualResume_);
+        else focus=static_cast<QWidget *>(actualStatus_);
+        refreshActualState();
+        if(focus && focus->isHidden()){
+            // Do not force an inapplicable state editor open; focus the selector
+            // that controls the row instead and keep the validation notice visible.
+            focus=actualStatus_;rowLabel="执行状态行";
+        }
+    }
+    // Re-run visibility rules with the temporary reveals active; keep drafts.
+    if(item.category=="basic" && advanced_->isChecked())updateProduction();
+    applyFeatureVisibility();
+    bool located=true;
+    if(focus && (!focus->isVisible() || !focus->isEnabled())){
+        QWidget *fallback=nullptr;
+        if(item.category=="duration" && mode_ && mode_->isVisible() && mode_->isEnabled()){
+            fallback=mode_;group=QStringLiteral("工期与生产率");rowLabel=QStringLiteral("工期模式行");
+        }else if(item.category=="basic" && name_ && name_->isVisible() && name_->isEnabled()){
+            fallback=name_;group=QStringLiteral("基本属性");rowLabel=QStringLiteral("任务名称");
+        }
+        if(fallback){
+            reportFormLocateIssue(QStringLiteral("目标字段在当前业务方式下不适用，已返回可操作的选择器。"));
+            focus=fallback;located=false;
+        }else{
+            reportFormLocateIssue(QStringLiteral("目标字段当前不可见或不可用，未展开。"));
+            focus=nullptr;located=false;
+        }
+    }
+    if(summaryTempNotice_ && located){
+        QStringList parts;
+        if(!group.isEmpty())parts<<group;
+        if(!rowLabel.isEmpty())parts<<rowLabel;
+        const QString where=parts.isEmpty()?QStringLiteral("目标字段"):parts.join(" / ");
+        summaryTempNotice_->setText(QStringLiteral("临时展开：%1（仅本次查看，不改变编辑深度）").arg(where));
+        summaryTempNotice_->setVisible(true);
+    }
+    if(focus && !alreadyFocused){
+        focus->setFocus(Qt::OtherFocusReason);
+        if(auto *view=qobject_cast<QAbstractItemView *>(focus)){
+            if(view->currentIndex().isValid())view->scrollTo(view->currentIndex());
+        }
+    }
+    return true;
+}
 void TaskDialog::refreshTaskContext(){
     const auto id=original_.id?pf::text::activityId(original_):provisionalOwner_;
     const auto text=name_->text().trimmed();
     taskContext_->setText((original_.id?"编辑任务 ":"新增任务 ")+(id.isEmpty()?QString():id)+" · "+(text.isEmpty()?QStringLiteral("（未命名）"):text)+
         (summary_?" · 汇总任务":""));
     taskContext_->setToolTip("对象编号用于事务定位；修改名称不会改变编号。");
+    if(usageSummary_){
+        if(conditionSummarySet_){
+            usageSummary_->setText(conditionSummary_);
+            usageSummary_->setToolTip(conditionSummary_);
+            usageSummary_->setVisible(!conditionSummary_.isEmpty());
+            return;
+        }
+        int requirementCount=original_.requirements.size();
+        int spaceCount=0;
+        for(const auto &r:original_.resources)
+            if(r.servesAsWorkface() || r.type==pf::ResourceType::Access) ++spaceCount;
+        int materialCount=0;
+        if(options_.document && original_.id){
+            const auto key=pf::text::activityId(original_);
+            for(const auto &r:options_.document->records())
+                if(r.at.section=="MATERIAL_DEMANDS" && fieldValue(r,"@id")==key) ++materialCount;
+        }
+        QStringList parts;
+        if(requirementCount) parts<<QString("%1 个资源需求").arg(requirementCount);
+        if(spaceCount) parts<<QString("%1 个作业面").arg(spaceCount);
+        if(materialCount) parts<<QString("%1 项材料需求").arg(materialCount);
+        usageSummary_->setText(parts.isEmpty()?QString():"另有 "+parts.join("、"));
+        usageSummary_->setVisible(!parts.isEmpty());
+    }
 }
 void TaskDialog::noteRelatedPending(){
     if(!relatedNotice_)return;
@@ -427,9 +853,21 @@ void TaskDialog::selectCategory(const QString &focus){
     else if(focus=="actuals" || focus=="actual")index=6;
     else if(focus=="results" || focus=="schedule")index=7;
     else if(focus=="taskName" || focus=="basic")index=0;
-    categoryTabs_->setCurrentIndex(categoryTabs_->isTabEnabled(index)?index:0);
+    auto available=[this](int i){
+        return i>=0 && i<categoryTabs_->count() && categoryTabs_->isTabVisible(i) && categoryTabs_->isTabEnabled(i);
+    };
+    categoryTabs_->setCurrentIndex(available(index)?index:0);
 }
 
+void TaskDialog::addCategoryPage(QWidget *page,const QString &title){
+    auto *scroll=new QScrollArea;
+    scroll->setObjectName("taskCategoryScroll");
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidget(page);
+    categoryTabs_->addTab(scroll,title);
+}
 void TaskDialog::buildBasicPage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
     basicForm_=addTaskForm(layout);
@@ -441,6 +879,7 @@ void TaskDialog::buildBasicPage(){
     if(!summary_){
         auto *prerequisite=new QPushButton("选择前置任务（可选）");
         prerequisite->setAutoDefault(false);
+        prerequisiteButton_=prerequisite;
         connect(prerequisite,&QPushButton::clicked,this,[this]{selectCategory("relations");addPrereq_->click();});
         basicForm_->addRow("前置关系",prerequisite);
         if(!original_.id)basicForm_->addRow(new QLabel("无依赖时允许并行，实际开始时间仍受资源和现场条件限制。"));
@@ -458,12 +897,13 @@ void TaskDialog::buildBasicPage(){
         basicForm_->addRow(syncResources_);
     }
     basicForm_->addRow("备注",notes_);
-    categoryTabs_->addTab(page,"基本属性");
+    addCategoryPage(page,"基本属性");
 }
 void TaskDialog::buildDurationPage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
     form_=addTaskForm(layout);layout->addStretch();
     form_->addRow("工期模式",mode_);
+    buildMethods();
     restoreDuration_=new QPushButton;
     restoreDuration_->setObjectName("restoreManualDuration");
     restoreDuration_->setAutoDefault(false);
@@ -478,6 +918,12 @@ void TaskDialog::buildDurationPage(){
     form_->addRow("单位",unit_);
     form_->addRow("产量周期",period_);
     form_->addRow("产量",productivity_);
+    efficiencyAdvanced_=new QCheckBox("调整效率（默认 1）");
+    efficiencyAdvanced_->setObjectName("efficiencyAdvanced");
+    efficiencyAdvanced_->setChecked(original_.production.mode==pf::DurationMode::Estimate && original_.production.efficiency!=1.0);
+    form_->addRow(QString(),efficiencyAdvanced_);
+    efficiencySummary_=new QLabel;efficiencySummary_->setObjectName("taskEfficiencySummary");efficiencySummary_->setWordWrap(true);
+    form_->addRow(QString(),efficiencySummary_);
     form_->addRow("效率",efficiency_);
     form_->addRow("共享班组占用",crewOccupancy_);
     form_->addRow(forecast_);
@@ -489,22 +935,53 @@ void TaskDialog::buildDurationPage(){
         QStringList sessions;
         for(const auto &session:input->model.calendar.sessions)
             sessions<<session.first.toString("HH:mm")+"–"+session.second.toString("HH:mm");
-        form_->addRow("工程工作时段",new QLabel(sessions.join("、")+"（工日 480 分钟，自然日 1440 分钟）"));
+        workHoursLabel_=new QLabel(sessions.join("、")+"（工日 480 分钟，自然日 1440 分钟）");
+        workHoursLabel_->setObjectName("taskWorkHours");
+        form_->addRow("工程工作时段",workHoursLabel_);
     }
+    moreSchedule_=new QCheckBox("更多排程设置（优先级）");
+    moreSchedule_->setObjectName("moreSchedule");
+    moreSchedule_->setChecked(original_.priority!=50);
+    form_->addRow(QString(),moreSchedule_);
+    scheduleOptionsSummary_=new QLabel;scheduleOptionsSummary_->setObjectName("scheduleOptionsSummary");
+    form_->addRow(QString(),scheduleOptionsSummary_);
     form_->addRow("排程优先级",priority_);
     form_->addRow("噪音限制",noisy_);
     auto *constraint=new QWidget;auto *constraintRow=new QHBoxLayout(constraint);constraintRow->setContentsMargins(0,0,0,0);
     constraintRow->addWidget(earliestEnabled_);constraintRow->addWidget(earliest_);
+    earliestRow_=constraint;
     form_->addRow("日期约束",constraint);
-    productionRows_={mode_,quantity_,unit_,productivity_,efficiency_,crewOccupancy_,forecast_,syncProcess_,syncPreview_};
-    categoryTabs_->addTab(page,"工期与生产率");
+    const bool efficiencyExpanded=efficiencyAdvanced_->isChecked() || efficiency_->value()!=1.0;
+    efficiency_->setVisible(efficiencyExpanded);
+    connect(efficiencyAdvanced_,&QCheckBox::toggled,this,[this]{updateProduction();});
+    connect(moreSchedule_,&QCheckBox::toggled,this,[this]{updateProduction();});
+    connect(priority_,&QSpinBox::valueChanged,this,[this]{
+        if(scheduleOptionsSummary_){
+            scheduleOptionsSummary_->setText(QStringLiteral("排程优先级：%1").arg(priority_->value()));
+            scheduleOptionsSummary_->setVisible(!moreSchedule_->isChecked() && priority_->value()!=50);
+        }
+    });
+    connect(efficiency_,&QDoubleSpinBox::valueChanged,this,[this](double v){
+        if(efficiencySummary_)efficiencySummary_->setText(QStringLiteral("效率：%1（%2）").arg(QString::number(v,'g',12),v==1.0?QStringLiteral("默认"):QStringLiteral("非默认")));
+    });
+    earliest_->setVisible(earliestEnabled_->isChecked());
+    connect(earliestEnabled_,&QCheckBox::toggled,this,[this](bool on){
+        if(earliest_)earliest_->setVisible(on);
+    });
+    productionRows_={mode_,quantity_,unit_,period_,productivity_,efficiency_,crewOccupancy_,forecast_,syncProcess_,syncPreview_};
+    addCategoryPage(page,"工期与生产率");
 }
 void TaskDialog::buildResourcePage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
     resourceForm_=addTaskForm(layout);
     resourceForm_->addRow("共用设备或作业面",resources_);
     resourceForm_->addRow("资源占用参数",requirementTable_);
-    categoryTabs_->addTab(page,"班组与资源");
+    resourcePhaseHint_=new QLabel("当前仅开放阶段占用且尚未绑定资源：请先通过已有资源绑定入口绑定资源，再设置占用方式。");
+    resourcePhaseHint_->setObjectName("resourcePhaseHint");
+    resourcePhaseHint_->setWordWrap(true);resourcePhaseHint_->setTextFormat(Qt::PlainText);
+    resourceForm_->addRow("",resourcePhaseHint_);
+    resourceForm_->setRowVisible(resourcePhaseHint_,false);
+    addCategoryPage(page,"班组与资源");
 }
 void TaskDialog::buildSpacePage(){
     auto *page=new QWidget;auto *layout=new QVBoxLayout(page);
@@ -546,10 +1023,17 @@ void TaskDialog::buildSpacePage(){
     connect(conditionTree_,&QTreeWidget::itemDoubleClicked,editCondition,&QPushButton::click);
     connect(effectTree_,&QTreeWidget::itemDoubleClicked,editEffect,&QPushButton::click);
     spaceForm_->addRow("空间前提",conditionTree_);
-    spaceForm_->addRow(QString(),buttonRow({addCondition,editCondition,removeCondition}));
+    conditionButtons_=buttonRow({addCondition,editCondition,removeCondition});
+    spaceForm_->addRow(QString(),conditionButtons_);
     spaceForm_->addRow("完成效果",effectTree_);
-    spaceForm_->addRow(QString(),buttonRow({addEffect,editEffect,removeEffect}));
-    categoryTabs_->addTab(page,"作业面与空间");
+    effectButtons_=buttonRow({addEffect,editEffect,removeEffect});
+    spaceForm_->addRow(QString(),effectButtons_);
+    spaceHint_=new QLabel;
+    spaceHint_->setObjectName("spaceModuleHint");
+    spaceHint_->setWordWrap(true);spaceHint_->setTextFormat(Qt::PlainText);
+    spaceForm_->addRow("",spaceHint_);
+    spaceForm_->setRowVisible(spaceHint_,false);
+    addCategoryPage(page,"作业面与空间");
     refreshSpaceRelated();
 }
 void TaskDialog::buildDependencyPage(){
@@ -615,7 +1099,7 @@ void TaskDialog::buildDependencyPage(){
         for(auto *b:{addPrereq_,addSucc_,editDependency_,removeDependency_,locateDependency_})b->setEnabled(false);
     }
     editDependency_->setEnabled(false);removeDependency_->setEnabled(false);locateDependency_->setEnabled(false);
-    categoryTabs_->addTab(page,"前后置关系");
+    addCategoryPage(page,"前后置关系");
     refreshDependencies();
 }
 void TaskDialog::buildMaterialPage(){
@@ -654,6 +1138,11 @@ void TaskDialog::buildMaterialPage(){
             item->setHidden(!cells.join(' ').contains(needle,Qt::CaseInsensitive));
         }
     });
+    connect(materialSearch_,&QLineEdit::textEdited,this,[this]{
+        materialSearchTemporary_=false;
+        materialSearchTempKey_.clear();
+        materialSearchBackup_.clear();
+    });
     editMaterial_->setEnabled(false);removeMaterial_->setEnabled(false);
     supply_=new QLabel;
     supply_->setWordWrap(true);
@@ -661,7 +1150,7 @@ void TaskDialog::buildMaterialPage(){
     layout->addWidget(supply_);
     layout->addWidget(materialSearch_);layout->addWidget(materialTree_,1);
     layout->addWidget(buttonRow({addMaterial_,editMaterial_,removeMaterial_}));
-    categoryTabs_->addTab(page,"材料需求");
+    addCategoryPage(page,"材料需求");
     refreshMaterials();
 }
 void TaskDialog::showFieldEvidence(const QJsonObject &row){
@@ -739,37 +1228,77 @@ void TaskDialog::buildActualPage(){
     confirmDate->setChecked(date.isValid());
     confirmDate->setEnabled(!date.isValid());
     connect(actualDate_,&QDateEdit::dateChanged,confirmDate,[confirmDate]{confirmDate->setChecked(true);});
-    connect(confirmDate,&QCheckBox::toggled,this,[this](bool checked){dateConfirmed_=checked;});
+    connect(actualDate_,&QDateEdit::dateChanged,this,[this]{refreshActualState();});
+    connect(confirmDate,&QCheckBox::toggled,this,[this](bool checked){dateConfirmed_=checked;refreshActualState();});
     dateConfirmed_=date.isValid();
     actualForm_->addRow(confirmDate,actualDate_);
-    auto *hint=new QLabel(QString("全工程按当日 %1 分界，休息日不顺移。请勾选并核实实际时间。在施或暂停时，人工剩余分钟优先于工程量推算。").arg(dayStart_.toString("HH:mm")));
-    hint->setWordWrap(true);
-    actualForm_->addRow(hint);
+    actualHint_=new QLabel(QString("全工程按当日 %1 分界，休息日不顺移。请勾选并核实实际时间。在施或暂停时，人工剩余分钟优先于工程量推算。").arg(dayStart_.toString("HH:mm")));
+    actualHint_->setObjectName("actualHint");
+    actualHint_->setWordWrap(true);
+    actualForm_->addRow(actualHint_);
+    actualValidationNotice_=new QLabel;
+    actualValidationNotice_->setObjectName("actualValidationNotice");
+    actualValidationNotice_->setWordWrap(true);actualValidationNotice_->setTextFormat(Qt::PlainText);
+    actualValidationNotice_->setStyleSheet("color:#b3261e;");
+    actualForm_->addRow(actualValidationNotice_);
+    actualRestoreStatusButton_=new QPushButton("恢复原状态");
+    actualRestoreStatusButton_->setObjectName("actualRestoreStatus");
+    actualRestoreStatusButton_->setAutoDefault(false);
+    connect(actualRestoreStatusButton_,&QPushButton::clicked,this,[this]{
+        const int index=actualStatus_->findData(executionToken(initialActualStatus_));
+        if(index>=0)actualStatus_->setCurrentIndex(index);
+    });
+    actualForm_->addRow(QString(),actualRestoreStatusButton_);
     actualForm_->addRow("执行状态",actualStatus_);
+    actualMethod_=new QComboBox;
+    actualMethod_->setObjectName("actualMethod");
+    actualForm_->addRow("实际施工方式",actualMethod_);
     actualForm_->addRow("实际开始",startRow);
+    actualStartRow_=startRow;
     actualForm_->addRow("实际结束",finishRow);
+    actualFinishRow_=finishRow;
     actualForm_->addRow("复工时刻",resumeRow);
+    actualResumeRow_=resumeRow;
     actualForm_->addRow("完成量",actualCompleted_);
     actualForm_->addRow("剩余工期",actualRemaining_);
     actualForm_->addRow("实际班组",actualCrew_);
-    auto *workLabel=new QLabel("实际工作区间（可增删，工作时间和日期均按工程民用时钟）");
-    workLabel->setWordWrap(true);
-    layout->addWidget(workLabel);
+    actualWorkLabel_=new QLabel("实际工作区间（可增删，工作时间和日期均按工程民用时钟）");
+    actualWorkLabel_->setObjectName("actualWorkLabel");
+    actualWorkLabel_->setWordWrap(true);
+    layout->addWidget(actualWorkLabel_);
+    actualWorkSummary_=new QLabel;
+    actualWorkSummary_->setObjectName("actualWorkSummary");
+    actualWorkSummary_->setWordWrap(true);actualWorkSummary_->setTextFormat(Qt::PlainText);
+    layout->addWidget(actualWorkSummary_);
     actualWorkTable_=new QTableWidget(0,2);actualWorkTable_->setObjectName("actualWorkTable");
     actualWorkTable_->setHorizontalHeaderLabels({"开始","结束"});actualWorkTable_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     actualWorkTable_->setMinimumHeight(110);layout->addWidget(actualWorkTable_,1);
-    auto *addWork=new QPushButton("新增工作区间");addWork->setObjectName("addActualWork");
-    auto *removeWork=new QPushButton("删除所选区间");removeWork->setObjectName("removeActualWork");
+    auto *addWork=new QPushButton("添加工作区间");addWork->setObjectName("addActualWork");addWork->setFocusPolicy(Qt::StrongFocus);
+    auto *removeWork=new QPushButton("删除所选区间");removeWork->setObjectName("removeActualWork");removeWork->setFocusPolicy(Qt::StrongFocus);
+    addActualWorkButton_=addWork;removeActualWorkButton_=removeWork;
     connect(addWork,&QPushButton::clicked,this,[this]{
+        actualWorkExpanded_=true;
         auto start=pf::civil(QDate::currentDate(),dayStart_);
         appendActualWorkRow(start,start.addSecs(3600),std::nullopt);
+        refreshActualState();
+        const int row=actualWorkTable_->rowCount()-1;
+        if(row>=0){
+            actualWorkTable_->setCurrentCell(row,0);
+            if(auto *editor=qobject_cast<QDateTimeEdit *>(actualWorkTable_->cellWidget(row,0))){
+                actualWorkTable_->scrollToItem(actualWorkTable_->item(row,0));
+                editor->setFocus(Qt::OtherFocusReason);
+            }
+        }
     });
     connect(removeWork,&QPushButton::clicked,this,[this]{
         int row=actualWorkTable_->currentRow();if(row<0 || row>=actualWorkRows_.size())return;
         if(actualWorkRows_[row].before)removedActualWork_.append(*actualWorkRows_[row].before);
         actualWorkTable_->removeRow(row);actualWorkRows_.removeAt(row);
+        if(actualWorkTable_->rowCount()==0)actualWorkExpanded_=false;
+        refreshActualState();
     });
-    layout->addWidget(buttonRow({addWork,removeWork}));
+    actualWorkButtons_=buttonRow({addWork,removeWork});
+    layout->addWidget(actualWorkButtons_);
     if(options_.document){
         for(const auto &r:options_.document->records()){
             if(r.at.section!="ACTUAL_WORK" || fieldValue(r,"@id")!=ownerKey())continue;
@@ -786,18 +1315,37 @@ void TaskDialog::buildActualPage(){
             appendActualWorkRow(a,b,std::nullopt);
         }
     }
-    auto *occLabel=new QLabel("实际资源占用");
-    layout->addWidget(occLabel);
+    actualOccupancyLabel_=new QLabel("实际资源占用");
+    actualOccupancyLabel_->setObjectName("actualOccupancyLabel");
+    layout->addWidget(actualOccupancyLabel_);
+    actualOccupancySummary_=new QLabel;
+    actualOccupancySummary_->setObjectName("actualOccupancySummary");
+    actualOccupancySummary_->setWordWrap(true);actualOccupancySummary_->setTextFormat(Qt::PlainText);
+    layout->addWidget(actualOccupancySummary_);
     occupancyTree_=new QTreeWidget;occupancyTree_->setObjectName("actualOccupancyTree");
     occupancyTree_->setRootIsDecorated(false);occupancyTree_->setHeaderLabels({"资源","开始","结束","占用量"});
     occupancyTree_->setMinimumHeight(110);
     occupancyTree_->header()->setSectionResizeMode(QHeaderView::Stretch);
     occupancyTree_->header()->setStretchLastSection(false);
     layout->addWidget(occupancyTree_,1);
-    auto *addOcc=new QPushButton("新增占用");auto *editOcc=new QPushButton("编辑占用");auto *removeOcc=new QPushButton("删除占用");
+    auto *addOcc=new QPushButton("添加实际占用");addOcc->setObjectName("addActualOccupancy");addOcc->setFocusPolicy(Qt::StrongFocus);
+    auto *editOcc=new QPushButton("编辑占用");editOcc->setObjectName("editActualOccupancy");editOcc->setFocusPolicy(Qt::StrongFocus);
+    auto *removeOcc=new QPushButton("删除占用");removeOcc->setObjectName("removeActualOccupancy");removeOcc->setFocusPolicy(Qt::StrongFocus);
+    addActualOccupancyButton_=addOcc;editActualOccupancyButton_=editOcc;removeActualOccupancyButton_=removeOcc;
     connect(addOcc,&QPushButton::clicked,this,[this]{
         if(summary_)return;
+        const int before=occupancyRows_.size();
         stage("ACTUAL_OCCUPANCY");
+        if(occupancyRows_.size()>before){
+            actualOccupancyExpanded_=true;
+            refreshActualState();
+            const int index=std::min(before,occupancyTree_->topLevelItemCount()-1);
+            if(index>=0 && occupancyTree_->topLevelItem(index)){
+                occupancyTree_->setCurrentItem(occupancyTree_->topLevelItem(index));
+                occupancyTree_->scrollToItem(occupancyTree_->topLevelItem(index));
+                occupancyTree_->setFocus(Qt::OtherFocusReason);
+            }
+        }
     });
     connect(editOcc,&QPushButton::clicked,this,[this]{
         int i=occupancyTree_->indexOfTopLevelItem(occupancyTree_->currentItem());
@@ -809,9 +1357,144 @@ void TaskDialog::buildActualPage(){
         if(i<0 || i>=occupancyRows_.size())return;
         stage("ACTUAL_OCCUPANCY",occupancyRows_[i],false,true);
     });
-    layout->addWidget(buttonRow({addOcc,editOcc,removeOcc}));
-    categoryTabs_->addTab(page,"施工实绩");
+    actualOccupancyButtons_=buttonRow({addOcc,editOcc,removeOcc});
+    layout->addWidget(actualOccupancyButtons_);
+    addCategoryPage(page,"施工实绩");
     refreshActualOccupancy();
+    connect(actualStatus_,&QComboBox::currentIndexChanged,this,[this]{refreshActualState();});
+    connect(actualCompleted_,&QLineEdit::textChanged,this,[this]{refreshActualState();});
+    connect(actualRemaining_,&QLineEdit::textChanged,this,[this]{refreshActualState();});
+    for(auto *box:{actualStartEnabled_,actualFinishEnabled_,actualResumeEnabled_})
+        connect(box,&QCheckBox::toggled,this,[this]{refreshActualState();});
+    for(auto *edit:{actualStart_,actualFinish_,actualResume_})
+        connect(edit,&QDateTimeEdit::dateTimeChanged,this,[this]{refreshActualState();});
+    refreshActualState();
+}
+void TaskDialog::refreshActualState(){
+    if(!actualForm_)return;
+    const auto caps=TaskCapabilities::forType(pf::activityType(type_?type_->currentData().toString():QStringLiteral("work")),summary_);
+    if(!(caps.execution()||summary_))return;
+    const auto state=actualStatus_->currentData().toString();
+    const bool active=state=="in_progress"||state=="suspended";
+    const bool started=state=="in_progress"||state=="suspended"||state=="completed";
+    const bool completed=state=="completed";
+    const bool cancelled=state=="cancelled";
+    const bool statusChanged=state!=executionToken(initialActualStatus_);
+    const bool hasStartRecord=actualStartEnabled_->isChecked();
+    const bool hasFinishRecord=actualFinishEnabled_->isChecked();
+    const bool hasResumeRecord=actualResumeEnabled_->isChecked();
+    const bool hasCompleted=!actualCompleted_->text().trimmed().isEmpty();
+    const bool hasRemaining=!actualRemaining_->text().trimmed().isEmpty();
+    const bool hasCrew=actualCrew_->currentIndex()>0;
+    const bool hasWork=actualWorkTable_->rowCount()>0;
+    const bool hasOcc=occupancyTree_->topLevelItemCount()>0;
+    const bool showStart=started||cancelled||hasStartRecord;
+    const bool showFinish=completed||hasFinishRecord;
+    const bool showResume=state=="suspended"||hasResumeRecord;
+    const bool showCompleted=active||completed||hasCompleted;
+    const bool showRemaining=active||hasRemaining;
+    const bool showCrew=active||completed||hasCrew;
+    const bool intervalsAllowed=started||cancelled||hasWork||hasOcc;
+    const bool showWork=intervalsAllowed&&(hasWork||actualWorkExpanded_);
+    const bool showOcc=intervalsAllowed&&(hasOcc||actualOccupancyExpanded_);
+    auto setFormRow=[this](QWidget *field,bool visible){
+        if(actualForm_)actualForm_->setRowVisible(field,visible);
+    };
+    setFormRow(actualStartRow_,showStart);
+    setFormRow(actualFinishRow_,showFinish);
+    setFormRow(actualResumeRow_,showResume);
+    setFormRow(actualCompleted_,showCompleted);
+    setFormRow(actualRemaining_,showRemaining);
+    setFormRow(actualCrew_,showCrew);
+    actualWorkLabel_->setVisible(showWork);
+    actualOccupancyLabel_->setVisible(showOcc);
+    actualWorkTable_->setVisible(showWork);
+    occupancyTree_->setVisible(showOcc);
+    actualWorkButtons_->setVisible(intervalsAllowed);
+    actualOccupancyButtons_->setVisible(intervalsAllowed);
+    if(removeActualWorkButton_)removeActualWorkButton_->setVisible(showWork&&hasWork);
+    if(editActualOccupancyButton_)editActualOccupancyButton_->setVisible(showOcc&&hasOcc);
+    if(removeActualOccupancyButton_)removeActualOccupancyButton_->setVisible(showOcc&&hasOcc);
+    actualWorkSummary_->setVisible(showWork&&hasWork);
+    actualOccupancySummary_->setVisible(showOcc&&hasOcc);
+    actualWorkSummary_->setText(QStringLiteral("已记录 %1 条实际工作区间").arg(actualWorkTable_->rowCount()));
+    actualOccupancySummary_->setText(QStringLiteral("已记录 %1 条实际占用").arg(occupancyTree_->topLevelItemCount()));
+    actualWorkTable_->setMinimumHeight(showWork?110:0);
+    occupancyTree_->setMinimumHeight(showOcc?110:0);
+    QStringList conflicts;
+    if(state=="unknown"||state=="not_started"){
+        if(hasStartRecord)conflicts<<"实际开始";
+        if(hasFinishRecord)conflicts<<"实际结束";
+        if(hasResumeRecord)conflicts<<"复工时刻";
+        if(hasRemaining)conflicts<<"人工剩余分钟";
+        if(hasCompleted)conflicts<<"完成量";
+        if(hasCrew)conflicts<<"实际班组";
+        if(hasWork)conflicts<<"实际工作区间";
+        if(hasOcc)conflicts<<"实际占用";
+    }else if(state=="in_progress"){
+        if(hasFinishRecord)conflicts<<"实际结束";
+        if(hasResumeRecord)conflicts<<"复工时刻";
+        if(!hasStartRecord)conflicts<<"实际开始(缺少必填记录)";
+    }else if(state=="suspended"){
+        if(hasFinishRecord)conflicts<<"实际结束";
+        if(!hasStartRecord)conflicts<<"实际开始(缺少必填记录)";
+    }else if(state=="completed"){
+        if(hasResumeRecord)conflicts<<"复工时刻";
+        if(hasRemaining)conflicts<<"人工剩余分钟";
+        if(!hasStartRecord)conflicts<<"实际开始(缺少必填记录)";
+    }else if(state=="cancelled"){
+        if(hasFinishRecord)conflicts<<"实际结束";
+        if(hasResumeRecord)conflicts<<"复工时刻";
+        if(hasRemaining)conflicts<<"人工剩余分钟";
+    }
+    actualStartEnabled_->setText(started?"记录（必填）":cancelled?"记录（可选）":"记录");
+    actualFinishEnabled_->setText(completed?"记录（必填）":"记录");
+    actualResumeEnabled_->setText(state=="suspended"?"记录（可选）":"记录");
+    actualStartEnabled_->setEnabled(started||cancelled||actualStartEnabled_->isChecked());
+    actualStart_->setEnabled(actualStartEnabled_->isChecked()&&actualStartEnabled_->isEnabled());
+    actualFinishEnabled_->setEnabled(completed||actualFinishEnabled_->isChecked());
+    actualFinish_->setEnabled(actualFinishEnabled_->isChecked()&&actualFinishEnabled_->isEnabled());
+    actualResumeEnabled_->setEnabled(state=="suspended"||actualResumeEnabled_->isChecked());
+    actualResume_->setEnabled(actualResumeEnabled_->isChecked()&&actualResumeEnabled_->isEnabled());
+    QString error;
+    auto boundary=[this]()->QDateTime{
+        if(!options_.document)return {};
+        const auto input=options_.document->snapshot();
+        if(!input)return {};
+        QDate date=input->options.statusDate;
+        if(dateConfirmed_&&actualDate_&&actualDate_->date().isValid())date=actualDate_->date();
+        if(!date.isValid())return {};
+        return pf::civil(date,
+                         input->model.calendar.sessions.isEmpty()?QTime(0,0):input->model.calendar.sessions.first().first);
+    };
+    const auto limit=boundary();
+    if(started&&!hasStartRecord)error=QStringLiteral("请记录实际开始时间。");
+    else if(completed&&!hasFinishRecord)error=QStringLiteral("请记录实际结束时间。");
+    else if(completed&&actualFinish_->dateTime()<actualStart_->dateTime())error=QStringLiteral("实际结束不能早于实际开始。");
+    else if(state=="suspended"&&hasResumeRecord&&actualResume_->dateTime()<actualStart_->dateTime())
+        error=QStringLiteral("预计复工不能早于实际开始。");
+    else if(limit.isValid()&&((hasStartRecord&&pf::civil(actualStart_->date(),actualStart_->time())>limit)||
+                            (hasFinishRecord&&pf::civil(actualFinish_->date(),actualFinish_->time())>limit)))
+        error=QStringLiteral("实绩晚于数据日期基准 %1。").arg(limit.toString("yyyy-MM-dd HH:mm"));
+    else if(!conflicts.isEmpty())
+        error=QStringLiteral("当前状态不允许以下记录，请取消勾选或恢复原状态：")+conflicts.join("、");
+    else if(hasRemaining){
+        bool ok=false;const int v=actualRemaining_->text().trimmed().toInt(&ok);
+        if(!ok||v<=0)error=QStringLiteral("人工剩余分钟须为大于 0 的整数。");
+    }
+    if(error.isEmpty()&&hasCompleted){
+        bool ok=false;QLocale::c().toDouble(actualCompleted_->text().trimmed(),&ok);
+        if(!ok)error=QStringLiteral("完成量须为空或有效数字。");
+    }
+    actualValidationNotice_->setText(error);
+    actualValid_=error.isEmpty();
+    actualForm_->setRowVisible(actualValidationNotice_,!error.isEmpty());
+    actualForm_->setRowVisible(actualRestoreStatusButton_,!error.isEmpty()&&statusChanged);
+    if(QWidget *focus=QApplication::focusWidget()){
+        auto *page=actualForm_->parentWidget();
+        if(page && page->isAncestorOf(focus) && !focus->isVisible())
+            actualStatus_->setFocus(Qt::OtherFocusReason);
+    }
 }
 void TaskDialog::appendActualWorkRow(const QDateTime &start,const QDateTime &finish,const std::optional<pf::text::Record> &before){
     ActualWorkRow row;
@@ -840,11 +1523,12 @@ void TaskDialog::buildResultPage(){
     resultForm_->addRow("预测与约束",resultDetails_);
     auto *note=new QLabel("排程结果为只读预测，不修改模型；待排原因、约束和班组分配以最近一次有效排程为准。");
     note->setWordWrap(true);note->setTextFormat(Qt::PlainText);layout->addWidget(note);
-    categoryTabs_->addTab(page,"排程结果");
+    addCategoryPage(page,"排程结果");
 }
 
 void TaskDialog::enableResourceCreation(std::function<void(QString)> create){
     auto *panel=new QWidget;
+    resourceCreationPanel_=panel;
     auto *layout=new QVBoxLayout(panel);
     layout->setContentsMargins(0,0,0,0);
     auto *add=new QPushButton("新增资源…");
@@ -853,6 +1537,7 @@ void TaskDialog::enableResourceCreation(std::function<void(QString)> create){
     layout->addWidget(add);
     crewEditor_=new QComboBox;
     auto *editCrew=new QPushButton("定位班组并编辑技能…");
+    editCrew->setObjectName("inlineEditCrew");
     editCrew->setAutoDefault(false);
     layout->addWidget(crewEditor_);layout->addWidget(editCrew);
     connect(editCrew,&QPushButton::clicked,this,[this,create]{
@@ -869,7 +1554,14 @@ void TaskDialog::enableResourceCreation(std::function<void(QString)> create){
     int row=0;QFormLayout::ItemRole role;
     resourceForm_->getWidgetPosition(resources_,&row,&role);
     resourceForm_->insertRow(row+1,panel);
-    auto visible=[this,panel]{resourceForm_->setRowVisible(panel,type_->currentData()!="milestone");};
+    auto visible=[this,panel]{
+        const auto caps=TaskCapabilities::forType(pf::activityType(type_->currentData().toString()),summary_);
+        const bool enabled=(caps.execution()||summary_)&&(hasFeature(pf::ui::Feature::Crew)||hasFeature(pf::ui::Feature::Equipment));
+        resourceForm_->setRowVisible(panel,enabled);
+        if(auto *editCrew=findChild<QPushButton *>("inlineEditCrew"))
+            editCrew->setVisible(enabled&&hasFeature(pf::ui::Feature::Crew)&&caps.crew);
+        if(crewEditor_)crewEditor_->setVisible(enabled&&hasFeature(pf::ui::Feature::Crew)&&caps.crew);
+    };
     connect(type_,&QComboBox::currentIndexChanged,panel,visible);
     visible();
     connect(add,&QPushButton::clicked,this,[this,create]{
@@ -908,23 +1600,166 @@ void TaskDialog::appendResourceCandidates(const QVector<pf::Resource> &resources
             r.type==pf::ResourceType::Equipment?QStringLiteral("设备"):r.type==pf::ResourceType::Inspector?QStringLiteral("检查人员"):QStringLiteral("资源");
         auto *item=new QListWidgetItem("["+type+"] "+r.name+(r.enabled?QString():QStringLiteral("（已停用）")),list);
         item->setData(Qt::UserRole,r.id);item->setFlags(item->flags()|Qt::ItemIsUserCheckable);
+        item->setData(Qt::UserRole+1,r.type==pf::ResourceType::Equipment?QStringLiteral("equipment"):
+            r.type==pf::ResourceType::Crew?QStringLiteral("crew"):QStringLiteral("other"));
+        item->setData(Qt::UserRole+2,r.type==pf::ResourceType::Access?QStringLiteral("access"):
+            r.type==pf::ResourceType::Workface?QStringLiteral("workface"):
+            r.type==pf::ResourceType::Equipment?QStringLiteral("equipment"):QStringLiteral("other"));
         item->setCheckState(selected.contains(r.id)?Qt::Checked:Qt::Unchecked);
         if(summary_ && r.servesAsWorkface())item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
     }
     buildingRequirements_=false;
     rebuildRequirementTable();
+    applyFeatureVisibility();
+}
+QStringList TaskDialog::releaseEventKeys() const{
+    QStringList keys;
+    if(options_.document)for(const auto &r:options_.document->records())
+        if(r.at.section=="EVENTS"){
+            if(original_.id && original_.type==pf::ActivityType::Milestone && r.at.entity==ownerKey())continue;
+            keys<<r.at.entity;
+        }
+    return keys;
+}
+bool TaskDialog::validReleaseEvent(const QString &key) const{
+    return !key.isEmpty() && releaseEventKeys().contains(key);
+}
+void TaskDialog::captureRequirementFocus(){
+    if(!requirementTable_)return;
+    const int current=requirementTable_->currentRow();
+    if(current>=0 && current<requirementTable_->rowCount()){
+        if(auto *item=requirementTable_->item(current,0)){
+            const auto key=resourceKeys_.value(item->data(Qt::UserRole).toInt());
+            if(!key.isEmpty())requirementFocusKey_=key;
+        }
+    }
+    QWidget *focus=QApplication::focusWidget();
+    if(!focus)return;
+    for(int row=0;row<requirementTable_->rowCount();++row)
+        for(int column=1;column<requirementTable_->columnCount();++column){
+            auto *cell=requirementTable_->cellWidget(row,column);
+            if(cell && (cell==focus || cell->isAncestorOf(focus))){
+                auto *item=requirementTable_->item(row,0);
+                if(item){
+                    requirementFocusKey_=resourceKeys_.value(item->data(Qt::UserRole).toInt());
+                    requirementFocusColumn_=column;
+                }
+                return;
+            }
+        }
+}
+void TaskDialog::restoreRequirementFocus(){
+    if(!requirementTable_ || requirementFocusKey_.isEmpty())return;
+    if(locateRequirementRow(requirementFocusKey_,requirementFocusColumn_))return;
+}
+QWidget *TaskDialog::requirementCell(const QString &resourceKey,int column) const{
+    if(!requirementTable_ || resourceKey.isEmpty())return nullptr;
+    for(int row=0;row<requirementTable_->rowCount();++row){
+        auto *item=requirementTable_->item(row,0);
+        if(!item)continue;
+        if(resourceKeys_.value(item->data(Qt::UserRole).toInt())==resourceKey)
+            return requirementTable_->cellWidget(row,column);
+    }
+    return nullptr;
+}
+void TaskDialog::syncRequirementColumns(){
+    if(!requirementTable_)return;
+    bool anyPhase=false,anyRelease=false;
+    for(int row=0;row<requirementTable_->rowCount();++row){
+        auto *occupancyBox=qobject_cast<QComboBox *>(requirementTable_->cellWidget(row,2));
+        auto *phaseSpin=qobject_cast<QSpinBox *>(requirementTable_->cellWidget(row,3));
+        auto *releaseBox=qobject_cast<QComboBox *>(requirementTable_->cellWidget(row,4));
+        if(!occupancyBox)continue;
+        const auto mode=occupancyMode(occupancyBox->currentData().toString());
+        const bool phase=(mode==pf::OccupancyMode::StartPhase || mode==pf::OccupancyMode::FinishPhase);
+        const bool release=(mode==pf::OccupancyMode::UntilReleaseEvent);
+        anyPhase|=phase;anyRelease|=release;
+        if(phaseSpin){
+            phaseSpin->setEnabled(phase);
+            phaseSpin->setVisible(phase);
+            phaseSpin->setSpecialValueText(phase?QString():QStringLiteral("—"));
+        }
+        if(releaseBox){
+            releaseBox->setEnabled(release);
+            releaseBox->setVisible(release);
+            releaseBox->setPlaceholderText(release?(releaseBox->count()?QStringLiteral("请选择事件"):QStringLiteral("请先创建事件")):QStringLiteral("—"));
+        }
+    }
+    requirementTable_->setColumnHidden(3,!anyPhase);
+    requirementTable_->setColumnHidden(4,!anyRelease);
+}
+bool TaskDialog::locateRequirementRow(const QString &resourceKey,int column,const QString &fieldHint){
+    if(!requirementTable_ || resourceKey.isEmpty()){
+        if(summaryTempNotice_){
+            summaryTempNotice_->setText(QStringLiteral("无法唯一定位资源需求：缺少资源标识，请检查资源需求分组。"));
+            summaryTempNotice_->setVisible(true);
+        }
+        if(requirementTable_)requirementTable_->clearSelection();
+        return false;
+    }
+    int match=-1,count=0;
+    for(int row=0;row<requirementTable_->rowCount();++row){
+        auto *item=requirementTable_->item(row,0);
+        if(!item)continue;
+        if(resourceKeys_.value(item->data(Qt::UserRole).toInt())==resourceKey || item->text().startsWith(resourceKey+" ")){
+            match=row;++count;
+        }
+    }
+    if(count!=1){
+        if(summaryTempNotice_){
+            summaryTempNotice_->setText(count==0
+                ?QStringLiteral("无法定位资源需求 %1：目标不存在或尚未绑定，留在资源需求分组。").arg(resourceKey)
+                :QStringLiteral("无法唯一定位资源需求 %1：存在 %2 条匹配，请先核对记录键。").arg(resourceKey).arg(count));
+            summaryTempNotice_->setVisible(true);
+        }
+        requirementTable_->clearSelection();
+        requirementTable_->setCurrentItem(nullptr);
+        requirementTable_->setFocus(Qt::OtherFocusReason);
+        return false;
+    }
+    int targetColumn=column;
+    if(targetColumn<0){
+        if(fieldHint.contains("release") || fieldHint.contains("释放"))targetColumn=4;
+        else if(fieldHint.contains("phase_minutes") || fieldHint.contains("阶段分钟"))targetColumn=3;
+        else if(fieldHint.contains("occupancy") || fieldHint.contains("占用"))targetColumn=2;
+        else if(fieldHint.contains("demand") || fieldHint.contains("数量"))targetColumn=1;
+        else targetColumn=2;
+    }
+    if(targetColumn>=requirementTable_->columnCount())targetColumn=2;
+    requirementTable_->setCurrentCell(match,std::min(targetColumn,4));
+    requirementTable_->scrollToItem(requirementTable_->item(match,0));
+    QWidget *focus=requirementTable_->cellWidget(match,targetColumn);
+    if(!focus || focus->isHidden() || !focus->isEnabled()){
+        for(int fallback:{2,1,0,3,4}){
+            auto *candidate=requirementTable_->cellWidget(match,fallback);
+            if(candidate && !candidate->isHidden() && candidate->isEnabled()){
+                requirementTable_->setCurrentCell(match,fallback);focus=candidate;break;
+            }
+        }
+    }
+    if(!focus){focus=requirementTable_;requirementTable_->setFocus(Qt::OtherFocusReason);}
+    else focus->setFocus(Qt::OtherFocusReason);
+    requirementFocusKey_=resourceKey;
+    requirementFocusColumn_=targetColumn;
+    return focus && !focus->isHidden() && focus->isEnabled();
 }
 void TaskDialog::rebuildRequirementTable(){
     if(buildingRequirements_ || !requirementTable_)return;
+    captureRequirementFocus();
     buildingRequirements_=true;
-    QSet<int> selectedIds;
+    QVector<int> selectedIds;
+    QSet<int> seen;
     for(auto *list:{spaces_,resources_})for(int i=0;i<list->count();++i)
-        if(list->item(i)->checkState()==Qt::Checked)selectedIds.insert(list->item(i)->data(Qt::UserRole).toInt());
-    QStringList releaseChoices;
-    if(options_.document)for(const auto &r:options_.document->records())if(r.at.section=="EVENTS")releaseChoices<<r.at.entity;
+        if(list->item(i)->checkState()==Qt::Checked){
+            const int id=list->item(i)->data(Qt::UserRole).toInt();
+            if(!seen.contains(id)){seen.insert(id);selectedIds.append(id);}
+        }
+    std::sort(selectedIds.begin(),selectedIds.end());
+    QStringList releaseChoices=releaseEventKeys();
     requirementTable_->setRowCount(0);
     for(int resourceId:selectedIds){
-        const auto name=resourceNames_.value(resourceId,resourceKeys_.value(resourceId)+" 资源");
+        const auto resourceKey=resourceKeys_.value(resourceId);
+        const auto name=resourceNames_.value(resourceId,resourceKey+" 资源");
         auto existing=std::find_if(original_.requirements.begin(),original_.requirements.end(),
             [resourceId](const pf::ResourceRequirement &q){return q.resourceId==resourceId;});
         pf::ResourceRequirement inferred;
@@ -933,57 +1768,110 @@ void TaskDialog::rebuildRequirementTable(){
             inferred=resource.requirement();binding=&inferred;break;
         }
         const bool hasExisting=binding!=nullptr;
-        const auto demand=reqDemand_.value(resourceId,QString::number(hasExisting?binding->demand:1.0,'g',17));
-        pf::OccupancyMode occupancy=reqOccupancy_.contains(resourceId)?reqOccupancy_[resourceId]:
-            hasExisting?binding->occupancy:pf::OccupancyMode::ProductiveTime;
-        int phase=reqPhase_.contains(resourceId)?reqPhase_[resourceId]:(hasExisting?binding->phaseMinutes:0);
-        QString release=reqRelease_.contains(resourceId)?reqRelease_[resourceId]:
-            hasExisting && binding->releaseEventId?"EV"+QString::number(*binding->releaseEventId):QString();
+        if(!reqDemand_.contains(resourceId))
+            reqDemand_[resourceId]=QString::number(hasExisting?binding->demand:1.0,'g',17);
+        if(!reqOccupancy_.contains(resourceId))
+            reqOccupancy_[resourceId]=hasExisting?binding->occupancy:pf::OccupancyMode::ProductiveTime;
+        if(!reqStartMinutes_.contains(resourceId))
+            reqStartMinutes_[resourceId]=(hasExisting && binding->occupancy==pf::OccupancyMode::StartPhase && binding->phaseMinutes>0)?binding->phaseMinutes:1;
+        if(!reqFinishMinutes_.contains(resourceId))
+            reqFinishMinutes_[resourceId]=(hasExisting && binding->occupancy==pf::OccupancyMode::FinishPhase && binding->phaseMinutes>0)?binding->phaseMinutes:1;
+        if(!reqReleaseEvent_.contains(resourceId))
+            reqReleaseEvent_[resourceId]=(hasExisting && binding->occupancy==pf::OccupancyMode::UntilReleaseEvent && binding->releaseEventId)
+                ?"EV"+QString::number(*binding->releaseEventId):QString();
+        const auto occupancy=reqOccupancy_[resourceId];
+        const bool phaseMode=occupancy==pf::OccupancyMode::StartPhase || occupancy==pf::OccupancyMode::FinishPhase;
+        const bool releaseMode=occupancy==pf::OccupancyMode::UntilReleaseEvent;
+        const int phase=occupancy==pf::OccupancyMode::StartPhase?reqStartMinutes_.value(resourceId,1):
+            occupancy==pf::OccupancyMode::FinishPhase?reqFinishMinutes_.value(resourceId,1):1;
+        const QString release=releaseMode?reqReleaseEvent_.value(resourceId):QString();
         int row=requirementTable_->rowCount();requirementTable_->insertRow(row);
         auto *nameItem=new QTableWidgetItem(name);nameItem->setData(Qt::UserRole,resourceId);nameItem->setFlags(nameItem->flags()&~Qt::ItemIsEditable);
         requirementTable_->setItem(row,0,nameItem);
-        auto *demandEdit=new QLineEdit(demand);demandEdit->setObjectName("requirementDemand");
+        auto *demandEdit=new QLineEdit(reqDemand_.value(resourceId));demandEdit->setObjectName("requirementDemand");
         auto *occupancyBox=new QComboBox;occupancyBox->setObjectName("requirementOccupancy");
-        for(const auto &[label,code]:QVector<QPair<QString,QString>>{{"全程","full"},{"工作区间","productive"},{"开始阶段","start"},{"结束阶段","finish"},{"直到释放","until_release"}})
-            occupancyBox->addItem(label,code);
+        QVector<QPair<QString,QString>> occupancyChoices{{"全程","full"},{"工作区间","productive"}};
+        if(hasFeature(pf::ui::Feature::PhaseOccupancy)){
+            occupancyChoices << QPair<QString,QString>{"开始阶段","start"}
+                             << QPair<QString,QString>{"结束阶段","finish"}
+                             << QPair<QString,QString>{"直到释放","until_release"};
+        }else if(hasExisting){
+            const auto existingToken=token(binding->occupancy);
+            if(existingToken=="start")occupancyChoices << QPair<QString,QString>{"开始阶段","start"};
+            else if(existingToken=="finish")occupancyChoices << QPair<QString,QString>{"结束阶段","finish"};
+            else if(existingToken=="until_release")occupancyChoices << QPair<QString,QString>{"直到释放","until_release"};
+        }
+        for(const auto &[label,code]:occupancyChoices)occupancyBox->addItem(label,code);
         occupancyBox->setCurrentIndex(std::max(0,occupancyBox->findData(token(occupancy))));
-        auto *phaseSpin=new QSpinBox;phaseSpin->setObjectName("requirementPhase");phaseSpin->setRange(1,INT_MAX);phaseSpin->setValue(phase);
+        auto *phaseSpin=new QSpinBox;phaseSpin->setObjectName("requirementPhase");phaseSpin->setRange(1,INT_MAX);phaseSpin->setValue(phaseMode?phase:1);
+        phaseSpin->setSpecialValueText(phaseMode?QString():QStringLiteral("—"));
         auto *releaseBox=new QComboBox;releaseBox->setObjectName("requirementRelease");
         for(const auto &key:releaseChoices)releaseBox->addItem(key,key);
-        releaseBox->setCurrentIndex(releaseBox->findData(release));
+        if(releaseMode && !release.isEmpty() && releaseBox->findData(release)<0)
+            releaseBox->addItem(release+QStringLiteral("（事件已失效）"),release);
+        releaseBox->setCurrentIndex(releaseMode?releaseBox->findData(release):-1);
+        releaseBox->setPlaceholderText(releaseMode?(releaseChoices.isEmpty()?QStringLiteral("请先创建事件"):QStringLiteral("请选择事件")):QStringLiteral("—"));
         requirementTable_->setCellWidget(row,1,demandEdit);
         requirementTable_->setCellWidget(row,2,occupancyBox);
         requirementTable_->setCellWidget(row,3,phaseSpin);
         requirementTable_->setCellWidget(row,4,releaseBox);
-        auto markDirty=[this,resourceId,demandEdit,occupancyBox,phaseSpin,releaseBox]{
+        auto syncing=std::make_shared<bool>(false);
+        connect(demandEdit,&QLineEdit::textChanged,this,[this,resourceId,demandEdit]{
+            if(buildingRequirements_)return;
             reqDirty_[resourceId]=true;
             reqDemand_[resourceId]=demandEdit->text();
-            const auto occupancy=occupancyMode(occupancyBox->currentData().toString());
-            reqOccupancy_[resourceId]=occupancy;
-            // Phase minutes and release events are only applicable to matching occupancy modes.
-            reqPhase_[resourceId]=(occupancy==pf::OccupancyMode::StartPhase || occupancy==pf::OccupancyMode::FinishPhase)?phaseSpin->value():0;
-            reqRelease_[resourceId]=occupancy==pf::OccupancyMode::UntilReleaseEvent?releaseBox->currentData().toString():QString();
-        };
-        auto syncApplicability=[occupancyBox,phaseSpin,releaseBox]{
-            const auto mode=occupancyMode(occupancyBox->currentData().toString());
-            const bool phaseRequired=mode==pf::OccupancyMode::StartPhase || mode==pf::OccupancyMode::FinishPhase;
-            const bool releaseRequired=mode==pf::OccupancyMode::UntilReleaseEvent;
-            phaseSpin->setEnabled(phaseRequired);
-            phaseSpin->setSpecialValueText(phaseRequired?"":"—");
-            if(!phaseRequired)phaseSpin->setValue(1);
-            releaseBox->setEnabled(releaseRequired);
-            releaseBox->setPlaceholderText(!releaseRequired?"—":releaseBox->count()?"请选择事件":"请先创建事件");
-            if(!releaseRequired)releaseBox->setCurrentIndex(-1);
-        };
-        connect(demandEdit,&QLineEdit::textChanged,this,[markDirty]{markDirty();});
-        connect(occupancyBox,&QComboBox::currentIndexChanged,this,[markDirty,syncApplicability]{syncApplicability();markDirty();});
-        connect(phaseSpin,&QSpinBox::valueChanged,this,[markDirty]{markDirty();});
-        connect(releaseBox,&QComboBox::currentIndexChanged,this,[markDirty]{markDirty();});
-        syncApplicability();
-        if(!hasExisting && !reqDirty_.contains(resourceId))markDirty();
+        });
+        connect(phaseSpin,&QSpinBox::valueChanged,this,[this,resourceId,phaseSpin,syncing]{
+            if(*syncing || buildingRequirements_)return;
+            const auto mode=reqOccupancy_.value(resourceId,pf::OccupancyMode::FullActivitySpan);
+            if(mode==pf::OccupancyMode::StartPhase)reqStartMinutes_[resourceId]=phaseSpin->value();
+            else if(mode==pf::OccupancyMode::FinishPhase)reqFinishMinutes_[resourceId]=phaseSpin->value();
+            reqDirty_[resourceId]=true;
+        });
+        connect(releaseBox,&QComboBox::currentIndexChanged,this,[this,resourceId,releaseBox,syncing]{
+            if(*syncing || buildingRequirements_)return;
+            if(reqOccupancy_.value(resourceId,pf::OccupancyMode::FullActivitySpan)==pf::OccupancyMode::UntilReleaseEvent)
+                reqReleaseEvent_[resourceId]=releaseBox->currentIndex()>=0?releaseBox->currentData().toString():QString();
+            reqDirty_[resourceId]=true;
+        });
+        connect(occupancyBox,&QComboBox::currentIndexChanged,this,[=]{
+            if(buildingRequirements_)return;
+            const auto previous=reqOccupancy_.value(resourceId,pf::OccupancyMode::FullActivitySpan);
+            if(previous==pf::OccupancyMode::StartPhase)reqStartMinutes_[resourceId]=phaseSpin->value();
+            else if(previous==pf::OccupancyMode::FinishPhase)reqFinishMinutes_[resourceId]=phaseSpin->value();
+            else if(previous==pf::OccupancyMode::UntilReleaseEvent && releaseBox->currentIndex()>=0)
+                reqReleaseEvent_[resourceId]=releaseBox->currentData().toString();
+            const auto next=occupancyMode(occupancyBox->currentData().toString());
+            reqOccupancy_[resourceId]=next;
+            *syncing=true;
+            QSignalBlocker b1(phaseSpin),b2(releaseBox);
+            const bool nextPhase=next==pf::OccupancyMode::StartPhase || next==pf::OccupancyMode::FinishPhase;
+            const bool nextRelease=next==pf::OccupancyMode::UntilReleaseEvent;
+            if(nextPhase){
+                const int minutes=next==pf::OccupancyMode::StartPhase?reqStartMinutes_.value(resourceId,1):reqFinishMinutes_.value(resourceId,1);
+                phaseSpin->setSpecialValueText(QString());
+                phaseSpin->setValue(std::clamp(minutes,1,INT_MAX));
+            }else{
+                phaseSpin->setSpecialValueText(QStringLiteral("—"));
+                phaseSpin->setValue(1);
+            }
+            if(nextRelease){
+                const auto desired=reqReleaseEvent_.value(resourceId);
+                if(!desired.isEmpty() && releaseBox->findData(desired)<0)
+                    releaseBox->addItem(desired+QStringLiteral("（事件已失效）"),desired);
+                releaseBox->setCurrentIndex(desired.isEmpty()?-1:releaseBox->findData(desired));
+            }else releaseBox->setCurrentIndex(-1);
+            *syncing=false;
+            syncRequirementColumns();
+            reqDirty_[resourceId]=true;
+            refreshSummaries();
+        });
+        connect(demandEdit,&QLineEdit::textChanged,this,[this]{if(!buildingRequirements_)refreshSummaries();});
     }
     buildingRequirements_=false;
+    syncRequirementColumns();
     refreshSummaries();
+    restoreRequirementFocus();
 }
 // The opening syntax is immutable. Positive line numbers identify its records,
 // negative numbers identify additions. Resource insertions cannot shift either key.
@@ -1097,6 +1985,7 @@ void TaskDialog::refreshDependencies(){
             dependencyRows_.append(row);
             auto *item=new QTreeWidgetItem(dependencyTree_,{row.incoming?"前置":"后继",row.otherName,
                 row.sourceLabel,row.category,QString::number(row.lagDays,'g',12),row.calendar==pf::LagCalendar::Workday?"工作日":"自然日"});
+            item->setData(0,Qt::UserRole,row.otherKey);
             item->setToolTip(2,"保存任务后将写入显式关系");
         }
     }
@@ -1118,6 +2007,7 @@ void TaskDialog::refreshDependencies(){
         dependencyRows_.append(row);
         auto *item=new QTreeWidgetItem(dependencyTree_,{row.incoming?"前置":"后继",row.otherName,
             row.sourceLabel,row.category,QString::number(row.lagDays,'g',12),dep.calendar==pf::LagCalendar::Workday?"工作日":"自然日"});
+        item->setData(0,Qt::UserRole,row.otherKey);
         item->setToolTip(2,row.derived?"由来源规则生成，只读；请修改规则":"显式记录，可编辑间隔、日历与类别");
     }
     for(int c=0;c<dependencyTree_->columnCount();++c)dependencyTree_->resizeColumnToContents(c);
@@ -1142,8 +2032,9 @@ void TaskDialog::refreshMaterials(){
     for(const auto &r:materialRows_){
         auto key=fieldValue(r,"@material");
         const double used=consumed.value(keyOf(r));
-        new QTreeWidgetItem(materialTree_,{materialName(key),fieldValue(r,"quantity"),fieldValue(r,"unit"),
+        auto *item=new QTreeWidgetItem(materialTree_,{materialName(key),fieldValue(r,"quantity"),fieldValue(r,"unit"),
             QString::number(used,'g',12),QString::number(std::max(0.,demand.value(keyOf(r))-used),'g',12)});
+        item->setData(0,Qt::UserRole,key);
     }
     for(int c=0;c<materialTree_->columnCount();++c)materialTree_->resizeColumnToContents(c);
     materialSearch_->textChanged(materialSearch_->text());
@@ -1153,8 +2044,12 @@ void TaskDialog::refreshSpaceRelated(){
         if(!tree)return;tree->clear();rows.clear();
         for(const auto &r:relatedRows(section)){
             rows.append(r);
-            new QTreeWidgetItem(tree,QStringList{fieldValue(r,"@id"),fieldValue(r,"@resource")}+
+            auto *item=new QTreeWidgetItem(tree,QStringList{fieldValue(r,"@id"),fieldValue(r,"@resource")}+
                 pf::ui::forms::spatialCells(r)+QStringList{fieldValue(r,"notes")});
+            const auto resource=fieldValue(r,"@resource");
+            item->setData(0,Qt::UserRole,resource);
+            item->setData(0,Qt::UserRole+1,resource+"#"+QString::number(r.at.line));
+            item->setData(0,Qt::UserRole+2,fieldValue(r,"@id"));
         }
     };
     reload(conditionTree_,"SPACE_CONDITIONS",conditionRows_);
@@ -1170,9 +2065,13 @@ void TaskDialog::refreshActualOccupancy(){
     };
     for(const auto &r:relatedRows("ACTUAL_OCCUPANCY")){
         occupancyRows_.append(r);
-        new QTreeWidgetItem(occupancyTree_,{resourceName(fieldValue(r,"@resource")),fieldValue(r,"start"),fieldValue(r,"finish"),fieldValue(r,"demand")});
+        auto *item=new QTreeWidgetItem(occupancyTree_,{resourceName(fieldValue(r,"@resource")),fieldValue(r,"start"),fieldValue(r,"finish"),fieldValue(r,"demand")});
+        item->setData(0,Qt::UserRole,fieldValue(r,"@resource"));
+        item->setData(0,Qt::UserRole+1,r.at.line);
     }
+    if(occupancyRows_.isEmpty())actualOccupancyExpanded_=false;
     if(occupancyTree_->currentItem())occupancyTree_->itemSelectionChanged();
+    refreshActualState();
 }
 
 void TaskDialog::updateType() {
@@ -1181,6 +2080,7 @@ void TaskDialog::updateType() {
     categoryTabs_->setTabEnabled(2,caps.execution() || summary_);
     for(int index:{3,4})categoryTabs_->setTabEnabled(index,caps.leaf);
     for(int index:{5,6})categoryTabs_->setTabEnabled(index,caps.execution());
+    refreshActualState();
     for(auto *widget:QList<QWidget *>{spaces_,occupancy_,traffic_})widget->setEnabled(!event);
     traffic_->setEnabled(!event && occupancy_->currentData()=="reduce");
     if(!event && original_.type==pf::ActivityType::Milestone && duration_->value()==0)
@@ -1221,35 +2121,29 @@ void TaskDialog::updateType() {
 void TaskDialog::updateProduction() {
     const auto caps=TaskCapabilities::forType(pf::activityType(type_->currentData().toString()),summary_);
     const bool event=caps.event,waiting=caps.waiting,usesCrew=caps.crew;
+
     const bool canEditDuration=(!summary_ || distribute_->isChecked()) && !event;
-    const bool showProduction=!summary_ && !event;
+    const bool showProduction=!summary_ && !event && !waiting;
     const bool canQuantity=caps.production();
+    const bool crewFeature=hasFeature(pf::ui::Feature::Crew);
+    const bool timeFeature=hasFeature(pf::ui::Feature::TimeConditions);
+    const bool processFeature=hasFeature(pf::ui::Feature::ProcessLibrary);
     if(auto *model=qobject_cast<QStandardItemModel *>(mode_->model())){
-        for(const auto &key:{"quantity","estimate"})if(auto *item=model->item(mode_->findData(key))){
-            const auto flags=canQuantity?item->flags()|Qt::ItemIsEnabled:item->flags()&~Qt::ItemIsEnabled;
-            if(item->flags()!=flags)item->setFlags(flags);
+        for(const auto &key:{"quantity","estimate","physical"}){
+            const int index=mode_->findData(key);
+            if(auto *item=model->item(index)){
+                const bool allowed=canQuantity && (key=="estimate" ? true : key=="quantity" ? crewFeature : timeFeature);
+                const auto flags=allowed?item->flags()|Qt::ItemIsEnabled:item->flags()&~Qt::ItemIsEnabled;
+                if(item->flags()!=flags)item->setFlags(flags);
+            }
         }
     }
-    const bool quantityMode=canQuantity && mode_->currentData().toString()=="quantity";
-    const bool estimate=canQuantity && mode_->currentData()=="estimate";
+    const QString modeToken=mode_->currentData().toString();
+    const bool quantityMode=canQuantity && modeToken=="quantity";
+    const bool estimate=canQuantity && modeToken=="estimate";
+    const bool physical=canQuantity && modeToken=="physical";
     const bool calculated=quantityMode || estimate;
     if(quantityMode && period_->currentIndex())period_->setCurrentIndex(0);
-    if(form_){
-        form_->setRowVisible(period_,estimate);
-        quantityHint_->setText(estimate?"综合产量按每有效小时保存，班组数不改变估算。":"工程量驱动使用单班组小时产量，需要共享班组。");
-        for(auto *w:productionRows_)form_->setRowVisible(w,showProduction && !waiting);
-        if(!usesCrew)for(auto *w:QList<QWidget *>{quantity_,unit_,productivity_,efficiency_,crewOccupancy_,syncProcess_,syncPreview_})
-            form_->setRowVisible(w,false);
-        mode_->setEnabled(showProduction && !waiting);
-        for(auto *w:QList<QWidget *>{quantity_,unit_,productivity_,efficiency_,syncProcess_})w->setEnabled(calculated);
-        crewOccupancy_->setEnabled(usesCrew);
-        // Waiting keeps duration visible and natural-time note, other production rows hidden.
-        if(waiting){
-            form_->setRowVisible(mode_,false);
-            for(auto *w:QList<QWidget *>{quantity_,unit_,productivity_,efficiency_,crewOccupancy_,syncProcess_,forecast_})form_->setRowVisible(w,false);
-        }
-    }
-    form_->setRowVisible(quantityHint_,canQuantity);
     if(quantityMode && priorPolicy_<0){
         priorPolicy_=crewPolicy_->currentIndex();
         QSignalBlocker block(crewPolicy_);
@@ -1259,18 +2153,52 @@ void TaskDialog::updateProduction() {
         crewPolicy_->setCurrentIndex(priorPolicy_);
         priorPolicy_=-1;
     }
-    refreshSummaries();
     const bool shared=quantityMode || crewPolicy_->currentIndex()==int(pf::Activity::CrewPolicy::Shared);
+    if(estimate && efficiency_->value()!=1.0 && efficiencyAdvanced_ && !efficiencyAdvanced_->isChecked()){
+        QSignalBlocker block(efficiencyAdvanced_);
+        efficiencyAdvanced_->setChecked(true);
+    }
+    const bool syncAvailable=processFeature && quantityMode && process_->currentData().toInt()!=0;
+    QWidget *focusBefore=QApplication::focusWidget();
+    if(form_){
+        quantityHint_->setText(estimate?"综合产量按每有效小时保存，班组数不改变估算。":"工程量驱动使用单班组小时产量，需要共享班组。");
+        form_->setRowVisible(mode_,productionRowBusinessAllowed(mode_));
+        form_->setRowVisible(quantity_,productionRowBusinessAllowed(quantity_));
+        form_->setRowVisible(unit_,productionRowBusinessAllowed(unit_));
+        form_->setRowVisible(period_,productionRowBusinessAllowed(period_));
+        form_->setRowVisible(productivity_,productionRowBusinessAllowed(productivity_));
+        form_->setRowVisible(efficiency_,productionRowBusinessAllowed(efficiency_));
+        form_->setRowVisible(efficiencyAdvanced_,productionRowBusinessAllowed(efficiencyAdvanced_));
+        form_->setRowVisible(efficiencySummary_,productionRowBusinessAllowed(efficiencySummary_));
+        form_->setRowVisible(crewOccupancy_,productionRowBusinessAllowed(crewOccupancy_));
+        form_->setRowVisible(forecast_,productionRowBusinessAllowed(forecast_));
+        form_->setRowVisible(syncProcess_,productionRowBusinessAllowed(syncProcess_));
+        form_->setRowVisible(syncPreview_,productionRowBusinessAllowed(syncPreview_));
+        form_->setRowVisible(quantityHint_,productionRowBusinessAllowed(quantityHint_));
+        mode_->setEnabled(showProduction);
+        for(auto *w:QList<QWidget *>{quantity_,unit_,productivity_,efficiency_})w->setEnabled(calculated);
+        period_->setEnabled(estimate);
+        crewOccupancy_->setEnabled(usesCrew && !physical);
+    }
+    if(efficiencySummary_){
+        const double v=efficiency_->value();
+        efficiencySummary_->setText(QStringLiteral("效率：%1（%2）").arg(QString::number(v,'g',12),v==1.0?QStringLiteral("默认"):QStringLiteral("非默认")));
+    }
+    if(scheduleOptionsSummary_){
+        scheduleOptionsSummary_->setText(QStringLiteral("排程优先级：%1").arg(priority_->value()));
+        scheduleOptionsSummary_->setVisible(!moreSchedule_->isChecked() && priority_->value()!=50);
+    }
+    if(moreSchedule_)form_->setRowVisible(priority_,moreSchedule_->isChecked());
+    if(earliestEnabled_ && earliest_)earliest_->setVisible(earliestEnabled_->isChecked() && !event);
+    refreshSummaries();
     const bool expanded=advanced_->isChecked();
-    basicForm_->setRowVisible(process_,expanded);
+    basicForm_->setRowVisible(process_,expanded && processFeature && caps.execution());
     basicForm_->setRowVisible(trade_,expanded && usesCrew);
     basicForm_->setRowVisible(applyTrade_,expanded && usesCrew && summary_ && trade_->isEnabled());
     basicForm_->setRowVisible(crewRequirement_,expanded && usesCrew);
     basicForm_->setRowVisible(crewPolicy_,expanded && usesCrew);
     if(summary_)basicForm_->setRowVisible(syncCrew_,expanded && usesCrew);
-    crewPolicy_->setEnabled(!quantityMode);
-    form_->setRowVisible(crewOccupancy_,usesCrew && showProduction && shared);
-    const bool syncAvailable=quantityMode && process_->currentData().toInt()!=0;
+    crewPolicy_->setEnabled(!quantityMode && !event);
     syncProcess_->setEnabled(syncAvailable);
     if(!syncAvailable){QSignalBlocker block(syncProcess_);syncProcess_->setChecked(false);}
     // Duration units: natural day is only meaningful for elapsed/waiting time.
@@ -1331,6 +2259,13 @@ void TaskDialog::updateProduction() {
         forecast_->setText(QString("采用 %1 分钟，保存后移除工程量、单位、产量和效率。")
             .arg(qRound64(duration_->value()*durationFactor_)));
     }
+    const bool focusWasProduction=focusBefore && (focusBefore==mode_ || focusBefore==quantity_ || focusBefore==unit_ ||
+        focusBefore==period_ || focusBefore==productivity_ || focusBefore==efficiency_ || focusBefore==crewOccupancy_ ||
+        focusBefore==forecast_ || focusBefore==efficiencyAdvanced_ || focusBefore==syncProcess_ || focusBefore==quantityHint_ ||
+        focusBefore==restoreDuration_);
+    if(focusWasProduction && (!focusBefore->isVisible() || !focusBefore->isEnabled()) &&
+       mode_ && mode_->isVisible() && mode_->isEnabled())
+        mode_->setFocus(Qt::OtherFocusReason);
     duration_->setEnabled(canEditDuration && !calculated);
     durationUnit_->setEnabled(canEditDuration && !calculated);
     if(summary_)crewRequirement_->setText(QStringLiteral("按各下级任务的班组设置排程。"));
@@ -1344,17 +2279,263 @@ void TaskDialog::updateProduction() {
         crewRequirement_->setText("所需工种："+trade_->currentText()+"。实际分配以排程为准。\n"+
             (candidates.empty()?QString("暂无班组，可在资源页新增班组或补充技能。"):candidates.join("、")));
     }
+    applyFeatureVisibility();
+}
+bool TaskDialog::temporaryTabBusinessAllowed(int index) const{
+    const auto caps=TaskCapabilities::forType(pf::activityType(type_?type_->currentData().toString():QStringLiteral("work")),summary_);
+    if(index==0||index==1||index==7)return true;
+    if(index==2)return caps.execution()||summary_;
+    if(index==3||index==4)return caps.leaf;
+    if(index==5||index==6)return caps.execution();
+    return false;
+}
+bool TaskDialog::productionRowBusinessAllowed(QWidget *row) const{
+    if(!row || !form_)return false;
+    const auto caps=TaskCapabilities::forType(pf::activityType(type_?type_->currentData().toString():QStringLiteral("work")),summary_);
+    const bool event=caps.event,waiting=caps.waiting,usesCrew=caps.crew;
+    const bool showProduction=!summary_ && !event && !waiting;
+    const bool canQuantity=caps.production();
+    const QString modeToken=mode_?mode_->currentData().toString():QStringLiteral("fixed");
+    const bool quantityMode=canQuantity && modeToken=="quantity";
+    const bool estimate=canQuantity && modeToken=="estimate";
+    const bool physical=canQuantity && modeToken=="physical";
+    const bool calculated=quantityMode || estimate;
+    const bool shared=quantityMode || (crewPolicy_ && crewPolicy_->currentIndex()==int(pf::Activity::CrewPolicy::Shared));
+    const bool efficiencyExpanded=!estimate ||
+        (efficiencyAdvanced_ && (efficiencyAdvanced_->isChecked() || efficiency_->value()!=1.0));
+    const bool processFeature=hasFeature(pf::ui::Feature::ProcessLibrary);
+    const bool syncAvailable=processFeature && quantityMode && process_ && process_->currentData().toInt()!=0;
+    if(row==mode_)return showProduction;
+    if(row==quantity_||row==unit_||row==productivity_)return showProduction && calculated;
+    if(row==period_)return showProduction && estimate;
+    if(row==efficiency_)return showProduction && calculated && efficiencyExpanded;
+    if(row==efficiencyAdvanced_)return showProduction && estimate;
+    if(row==efficiencySummary_)return showProduction && estimate && !efficiencyExpanded;
+    if(row==crewOccupancy_)return showProduction && quantityMode && usesCrew && shared;
+    if(row==forecast_)return waiting || (showProduction && (estimate || quantityMode || physical));
+    if(row==syncProcess_||row==syncPreview_)return showProduction && syncAvailable;
+    if(row==quantityHint_)return showProduction && calculated;
+    return false;
+}
+bool TaskDialog::temporaryRowBusinessAllowed(QWidget *row) const{
+    if(!row)return false;
+    const auto caps=TaskCapabilities::forType(pf::activityType(type_?type_->currentData().toString():QStringLiteral("work")),summary_);
+    const bool event=caps.event,usesCrew=caps.crew;
+    if(row==advanced_||row==prerequisiteButton_||row==name_)return true;
+    if(row==mode_||row==crewOccupancy_||row==quantity_||row==unit_||row==period_||row==productivity_||
+       row==efficiency_||row==efficiencyAdvanced_||row==efficiencySummary_||row==forecast_||
+       row==syncProcess_||row==syncPreview_||row==quantityHint_)
+        return productionRowBusinessAllowed(row);
+    if(row==process_)return caps.execution();
+    if(row==trade_||row==applyTrade_||row==crewRequirement_||row==crewPolicy_)return usesCrew;
+    if(row==calendar_||row==noisy_)return !event && !caps.waiting;
+    if(row==earliestRow_||row==moreSchedule_||row==priority_||row==scheduleOptionsSummary_)
+        return !event;
+    if(row==requirementTable_)return (caps.execution()||summary_) && requirementTable_ && requirementTable_->rowCount()>0;
+    if(row==resources_||row==resourcePhaseHint_||row==resourceCreationPanel_)return caps.execution()||summary_;
+    if(row==spaces_)return caps.leaf;
+    if(row==conditionTree_||row==effectTree_||row==conditionButtons_||row==effectButtons_)return caps.leaf && !event;
+    if(row==occupancy_||row==traffic_)return caps.leaf && !event;
+    if(row==actualStatus_||row==actualDate_)return caps.execution();
+    return caps.execution()||caps.leaf;
+}
+bool TaskDialog::hasSelectedAccess() const{
+    if(!spaces_)return false;
+    for(int i=0;i<spaces_->count();++i){
+        auto *item=spaces_->item(i);
+        if(!item->isHidden() && item->checkState()==Qt::Checked &&
+           item->data(Qt::UserRole+2).toString()=="access")return true;
+    }
+    return false;
+}
+void TaskDialog::applyFeatureVisibility(){
+    if(methods_)refreshMethods();
+    const auto caps=TaskCapabilities::forType(pf::activityType(type_?type_->currentData().toString():QStringLiteral("work")),summary_);
+    const bool event=caps.event,waiting=caps.waiting;
+    const bool logic=hasFeature(pf::ui::Feature::Dependencies);
+    const bool crew=hasFeature(pf::ui::Feature::Crew);
+    const bool equipment=hasFeature(pf::ui::Feature::Equipment);
+    const bool workface=hasFeature(pf::ui::Feature::WorkfaceCapacity);
+    const bool spaceState=hasFeature(pf::ui::Feature::SpaceState);
+    const bool transport=hasFeature(pf::ui::Feature::TransportPath);
+    const bool phase=hasFeature(pf::ui::Feature::PhaseOccupancy);
+    const bool resources=crew || equipment || workface || phase;
+    const bool space=workface || spaceState || transport || phase;
+    const bool material=hasFeature(pf::ui::Feature::MaterialSupply);
+    const bool actual=hasFeature(pf::ui::Feature::ActualProgress);
+    const bool processLib=hasFeature(pf::ui::Feature::ProcessLibrary);
+    const bool timeConditions=hasFeature(pf::ui::Feature::TimeConditions);
+    if(categoryTabs_){
+        const auto tabAllowed=[&](int index,bool normally){
+            return normally || (temporaryTabs_.contains(index) && temporaryTabBusinessAllowed(index));
+        };
+        categoryTabs_->setTabVisible(2,tabAllowed(2,resources));
+        categoryTabs_->setTabVisible(3,tabAllowed(3,space));
+        categoryTabs_->setTabVisible(4,tabAllowed(4,logic));
+        categoryTabs_->setTabVisible(5,tabAllowed(5,material));
+        categoryTabs_->setTabVisible(6,tabAllowed(6,actual));
+        for(int index:temporaryTabs_){
+            if(index>=0 && index<categoryTabs_->count() && temporaryTabBusinessAllowed(index)){
+                categoryTabs_->setTabVisible(index,true);
+                if(!(index==2 && !(caps.execution()||summary_)) && !((index==5||index==6) && !caps.execution()))
+                    categoryTabs_->setTabEnabled(index,true);
+            }
+        }
+        if(categoryTabs_->currentIndex()>=0 && !categoryTabs_->isTabVisible(categoryTabs_->currentIndex()))
+            categoryTabs_->setCurrentIndex(0);
+    }
+    if(type_){
+        type_->setEnabled(logic && !summary_);
+        if(!logic)
+            type_->setToolTip("当前编辑深度不提供活动类型转换；已有类型原值保留并继续参与排程。");
+    }
+    if(basicForm_){
+        if(prerequisiteButton_)basicForm_->setRowVisible(prerequisiteButton_,logic);
+        if(!processLib)basicForm_->setRowVisible(process_,false);
+        if(!crew){
+            basicForm_->setRowVisible(trade_,false);
+            basicForm_->setRowVisible(applyTrade_,false);
+            basicForm_->setRowVisible(crewRequirement_,false);
+            basicForm_->setRowVisible(crewPolicy_,false);
+        }
+        if(!crew && !processLib){
+            basicForm_->setRowVisible(advanced_,false);
+        }else if(caps.execution()||summary_){
+            // Keep the advanced toggle reachable when at least one advanced group is enabled.
+        }
+    }
+    if(form_){
+        if(!crew){
+            form_->setRowVisible(crewOccupancy_,false);
+            form_->setRowVisible(quantityHint_,false);
+        }
+        if(!processLib){
+            form_->setRowVisible(syncProcess_,false);
+            form_->setRowVisible(syncPreview_,false);
+        }
+        const bool timeRows=timeConditions && !event;
+        if(!timeRows){
+            form_->setRowVisible(calendar_,false);
+            if(earliestRow_)form_->setRowVisible(earliestRow_,false);
+            form_->setRowVisible(noisy_,false);
+            if(workHoursLabel_)form_->setRowVisible(workHoursLabel_,false);
+            if(moreSchedule_)form_->setRowVisible(moreSchedule_,false);
+            if(scheduleOptionsSummary_)form_->setRowVisible(scheduleOptionsSummary_,false);
+            form_->setRowVisible(priority_,false);
+        }else{
+            form_->setRowVisible(calendar_,!waiting);
+            if(earliestRow_)form_->setRowVisible(earliestRow_,true);
+            form_->setRowVisible(noisy_,!waiting);
+            if(workHoursLabel_)form_->setRowVisible(workHoursLabel_,!waiting);
+            if(moreSchedule_)form_->setRowVisible(moreSchedule_,true);
+            if(scheduleOptionsSummary_)form_->setRowVisible(scheduleOptionsSummary_,!moreSchedule_->isChecked() && priority_->value()!=50);
+            form_->setRowVisible(priority_,moreSchedule_->isChecked());
+        }
+    }
+    if(resourceForm_){
+        for(int i=0;i<resources_->count();++i){
+            auto *item=resources_->item(i);
+            const QString category=item->data(Qt::UserRole+1).toString();
+            const bool visible=category=="equipment"?equipment:true;
+            item->setHidden(!visible);
+        }
+        for(int i=0;i<spaces_->count();++i){
+            auto *item=spaces_->item(i);
+            item->setHidden(!space);
+        }
+        const bool showResourcesList=equipment||crew;
+        const bool hasReqRows=requirementTable_ && requirementTable_->rowCount()>0;
+        resourceForm_->setRowVisible(resources_,showResourcesList);
+        resourceForm_->setRowVisible(requirementTable_,(equipment||crew||workface||phase) && hasReqRows);
+        if(resourcePhaseHint_){
+            const bool hint=phase && !crew && !equipment && !workface;
+            resourceForm_->setRowVisible(resourcePhaseHint_,hint);
+        }
+        if(resourceCreationPanel_)resourceForm_->setRowVisible(resourceCreationPanel_,(crew||equipment)&&caps.execution());
+        if(auto *editCrew=findChild<QPushButton *>("inlineEditCrew"))
+            editCrew->setVisible(crew&&caps.crew&&caps.execution());
+        if(crewEditor_)crewEditor_->setVisible(crew&&caps.crew&&caps.execution());
+    }
+    if(spaceForm_){
+        spaceForm_->setRowVisible(spaces_,workface||transport);
+        const bool showRules=spaceState && caps.leaf && !event;
+        spaceForm_->setRowVisible(conditionTree_,showRules);
+        spaceForm_->setRowVisible(conditionButtons_,showRules);
+        spaceForm_->setRowVisible(effectTree_,showRules);
+        spaceForm_->setRowVisible(effectButtons_,showRules);
+        const bool accessApplicable=transport && caps.leaf && !event && hasSelectedAccess();
+        spaceForm_->setRowVisible(occupancy_,accessApplicable);
+        occupancy_->setEnabled(accessApplicable);
+        const bool reduction=accessApplicable && occupancy_->currentData()=="reduce";
+        spaceForm_->setRowVisible(traffic_,reduction);
+        traffic_->setEnabled(reduction);
+        if(spaceHint_){
+            QString hint;
+            if(phase && !workface && !spaceState && !transport)
+                hint=QStringLiteral("当前仅开放阶段占用：请先绑定资源，再在资源需求中设置开始阶段、结束阶段或直到释放；这里不开放设备或班组新建。");
+            else if(transport && !spaceState && !workface && !phase && !accessApplicable)
+                hint=QStringLiteral("仅开放运输路径：请先绑定通行区域资源，再设置通行影响。");
+            spaceHint_->setText(hint);
+            spaceHint_->setVisible(!hint.isEmpty());
+        }
+        spaces_->setEnabled(!event && caps.leaf);
+        conditionTree_->setEnabled(!event && caps.leaf);
+        effectTree_->setEnabled(!event && caps.leaf);
+    }
+    for(auto [form,row]:temporaryRows_){
+        if(form && row && temporaryRowBusinessAllowed(row)){
+            form->setRowVisible(row,true);
+            row->setVisible(true);
+        }
+    }
+    for(int index:temporaryTabs_){
+        if(categoryTabs_ && index>=0 && index<categoryTabs_->count() && temporaryTabBusinessAllowed(index)){
+            categoryTabs_->setTabVisible(index,true);
+            categoryTabs_->setTabEnabled(index,true);
+        }
+    }
+}
+bool TaskDialog::productionValidation(QString &field,QString &message) const {
+    const QString quantityText=quantity_->text().trimmed();
+    if(quantityText.isEmpty()){field="taskQuantity";message=QStringLiteral("请填写工程量");return false;}
+    bool okQuantity=false;
+    const double quantity=QLocale::c().toDouble(quantityText,&okQuantity);
+    if(!okQuantity || !std::isfinite(quantity) || quantity<=0){field="taskQuantity";message=QStringLiteral("工程量须为大于 0 的数字");return false;}
+    const QString unit=unit_->text().trimmed();
+    if(unit.isEmpty()){field="taskUnit";message=QStringLiteral("请填写单位（如 t、m2、m3）");return false;}
+    const QString productivityText=productivity_->text().trimmed();
+    if(productivityText.isEmpty()){field="taskProductivity";message=QStringLiteral("请填写产量");return false;}
+    bool okProductivity=false;
+    const double productivity=QLocale::c().toDouble(productivityText,&okProductivity)/(period_->currentIndex()?8:1);
+    if(!okProductivity || !std::isfinite(productivity) || productivity<=0){field="taskProductivity";message=QStringLiteral("产量须为大于 0 的数字");return false;}
+    const double efficiency=efficiency_->value();
+    if(!(efficiency>0 && efficiency<=1)){field="taskEfficiency";message=QStringLiteral("效率须大于 0 且不超过 1");return false;}
+    return true;
+}
+void TaskDialog::focusProductionField(const QString &field){
+    QWidget *target=nullptr;
+    if(field=="taskQuantity")target=quantity_;
+    else if(field=="taskUnit")target=unit_;
+    else if(field=="taskProductivity")target=productivity_;
+    else if(field=="taskEfficiency")target=efficiency_;
+    else target=quantity_;
+    if(form_ && target){
+        revealTemporaryRow(form_,target);
+        if(target==efficiency_)revealTemporaryRow(form_,efficiency_);
+    }
+    if(categoryTabs_)revealTemporaryTab(1);
+    if(categoryTabs_)categoryTabs_->setCurrentIndex(1);
+    applyFeatureVisibility();
+    if(target)target->setFocus(Qt::OtherFocusReason);
 }
 bool TaskDialog::productionForecast(int &minutes,QString &message) const {
+    QString field;
+    if(!productionValidation(field,message))return false;
     bool okQuantity=false,okProductivity=false;
     const double quantity=QLocale::c().toDouble(quantity_->text().trimmed(),&okQuantity);
     const double productivity=QLocale::c().toDouble(productivity_->text().trimmed(),&okProductivity)/(period_->currentIndex()?8:1);
     const QString unit=unit_->text().trimmed();
     const double efficiency=efficiency_->value();
-    if(!okQuantity || !std::isfinite(quantity) || quantity<=0){message=QStringLiteral("工程量须为大于 0 的数字");return false;}
-    if(unit.isEmpty()){message=QStringLiteral("请填写单位（如 t、m2、m3）");return false;}
-    if(!okProductivity || !std::isfinite(productivity) || productivity<=0){message=QStringLiteral("产量须为大于 0 的数字");return false;}
-    if(!(efficiency>0 && efficiency<=1)){message=QStringLiteral("效率须大于 0 且不超过 1");return false;}
     pf::Activity preview;
     preview.production={pf::DurationMode::Estimate,quantity,unit,productivity,efficiency};
     try{minutes=pf::forecastMinutes(preview).value();}
@@ -1431,6 +2612,21 @@ QVector<pf::text::ProjectDocument::Change> TaskDialog::relatedPlan(const pf::tex
     using namespace pf::text;
     if(summary_)return {};
     QVector<ProjectDocument::Change> plan;
+    if(methodsChanged_){
+        auto desired=methodRecords(taskKey);
+        for(const auto &before:records){
+            const auto section=before.at.section;
+            if(section=="MODE_SELECTION"?before.at.entity!=taskKey:
+              ((section!="EXECUTION_MODES" && section!="MODE_REQUIREMENTS") ||
+               !original_.methods.contains(before.at.entity.mid(2).toInt())))continue;
+            auto it=std::find_if(desired.begin(),desired.end(),[&](const Record &r){
+                return r.at.section==section && r.at.entity==before.at.entity && fieldValue(r,"@resource")==fieldValue(before,"@resource");
+            });
+            if(it==desired.end())plan.append(ProjectDocument::Change{before,std::nullopt});
+            else{plan.append(ProjectDocument::Change{before,*it});desired.erase(it);}
+        }
+        for(const auto &r:desired)plan.append(ProjectDocument::Change{std::nullopt,r});
+    }
     if(!pending_.isEmpty()){
         for(auto change:pending_){
             if(change.before && (change.before->at.section=="DEPENDENCIES" || change.before->at.section.startsWith("SPACE_"))){
@@ -1446,38 +2642,55 @@ QVector<pf::text::ProjectDocument::Change> TaskDialog::relatedPlan(const pf::tex
             plan.append(change);
         }
     }
-    // 2. Requirement detail overrides (only touched rows are written).
-    if(!reqDirty_.isEmpty()){
+    // 2. Requirement detail overrides, driven by the current stable per-resource
+    // drafts. Untouched records compare equal and are not rewritten.
+    {
         QVector<ProjectDocument::Change> changes;
-        for(auto [resourceId,dirty]:reqDirty_.asKeyValueRange()){
-            if(!dirty)continue;
+        auto applyDraft=[&](Record &after,int resourceId){
+            const auto occupancy=reqOccupancy_.value(resourceId,pf::OccupancyMode::FullActivitySpan);
+            const auto mode=token(occupancy);
+            const auto demandText=reqDemand_.value(resourceId,"1").trimmed();
+            bool ok=false;
+            const double demand=QLocale::c().toDouble(demandText,&ok);
+            const double currentDemand=fieldValue(after,"demand").isEmpty()?1.0:fieldValue(after,"demand").toDouble();
+            if(!std::isfinite(demand) || std::abs(demand-currentDemand)>1e-12)
+                setField(after,"demand",QString::number(demand,'g',17));
+            const auto currentOccupancy=fieldValue(after,"occupancy").isEmpty()?"full":fieldValue(after,"occupancy");
+            if(currentOccupancy!=mode)
+                setField(after,"occupancy",mode=="full"?QString():mode);
+            int phase=0;
+            if(occupancy==pf::OccupancyMode::StartPhase)phase=reqStartMinutes_.value(resourceId,1);
+            else if(occupancy==pf::OccupancyMode::FinishPhase)phase=reqFinishMinutes_.value(resourceId,1);
+            if(phase<1 && (occupancy==pf::OccupancyMode::StartPhase || occupancy==pf::OccupancyMode::FinishPhase))phase=1;
+            const int currentPhase=fieldValue(after,"phase_minutes").toInt();
+            if(currentPhase!=phase)setField(after,"phase_minutes",phase?QString::number(phase):QString());
+            const QString release=occupancy==pf::OccupancyMode::UntilReleaseEvent?reqReleaseEvent_.value(resourceId):QString();
+            if(fieldValue(after,"release")!=release)setField(after,"release",release);
+        };
+        for(int resourceId:resourceIds()){
             const auto key=resourceKeys_.value(resourceId);
             if(key.isEmpty())continue;
             const Record *before=nullptr;
             for(const auto &r:records)
                 if(r.at.section=="REQUIREMENTS" && r.at.entity==taskKey && fieldValue(r,"@resource")==key){before=&r;break;}
-            if(!before)continue;
-            auto after=*before;
-            const double demand=QLocale::c().toDouble(reqDemand_.value(resourceId,"1").trimmed());
-            const auto occupancy=reqOccupancy_.value(resourceId,pf::OccupancyMode::FullActivitySpan);
-            const int phase=reqPhase_.value(resourceId,0);
-            const auto release=reqRelease_.value(resourceId);
-            const double currentDemand=fieldValue(after,"demand").isEmpty()?1.0:fieldValue(after,"demand").toDouble();
-            if(!std::isfinite(demand) || std::abs(demand-currentDemand)>1e-12)
-                setField(after,"demand",QString::number(demand,'g',17));
-            const auto currentOccupancy=fieldValue(after,"occupancy").isEmpty()?"full":fieldValue(after,"occupancy");
-            const auto desiredOccupancy=token(occupancy);
-            if(currentOccupancy!=desiredOccupancy)
-                setField(after,"occupancy",desiredOccupancy=="full"?QString():desiredOccupancy);
-            const int currentPhase=fieldValue(after,"phase_minutes").toInt();
-            if(currentPhase!=phase)setField(after,"phase_minutes",phase?QString::number(phase):QString());
-            if(fieldValue(after,"release")!=release)setField(after,"release",release);
-            bool changed=false;
-            for(auto [k,f]:after.fields.asKeyValueRange())
-                if(!before->fields.contains(k) || before->fields.value(k).value!=f.value || before->fields.value(k).quoted!=f.quoted)changed=true;
-            for(const auto &[k,f]:before->fields.asKeyValueRange())
-                if(!after.fields.contains(k))changed=true;
-            if(changed)changes.append(ProjectDocument::Change{*before,after});
+            if(before){
+                auto after=*before;
+                applyDraft(after,resourceId);
+                bool changed=false;
+                for(auto [k,f]:after.fields.asKeyValueRange())
+                    if(!before->fields.contains(k) || before->fields.value(k).value!=f.value || before->fields.value(k).quoted!=f.quoted)changed=true;
+                for(const auto &[k,f]:before->fields.asKeyValueRange())
+                    if(!after.fields.contains(k))changed=true;
+                if(changed)changes.append(ProjectDocument::Change{*before,after});
+            }else{
+                Record after;
+                after.at.section="REQUIREMENTS";
+                after.at.entity=taskKey;
+                after.fields["@id"]={{},taskKey,false};
+                after.fields["@resource"]={{},key,false};
+                applyDraft(after,resourceId);
+                changes.append(ProjectDocument::Change{std::nullopt,after});
+            }
         }
         plan+=changes;
     }
@@ -1528,6 +2741,8 @@ QVector<pf::text::ProjectDocument::Change> TaskDialog::relatedPlan(const pf::tex
             if(resumeChanged)setField(after,"resume",actualResumeEnabled_->isChecked()?timestampText(actualResume_):QString());
             if(currentCompleted!=initialCompleted_)setField(after,"completed",currentCompleted);
             if(currentRemaining!=initialRemaining_)setField(after,"remaining_minutes",currentRemaining);
+            if(methods_->rowCount() && actualStartEnabled_->isChecked())
+                setField(after,"actual_method",actualMethod_->currentData().toString());
             if(currentCrew!=initialCrew_)setField(after,"crew",currentCrew);
             plan.append(ProjectDocument::Change{before?std::optional<Record>(*before):std::nullopt,after});
         }
@@ -1562,44 +2777,242 @@ QVector<pf::text::ProjectDocument::Change> TaskDialog::relatedPlan(const pf::tex
 }
 void TaskDialog::focusError(const pf::text::Diagnostic &error){
     const auto &message=error.message;
-    if(error.at.section.startsWith("ACTUAL") || message.contains("实绩") || message.contains("实际") || message.contains("复工")){
-        selectCategory("actuals");
-        auto focus=[](QCheckBox *check,QDateTimeEdit *edit){
-            if(check->isChecked())edit->setFocus();
-            else check->setFocus();
-        };
-        if(message.contains("复工"))focus(actualResumeEnabled_,actualResume_);
-        else if(message.contains("完工"))focus(actualFinishEnabled_,actualFinish_);
-        else if(message.contains("剩余"))actualRemaining_->setFocus();
-        else if(message.contains("工程量"))actualCompleted_->setFocus();
-        else if(message.contains("占用"))occupancyTree_->setFocus();
-        else if(message.contains("区间"))actualWorkTable_->setFocus();
-        else focus(actualStartEnabled_,actualStart_);
-    }else if(error.at.section.startsWith("SPACE"))selectCategory("spatial");
-    else if(error.at.section=="DEPENDENCIES")selectCategory("dependencies");
-    else if(error.at.section=="MATERIAL_DEMANDS")selectCategory("materials");
-    else if(error.at.section=="REQUIREMENTS")selectCategory("resources");
-    else if(message.contains("工种") || message.contains("班组") || message.contains("工序")){
-        selectCategory("basic");
-        advanced_->setChecked(true);
-        auto *field=message.contains("工种")?trade_:message.contains("工序")?process_:crewPolicy_;
-        field->setFocus();
+    const QString section=error.at.section;
+    auto locate=[this](const QString &category,const QString &field,const QString &rowKey={}){
+        SummaryNavigationItem item;
+        item.inForm=true;
+        item.category=category;
+        item.field=field;
+        item.rowKey=rowKey;
+        return locateSummaryItem(item);
+    };
+    auto findResourceToken=[&](const QString &text)->QString{
+        QRegularExpression byName("(?:资源|空间|resource|space)?\\s*([ECSR][0-9]+)");
+        auto match=byName.match(text);
+        if(match.hasMatch()){
+            const QString token=match.captured(1);
+            if(resourceKeys_.values().contains(token))return token;
+        }
+        QRegularExpression numeric("资源\\s*([0-9]+)");
+        match=numeric.match(text);
+        if(match.hasMatch())return resourceKeys_.value(match.captured(1).toInt());
+        for(const auto &key:resourceKeys_.values()){
+            QRegularExpression exact("(^|[^A-Za-z0-9])"+QRegularExpression::escape(key)+"($|[^A-Za-z0-9])");
+            if(exact.match(text).hasMatch())return key;
+        }
+        return {};
+    };
+    // Validation errors may target fields whose tab/row is hidden at the current
+    // editing depth: temporarily reveal the exact page, group and row, then
+    // focus the target without touching any other draft value.
+    if(section=="MODE_SELECTION" || section=="MODE_REQUIREMENTS" || section=="EXECUTION_MODES"){
+        locate("duration","executionModes");
+        for(int i=0;i<methods_->rowCount();++i)if(methods_->verticalHeaderItem(i)->text()==error.at.entity)
+            methods_->selectRow(i);
+        return;
     }
+    if(section=="REQUIREMENTS" || message.contains("资源需求") || message.contains("release_event") ||
+       message.contains("occupancy/phase_minutes") || message.contains("demand/crew") ||
+       (message.contains("资源") && (message.contains("需求") || message.contains("occupancy") || message.contains("phase_minutes")))){
+        QString key;
+        if(resourceKeys_.values().contains(error.at.entity))key=error.at.entity;
+        if(key.isEmpty() && error.at.line>0){
+            for(const auto &r:originalRows_)
+                if(r.at.section=="REQUIREMENTS" && r.at.line==error.at.line &&
+                   (r.at.entity==ownerKey() || fieldValue(r,"@id")==ownerKey())){
+                    key=fieldValue(r,"@resource");break;
+                }
+        }
+        if(key.isEmpty())key=findResourceToken(message);
+        int column=2;
+        if(message.contains("release") || message.contains("释放"))column=4;
+        else if(message.contains("phase_minutes") || message.contains("阶段分钟"))column=3;
+        else if(message.contains("occupancy") || message.contains("占用"))column=2;
+        else if(message.contains("demand") || message.contains("数量"))column=1;
+        locateRequirementInForm(key,column,message, QStringLiteral("班组与资源"), QStringLiteral("资源需求行"));
+        return;
+    }
+    if(section.startsWith("ACTUAL") || message.contains("实绩") || message.contains("实际") || message.contains("复工")){
+        QString field="actualStatus";
+        if(section=="ACTUAL_WORK")field="actualWorkTable";
+        else if(section=="ACTUAL_OCCUPANCY")field="occupancyTree";
+        else if(message.contains("复工"))field="actualResume";
+        else if(message.contains("完工") || message.contains("结束"))field="actualFinish";
+        else if(message.contains("开始"))field="actualStart";
+        else if(message.contains("剩余"))field="actualRemaining";
+        else if(message.contains("完成量"))field="actualCompleted";
+        else if(message.contains("占用"))field="occupancyTree";
+        else if(message.contains("区间"))field="actualWorkTable";
+        else if(message.contains("班组"))field="actualCrew";
+        locate("actuals",field);
+        if(field=="actualWorkTable" && actualWorkTable_){
+            int target=-1;
+            if(error.at.line>0){
+                for(int i=0;i<actualWorkRows_.size();++i)
+                    if(actualWorkRows_[i].before && actualWorkRows_[i].before->at.line==error.at.line){target=i;break;}
+            }
+            if(target>=0 && target<actualWorkTable_->rowCount()){
+                actualWorkTable_->setCurrentCell(target,0);
+                if(auto *item=actualWorkTable_->item(target,0))actualWorkTable_->scrollToItem(item);
+            }else{
+                actualWorkTable_->clearSelection();
+                actualWorkTable_->setCurrentCell(-1,-1);
+            }
+        }
+        if(field=="occupancyTree" && occupancyTree_){
+            int target=-1;
+            if(error.at.line>0){
+                for(int i=0;i<occupancyRows_.size();++i)
+                    if(occupancyRows_[i].at.line==error.at.line){target=i;break;}
+            }
+            if(target>=0 && target<occupancyTree_->topLevelItemCount()){
+                occupancyTree_->setCurrentItem(occupancyTree_->topLevelItem(target));
+                occupancyTree_->scrollToItem(occupancyTree_->topLevelItem(target));
+            }else{
+                occupancyTree_->clearSelection();
+                occupancyTree_->setCurrentItem(nullptr);
+            }
+        }
+        return;
+    }
+    if(section.startsWith("SPACE") || message.contains("空间前提") || message.contains("完成效果")){
+        const bool effect=section=="SPACE_EFFECTS" || message.contains("完成效果");
+        const QString treeName=effect?"effectTree":"conditionTree";
+        QString key;
+        if(error.at.line>0){
+            for(const auto &r:originalRows_){
+                if(r.at.line!=error.at.line)continue;
+                if(r.at.section=="SPACE_CONDITIONS" || r.at.section=="SPACE_EFFECTS"){
+                    if(fieldValue(r,"@id")==ownerKey() || fieldValue(r,"@task")==ownerKey()){
+                        key=fieldValue(r,"@resource")+"#"+QString::number(r.at.line);
+                        break;
+                    }
+                }
+            }
+        }
+        if(key.isEmpty())key=findResourceToken(message);
+        if(key.isEmpty() && !section.isEmpty() && categoryTabs_){
+            revealTemporaryTab(3);categoryTabs_->setCurrentIndex(3);
+            reportFormLocateIssue(QStringLiteral("无法唯一定位空间规则：诊断缺少记录键，留在作业面与空间分组。"));
+            return;
+        }
+        locate("spatial",treeName,key);
+        return;
+    }
+    if(section=="DEPENDENCIES"){locate("dependencies","dependencyTree");return;}
+    if(section=="MATERIAL_DEMANDS" || message.contains("材料需求")){
+        auto match=QRegularExpression("M[0-9]+").match(message);
+        const QString key=match.hasMatch()?match.captured(0):QString();
+        locate("materials","materialDemandTree",key);
+        return;
+    }
+    if(message.contains("效率") && (message.contains("工程量") || message.contains("产量") || message.contains("效率"))){locate("duration","taskEfficiency");return;}
+    if(message.contains("产量") || message.contains("小时产量")){locate("duration","taskProductivity");return;}
+    if(message.contains("单位")){locate("duration","taskUnit");return;}
+    if(message.contains("工程量") && !message.contains("完成量")){locate("duration","taskQuantity");return;}
+    if(message.contains("工种")){locate("basic","taskTrade");return;}
+    if(message.contains("工序")){locate("basic","processTemplate");return;}
+    if(message.contains("班组")){locate("basic","taskCrewPolicy");return;}
+    if(message.contains("最早") || message.contains("日期约束")){locate("duration","earliestStart");return;}
+    if(message.contains("噪音")){locate("duration","taskNoisy");return;}
+    if(message.contains("工期")){locate("duration","durationValue");return;}
+    if(message.contains("空间")){locate("spatial","conditionTree","");return;}
+    if(message.contains("材料")){
+        auto match=QRegularExpression("M[0-9]+").match(message);
+        locate("materials","materialDemandTree",match.hasMatch()?match.captured(0):QString());
+        return;
+    }
+    if(message.contains("名称") || section=="TASKS"){locate("basic","taskName");return;}
+    // Fallback keeps the existing tab-level reveal for unmapped diagnostics.
+    if(categoryTabs_)selectCategory("basic");
+}
+void TaskDialog::selectTreeLike(QTreeWidget *tree,const QString &key){
+    if(!tree)return;
+    if(!key.isEmpty()){
+        int match=-1,count=0;
+        for(int i=0;i<tree->topLevelItemCount();++i){
+            auto *row=tree->topLevelItem(i);
+            if(row->data(0,Qt::UserRole).toString()==key || row->text(0)==key || row->text(0).startsWith(key+" ")){
+                match=i;++count;
+            }
+        }
+        if(count==1 && match>=0){
+            auto *row=tree->topLevelItem(match);
+            tree->setCurrentItem(row);tree->scrollToItem(row);return;
+        }
+    }
+    // Missing or ambiguous key stays at group level: never guess the first row.
+    tree->clearSelection();
+    tree->setCurrentItem(nullptr);
+}
+bool TaskDialog::confirmRequirementParameterRemoval(const QString &taskKey,const pf::text::Document &records){
+    QStringList lines;
+    for(int resourceId:resourceIds()){
+        const auto key=resourceKeys_.value(resourceId);
+        if(key.isEmpty())continue;
+        const pf::text::Record *before=nullptr;
+        for(const auto &r:records)
+            if(r.at.section=="REQUIREMENTS" && r.at.entity==taskKey && fieldValue(r,"@resource")==key){before=&r;break;}
+        if(!before)continue;
+        const auto oldOccupancy=fieldValue(*before,"occupancy").isEmpty()?"full":fieldValue(*before,"occupancy");
+        const auto oldMode=occupancyMode(oldOccupancy);
+        const auto newMode=reqOccupancy_.value(resourceId,oldMode);
+        QStringList removed;
+        const auto oldPhase=fieldValue(*before,"phase_minutes");
+        if(!oldPhase.isEmpty() && oldPhase.toInt()>0 &&
+           !(newMode==pf::OccupancyMode::StartPhase || newMode==pf::OccupancyMode::FinishPhase))
+            removed<<"phase_minutes="+oldPhase;
+        const auto oldRelease=fieldValue(*before,"release");
+        if(!oldRelease.isEmpty() && newMode!=pf::OccupancyMode::UntilReleaseEvent)
+            removed<<"release="+oldRelease;
+        if(removed.isEmpty())continue;
+        QString detail=pf::ui::forms::displayValue(oldOccupancy)+" → "+pf::ui::forms::displayValue(token(newMode));
+        lines<<QString("%1（%2）：%3；保存后移除 %4")
+            .arg(resourceNames_.value(resourceId,key),key,detail,removed.join("、"));
+    }
+    if(lines.isEmpty())return true;
+    QMessageBox box(QMessageBox::Question,"占用参数变更",
+        QString("以下已有资源需求将改变占用方式并移除原有参数：\n%1\n\n确认保存？取消将保留原记录并返回表单。").arg(lines.join("\n")),
+        QMessageBox::Yes|QMessageBox::Cancel,this);
+    box.setObjectName("requirementImpact");
+    box.setDefaultButton(QMessageBox::Cancel);
+    return box.exec()==QMessageBox::Yes;
 }
 void TaskDialog::save(){commitEdits(true);}
 void TaskDialog::applyOnly(){commitEdits(false);}
 bool TaskDialog::commitEdits(bool closeAfter){
-    for(int row=0;row<requirementTable_->rowCount();++row){
-        auto *mode=qobject_cast<QComboBox *>(requirementTable_->cellWidget(row,2));
-        if(mode->currentData()!="until_release")continue;
-        auto *release=qobject_cast<QComboBox *>(requirementTable_->cellWidget(row,4));
-        if(release->currentIndex()>=0)continue;
-        selectCategory("resources");
-        requirementTable_->scrollToItem(requirementTable_->item(row,0));
-        release->setFocus();
-        QToolTip::showText(release->mapToGlobal(release->rect().bottomLeft()),
-                           "直到释放必须选择项目中的释放事件。",release);
-        return false;
+    if(requirementTable_){
+        for(int row=0;row<requirementTable_->rowCount();++row){
+            auto *mode=qobject_cast<QComboBox *>(requirementTable_->cellWidget(row,2));
+            auto *demandEdit=qobject_cast<QLineEdit *>(requirementTable_->cellWidget(row,1));
+            auto *release=qobject_cast<QComboBox *>(requirementTable_->cellWidget(row,4));
+            auto *item=requirementTable_->item(row,0);
+            const auto key=item?resourceKeys_.value(item->data(Qt::UserRole).toInt()):QString();
+            if(demandEdit){
+                const auto text=demandEdit->text().trimmed();
+                bool ok=false;const double value=QLocale::c().toDouble(text,&ok);
+                if(text.isEmpty() || !ok || !std::isfinite(value) || value<=0){
+                    revealTemporaryTab(2);categoryTabs_->setCurrentIndex(2);
+                    locateRequirementRow(key,1,"demand");
+                    if(summaryTempNotice_){
+                        summaryTempNotice_->setText(text.isEmpty()?QStringLiteral("请填写资源数量。"):QStringLiteral("资源数量须为大于 0 的数字。"));
+                        summaryTempNotice_->setVisible(true);
+                    }
+                    return false;
+                }
+            }
+            if(!mode || mode->currentData()!="until_release")continue;
+            const QString releaseKey=release && release->currentIndex()>=0?release->currentData().toString():QString();
+            if(validReleaseEvent(releaseKey))continue;
+            revealTemporaryTab(2);categoryTabs_->setCurrentIndex(2);
+            locateRequirementRow(key,4,"release");
+            QString message=releaseKey.isEmpty()
+                ?QStringLiteral("直到释放必须选择项目中的有效释放事件；当前没有可选事件时，请先创建事件或返回将占用方式改为其他选项。")
+                :QStringLiteral("释放事件 %1 已失效：请重新选择有效事件，或返回将占用方式改为其他选项。").arg(releaseKey);
+            if(summaryTempNotice_){summaryTempNotice_->setText(message);summaryTempNotice_->setVisible(true);}
+            if(release)QToolTip::showText(release->mapToGlobal(release->rect().bottomLeft()),message,release);
+            return false;
+        }
     }
     const auto name=name_->text().trimmed();
     const auto minimum=(original_.id && original_.durationMinutes>0 && original_.durationMinutes<5?1:5);
@@ -1619,14 +3032,16 @@ bool TaskDialog::commitEdits(bool closeAfter){
     if(caps.production() && calculated){
         int minutes=0;QString message;
         if(!productionForecast(minutes,message)){
-            QMessageBox::warning(this,"工程量设置无效",message);
-            categoryTabs_->setCurrentIndex(1);
-            if(quantity_->text().trimmed().isEmpty())quantity_->setFocus();
-            else if(productivity_->text().trimmed().isEmpty())productivity_->setFocus();
-            else efficiency_->setFocus();
+            productionApplyFailed_=true;
+            QString field;QString specific;
+            productionValidation(field,specific);
+            if(specific.isEmpty())specific=message;
+            if(summaryTempNotice_){summaryTempNotice_->setText(specific);summaryTempNotice_->setVisible(true);}
+            focusProductionField(field);
             return false;
         }
     }
+    productionApplyFailed_=false;
     if((convertingEstimate_ || original_.production.mode==pf::DurationMode::Estimate) && mode_->currentData()!="estimate"){
         if(original_.execution.status!=pf::ExecutionStatus::Unknown || actualStatus_->currentData()!="unknown" || event){
             mode_->setCurrentIndex(mode_->findData("estimate"));
@@ -1654,37 +3069,33 @@ bool TaskDialog::commitEdits(bool closeAfter){
         QMessageBox::warning(this,"类型不兼容","请返回原类型，先解除资源、物理工期或施工限制。");
         return false;
     }
-    if(actualStatus_){
-        auto status=actualStatus_->currentData().toString();
-        if(status!=executionToken(initialActualStatus_)){
-            QStringList conflicts;
-            const bool active=status=="in_progress" || status=="suspended";
-            if(status!="completed" && actualFinishEnabled_->isChecked())conflicts<<"实际结束";
-            if(status!="suspended" && actualResumeEnabled_->isChecked())conflicts<<"复工时刻";
-            if(!active && !actualRemaining_->text().trimmed().isEmpty())conflicts<<"人工剩余分钟";
-            if(status=="unknown" || status=="not_started"){
-                if(actualStartEnabled_->isChecked())conflicts<<"实际开始";
-                if(!actualCompleted_->text().trimmed().isEmpty())conflicts<<"完成量";
-                if(actualCrew_->currentIndex()>0)conflicts<<"实际班组";
-                if(actualWorkTable_->rowCount())conflicts<<"实际工作区间";
-                if(occupancyTree_->topLevelItemCount())conflicts<<"实际占用";
-            }
-            if(!conflicts.isEmpty()){
-                selectCategory("actuals");
-                QMessageBox::warning(this,"实绩与状态冲突","请核对以下字段或恢复原状态："+conflicts.join("、"));
-                return false;
-            }
-        }
-        bool ok=true;
-        if(!actualCompleted_->text().trimmed().isEmpty()){
-            QLocale::c().toDouble(actualCompleted_->text().trimmed(),&ok);
-            if(!ok || !std::isfinite(actualCompleted_->text().trimmed().toDouble())){selectCategory("actuals");actualCompleted_->setFocus();QMessageBox::warning(this,"施工实绩无效","完成量须为空或有效数字。");return false;}
-        }
-        if(!actualRemaining_->text().trimmed().isEmpty()){
-            bool okInt=false;int value=actualRemaining_->text().trimmed().toInt(&okInt);
-            if(!okInt || value<0){selectCategory("actuals");actualRemaining_->setFocus();QMessageBox::warning(this,"施工实绩无效","剩余工期须为空或非负整数分钟。");return false;}
+    if(actualStatus_ && type_->currentData()!="milestone"){
+        refreshActualState();
+        if(!actualValid_){
+            selectCategory("actuals");
+            const auto state=actualStatus_->currentData().toString();
+            const bool active=state=="in_progress"||state=="suspended";
+            if((state=="in_progress"||state=="suspended"||state=="completed")&&!actualStartEnabled_->isChecked())
+                actualStartEnabled_->setFocus(Qt::OtherFocusReason);
+            else if(state=="completed"&&!actualFinishEnabled_->isChecked())
+                actualFinishEnabled_->setFocus(Qt::OtherFocusReason);
+            else if(state=="completed"||state=="suspended")
+                (actualFinishEnabled_->isChecked()?actualFinish_:actualResume_)->setFocus(Qt::OtherFocusReason);
+            else if(!actualRemaining_->isHidden())actualRemaining_->setFocus(Qt::OtherFocusReason);
+            else if(!actualCompleted_->isHidden())actualCompleted_->setFocus(Qt::OtherFocusReason);
+            else actualStatus_->setFocus(Qt::OtherFocusReason);
+            return false;
         }
     }
+    if(methods_->rowCount() && !original_.methods.isEmpty() && task().production.mode!=original_.production.mode){
+        QMessageBox::warning(this,"施工方式","请先转为普通任务，再切换工期模式。");return false;
+    }
+    if(methods_->rowCount() && actualStartEnabled_->isChecked() && !actualMethod_->currentIndex()){
+        selectCategory("actuals");
+        QMessageBox::warning(this,"确认实绩","请选择实际施工方式，开工后将固定该方式。");
+        actualMethod_->setFocus();return false;
+    }
+    if(!confirmRequirementParameterRemoval(ownerKey(),originalRows_))return false;
     if(!commit || !commit())return false;
     if(closeAfter)accept();
     else if(applyStatus_)applyStatus_->setText(QStringLiteral("已应用到内存工程（尚未保存到磁盘）"));
@@ -1696,6 +3107,12 @@ void TaskDialog::adoptCommit(int assignedId){
     if(const auto input=options_.document?options_.document->snapshot():std::nullopt)
         for(const auto &saved:input->model.tasks)if(saved.id==current.id)current=saved;
     original_=current;
+    methodsChanged_=false;options_.predictedMethod=0;
+    {
+        QSignalBlocker block(methods_);
+        for(int i=0;i<methods_->rowCount();++i)methods_->item(i,6)->setText("未记录");
+        for(auto *b:methodPanel_->findChildren<QPushButton *>())if(b->text()=="锁定本次方式")b->hide();
+    }
     convertingEstimate_=false;
     if(current.production.mode!=pf::DurationMode::Estimate)manualDuration_=0;
     if(summary_){
@@ -1735,6 +3152,9 @@ void TaskDialog::adoptCommit(int assignedId){
     refreshDependencies();refreshMaterials();refreshSpaceRelated();refreshActualOccupancy();
     refreshSummaries();
     refreshTaskContext();
+    if(options_.conditionSummaryProvider)
+        setConditionSummary(options_.conditionSummaryProvider(current),
+            options_.summaryItemsProvider?options_.summaryItemsProvider(current):QVector<SummaryNavigationItem>{});
     if(applyStatus_)applyStatus_->setText(QStringLiteral("已应用到内存工程（尚未保存到磁盘）"));
 }
 
