@@ -4555,15 +4555,15 @@ T1 E4
             auto *chartTabs=window->findChild<QTabWidget *>("chartTabs");
             auto *analysisTabs=window->findChild<QTabWidget *>("analysisTabs");
             QVERIFY(chartTabs && analysisTabs);
-            tabs->setCurrentIndex(6);
+            tabs->setCurrentIndex(7);
             analysisTabs->setCurrentIndex(0);
             capture(window.get(),"analysis");
             tabs->setCurrentIndex(tabs->count()-1);
             capture(window.get(),"source");
-            QStringList pages{"tasks","resources","catalog","space","site","analysis","source"};
-            for(int i:{0,2,3,4,5,6,7}){
+            QStringList pages{"tasks","charts","calendar","resources","catalog","space","site","analysis","source"};
+            for(int i:{0,2,3,4,5,6,7,8}){
                 tabs->setCurrentIndex(i);
-                capture(window.get(),pages[i==0?0:i==2?1:i==3?2:i==4?3:i==5?4:i==6?5:6]);
+                capture(window.get(),pages[i]);
             }
             tabs->setCurrentIndex(1);
             const QStringList chartPages{"gantt","network","network-single"};
@@ -7342,9 +7342,9 @@ T1 E4
         w.resize(1320,820);w.show();QTest::qWait(20);
         auto *tabs=w.findChild<QTabWidget *>("contentTabs");
         QVERIFY(tabs);
-        QCOMPARE(tabs->count(),8);
-        QStringList expected{"任务","进度图","资源","工序库","空间与路径","现场","分析","PFL 源码"};
-        for(int i=0;i<8;++i)QCOMPARE(tabs->tabText(i),expected[i]);
+        QCOMPARE(tabs->count(),9);
+        QStringList expected{"任务","进度图","日历","资源","工序库","空间与路径","现场","分析","PFL 源码"};
+        for(int i=0;i<tabs->count();++i)QCOMPARE(tabs->tabText(i),expected[i]);
         auto view=[&](QString name){auto *a=w.findChild<QAction *>(name);QVERIFY2(a,qPrintable(name));a->trigger();};
         view("view_tasks");QCOMPARE(w.currentPageId(),QString("tasks"));
         view("view_charts");QCOMPARE(w.currentPageId(),QString("charts"));QCOMPARE(w.currentSubpageId(),QString("gantt"));
@@ -7396,7 +7396,7 @@ T1 E4
         recordsAction->trigger();
         auto *recordsDialog=w.findChild<QDialog *>("advancedRecordsDialog");
         QVERIFY(recordsDialog && recordsDialog->isVisible());
-        QCOMPARE(tabs->count(),8);
+        QCOMPARE(tabs->count(),9);
         recordsDialog->close();
         // Small window keeps all eight work areas reachable; long Chinese strings
         // are elided by the widgets instead of hiding navigation.
@@ -7807,14 +7807,14 @@ T1 E4
             }
             return ids;
         };
-        tabs->setCurrentIndex(2);
+        tabs->setCurrentIndex(3);
         QCOMPARE(categories->currentIndex(),0);
         QCOMPARE(visibleIds(),QStringList{"C1"});
         categories->setCurrentIndex(1);
         QCOMPARE(visibleIds(),QStringList{"E5"});
         // Leaving and re-entering resources keeps the last valid subpage.
         tabs->setCurrentIndex(0);
-        tabs->setCurrentIndex(2);
+        tabs->setCurrentIndex(3);
         QCOMPARE(categories->currentIndex(),1);
         QCOMPARE(visibleIds(),QStringList{"E5"});
         categories->setCurrentIndex(0);
@@ -8067,7 +8067,7 @@ T1 E4
         QCOMPARE(materials->currentItem()->text(0),QString("M2"));
         // Source draft guard blocks navigation until the user decides.
         auto *tabs=w.findChild<QTabWidget *>("contentTabs");
-        tabs->setCurrentIndex(7);
+        tabs->setCurrentIndex(8);
         auto *source=w.findChild<QPlainTextEdit *>("pflSource");
         source->moveCursor(QTextCursor::End);source->insertPlainText("# draft\n");
         QTRY_VERIFY(!source->document()->isEmpty());
@@ -8102,7 +8102,7 @@ T1 E4
         auto *src=w.findChild<QPlainTextEdit *>("pflSource");
         auto *resourceTree=w.findChild<QTreeWidget *>("resourceTree");
         QVERIFY(tabs&&rows&&src&&resourceTree);
-        QCOMPARE(tabs->count(),8);
+        QCOMPARE(tabs->count(),9);
         auto rowFor=[&](const QString &id)->QTreeWidgetItem *{
             auto list=rows->findItems(id,Qt::MatchExactly|Qt::MatchRecursive,0);
             return list.isEmpty()?nullptr:list.first();
@@ -8438,22 +8438,23 @@ T1 E4
         QCOMPARE(w.currentEditingDepth(),EditingDepth::L1);
         QVERIFY(!w.editingDepthIsCustom());
         auto *tabs=w.findChild<QTabWidget *>("contentTabs");
-        QVERIFY(tabs);QCOMPARE(tabs->count(),8);
+        QVERIFY(tabs);QCOMPARE(tabs->count(),9);
         auto visiblePage=[&](int index){return tabs->isTabVisible(index);};
-        // L0/L1/L2: tasks, charts, analysis (3); L3 adds resources/catalog (5); L4/L5 add space/site (7).
-        const int expected[]{3,3,3,5,7,7};
+        // Calendar appears at L2, resources/catalog at L3, space/site at L4.
+        const int expected[]{3,3,4,6,8,8};
         for(int level=0;level<=5;++level){
             w.applyEditingDepthPreset(EditingDepth(level));
             QCOMPARE(w.currentEditingDepth(),EditingDepth(level));
             int count=0;
-            for(int i=0;i<7;++i)if(visiblePage(i))++count;
+            for(int i=0;i<8;++i)if(visiblePage(i))++count;
             QCOMPARE(count,expected[level]);
-            QVERIFY(visiblePage(0) && visiblePage(1) && visiblePage(6));
-            QCOMPARE(visiblePage(2),level>=3);
+            QVERIFY(visiblePage(0) && visiblePage(1) && visiblePage(7));
+            QCOMPARE(visiblePage(2),level>=2);
             QCOMPARE(visiblePage(3),level>=3);
-            QCOMPARE(visiblePage(4),level>=4);
+            QCOMPARE(visiblePage(4),level>=3);
             QCOMPARE(visiblePage(5),level>=4);
-            QCOMPARE(visiblePage(7),false); // source stays on-demand
+            QCOMPARE(visiblePage(6),level>=4);
+            QCOMPARE(visiblePage(8),false); // source stays on-demand
             auto *chartTabs=w.findChild<QTabWidget *>("chartTabs");
             QCOMPARE(chartTabs->isTabVisible(0),true);
             QCOMPARE(chartTabs->isTabVisible(1),level>=1);
@@ -8485,7 +8486,7 @@ T1 E4
             QVERIFY(reopened.load(path,false));
             QCOMPARE(reopened.currentEditingDepth(),EditingDepth::L0);
             reopened.show();QTest::qWait(20);
-            QCOMPARE(reopened.findChild<QTabWidget *>("contentTabs")->isTabVisible(2),false);
+            QCOMPARE(reopened.findChild<QTabWidget *>("contentTabs")->isTabVisible(3),false);
         }
         // Unknown stored presets fall back to L1; invalid custom module keys are ignored.
         {
@@ -8587,7 +8588,7 @@ T1 E4
         for(int level=1;level<=5;++level){
             QTest::mouseMove(slider,at(level));
             QApplication::processEvents();
-            QVERIFY(tabs->isTabVisible(2)==false); // UI still L0 during preview
+            QVERIFY(tabs->isTabVisible(3)==false); // UI still L0 during preview
             QCOMPARE(w.findChild<QLabel *>("editingDepthCurrent")->text().contains("预览"),true);
         }
         QVERIFY(previews.count()>=5);
@@ -8596,7 +8597,7 @@ T1 E4
         QTest::mouseRelease(slider,Qt::LeftButton,Qt::NoModifier,at(5));
         QCOMPARE(commits.count(),1);
         QCOMPARE(w.currentEditingDepth(),EditingDepth::L5);
-        QVERIFY(tabs->isTabVisible(2) && tabs->isTabVisible(5));
+        QVERIFY(tabs->isTabVisible(3) && tabs->isTabVisible(6));
         QVERIFY(w.findChild<QLabel *>("editingDepthCurrent")->text().contains("L5 动态计划"));
         // S04: drag L1 -> L5 -> back to L1; release on original preset changes nothing.
         w.applyEditingDepthPreset(EditingDepth::L1);QTest::qWait(10);
@@ -8730,10 +8731,11 @@ T1 E4
         QVERIFY(!w.editingDepthFeatures().testFlag(Feature::Crew));
         QVERIFY(!w.editingDepthFeatures().testFlag(Feature::MaterialSupply));
         QVERIFY(w.findChild<QLabel *>("editingDepthCurrent")->text().contains("自定义 · 已选 2 项"));
-        QCOMPARE(tabs->isTabVisible(2),true);  // resources (equipment)
-        QCOMPARE(tabs->isTabVisible(5),true);  // site (actuals)
-        QCOMPARE(tabs->isTabVisible(3),false); // no process library
-        QCOMPARE(tabs->isTabVisible(4),false); // no space
+        QVERIFY(!tabs->isTabVisible(2));
+        QCOMPARE(tabs->isTabVisible(3),true);  // resources (equipment)
+        QCOMPARE(tabs->isTabVisible(6),true);  // site (actuals)
+        QCOMPARE(tabs->isTabVisible(4),false); // no process library
+        QCOMPARE(tabs->isTabVisible(5),false); // no space
         QCOMPARE(resourceTabs->isTabVisible(0),false); // crew hidden
         QCOMPARE(resourceTabs->isTabVisible(1),true);  // equipment visible
         QCOMPARE(resourceTabs->isTabVisible(2),false);
@@ -8877,6 +8879,22 @@ T1 E4
             QTest::mouseClick(tabs->tabBar(),Qt::LeftButton,Qt::NoModifier,tabs->tabBar()->tabRect(index).center());
             QTest::qWait(15);
         };
+        {
+            auto path=prepare("route-calendar.pfl",{"calendar"});
+            QVERIFY(!path.isEmpty());
+            PflWindow w{CLI_PATH};QVERIFY(w.load(path,false));
+            w.resize(1320,820);w.show();QTest::qWait(30);
+            auto *tabs=w.findChild<QTabWidget *>("contentTabs");
+            clickTab(tabs,2);
+            QCOMPARE(w.currentPageId(),QString("calendar"));
+            QVERIFY(!tabs->isTabVisible(3));
+            w.applyEditingDepthPreset(EditingDepth::L1);
+            QVERIFY(!tabs->isTabVisible(2));
+            QCOMPARE(w.currentPageId(),QString("tasks"));
+            w.applyEditingDepthPreset(EditingDepth::L2);
+            w.findChild<QAction *>("view_calendar")->trigger();
+            QCOMPARE(w.currentPageId(),QString("calendar"));
+        }
         // Only equipment: resources lands directly on equipment, no crew tab/filter.
         {
             auto path=prepare("route-equipment.pfl",{"equipment"});
@@ -8887,7 +8905,7 @@ T1 E4
             auto *resourceTabs=w.findChild<QTabBar *>("resourceTabs");
             auto *category=w.findChild<QComboBox *>("resourceCategory");
             QVERIFY(tabs && resourceTabs && category);
-            clickTab(tabs,2);
+            clickTab(tabs,3);
             QCOMPARE(w.currentPageId(),QString("resources"));
             QCOMPARE(w.currentSubpageId(),QString("equipment"));
             QCOMPARE(resourceTabs->isTabVisible(0),false);
@@ -8923,7 +8941,7 @@ T1 E4
             auto *resourceTabs=w.findChild<QTabBar *>("resourceTabs");
             auto *category=w.findChild<QComboBox *>("resourceCategory");
             QVERIFY(tabs && resourceTabs && category);
-            clickTab(tabs,2);
+            clickTab(tabs,3);
             QCOMPARE(w.currentPageId(),QString("resources"));
             QCOMPARE(w.currentSubpageId(),QString("calendar"));
             QCOMPARE(resourceTabs->isTabVisible(0),false);
@@ -8940,13 +8958,13 @@ T1 E4
             auto *tabs=w.findChild<QTabWidget *>("contentTabs");
             auto *siteTabs=w.findChild<QTabWidget *>("siteTabs");
             QVERIFY(tabs && siteTabs);
-            clickTab(tabs,5);
+            clickTab(tabs,6);
             QCOMPARE(w.currentPageId(),QString("site"));
             QCOMPARE(w.currentSubpageId(),QString("materials"));
             QCOMPARE(siteTabs->isTabVisible(0),false);
             QCOMPARE(siteTabs->isTabVisible(1),true);
             w.applyEditingDepthPreset(EditingDepth::L4);QTest::qWait(10);
-            clickTab(tabs,5);
+            clickTab(tabs,6);
             QCOMPARE(w.currentSubpageId(),QString("materials"));
             QCOMPARE(siteTabs->isTabVisible(0),false);
         }
@@ -8960,9 +8978,9 @@ T1 E4
             auto *siteTabs=w.findChild<QTabWidget *>("siteTabs");
             auto *resourceTabs=w.findChild<QTabBar *>("resourceTabs");
             QVERIFY(tabs && siteTabs && resourceTabs);
-            QVERIFY(!tabs->isTabVisible(2));
+            QVERIFY(!tabs->isTabVisible(3));
             QCOMPARE(resourceTabs->isTabVisible(0),false);
-            clickTab(tabs,5);
+            clickTab(tabs,6);
             QCOMPARE(w.currentPageId(),QString("site"));
             QCOMPARE(w.currentSubpageId(),QString("actuals"));
             QCOMPARE(siteTabs->isTabVisible(0),true);
@@ -8978,7 +8996,7 @@ T1 E4
             w.resize(1320,820);w.show();QTest::qWait(30);
             auto *tabs=w.findChild<QTabWidget *>("contentTabs");
             w.applyEditingDepthPreset(EditingDepth::L5);QTest::qWait(10);
-            clickTab(tabs,5);
+            clickTab(tabs,6);
             QCOMPARE(w.currentSubpageId(),QString("actuals"));
             w.applyEditingDepthPreset(EditingDepth::L4);QTest::qWait(10);
             QCOMPARE(w.currentPageId(),QString("site"));
@@ -8998,7 +9016,7 @@ T1 E4
             auto *tree=w.findChild<QTreeWidget *>("taskTree");
             auto *action=w.findChild<QAction *>("manageWorkfaceCapacity");
             QVERIFY(tabs && spaceTabs && tree && action);
-            QVERIFY(!tabs->isTabVisible(4));
+            QVERIFY(!tabs->isTabVisible(5));
             QVERIFY(action->isVisible());
             QVERIFY(tree->topLevelItemCount()>0);
             tree->setCurrentItem(tree->topLevelItem(0));
@@ -9009,7 +9027,7 @@ T1 E4
             action->trigger();QTest::qWait(20);
             QCOMPARE(w.currentPageId(),QString("space"));
             QCOMPARE(w.currentSubpageId(),QString("workfaces"));
-            QCOMPARE(tabs->isTabVisible(4),true);
+            QCOMPARE(tabs->isTabVisible(5),true);
             QCOMPARE(spaceTabs->isTabVisible(0),true);
             for(int i=1;i<7;++i)QCOMPARE(spaceTabs->isTabVisible(i),false);
             auto *bar=w.findChild<QWidget *>("temporaryViewBar");
@@ -9023,7 +9041,7 @@ T1 E4
             QCOMPARE(w.currentSubpageId(),QString("tree"));
             QVERIFY(!w.editingDepthTemporaryActive());
             QVERIFY(!bar->isVisible());
-            QCOMPARE(tabs->isTabVisible(4),false);
+            QCOMPARE(tabs->isTabVisible(5),false);
             QCOMPARE(tree->currentItem()->data(0,Qt::UserRole).toInt(),taskId);
             QCOMPARE(moduleKeysForFeatures(w.editingDepthFeatures()),moduleKeysBefore);
             QCOMPARE(w.runtimeCounters().depthPreferenceWrites,writesBefore);
@@ -9567,7 +9585,7 @@ T1 E4
             QCOMPARE(w.currentPageId(),QString("tasks"));
             QCOMPARE(w.currentSubpageId(),QString("tree"));
             QVERIFY(!w.editingDepthTemporaryActive());
-            QCOMPARE(tabs->isTabVisible(2),false);
+            QCOMPARE(tabs->isTabVisible(3),false);
             QVERIFY(tree->currentItem() && tree->currentItem()->text(0)=="T1");
             w.applyEditingDepthPreset(EditingDepth::L0);QTest::qWait(10);
             const auto prefWrites=w.runtimeCounters().depthPreferenceWrites;
@@ -9649,7 +9667,7 @@ T1 E4
             QCOMPARE(w.currentPageId(),QString("tasks"));
             QCOMPARE(w.currentSubpageId(),QString("tree"));
             QVERIFY(!w.editingDepthTemporaryActive());
-            QCOMPARE(tabs->isTabVisible(2),false);
+            QCOMPARE(tabs->isTabVisible(3),false);
             QVERIFY(!w.findChild<QWidget *>("temporaryViewBar")->isVisible());
             QVERIFY(tree->currentItem() && tree->currentItem()->text(0)=="T1");
             QCOMPARE(w.documentBytes(),bytes);
@@ -9737,7 +9755,7 @@ T1 E4
             auto *resourceTabs=w.findChild<QTabBar *>("resourceTabs");
             auto *materialsView=w.findChild<QTreeWidget *>("resourceMaterialsView");
             QVERIFY(tabs && resourceTabs && materialsView);
-            QCOMPARE(tabs->isTabVisible(2),false);
+            QCOMPARE(tabs->isTabVisible(3),false);
             const auto prefWrites=w.runtimeCounters().depthPreferenceWrites;
             const auto rev=w.documentRevision();
             PflWindow::NavigationTarget material;material.kind="material";material.id="M1";
@@ -9745,7 +9763,7 @@ T1 E4
             QCOMPARE(w.currentPageId(),QString("resources"));
             QCOMPARE(w.currentSubpageId(),QString("materials"));
             QVERIFY(w.editingDepthTemporaryActive());
-            QVERIFY(tabs->isTabVisible(2));
+            QVERIFY(tabs->isTabVisible(3));
             QCOMPARE(resourceTabs->isTabVisible(0),false);
             QCOMPARE(resourceTabs->isTabVisible(1),false);
             QCOMPARE(resourceTabs->isTabVisible(2),false);
@@ -9759,7 +9777,7 @@ T1 E4
             QCOMPARE(w.currentPageId(),QString("tasks"));
             QVERIFY(!w.editingDepthTemporaryActive());
             QVERIFY(w.editingDepthIsCustom());
-            QCOMPARE(tabs->isTabVisible(2),false);
+            QCOMPARE(tabs->isTabVisible(3),false);
             QCOMPARE(w.runtimeCounters().depthPreferenceWrites,prefWrites);
             QCOMPARE(w.documentRevision(),rev);
         }
@@ -10177,7 +10195,7 @@ T1 E4
             QCOMPARE(int(w.currentEditingDepth()),0);
             QVERIFY(!w.editingDepthTemporaryActive());
             QVERIFY(!w.editingDepthIsCustom());
-            QCOMPARE(tabs->isTabVisible(2),false);
+            QCOMPARE(tabs->isTabVisible(3),false);
             // Temporary open equipment: lands resources/equipment with no long-term change.
             const auto rev=w.documentRevision();const auto bytes=w.documentBytes();
             ModalSteps temp("more temp open",[&](QDialog *d){
@@ -10201,7 +10219,7 @@ T1 E4
             w.findChild<QToolButton *>("temporaryViewReturn")->click();QTest::qWait(15);
             QCOMPARE(w.currentPageId(),QString("tasks"));
             QVERIFY(!w.editingDepthTemporaryActive());
-            QCOMPARE(tabs->isTabVisible(2),false);
+            QCOMPARE(tabs->isTabVisible(3),false);
             const auto appliesAfterTemp=w.runtimeCounters().depthApplies;
             // Explicit switch commits exactly once.
             ModalSteps sw("more switch",[&](QDialog *d){
@@ -10216,7 +10234,7 @@ T1 E4
             QVERIFY(w.runtimeCounters().depthPreferenceWrites>=writesAfterCancel+1);
             QCOMPARE(slider->appliedValue(),3);
             QVERIFY(w.findChild<QAction *>("editingDepthAction_L3")->isChecked());
-            QCOMPARE(tabs->isTabVisible(2),true);
+            QCOMPARE(tabs->isTabVisible(3),true);
             QVERIFY(!w.editingDepthTemporaryActive());
         }
         // ---- Custom mode: partial/complete items, cancel, temp open, switch, restart restores combo ----
@@ -10451,14 +10469,14 @@ T1 E4
             auto *tree=w.findChild<QTreeWidget *>("taskTree");
             QVERIFY(tabs && tree && tree->topLevelItemCount()>0);
             tree->setCurrentItem(tree->topLevelItem(0));
-            QVERIFY(!tabs->isTabVisible(2));
+            QVERIFY(!tabs->isTabVisible(3));
             const auto writes=w.runtimeCounters().depthPreferenceWrites;
             const auto rev=w.documentRevision();
             PflWindow::NavigationTarget target;target.kind="resource";target.id="E1";
             QVERIFY(w.navigateTo(target));
             QCOMPARE(w.currentPageId(),QString("resources"));
             QCOMPARE(w.currentSubpageId(),QString("equipment"));
-            QVERIFY(tabs->isTabVisible(2));
+            QVERIFY(tabs->isTabVisible(3));
             QVERIFY(w.editingDepthTemporaryActive());
             QVERIFY(!w.editingDepthAppliedFeatures().testFlag(Feature::Equipment));
             QVERIFY(w.editingDepthFeatures().testFlag(Feature::Equipment));
@@ -10473,7 +10491,7 @@ T1 E4
             QVERIFY(!w.editingDepthTemporaryActive());
             QVERIFY(!w.editingDepthAppliedFeatures().testFlag(Feature::Equipment));
             QVERIFY(!w.editingDepthFeatures().testFlag(Feature::Equipment));
-            QVERIFY(!tabs->isTabVisible(2));
+            QVERIFY(!tabs->isTabVisible(3));
             QCOMPARE(int(w.currentEditingDepth()),1);
             // Missing object or read-only history never jumps or leaves temp active.
             PflWindow::NavigationTarget missing;missing.kind="resource";missing.id="E999";
@@ -10614,7 +10632,7 @@ T1 E4
         w.applyEditingDepthPreset(EditingDepth::L1);QTest::qWait(10);
         const auto beforeApplies=w.runtimeCounters().depthApplies;
         const auto beforeWrites=w.runtimeCounters().depthPreferenceWrites;
-        auto visiblePages=[&]{int n=0;for(int i=0;i<8;++i)if(tabs->isTabVisible(i))++n;return n;};
+        auto visiblePages=[&]{int n=0;for(int i=0;i<tabs->count();++i)if(tabs->isTabVisible(i))++n;return n;};
         QCOMPARE(visiblePages(),3);
         commits.clear();solves.clear();
         QTest::mousePress(slider,Qt::LeftButton,Qt::NoModifier,at(1));
@@ -10640,7 +10658,7 @@ T1 E4
         QCOMPARE(w.currentEditingDepth(),EditingDepth::L4);
         QCOMPARE(w.runtimeCounters().depthApplies,beforeApplies+1);
         QCOMPARE(w.runtimeCounters().depthPreferenceWrites,beforeWrites+1);
-        QCOMPARE(visiblePages(),7);
+        QCOMPARE(visiblePages(),8);
         QCOMPARE(solves.count(),0);
         // ---- L5 -> L1: explains that 实绩 etc. will collapse; conditions stay active ----
         w.applyEditingDepthPreset(EditingDepth::L5);QTest::qWait(10);
@@ -11158,14 +11176,14 @@ T1 E4
         auto *tabs=w.findChild<QTabWidget *>("contentTabs");
         auto *pin=w.findChild<QAction *>("editingDepthSourcePin");
         QVERIFY(tabs && pin && pin->isCheckable());
-        QCOMPARE(tabs->isTabVisible(7),false);
+        QCOMPARE(tabs->isTabVisible(8),false);
         pin->trigger();QTest::qWait(10);
         QVERIFY(pin->isChecked());
-        QCOMPARE(tabs->isTabVisible(7),true);
+        QCOMPARE(tabs->isTabVisible(8),true);
         w.findChild<QAction *>("view_tasks")->trigger();QTest::qWait(10);
-        QCOMPARE(tabs->isTabVisible(7),true); // pinned stays available
+        QCOMPARE(tabs->isTabVisible(8),true); // pinned stays available
         pin->trigger();QTest::qWait(10);
-        QCOMPARE(tabs->isTabVisible(7),false);
+        QCOMPARE(tabs->isTabVisible(8),false);
         QCOMPARE(w.currentEditingDepth(),EditingDepth::L0);
     }
 
@@ -11408,7 +11426,7 @@ T1 E4
                 QVERIFY2(d->objectName()=="calendarDialog",qPrintable(d->objectName()));
                 auto *month=d->findChild<QCalendarWidget *>();
                 QVERIFY(month);
-                month->setSelectedDate(QDate(2026,12,5));
+                QCOMPARE(month->selectedDate(),QDate(2026,12,5));
                 QPushButton *add=nullptr;
                 for(auto *b:d->findChildren<QPushButton *>())
                     if(b->text().startsWith(QStringLiteral("加入日期"))){add=b;break;}
@@ -11424,6 +11442,12 @@ T1 E4
                 d->accept();
             });
             w.findChild<QAction *>("projectCalendar")->trigger();
+            QCOMPARE(w.currentPageId(),QString("calendar"));
+            auto *month=w.findChild<QCalendarWidget *>("projectMonth");
+            QVERIFY(month);
+            month->setSelectedDate(QDate(2026,12,5));
+            w.findChild<QPushButton *>("editProjectDate")->click();
+            QVERIFY(!month->dateTextFormat(QDate(2026,12,5)).isEmpty());
             watchdog.stop();
             if(QTest::currentTestFailed())return;
         }
@@ -11958,7 +11982,7 @@ T1 E4
             auto *tabs=w.findChild<QTabWidget *>("contentTabs");
             auto *siteTabs=w.findChild<QTabWidget *>("siteTabs");
             QVERIFY(tabs && siteTabs);
-            QVERIFY(tabs->isTabVisible(5));
+            QVERIFY(tabs->isTabVisible(6));
             w.findChild<QAction *>("view_site")->trigger();QTest::qWait(10);
             QCOMPARE(w.currentPageId(),QString("site"));
             QCOMPARE(w.currentSubpageId(),QString("actuals"));
@@ -11969,7 +11993,7 @@ T1 E4
             w.applyEditingDepthPreset(EditingDepth::L0);QTest::qWait(10);
             QVERIFY(!w.editingDepthIsCustom());
             QCOMPARE(int(w.currentEditingDepth()),0);
-            QVERIFY(!tabs->isTabVisible(5));
+            QVERIFY(!tabs->isTabVisible(6));
             bool retained=false;
             ModalSteps inspect("custom actual-only retained",[&](QDialog *d){
                 auto *actual=d->findChild<QCheckBox *>("module_actualProgress");
@@ -12013,7 +12037,7 @@ T1 E4
             QVERIFY2(viewSource->isVisible() && viewSource->isEnabled(),qPrintable(QString::number(level)));
             viewSource->trigger();QTest::qWait(10);
             QCOMPARE(w.currentPageId(),QString("source"));
-            QVERIFY(tabs->isTabVisible(7));
+            QVERIFY(tabs->isTabVisible(8));
             w.findChild<QAction *>("view_tasks")->trigger();QTest::qWait(10);
             QCOMPARE(w.currentPageId(),QString("tasks"));
             // Compare entry stays visible/enabled and opens the file picker at every depth.

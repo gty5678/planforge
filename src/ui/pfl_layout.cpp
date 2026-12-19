@@ -512,7 +512,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     group(legacyBusiness,{{"任务依赖关系","DEPENDENCIES"}});
 
     settings->addAction("项目基本信息",this,[=,this]{run([this]{projectSettings(this,doc);});})->setObjectName("projectSettings");
-    settings->addAction("项目日历",this,[=,this]{run([this]{calendarEditor(this,doc);});})->setObjectName("projectCalendar");
+    settings->addAction("项目日历",this,[this]{navigate("calendar","month");})->setObjectName("projectCalendar");
     auto *scheduleSettings=history->addAction("排程设置",this,[=,this]{
         run([this]{projectSettings(this,doc,SettingsPage::Schedule);});
     });
@@ -794,7 +794,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     registerDerivedMenu(legacySite);
 
     setupResources(resourceBar);
-    // Build the eight work areas.
+    // Build the work areas.
     tasksPage=buildTasksWorkspace();
     tabs->addTab(tasksPage,"任务");
     outerPages.insert("tasks",tasksPage);
@@ -806,6 +806,13 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     chartsPage=buildChartsWorkspace();
     tabs->addTab(chartsPage,"进度图");
     outerPages.insert("charts",chartsPage);
+
+    auto *calendarPage=buildCalendarWorkspace([this,run](QDate date){
+        run([this,date]{projectSettings(this,doc,SettingsPage::Calendar,date);});
+    });
+    tabs->addTab(calendarPage,"日历");
+    outerPages.insert("calendar",calendarPage);
+    addRoute("calendar","month",calendarPage);
 
     resourcesPage=buildResourcesWorkspace();
     tabs->addTab(resourcesPage,"资源");
@@ -837,9 +844,10 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     auto addView=[&](QMenu *menu,QString title,QString page,QString subpage){
         return menu->addAction(title,this,[this,page,subpage]{navigate(page,subpage);});
     };
-    // View menu switches all eight work areas. Subpages remain reachable inside each work area.
+    // View menu switches all work areas. Subpages remain reachable inside each work area.
     addView(viewMenu,"任务","tasks","tree")->setObjectName("view_tasks");
     addView(viewMenu,"进度图","charts","gantt")->setObjectName("view_charts");
+    addView(viewMenu,"日历","calendar","month")->setObjectName("view_calendar");
     addView(viewMenu,"资源","resources","")->setObjectName("view_resources");
     addView(viewMenu,"工序库","catalog","")->setObjectName("view_catalog");
     addView(viewMenu,"空间与路径","space","")->setObjectName("view_space");
@@ -981,7 +989,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             "独立估算按每有效小时保存综合产量，工日按 8 小时换算。转固定默认采用当前估算，可恢复本次手填值。资源设置和日历独立提交，取消绑定仍保留。\n\n"
             "普通细化可按行填写名称、时长和单位，勾选资源后调整顺序。汇总修改只影响本项，均分工期或同步班组、设备需勾选并预览。\n\n"
             "应用任务修改或单独新增资源后，请查看“排程结果”。显示已过期时，请重新计算。任务摘要随当前勾选更新，新增设备后还需勾选才能绑定。\n\n"
-            "先打开或新建工程。主窗口注册八个工作区：任务、进度图（横道图/双代号/单代号内部切换）、资源（班组/设备/资源日历/工作区间/材料）、工序库、空间与路径、现场、分析（含只读结果历史）和 PFL 源码；高级工程记录在“工具 → 高级工程记录”。\n\n"
+            "先打开或新建工程。主窗口注册九个工作区：任务、进度图（横道图/双代号/单代号内部切换）、日历（L2 起显示）、资源（班组/设备/资源日历/工作区间/材料）、工序库、空间与路径、现场、分析（含只读结果历史）和 PFL 源码；高级工程记录在“工具 → 高级工程记录”。\n\n"
             "工具栏“编辑深度”六档滑条默认 L1 逻辑计划：L0 基础计划（任务、甘特图、基础分析）、L1 逻辑计划（前后置、网络图）、L2 时间计划（项目日历、时间条件）、L3 资源计划（资源、工序库、班组生产率、按需“管理作业面容量”）、L4 现场计划（空间与路径、现场材料与到货）、L5 动态计划（实际进度与实耗）。切换只改变普通界面入口的显示，不修改 PFL、不重置缩放或任务树展开；已设置的条件仍全部参与排程，隐藏字段保留原值。PFL 源码、诊断、控制链、历史只读证据、方案比较和已有结果解释在任何档位都可达；PFL 源码可在“视图 → 编辑深度”固定。主标签、菜单与回落使用同一路由，保留当前合法子页；定位隐藏对象时显示“临时展开 · 返回原视图”，只临时打开所需页面/字段，不写入偏好，返回后恢复原页、对象和焦点。滑条拖动只预览并按起点与目标列出新增/收起模块组，说明收起只隐藏入口、已设置条件仍生效；松开一次应用，Esc、失活、失去抓取或切换工程取消；悬停刻度显示用途与新增能力；“自定义…”可按模块勾选并单独记忆，隐藏动作按模块与业务前提门控。“更多设置…”列出缺失模块用途、起始预设，可“仅本次打开”临时展开或“切换至 Lx”一次切档，全部开放时显示空状态。任务表单顶部摘要区分已绑定、已定义未绑定与已设置，仅当前有效结果说明限制原因，无待排或冲突时显示“本次无待排或冲突”；摘要项可用鼠标或键盘定位，隐藏字段在原表单临时展开并聚焦，跨工作区保留草稿并返回原焦点，校验失败会显示并聚焦目标字段。\n\n"
             "任务表右侧“任务树层级”只控制任务树展开深度，与“编辑深度”相互独立。低档隐藏的高级字段仍保留在工程中，改任务名称不会影响它们。\n\n"
             "任务表默认显示"+names.join("、")+"。点击表头排序，编号按事件、任务分组后按数字排序。列设置可显示计划顺序，恢复默认会重置顺序、可见性和宽度。工期按工日（480 分钟）/自然日（1440 分钟）/小时/分钟显示；工程量模式读取领域公式，汇总、未记录和未计算不推断。\n\n"
@@ -1070,6 +1078,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         else mask=Feature::MaterialSupply|Feature::SpaceState|Feature::ActualProgress|Feature::ActualConsumption|Feature::PhaseOccupancy;
         registerActionGate(findChild<QAction *>(key),mask,true,true);
     }
+    registerActionGate(findChild<QAction *>("view_calendar"),Feature::Calendar,true,true);
     registerActionGate(findChild<QAction *>("projectCalendar"),Feature::Calendar,true,true);
     registerActionGate(recordActions.value("TRADES"),Feature::Crew,true,true);
     registerActionGate(findChild<QAction *>("siteProgressSettings"),Feature::ActualProgress,true,true);

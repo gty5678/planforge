@@ -415,6 +415,7 @@ void forms::calendarDialog(QWidget *parent,ProjectDocument &doc,QString resource
     updateCurrent();
     updateSummary();
     if(focusDate.isValid()){
+        if(regular)tabs->setCurrentWidget(scroll);
         month->setSelectedDate(focusDate);
         for(int i=0;i<modified->count();++i)if(modified->item(i)->text()==focusDate.toString(Qt::ISODate)){
             modified->setCurrentRow(i);modified->scrollToItem(modified->item(i));break;
