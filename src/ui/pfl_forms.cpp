@@ -226,12 +226,22 @@ bool confirmExecution(QWidget *parent,const ProjectDocument &doc,const ProjectDo
     confirm.setDefaultButton(QMessageBox::Cancel);
     return confirm.exec()==QMessageBox::Ok;
 }
-bool submitRecords(QWidget *parent,ProjectDocument &doc,quint64 rev,QVector<Change> changes){
+bool submitRecords(QWidget *parent,ProjectDocument &doc,quint64 rev,QVector<Change> changes,bool *retryable){
+    auto result=[retryable](bool ok,bool canRetry){
+        if(retryable)*retryable=!ok && canRetry;
+        return ok;
+    };
+    const auto stale=[&]{return doc.changedOnDisk() || doc.revision()!=rev;};
     const bool actual=std::any_of(changes.cbegin(),changes.cend(),[](const Change &c){
         const auto &s=(c.after?c.after:c.before)->at.section;
         return s=="ACTUALS" || s=="ACTUAL_WORK" || s=="ACTUAL_OCCUPANCY";
     });
-    if(!actual)return checked(parent,doc.applyChanges(rev,changes));
+    if(!actual){
+        const auto errors=doc.applyChanges(rev,changes);
+        if(errors.isEmpty())return result(true,false);
+        const bool ok=checked(parent,errors);
+        return result(ok,!stale());
+    }
     auto draft=doc.candidate();
     if(!doc.snapshot()->options.statusDate.isValid()){
         Form f(parent,"确认工程数据日期");
@@ -239,21 +249,28 @@ bool submitRecords(QWidget *parent,ProjectDocument &doc,quint64 rev,QVector<Chan
         auto *date=new QDateEdit(doc.snapshot()->model.projectStart.date());
         date->setCalendarPopup(true);date->setDisplayFormat("yyyy-MM-dd");
         f.row("当日首班开始为界，休息日不顺移",date);
-        if(!f.submit())return false;
+        if(!f.submit())return result(false,true);
         Record r;r.at.section="PROJECT";put(r,"data_date",date->date().toString(Qt::ISODate));
         changes.append(Change{{},r});
     }
-    if(doc.revision()!=rev || doc.changedOnDisk()){
+    if(stale()){
         QMessageBox::warning(parent,"提交已取消","工程已变化，请重新核对。");
-        return false;
+        return result(false,false);
     }
-    if(!checked(parent,draft.applyChanges(rev,changes)))return false;
-    if(!confirmExecution(parent,doc,draft))return false;
-    if(doc.changedOnDisk() || rev!=doc.revision()){
+    const auto draftErrors=draft.applyChanges(rev,changes);
+    if(!draftErrors.isEmpty()){
+        checked(parent,draftErrors);
+        return result(false,!stale());
+    }
+    if(!confirmExecution(parent,doc,draft))return result(false,true);
+    if(stale()){
         QMessageBox::warning(parent,"提交已取消","工程已变化，请重新核对。");
-        return false;
+        return result(false,false);
     }
-    return checked(parent,doc.commitCandidate(rev,draft,"施工实绩"));
+    const auto commitErrors=doc.commitCandidate(rev,draft,"施工实绩");
+    if(commitErrors.isEmpty())return result(true,false);
+    checked(parent,commitErrors);
+    return result(false,!stale());
 }
 // A displayed date is only a suggestion until the user checks “记录”.
 static void actualTimeRules(Form &form,QDateTime boundary={}){
@@ -273,7 +290,11 @@ static void actualTimeRules(Form &form,QDateTime boundary={}){
     auto *completedEdit=form.findChild<QLineEdit *>("completed");
     auto *remainingEdit=form.findChild<QLineEdit *>("remaining_minutes");
     auto *crewBox=form.findChild<QComboBox *>("crew");
-    auto refreshVisibility=[&form,status,start,finish,resume,time,begin,end,resumeEdit,completedEdit,remainingEdit,crewBox]{
+    auto hasCrew=[crewBox]{
+        return crewBox && (!crewBox->currentData().toString().trimmed().isEmpty() ||
+            (!crewBox->currentText().trimmed().isEmpty() && crewBox->currentText().trimmed()!=QStringLiteral("—")));
+    };
+    auto refreshVisibility=[&form,status,start,finish,resume,time,completedEdit,remainingEdit]{
         if(time){
             form.setRowVisible(time,true);
             return;
@@ -289,7 +310,6 @@ static void actualTimeRules(Form &form,QDateTime boundary={}){
         if(resume)form.setRowVisible(resume,state=="suspended"||resume->isChecked());
         if(completedEdit)form.setRowVisible(completedEdit,activeState||completed||!completedEdit->text().trimmed().isEmpty());
         if(remainingEdit)form.setRowVisible(remainingEdit,activeState||!remainingEdit->text().trimmed().isEmpty());
-        if(crewBox)form.setRowVisible(crewBox,activeState||completed||!crewBox->currentData().toString().isEmpty());
     };
     auto update=[=,&form]{
         QString error;
@@ -300,6 +320,7 @@ static void actualTimeRules(Form &form,QDateTime boundary={}){
             const auto state=status?status->currentData().toString():QString();
             const bool completed=state=="completed";
             const bool activeState=state=="in_progress"||state=="suspended";
+            const bool started=!status || activeState || completed;
             const bool requireStart=!status || completed || activeState;
             const bool requireFinish=!status || completed;
             auto configure=[](QCheckBox *box,bool allowed,bool required){
@@ -309,30 +330,58 @@ static void actualTimeRules(Form &form,QDateTime boundary={}){
             configure(start,requireStart || state=="cancelled",requireStart);
             configure(finish,requireFinish,requireFinish);
             if(resume)configure(resume,state=="suspended",false);
-            QStringList incompatible;
-            if(!requireStart && state!="cancelled" && start->isChecked())incompatible<<"实际开始";
-            if(!requireFinish && finish->isChecked())incompatible<<"实际结束";
-            if(resume && state!="suspended" && resume->isChecked())incompatible<<"复工时刻";
-            if(!incompatible.isEmpty())error="当前状态不允许以下记录，请核实后手动取消勾选或恢复状态："+incompatible.join("、");
-            else if(requireStart && !start->isChecked())error="请记录实际开始时间。";
-            else if(requireFinish && !finish->isChecked())error="请记录实际结束时间。";
-            else if(requireFinish && end->dateTime()<begin->dateTime())error="实际结束不能早于实际开始。";
-            else if(resume && state=="suspended" && resume->isChecked() && resumeEdit && resumeEdit->dateTime()<begin->dateTime())
+            const bool hasStartRecord=start && start->isChecked();
+            const bool hasFinishRecord=finish && finish->isChecked();
+            const bool hasResumeRecord=resume && resume->isChecked();
+            const bool hasCompleted=completedEdit && !completedEdit->text().trimmed().isEmpty();
+            const bool hasRemaining=remainingEdit && !remainingEdit->text().trimmed().isEmpty();
+            const bool crewPresent=hasCrew();
+            QStringList conflicts;
+            if(state=="unknown"||state=="not_started"){
+                if(hasStartRecord)conflicts<<"实际开始";
+                if(hasFinishRecord)conflicts<<"实际结束";
+                if(hasResumeRecord)conflicts<<"复工时刻";
+                if(hasRemaining)conflicts<<"人工剩余分钟";
+                if(hasCompleted)conflicts<<"完成量";
+                if(crewPresent)conflicts<<"实际班组";
+            }else if(state=="in_progress"){
+                if(hasFinishRecord)conflicts<<"实际结束";
+                if(hasResumeRecord)conflicts<<"复工时刻";
+                if(!hasStartRecord)conflicts<<"实际开始(缺少必填记录)";
+            }else if(state=="suspended"){
+                if(hasFinishRecord)conflicts<<"实际结束";
+                if(!hasStartRecord)conflicts<<"实际开始(缺少必填记录)";
+            }else if(state=="completed"){
+                if(hasResumeRecord)conflicts<<"复工时刻";
+                if(hasRemaining)conflicts<<"人工剩余分钟";
+                if(!hasStartRecord)conflicts<<"实际开始(缺少必填记录)";
+            }else if(state=="cancelled"){
+                if(hasFinishRecord)conflicts<<"实际结束";
+                if(hasResumeRecord)conflicts<<"复工时刻";
+                if(hasRemaining)conflicts<<"人工剩余分钟";
+            }
+            if(started&&!hasStartRecord)error="请记录实际开始时间。";
+            else if(requireFinish&&!hasFinishRecord)error="请记录实际结束时间。";
+            else if(requireFinish&&end&&begin&&end->dateTime()<begin->dateTime())error="实际结束不能早于实际开始。";
+            else if(resume&&state=="suspended"&&hasResumeRecord&&resumeEdit&&begin&&resumeEdit->dateTime()<begin->dateTime())
                 error="预计复工不能早于实际开始。";
-            else if(boundary.isValid() && ((start->isChecked()&&begin->dateTime()>boundary)||(finish->isChecked()&&end->dateTime()>boundary)))
-                error="实绩晚于基准时刻。";
+            else if(boundary.isValid()&&((hasStartRecord&&begin&&begin->dateTime()>boundary)||
+                                        (hasFinishRecord&&end&&end->dateTime()>boundary)))
+                error=QStringLiteral("实绩晚于数据日期基准 %1。").arg(boundary.toString("yyyy-MM-dd HH:mm"));
+            else if(!conflicts.isEmpty())
+                error="当前状态不允许以下记录，请取消勾选或恢复原状态："+conflicts.join("、");
             else if(remainingEdit){
                 const auto text=remainingEdit->text().trimmed();
                 if(!text.isEmpty()){
                     bool okInt=false;const int v=text.toInt(&okInt);
-                    if(!okInt||v<=0)error="人工剩余分钟仅在施或暂停时可填大于 0 的整数。";
-                    else if(!activeState)error="人工剩余分钟仅在施或暂停时可填。";
+                    if(!okInt||v<=0)error="人工剩余分钟须为大于 0 的整数。";
                 }
             }
             if(error.isEmpty()&&completedEdit && !completedEdit->text().trimmed().isEmpty()){
                 bool okNum=false;QLocale::c().toDouble(completedEdit->text().trimmed(),&okNum);
                 if(!okNum)error="完成量须为空或有效数字。";
             }
+            if(crewBox)form.setRowVisible(crewBox,activeState||completed||crewPresent);
         }
         refreshVisibility();
         hint->setText(error);
@@ -502,14 +551,16 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
         f.setApplicable(isWorkface,[currentType]{return currentType()=="access";});
         QList<QWidget *> optionalRows{availableFrom,availableUntil,activation,deactivation,isWorkface};
         for(auto *w:optionalRows)f.setRowVisible(w,false);
-        auto refreshOptional=[&f,optionalRows,more,availableFrom,availableUntil,activation,deactivation,isWorkface,optionsSummary]{
-            for(auto *w:optionalRows)f.setRowVisible(w,more->isChecked());
+        auto refreshOptional=[&f,optionalRows,more,availableFrom,availableUntil,activation,deactivation,isWorkface,optionsSummary,currentType]{
+            const bool access=currentType()=="access";
+            for(auto *w:optionalRows)
+                f.setRowVisible(w,more->isChecked() && (w!=isWorkface || access));
             QStringList parts;
             if(!availableFrom->text().trimmed().isEmpty())parts<<"启用日期 "+availableFrom->text().trimmed();
             if(!availableUntil->text().trimmed().isEmpty())parts<<"停用日期 "+availableUntil->text().trimmed();
             if(activation->currentIndex()>0)parts<<"启用事件 "+activation->currentText();
             if(deactivation->currentIndex()>0)parts<<"停用事件 "+deactivation->currentText();
-            if(isWorkface->isChecked())parts<<"兼作作业面";
+            if(access && isWorkface->isChecked())parts<<"兼作作业面";
             optionsSummary->setText(parts.join("；"));
             optionsSummary->setVisible(!more->isChecked() && !parts.isEmpty());
         };
@@ -519,11 +570,12 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
         QObject::connect(isWorkface,&QCheckBox::toggled,&f,refreshOptional);
         QObject::connect(availableFrom,&QLineEdit::textChanged,&f,refreshOptional);
         QObject::connect(availableUntil,&QLineEdit::textChanged,&f,refreshOptional);
-        auto refreshType=[&f,skills,crewDemand,isWorkface,currentType]{
+        auto refreshType=[&f,skills,crewDemand,isWorkface,currentType,refreshOptional]{
             const QString type=currentType();
             f.setRowVisible(skills,type=="crew");
             f.setRowVisible(crewDemand,type=="crew");
-            f.setRowVisible(isWorkface,type=="access");
+            if(type!="access")f.setRowVisible(isWorkface,false);
+            refreshOptional();
         };
         if(typeBox)QObject::connect(typeBox,&QComboBox::currentIndexChanged,&f,
             [&f,original,currentType,skills,parent,refreshType,refreshOptional]{
@@ -654,15 +706,59 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
                 auto *occupancy=f.findChild<QComboBox *>("occupancy");
                 auto *phase=f.line(r,"phase_minutes","阶段分钟");
                 auto *release=ref("release","释放事件","EVENTS");
+                const auto initialMode=occupancy->currentData().toString();
+                auto currentMode=std::make_shared<QString>(initialMode);
+                auto startDraft=std::make_shared<QString>();
+                auto finishDraft=std::make_shared<QString>();
+                auto releaseDraft=std::make_shared<QString>();
+                if(initialMode=="start")*startDraft=value(r,"phase_minutes");
+                else if(initialMode=="finish")*finishDraft=value(r,"phase_minutes");
+                else if(initialMode=="until_release")*releaseDraft=value(r,"release");
+                auto storeMode=[currentMode,startDraft,finishDraft,releaseDraft,phase,release](const QString &mode){
+                    if(mode=="start")*startDraft=phase->text();
+                    else if(mode=="finish")*finishDraft=phase->text();
+                    else if(mode=="until_release"){
+                        const int i=release->findText(release->currentText());
+                        *releaseDraft=i>=0?release->itemData(i).toString():release->currentText().trimmed();
+                    }
+                };
+                auto loadMode=[startDraft,finishDraft,releaseDraft,phase,release](const QString &mode){
+                    if(mode=="start"||mode=="finish"){
+                        QSignalBlocker block(phase);
+                        phase->setText(mode=="start"?*startDraft:*finishDraft);
+                        phase->setModified(false);
+                    }
+                    if(mode=="until_release"){
+                        QSignalBlocker block(release);
+                        const QString desired=*releaseDraft;
+                        if(desired.isEmpty())release->setCurrentIndex(0);
+                        else{
+                            int index=release->findData(desired);
+                            if(index<0){
+                                release->addItem(desired+QStringLiteral("（事件已失效）"),desired);
+                                index=release->findData(desired);
+                            }
+                            release->setCurrentIndex(index);
+                        }
+                    }
+                };
                 auto phaseActive=[occupancy]{const auto m=occupancy->currentData().toString();return m=="start"||m=="finish";};
                 auto releaseActive=[occupancy]{return occupancy->currentData().toString()=="until_release";};
                 f.setApplicable(phase,phaseActive);
                 f.setApplicable(release,releaseActive);
-                auto sync=[&f,occupancy,phase,phaseActive,release,releaseActive]{
+                auto sync=[&f,phase,phaseActive,release,releaseActive]{
                     f.setRowVisible(phase,phaseActive());
                     f.setRowVisible(release,releaseActive());
                 };
-                QObject::connect(occupancy,&QComboBox::currentIndexChanged,&f,sync);
+                QObject::connect(occupancy,&QComboBox::currentIndexChanged,&f,
+                    [occupancy,currentMode,storeMode,loadMode,sync]{
+                        const auto previous=*currentMode;
+                        storeMode(previous);
+                        const auto next=occupancy->currentData().toString();
+                        *currentMode=next;
+                        loadMode(next);
+                        sync();
+                    });
                 sync();
                 f.addCollector([&r,occupancy]{
                     const auto mode=occupancy->currentData().toString();
@@ -849,10 +945,11 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
     // Every submit starts from the record captured at the beginning of this edit
     // window; failed candidates never become the next baseline.
     const Record seed=r;
-    f.prepareCandidate=[&]{r=seed;};
+    const Record accessSeed=access;
+    f.prepareCandidate=[&]{r=seed;access=accessSeed;};
     while(f.submit()){
         if(!locked.isEmpty() && (value(r,locked)!=owner || rev!=doc.revision())){
-            QMessageBox::warning(parent,"任务范围已变化","未提交，请重新选择任务。");
+            QMessageBox::warning(parent,"任务范围已变化","任务范围或工程版本已变化，未提交，请重新选择任务。");
             return;
         }
         if(!original){
@@ -881,7 +978,7 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
                     QMessageBox::Yes|QMessageBox::Cancel,parent);
                 box.setObjectName("requirementImpact");
                 box.setDefaultButton(QMessageBox::Cancel);
-                if(box.exec()!=QMessageBox::Yes)return;
+                if(box.exec()!=QMessageBox::Yes)continue;
             }
         }
         if(section=="DELIVERIES"){
@@ -907,6 +1004,28 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
                 if(!choice.submit() || options->currentIndex()<0)return;
                 if(options->currentIndex()>0)target=matches.at(options->currentIndex()-1);
             }
+            if(original && value(*original,"status")=="received" && value(r,"status")!="received"){
+                QStringList removed;
+                const QString oldTime=value(*original,"time");
+                if(!oldTime.isEmpty() && value(r,"time")!=oldTime)
+                    removed<<QStringLiteral("time=%1%2").arg(oldTime,value(r,"time").isEmpty()?QString():QStringLiteral(" → ")+value(r,"time"));
+                const QString oldSource=value(*original,"source");
+                if(!oldSource.isEmpty() && value(r,"source")!=oldSource)
+                    removed<<QStringLiteral("source=%1%2").arg(oldSource,value(r,"source").isEmpty()?QString():QStringLiteral(" → ")+value(r,"source"));
+                for(const auto &key:original->fields.keys())
+                    if(!r.fields.contains(key) && key!="time" && key!="source" && key!="status" && !key.startsWith("@"))
+                        removed<<QStringLiteral("%1=%2").arg(key,value(*original,key));
+                const auto oldStatus=value(*original,"status");
+                const auto newStatus=value(r,"status");
+                QMessageBox box(QMessageBox::Warning,"变更已实收历史",
+                    QString("该到货记录原状态为「%1」，实收时刻 %2。\n保存后将改为「%3」，不再作为已实收历史保留。\n将移除或覆盖字段：%4\n影响：该批次的已到货数量与材料可用性会按新状态重新计算。\n确认纠错并保存？取消将返回表单并保留当前草稿。")
+                        .arg(displayValue(oldStatus),oldTime.isEmpty()?QStringLiteral("（未记录）"):oldTime,
+                             displayValue(newStatus),removed.isEmpty()?QStringLiteral("状态字段"):removed.join("、")),
+                    QMessageBox::Yes|QMessageBox::Cancel,parent);
+                box.setObjectName("receivedHistoryImpact");
+                box.setDefaultButton(QMessageBox::Cancel);
+                if(box.exec()!=QMessageBox::Yes)continue;
+            }
             if(value(r,"status")=="received"){
                 QMessageBox box(QMessageBox::Question,"核对实收",
                     QString("%1 %2 · 实收 %3 %4，时刻 %5\n来源 %6。保留所有 FS 后继 %7。\n%8")
@@ -930,8 +1049,9 @@ void editBusiness(QWidget *parent,ProjectDocument &doc,QString section,std::opti
         }
         if(batch){*batch+=changes;return;}
         if(section=="ACTUALS" || section=="ACTUAL_WORK" || section=="ACTUAL_OCCUPANCY"){
-            submitRecords(parent,doc,rev,changes);
-            return;
+            bool retryable=false;
+            if(submitRecords(parent,doc,rev,changes,&retryable) || !retryable)return;
+            continue;
         }
         if(checked(parent,doc.applyChanges(rev,changes)) || rev!=doc.revision())break;
     }

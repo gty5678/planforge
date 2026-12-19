@@ -117,6 +117,7 @@ private:
     QWidget *durationPanel_=nullptr;
     int previousCalendar_=-1;
     bool lastQuantityMode_=false;
+    bool productionApplyFailed_=false;
     int savedDurationMinutes_=0;
     QTime dayStart_;
     QSpinBox *priority_;
@@ -217,6 +218,7 @@ private:
     QLabel *actualWorkSummary_=nullptr,*actualOccupancySummary_=nullptr,*actualValidationNotice_=nullptr;
     QPushButton *addActualWorkButton_=nullptr,*removeActualWorkButton_=nullptr;
     QPushButton *addActualOccupancyButton_=nullptr,*editActualOccupancyButton_=nullptr,*removeActualOccupancyButton_=nullptr;
+    bool actualWorkExpanded_=false,actualOccupancyExpanded_=false;
     QPushButton *actualRestoreStatusButton_=nullptr;
     bool actualValid_=true;
     void refreshActualState();
@@ -254,6 +256,7 @@ private:
     void revealTemporaryRow(QFormLayout *form,QWidget *row);
     void selectTreeLike(QTreeWidget *tree,const QString &key);
     void revealTemporaryTab(int index);
+    bool productionRowBusinessAllowed(QWidget *row) const;
     bool temporaryRowBusinessAllowed(QWidget *row) const;
     bool temporaryTabBusinessAllowed(int index) const;
     bool hasSelectedAccess() const;

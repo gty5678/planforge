@@ -254,7 +254,7 @@ inline bool confirmDisable(QWidget *parent,const ProjectDocument &doc,const QStr
 }
 void removeTemplate(QDialog &,ProjectDocument &,const Record &);
 bool confirmExecution(QWidget *,const ProjectDocument &,const ProjectDocument &);
-bool submitRecords(QWidget *,ProjectDocument &,quint64,QVector<Change>);
+bool submitRecords(QWidget *,ProjectDocument &,quint64,QVector<Change>,bool *retryable=nullptr);
 void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr,QString owner={},bool incoming=false,bool readOnly=false,bool receive=false,const BusinessContext &context={});
 void batchSite(QWidget *,ProjectDocument &,QString);
 void shareEquipment(QWidget *,ProjectDocument &,int,Features features=presetFeatures(EditingDepth::L5));
