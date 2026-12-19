@@ -105,6 +105,15 @@ QString defaultSubpage(const QString &page, Features features);
 // Returns an empty string when the workspace itself is hidden.
 QString resolveSubpage(const QString &page, const QString &preferred, Features features,
                        const QStringList &remembered = {});
+// Preview-only difference between the confirmed long-term feature set and a
+// target preset. Groups use user-facing module names (时间/资源/现场/实绩/逻辑).
+struct EditingDepthChanges {
+    QStringList addedGroups, removedGroups;
+    QStringList addedModules, removedModules;
+    bool isEmpty() const { return addedModules.isEmpty() && removedModules.isEmpty(); }
+};
+EditingDepthChanges editingDepthChanges(Features from, Features to);
+QString editingDepthModuleGroup(const QString &moduleKey);
 QString columnFeatureKey(int logicalColumn); // empty when always visible
 bool columnVisible(int logicalColumn, Features features);
 bool needsSourceFeature(const QString &section);

@@ -1,5 +1,6 @@
 #pragma once
 #include "pfl_forms.h"
+#include "editing_depth.h"
 #include <QCalendarWidget>
 #include <QCheckBox>
 #include <QTextCharFormat>
@@ -29,7 +30,7 @@ namespace pf::ui {
 using namespace text;
 namespace forms {
 using Change=ProjectDocument::Change;
-void calendarDialog(QWidget *,ProjectDocument &,QString,QWidget *,std::function<bool(QVector<Change> &)>);
+void calendarDialog(QWidget *,ProjectDocument &,QString,QWidget *,std::function<bool(QVector<Change> &)>,QDate focusDate=QDate());
 inline bool checked(QWidget *parent,const QVector<Diagnostic> &errors){
     if(errors.empty())return true;
     QMessageBox::warning(parent,"无法提交",errors.first().message);
@@ -216,8 +217,8 @@ bool confirmExecution(QWidget *,const ProjectDocument &,const ProjectDocument &)
 bool submitRecords(QWidget *,ProjectDocument &,quint64,QVector<Change>);
 void editBusiness(QWidget *,ProjectDocument &,QString,std::optional<Record>,QVector<Change> *batch=nullptr,QString owner={},bool incoming=false,bool readOnly=false,bool receive=false);
 void batchSite(QWidget *,ProjectDocument &,QString);
-void shareEquipment(QWidget *,ProjectDocument &,int);
-void refineTask(QWidget *,ProjectDocument &,int);
+void shareEquipment(QWidget *,ProjectDocument &,int,Features features=presetFeatures(EditingDepth::L5));
+void refineTask(QWidget *,ProjectDocument &,int,Features features=presetFeatures(EditingDepth::L5));
 void orderedLinks(QWidget *,ProjectDocument &,const QVector<int> &,bool);
 void batchLinks(QWidget *,ProjectDocument &,bool);
 void sequenceDialog(QWidget *,ProjectDocument &);

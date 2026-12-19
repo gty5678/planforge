@@ -426,6 +426,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     bar->insertActions(bar->actions().first(),{sibling,child,edit,remove});
 
     auto *relations=history->addMenu("任务关系");
+    QAction *serialAction=nullptr,*unlinkSerialAction=nullptr;
     for(bool unlink:{false,true}){
         auto *action=relations->addAction(unlink?"取消串联":"按顺序串联",this,[this,run,unlink]{
             if(activePage!="tasks"){statusBar()->showMessage("请先切换到任务表",4000);return;}
@@ -440,12 +441,18 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
                 forms::orderedLinks(this,doc,visible,unlink);
             },true);
         });
+        if(unlink){unlinkSerialAction=action;action->setObjectName("unlinkSerial");}
+        else {serialAction=action;action->setObjectName("serialTasks");}
         bar->addAction(action);
     }
-    for(bool reverse:{false,true})
-        relations->addAction(reverse?"并行组 → 共同后继":"共同前置 → 并行组",this,[this,run,reverse]{
+    QList<QAction *> parallelActions;
+    for(bool reverse:{false,true}){
+        auto *action=relations->addAction(reverse?"并行组 → 共同后继":"共同前置 → 并行组",this,[this,run,reverse]{
             run([&]{forms::batchLinks(this,doc,reverse);});
         });
+        action->setObjectName(reverse?"parallelSuccessor":"parallelPredecessor");
+        parallelActions<<action;
+    }
 
     // Legacy/advanced record actions are kept under Tools for CRUD and source locating.
     auto *advancedRecords=tools->addMenu("高级工程记录");
@@ -642,16 +649,19 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     organize->setObjectName("organizeMenu");
     bar->addAction(organize->menuAction());
     qobject_cast<QToolButton *>(bar->widgetForAction(organize->menuAction()))->setPopupMode(QToolButton::InstantPopup);
+    QAction *refineAction=nullptr,*shareAction=nullptr;
     for(bool refine:{false,true}){
         auto *action=organize->addAction(refine?"细化普通任务":"共用设备或作业面",this,[this,run,refine]{
             if(activePage!="tasks" || !rows->currentItem())return;
             int id=rows->currentItem()->data(0,Qt::UserRole).toInt();
             run([this,id,refine]{
                 if(activePage!="tasks" || rows->currentItem()!=taskRows.value(id))return;
-                if(refine)forms::refineTask(this,doc,id);
-                else forms::shareEquipment(this,doc,id);
+                if(refine)forms::refineTask(this,doc,id,editingDepth.features());
+                else forms::shareEquipment(this,doc,id,editingDepth.features());
             },true);
         });
+        if(refine){refineAction=action;action->setObjectName("refineTask");}
+        else {shareAction=action;action->setObjectName("shareEquipment");}
         rows->addAction(action);
     }
     auto *split=organize->addAction(actionIcon("split"),"按作业面拆分",this,[=,this]{
@@ -669,16 +679,104 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         auto input=doc.snapshot();
         if(!input)return;
         QMap<QString,QPair<int,bool>> choices;
-        for(const auto &p:input->catalog.processes)choices[QString("作业 %1 %2").arg(p.id).arg(p.name)]={p.id,false};
-        for(const auto &r:input->catalog.routes)choices[QString("路线 %1 %2").arg(r.id).arg(r.name)]={r.id,true};
-        if(choices.empty()){QMessageBox::information(this,"从工序或路线生成任务","请先在工序库或空间与路径中定义作业或路线");return;}
+        const auto features=editingDepth.features();
+        if(features.testFlag(Feature::ProcessLibrary))
+            for(const auto &p:input->catalog.processes)choices[QString("作业 %1 %2").arg(p.id).arg(p.name)]={p.id,false};
+        if(features.testFlag(Feature::TransportPath))
+            for(const auto &r:input->catalog.routes)choices[QString("路线 %1 %2").arg(r.id).arg(r.name)]={r.id,true};
+        if(choices.empty()){QMessageBox::information(this,"从工序或路线生成任务","请先在已开放的来源中定义工序或路线");return;}
         auto before=context();
         auto selected=QInputDialog::getItem(this,"从工序或路线生成任务","模板",choices.keys(),0,false);
         if(selected.isEmpty() || before!=context())return;
         auto [id,route]=choices[selected];
         run([&]{instantiateTemplate(id,route);});
     });
+    split->setObjectName("splitFaces");
+    flow->setObjectName("flowFaces");
     generate->setObjectName("generateFromTemplate");
+    for(auto *action:{split,flow,generate})rows->addAction(action);
+    // Business predicates are evaluated on every action refresh. They encode
+    // actual task/page preconditions, never a blanket "project is loaded" rule.
+    auto eligibleTaskCount=[this]{
+        int count=0;
+        for(int i=0;i<rows->topLevelItemCount();++i){
+            QTreeWidgetItemIterator it(rows->topLevelItem(i));
+            for(;*it;++it)if(!(*it)->isHidden() && (*it)->childCount()==0 && ((*it)->text(0).startsWith('T') || (*it)->text(0).startsWith("EV")))++count;
+        }
+        return count;
+    };
+    auto manualDependencyExists=[this]{
+        for(const auto &r:doc.records())if(r.at.section=="DEPENDENCIES" && r.fields.value("source").value=="manual")return true;
+        return false;
+    };
+    auto leafTaskSelected=[this]{
+        if(activePage!="tasks")return false;
+        auto *item=rows->currentItem();
+        return item && item->text(0).startsWith('T') && item->childCount()==0;
+    };
+    auto taskSelected=[this]{
+        if(activePage!="tasks")return false;
+        auto *item=rows->currentItem();
+        return item && item->text(0).startsWith('T');
+    };
+    auto allowedFeatureResourceExists=[this](Features allowed){
+        const auto input=doc.snapshot();
+        if(!input)return false;
+        if(input->model.availableResources){
+            for(const auto &res:*input->model.availableResources){
+                if(res.type==ResourceType::Equipment && (allowed & Feature::Equipment)!=Feature::None)return true;
+                if((res.servesAsWorkface()||res.type==ResourceType::Access) && (allowed & Feature::WorkfaceCapacity)!=Feature::None)return true;
+            }
+            return false;
+        }
+        for(const auto &r:input->model.tasks)for(const auto &res:r.resources){
+            if(res.type==ResourceType::Equipment && (allowed & Feature::Equipment)!=Feature::None)return true;
+            if((res.servesAsWorkface()||res.type==ResourceType::Access) && (allowed & Feature::WorkfaceCapacity)!=Feature::None)return true;
+        }
+        return false;
+    };
+    registerActionGate(serialAction,Feature::Dependencies,true,true);
+    registerActionGate(unlinkSerialAction,Feature::Dependencies,true,true);
+    setActionBusiness(serialAction,[eligibleTaskCount]{return eligibleTaskCount()>=2;});
+    setActionBusiness(unlinkSerialAction,[eligibleTaskCount,manualDependencyExists]{return eligibleTaskCount()>=2 && manualDependencyExists();});
+    for(auto *action:parallelActions){
+        registerActionGate(action,Feature::Dependencies,true,true);
+        setActionBusiness(action,[eligibleTaskCount]{return eligibleTaskCount()>=2;});
+    }
+    registerActionGate(refineAction,Feature::None,true,true);
+    setActionBusiness(refineAction,[leafTaskSelected]{return leafTaskSelected();});
+    registerActionGate(shareAction,Feature::Equipment|Feature::WorkfaceCapacity,true,true);
+    setActionBusiness(shareAction,[this,leafTaskSelected,allowedFeatureResourceExists]{
+        if(!leafTaskSelected())return false;
+        // New equipment creation is possible whenever Equipment is open.
+        return allowedFeatureResourceExists(Feature::Equipment|Feature::WorkfaceCapacity) ||
+               (editingDepth.features() & Feature::Equipment)!=Feature::None;
+    });
+    registerActionGate(split,Feature::WorkfaceCapacity,true,true);
+    setActionBusiness(split,[this,taskSelected]{
+        return taskSelected() && resourcesView->property("explicitPool").toBool() &&
+               !resourcesView->property("explicitPool").isNull();
+    });
+    registerActionGate(flow,Feature::WorkfaceCapacity,true,true);
+    setActionBusiness(flow,[this]{
+        auto *item=activePage=="tasks"?rows->currentItem():nullptr;
+        return item && item->text(0).startsWith('T') && item->childCount()>0 &&
+               resourcesView->property("explicitPool").toBool();
+    });
+    registerActionGate(generate,Feature::ProcessLibrary|Feature::TransportPath,true,true);
+    setActionBusiness(generate,[this]{
+        if(activePage!="tasks" || path.isEmpty())return false;
+        const auto input=doc.snapshot();
+        if(!input)return false;
+        const auto features=editingDepth.features();
+        const bool processes=(features & Feature::ProcessLibrary)!=Feature::None && !input->catalog.processes.isEmpty();
+        const bool routes=(features & Feature::TransportPath)!=Feature::None && !input->catalog.routes.isEmpty();
+        return processes || routes;
+    });
+    registerDerivedMenu(relations);
+    registerDerivedMenu(organize);
+    registerDerivedMenu(legacyCatalog);
+    registerDerivedMenu(legacySite);
 
     setupResources(resourceBar);
     // Build the eight work areas.
@@ -757,6 +855,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     editingDepthMenu->addSeparator();
     editingDepthSourcePin=editingDepthMenu->addAction("固定 PFL 源码页",this,[this](bool checked){
         sourcePinnedByUser=checked;
+        if(temporaryView.active)temporaryView.sourcePinnedBefore=checked;
         saveEditingDepthPreferences();
         applyEditingDepthUi(false);
         if(checked) navigate("source","editor");
@@ -868,7 +967,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             "普通细化可按行填写名称、时长和单位，勾选资源后调整顺序。汇总修改只影响本项，均分工期或同步班组、设备需勾选并预览。\n\n"
             "应用任务修改或单独新增资源后，请查看“排程结果”。显示已过期时，请重新计算。任务摘要随当前勾选更新，新增设备后还需勾选才能绑定。\n\n"
             "先打开或新建工程。主窗口注册八个工作区：任务、进度图（横道图/双代号/单代号内部切换）、资源（班组/设备/资源日历/工作区间/材料）、工序库、空间与路径、现场、分析（含只读结果历史）和 PFL 源码；高级工程记录在“工具 → 高级工程记录”。\n\n"
-            "工具栏“编辑深度”六档滑条默认 L1 逻辑计划：L0 基础计划（任务、甘特图、基础分析）、L1 逻辑计划（前后置、网络图）、L2 时间计划（项目日历、时间条件）、L3 资源计划（资源、工序库、班组生产率、按需“管理作业面容量”）、L4 现场计划（空间与路径、现场材料与到货）、L5 动态计划（实际进度与实耗）。切换只改变普通界面入口的显示，不修改 PFL、不重置缩放或任务树展开；已设置的条件仍全部参与排程，隐藏字段保留原值。PFL 源码、诊断、控制链、历史只读证据、方案比较和已有结果解释在任何档位都可达；PFL 源码可在“视图 → 编辑深度”固定。主标签、菜单与回落使用同一路由，保留当前合法子页；定位隐藏对象时显示“临时展开 · 返回原视图”，只临时打开所需页面/字段，不写入偏好，返回后恢复原页、对象和焦点。滑条拖动只预览，松开一次应用，Esc、失活、失去抓取或切换工程取消；悬停刻度显示用途与新增能力；“自定义…”可按模块勾选并单独记忆。\n\n"
+            "工具栏“编辑深度”六档滑条默认 L1 逻辑计划：L0 基础计划（任务、甘特图、基础分析）、L1 逻辑计划（前后置、网络图）、L2 时间计划（项目日历、时间条件）、L3 资源计划（资源、工序库、班组生产率、按需“管理作业面容量”）、L4 现场计划（空间与路径、现场材料与到货）、L5 动态计划（实际进度与实耗）。切换只改变普通界面入口的显示，不修改 PFL、不重置缩放或任务树展开；已设置的条件仍全部参与排程，隐藏字段保留原值。PFL 源码、诊断、控制链、历史只读证据、方案比较和已有结果解释在任何档位都可达；PFL 源码可在“视图 → 编辑深度”固定。主标签、菜单与回落使用同一路由，保留当前合法子页；定位隐藏对象时显示“临时展开 · 返回原视图”，只临时打开所需页面/字段，不写入偏好，返回后恢复原页、对象和焦点。滑条拖动只预览并按起点与目标列出新增/收起模块组，说明收起只隐藏入口、已设置条件仍生效；松开一次应用，Esc、失活、失去抓取或切换工程取消；悬停刻度显示用途与新增能力；“自定义…”可按模块勾选并单独记忆，隐藏动作按模块与业务前提门控。“更多设置…”列出缺失模块用途、起始预设，可“仅本次打开”临时展开或“切换至 Lx”一次切档，全部开放时显示空状态。任务表单顶部摘要区分已绑定、已定义未绑定与已设置，仅当前有效结果说明限制原因，无待排或冲突时显示“本次无待排或冲突”；摘要项可用鼠标或键盘定位，隐藏字段在原表单临时展开并聚焦，跨工作区保留草稿并返回原焦点，校验失败会显示并聚焦目标字段。\n\n"
             "任务表右侧“任务树层级”只控制任务树展开深度，与“编辑深度”相互独立。低档隐藏的高级字段仍保留在工程中，改任务名称不会影响它们。\n\n"
             "任务表默认显示"+names.join("、")+"。点击表头排序，编号按事件、任务分组后按数字排序。列设置可显示计划顺序，恢复默认会重置顺序、可见性和宽度。工期按工日（480 分钟）/自然日（1440 分钟）/小时/分钟显示；工程量模式读取领域公式，汇总、未记录和未计算不推断。\n\n"
             "任务属性按分类页签组织：“应用”提交到内存并保持窗口，“应用并关闭”成功后关闭，“取消”丢弃未应用修改，只有“保存”写盘；跨分类修改为一次事务、一次撤销。列表管理器逐项提交，关闭前提示已保留修改或未提交草稿。\n\n"
@@ -979,11 +1078,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         }
     }
     // Series/parallel/milestone editing entries belong to the logical-planning level.
-    registerActionGate(relations->menuAction(),Feature::Dependencies,true,true);
-    for(auto *action:relations->actions())registerActionGate(action,Feature::Dependencies,true,true);
-    registerActionGate(organize->menuAction(),Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity|Feature::ProcessLibrary,true,true);
-    for(auto *action:organize->actions())
-        registerActionGate(action,Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity|Feature::ProcessLibrary,true,true);
+    // Menu visibility itself is derived from visible children above.
     // Re-apply all gates after every refresh (updateActions calls applyFeatureGating).
     applyFeatureGating();
     // record/action states

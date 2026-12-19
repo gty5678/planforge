@@ -4,7 +4,7 @@
 
 namespace pf::ui {
 enum class SettingsPage { Basic, Schedule, Progress, Calendar };
-void projectSettings(QWidget *,text::ProjectDocument &,SettingsPage page=SettingsPage::Basic);
+void projectSettings(QWidget *,text::ProjectDocument &,SettingsPage page=SettingsPage::Basic,QDate calendarFocus=QDate());
 void calendarEditor(QWidget *,text::ProjectDocument &,QString resource={});
 void libraryDialog(QWidget *,text::ProjectDocument &,bool);
 void overview(QWidget *,text::ProjectDocument &);

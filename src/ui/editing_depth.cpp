@@ -187,6 +187,33 @@ QString featureGroupTitle(Feature feature){
     const EditingDepth depth = presetIntroducing(feature);
     return editingDepthDisplayName(depth);
 }
+
+QString editingDepthModuleGroup(const QString &moduleKey){
+    if(moduleKey=="logic")return QStringLiteral("逻辑");
+    if(moduleKey=="calendar")return QStringLiteral("时间");
+    if(moduleKey=="actualProgress")return QStringLiteral("实绩");
+    if(moduleKey=="spaceState" || moduleKey=="transportPath" || moduleKey=="materialSupply" || moduleKey=="phaseOccupancy")
+        return QStringLiteral("现场");
+    return QStringLiteral("资源");
+}
+EditingDepthChanges editingDepthChanges(Features from, Features to){
+    EditingDepthChanges out;
+    auto appendUnique=[](QStringList &list,const QString &value){
+        if(!list.contains(value))list<<value;
+    };
+    for(const auto &module:editingModules()){
+        const bool hasFrom=(from & module.features)!=Feature::None;
+        const bool hasTo=(to & module.features)!=Feature::None;
+        if(!hasFrom && hasTo){
+            appendUnique(out.addedGroups,editingDepthModuleGroup(module.key));
+            appendUnique(out.addedModules,module.title);
+        }else if(hasFrom && !hasTo){
+            appendUnique(out.removedGroups,editingDepthModuleGroup(module.key));
+            appendUnique(out.removedModules,module.title);
+        }
+    }
+    return out;
+}
 bool workspaceVisible(const QString &page, Features features){
     if(page == "tasks" || page == "charts" || page == "analysis" || page == "source") return true;
     if(page == "resources")

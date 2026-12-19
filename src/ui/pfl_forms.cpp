@@ -6,7 +6,7 @@
 
 namespace pf::ui {
 using namespace forms;
-void projectSettings(QWidget *parent,ProjectDocument &doc,SettingsPage page){
+void projectSettings(QWidget *parent,ProjectDocument &doc,SettingsPage page,QDate calendarFocus){
     auto input=doc.snapshot();
     if(!input)return;
     auto rev=doc.revision();
@@ -187,7 +187,7 @@ void projectSettings(QWidget *parent,ProjectDocument &doc,SettingsPage page){
             if(read()!=sessions)put(settings,"sessions",read().join(','));
             changesForSettings(changes);
             return true;
-        });
+        },calendarFocus);
     }
 }
 namespace forms {

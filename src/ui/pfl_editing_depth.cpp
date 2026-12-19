@@ -20,6 +20,7 @@
 #include <QSignalBlocker>
 #include <QStatusBar>
 #include <QTabBar>
+#include <QTreeWidgetItemIterator>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -43,9 +44,31 @@ QStringList checkedModuleKeys(const QVector<QCheckBox *> &boxes){
 }
 }
 
+QString PflWindow::editingDepthPreviewSummary(EditingDepth target) const{
+    const auto &preset=editingDepthPreset(target);
+    const auto changes=editingDepthChanges(editingDepthAppliedFeatures(),preset.features);
+    QStringList parts;
+    if(!changes.addedGroups.isEmpty())parts<<"新增 "+changes.addedGroups.join("、");
+    if(!changes.removedGroups.isEmpty())parts<<"收起 "+changes.removedGroups.join("、");
+    if(parts.isEmpty())parts<<"无变化";
+    return QString("预览 %1 · %2").arg(editingDepthDisplayName(target),parts.join("；"));
+}
+QString PflWindow::editingDepthPreviewDetails(EditingDepth target) const{
+    const auto &preset=editingDepthPreset(target);
+    const auto changes=editingDepthChanges(editingDepthAppliedFeatures(),preset.features);
+    QStringList lines;
+    lines<<"预览 "+editingDepthDisplayName(target)+"："+preset.summary;
+    if(!changes.addedGroups.isEmpty())
+        lines<<"新增："+changes.addedGroups.join("、")+"（"+changes.addedModules.join("、")+"）";
+    if(!changes.removedGroups.isEmpty())
+        lines<<"收起："+changes.removedGroups.join("、")+"（"+changes.removedModules.join("、")+"）";
+    if(changes.isEmpty())lines<<"与当前模式相同，松开不改变编辑深度";
+    lines<<"收起只隐藏入口，已设置的条件仍继续参与排程。";
+    return lines.join('\n');
+}
 QString PflWindow::editingDepthCurrentText() const{
     if(editingDepth.preview)
-        return "预览 " + editingDepthDisplayName(*editingDepth.preview);
+        return editingDepthPreviewSummary(*editingDepth.preview);
     if(editingDepth.custom)
         return QString("自定义 · 已选 %1 项").arg(moduleKeysForFeatures(editingDepth.customSet).size());
     return editingDepthDisplayName(editingDepth.applied);
@@ -111,9 +134,8 @@ void PflWindow::updateEditingDepthWidgets(){
         editingDepthSlider->setCustomMode(editingDepth.custom);
         editingDepthSlider->setToolTip("切换只改变界面显示，已设置的条件仍参与排程。");
         if(editingDepth.preview){
-            const auto &preset = editingDepthPreset(*editingDepth.preview);
-            editingDepthSlider->setAccessibleDescription(QString("预览 %1：%2。松开应用，Esc 取消。")
-                .arg(editingDepthDisplayName(preset.depth), preset.summary));
+            editingDepthSlider->setAccessibleDescription(
+                editingDepthPreviewDetails(*editingDepth.preview).replace('\n',"；")+" 松开应用，Esc 取消。");
         }else{
             editingDepthSlider->setAccessibleDescription(text + "；切换只改变界面显示，已设置的条件仍参与排程。");
         }
@@ -122,10 +144,7 @@ void PflWindow::updateEditingDepthWidgets(){
         editingDepthCurrent->setText(text);
         editingDepthCurrent->setAccessibleName("当前编辑深度：" + text);
         if(editingDepth.preview){
-            const auto &preset = editingDepthPreset(*editingDepth.preview);
-            QString tip = QString("预览 %1：%2\n新增：%3\n切换只改变界面显示，已设置的条件仍参与排程。")
-                .arg(editingDepthDisplayName(preset.depth), preset.summary, preset.additions.join("、"));
-            editingDepthCurrent->setToolTip(tip);
+            editingDepthCurrent->setToolTip(editingDepthPreviewDetails(*editingDepth.preview)+"\n松开应用，Esc 取消。");
         }else{
             editingDepthCurrent->setToolTip("切换只改变界面显示，已设置的条件仍参与排程。");
         }
@@ -214,6 +233,9 @@ QString PflWindow::taskConditionSummary(const Activity &task,const text::Input &
         hidden<<"施工实绩";
     hidden.removeDuplicates();
     if(!hidden.isEmpty())parts<<"隐藏约束："+hidden.join("、")+"（仍参与排程）";
+    int calendarExceptions=0;
+    for(const auto &r:doc.records())if(r.at.section=="CALENDAR_EXCEPTIONS")++calendarExceptions;
+    if(calendarExceptions)parts<<"日历例外 "+QString::number(calendarExceptions)+" 项";
     if(parts.isEmpty()){
         QStringList usage;
         if(!task.requirements.isEmpty())usage<<QString("%1 个资源需求").arg(task.requirements.size());
@@ -227,6 +249,125 @@ QString PflWindow::taskConditionSummary(const Activity &task,const text::Input &
         if(!usage.isEmpty())parts<<usage.join(" · ");
     }
     return parts.join(" · ");
+}
+QVector<SummaryNavigationItem> PflWindow::taskConditionItems(const Activity &task,const text::Input &input) const{
+    QVector<SummaryNavigationItem> items;
+    QSet<QString> seen;
+    auto add=[&](const QString &label,NavigationTarget target,const QString &category,const QString &field,
+                 const QString &rowKey,bool inForm,const QString &hint){
+        const QString key=target.kind+"|"+target.id+"|"+field+"|"+label;
+        if(seen.contains(key))return;
+        seen.insert(key);
+        SummaryNavigationItem item;
+        item.label=label;item.target=std::move(target);item.category=category;item.field=field;
+        item.rowKey=rowKey;item.inForm=inForm;item.hint=hint;
+        items<<item;
+    };
+    const QMap<int,Resource> pool=displayResourcePool(input);
+    const QString taskKey=text::activityId(task);
+    NavigationTarget taskTarget;taskTarget.kind=task.type==ActivityType::Milestone?"event":"task";taskTarget.id=taskKey;
+    auto addResource=[&](const Resource &r){
+        if(r.id<=0)return;
+        const QString rid=text::resourceId(r);
+        if(r.type==ResourceType::Equipment){
+            NavigationTarget target;target.kind="resource";target.id=rid;
+            add("设备 "+rid+(r.name.isEmpty()?QString():" "+r.name),target,"resources","requirementTable",rid,false,"资源需求 / 设备条件");
+        }else if(r.servesAsWorkface() || r.type==ResourceType::Access){
+            NavigationTarget target;target.kind="resource";target.id=rid;
+            add("作业面 "+rid+(r.name.isEmpty()?QString():" "+r.name),target,"spatial","spatialResources",rid,false,"作业面条件");
+        }else if(r.type==ResourceType::Crew){
+            NavigationTarget target;target.kind="resource";target.id=rid;
+            add("班组 "+rid+(r.name.isEmpty()?QString():" "+r.name),target,"resources","requirementTable",rid,false,"资源需求 / 班组条件");
+        }
+    };
+    for(const auto &q:task.requirements){
+        const auto it=pool.constFind(q.resourceId);
+        if(it!=pool.cend())addResource(it.value());
+    }
+    for(const auto &r:task.resources)addResource(r);
+    // Material demands owned by this task (in-form hidden field preferred).
+    for(const auto &r:doc.records()){
+        if(r.at.section!="MATERIAL_DEMANDS" || value(r,"@id")!=taskKey)continue;
+        const auto mid=value(r,"@material");
+        if(mid.isEmpty())continue;
+        QString materialName;
+        for(const auto &m:doc.records())if(m.at.section=="MATERIALS" && m.at.entity==mid){
+            materialName=value(m,"name");break;
+        }
+        NavigationTarget target;target.kind="material";target.id=mid;target.section="MATERIALS";
+        add("材料 "+mid+(materialName.isEmpty()?QString():" "+materialName),target,"materials",
+            "materialDemandTree",mid,true,"材料需求 / 材料需求行 "+mid);
+    }
+    // Explicit/derived dependency links.
+    QSet<int> linked;
+    for(const auto &d:input.model.dependencies){
+        if(d.predecessor==task.id && d.successor!=task.id)linked.insert(d.successor);
+        else if(d.successor==task.id && d.predecessor!=task.id)linked.insert(d.predecessor);
+    }
+    if(!linked.isEmpty()){
+        QStringList names;
+        for(int id:linked)for(const auto &a:input.model.tasks)if(a.id==id){names<<text::activityId(a);break;}
+        add(QString("前后置关系 %1 条").arg(linked.size()),taskTarget,"dependencies","dependencyTree","",true,
+            "前后置关系 / 关系列表");
+    }
+    // Time conditions.
+    if(task.earliestStart.isValid())
+        add("时间条件：最早开始 "+text::timestamp(task.earliestStart),taskTarget,"duration","earliestStart","",true,
+            "工期与生产率 / 日期约束行");
+    if(task.noisy)
+        add("时间条件：噪音限制",taskTarget,"duration","taskNoisy","",true,"工期与生产率 / 噪音限制行");
+    // Crew/process fields when present.
+    if(task.crewPolicy()!=Activity::CrewPolicy::None){
+        const QString label=task.crewPolicy()==Activity::CrewPolicy::Shared?QStringLiteral("共享班组"):QStringLiteral("独立施工");
+        add("班组方式："+label,taskTarget,"basic","taskCrewPolicy","",true,"基本属性 / 高级属性 / 班组方式行");
+    }
+    if(task.processTemplateId){
+        const QString processName=input.catalog.processes.value(*task.processTemplateId).name;
+        add("所属工序 "+(processName.isEmpty()?QString::number(*task.processTemplateId):processName),taskTarget,
+            "basic","processTemplate","",true,"基本属性 / 高级属性 / 所属工序行");
+    }
+    if(task.execution.actualCrewId)
+        add("实际班组 "+text::resourceId(pool.value(*task.execution.actualCrewId)),taskTarget,"actuals","actualCrew","",true,
+            "施工实绩 / 实际班组行");
+    // Space conditions and effects.
+    for(const auto &r:doc.records()){
+        const auto section=r.at.section;
+        if(section!="SPACE_CONDITIONS" && section!="SPACE_EFFECTS")continue;
+        if(value(r,"@id")!=taskKey && value(r,"@task")!=taskKey)continue;
+        const auto rid=value(r,"@resource");
+        if(rid.isEmpty())continue;
+        const Resource res=pool.value(rid.mid(1).toInt());
+        const QString rname=res.name.isEmpty()?QString():QString(" ")+res.name;
+        const bool condition=section=="SPACE_CONDITIONS";
+        add(QString(condition?"空间前提 ":"完成效果 ")+rid+rname,taskTarget,"spatial",
+            condition?"conditionTree":"effectTree",rid,true,
+            QString("作业面与空间 / ")+(condition?"空间前提行":"完成效果行"));
+    }
+    const auto &e=task.execution;
+    const bool hasActual=e.status!=ExecutionStatus::Unknown || e.actualStart.isValid() || e.actualFinish.isValid() ||
+        e.resumeAt.isValid() || !e.actualWorkIntervals.isEmpty() || !e.actualOccupancy.isEmpty() ||
+        e.completedQuantity || e.remainingDurationMinutes.has_value() || e.actualCrewId.has_value();
+    if(hasActual){
+        QString detail;
+        if(e.remainingDurationMinutes)detail="，剩余 "+QString::number(*e.remainingDurationMinutes)+" 分钟";
+        add("施工实绩"+(detail.isEmpty()?QString():detail),taskTarget,"actuals","actualStatus","",true,
+            "施工实绩 / 状态行");
+    }
+    // Project calendar exceptions: cross-workspace locate in the calendar editor.
+    for(const auto &r:doc.records()){
+        if(r.at.section!="CALENDAR_EXCEPTIONS")continue;
+        QString date=value(r,"@date");
+        if(date.isEmpty())date=r.at.entity;
+        if(date.isEmpty())continue;
+        const bool resting=value(r,"working")=="false";
+        const QString note=value(r,"name");
+        const QString label=QString("日历例外 %1 %2%3").arg(date,resting?QStringLiteral("休息"):QStringLiteral("上班"),
+            note.isEmpty()?QString():" "+note);
+        NavigationTarget target;target.kind="calendarException";target.id=date;
+        target.section="CALENDAR_EXCEPTIONS";target.recordKey=navigationKey(r);
+        add(label,target,"","","",false,"项目日历例外");
+    }
+    return items;
 }
 QString PflWindow::taskConditionSummaryFor(int taskId) const{
     const auto input=doc.snapshot();
@@ -250,158 +391,205 @@ void PflWindow::updateProjectUsageSummary(){
     usageRevision=doc.revision();
     usageResultGeneration=resultGeneration;
 
-    auto idsText=[](const QSet<int> &ids){
-        QStringList out;for(int id:ids)out<<QString::number(id);
-        std::sort(out.begin(),out.end());
-        if(out.size()>4)return QString("%1 项").arg(out.size());
-        return out.join("、");
-    };
+    // Defined objects come only from the current project definitions.
     QSet<int> defCrew,defEquipment,defSpace,defMaterial,defProcess;
+    QMap<int,QString> labels; // stable domain id -> "E1 汽车吊" / "M1 材料" etc.
+    QMap<int,QString> families; // domain id -> crew/equipment/space/material/process
     if(input->model.availableResources){
         for(const auto &r:*input->model.availableResources){
-            if(r.type==ResourceType::Crew)defCrew.insert(r.id);
-            else if(r.type==ResourceType::Equipment)defEquipment.insert(r.id);
-            else if(r.servesAsWorkface() || r.type==ResourceType::Access)defSpace.insert(r.id);
+            const QString label=text::resourceId(r)+(r.name.isEmpty()?QString():" "+r.name);
+            if(r.type==ResourceType::Crew){defCrew.insert(r.id);labels.insert(r.id,label);families.insert(r.id,"crew");}
+            else if(r.type==ResourceType::Equipment){defEquipment.insert(r.id);labels.insert(r.id,label);families.insert(r.id,"equipment");}
+            else if(r.servesAsWorkface() || r.type==ResourceType::Access){defSpace.insert(r.id);labels.insert(r.id,label);families.insert(r.id,"space");}
         }
     }
     for(const auto &r:doc.records()){
         if(r.at.section=="MATERIALS"){
-            const int n=value(r,"@id").mid(1).toInt();if(n)defMaterial.insert(n);
+            const int n=value(r,"@id").mid(1).toInt();
+            if(n){defMaterial.insert(n);families.insert(n,"material");
+                labels.insert(n,value(r,"@id")+(value(r,"name").isEmpty()?QString():" "+value(r,"name")));}
         }else if(r.at.section=="PROCESSES"){
-            const int n=value(r,"@id").mid(1).toInt();if(n)defProcess.insert(n);
+            const int n=value(r,"@id").mid(1).toInt();
+            if(n){defProcess.insert(n);families.insert(n,"process");
+                labels.insert(n,value(r,"@id")+(value(r,"name").isEmpty()?QString():" "+value(r,"name")));}
         }
     }
-    QSet<int> useCrew,useEquipment,useSpace,useMaterial,useProcess;
-    bool useActual=false;
+
+    QSet<int> boundCrew,boundEquipment,boundSpace,boundMaterial,boundProcess;
+    bool boundActual=false;
+    auto bindResource=[&](int rid,ResourceType type,bool implicitSpace){
+        if(families.value(rid)=="crew")boundCrew.insert(rid);
+        else if(families.value(rid)=="equipment")boundEquipment.insert(rid);
+        else if(families.value(rid)=="space")boundSpace.insert(rid);
+        Q_UNUSED(type);Q_UNUSED(implicitSpace);
+    };
     for(const auto &a:input->model.tasks){
-        if(a.crewPolicy()!=Activity::CrewPolicy::None)for(int id:defCrew)useCrew.insert(id);
-        for(const auto &r:a.resources){
-            if(r.type==ResourceType::Crew)useCrew.insert(r.id);
-            else if(r.type==ResourceType::Equipment)useEquipment.insert(r.id);
-            else if(r.servesAsWorkface() || r.type==ResourceType::Access)useSpace.insert(r.id);
-        }
-        for(const auto &q:a.requirements){
-            if(defCrew.contains(q.resourceId))useCrew.insert(q.resourceId);
-            else if(defEquipment.contains(q.resourceId))useEquipment.insert(q.resourceId);
-            else if(defSpace.contains(q.resourceId))useSpace.insert(q.resourceId);
-        }
-        if(a.processTemplateId || a.workTemplateStepId || a.templateInstanceId){
-            if(a.processTemplateId)useProcess.insert(*a.processTemplateId);
-            else if(a.workTemplateStepId)useProcess.insert(*a.workTemplateStepId);
-        }
-        if(a.execution.actualCrewId)useCrew.insert(*a.execution.actualCrewId);
+        for(const auto &q:a.requirements)if(families.contains(q.resourceId))bindResource(q.resourceId,ResourceType::Equipment,false);
+        for(const auto &r:a.resources)if(families.contains(r.id))bindResource(r.id,r.type,r.servesAsWorkface()||r.type==ResourceType::Access);
+        if(a.execution.actualCrewId && families.value(*a.execution.actualCrewId)=="crew")boundCrew.insert(*a.execution.actualCrewId);
         for(auto [rid,spans]:a.execution.actualOccupancy.asKeyValueRange()){
             Q_UNUSED(spans);
-            if(defCrew.contains(rid))useCrew.insert(rid);
-            if(defEquipment.contains(rid))useEquipment.insert(rid);
-            if(defSpace.contains(rid))useSpace.insert(rid);
+            if(families.contains(rid))bindResource(rid,ResourceType::Equipment,false);
         }
+        if(a.processTemplateId && defProcess.contains(*a.processTemplateId))boundProcess.insert(*a.processTemplateId);
+        if(a.workTemplateStepId && defProcess.contains(*a.workTemplateStepId))boundProcess.insert(*a.workTemplateStepId);
         const auto &e=a.execution;
         if(e.status!=ExecutionStatus::Unknown || e.actualStart.isValid() || e.actualFinish.isValid() ||
            e.resumeAt.isValid() || !e.actualWorkIntervals.isEmpty() || !e.actualOccupancy.isEmpty() ||
            e.completedQuantity || e.remainingDurationMinutes)
-            useActual=true;
-    }
-    for(const auto &d:input->model.dependencies){
-        for(const auto &a:input->model.tasks)
-            if(a.id==d.predecessor || a.id==d.successor){
-                if(a.processTemplateId)useProcess.insert(*a.processTemplateId);
-            }
+            boundActual=true;
     }
     for(const auto &r:doc.records()){
         const auto section=r.at.section;
         if(section=="MATERIAL_DEMANDS"){
             const int n=value(r,"@material").mid(1).toInt();
-            if(n)useMaterial.insert(n);
+            if(defMaterial.contains(n))boundMaterial.insert(n);
         }else if(section=="ACTUAL_CONSUMPTION"){
             const int n=value(r,"@material").mid(1).toInt();
-            if(n)useMaterial.insert(n);
-            useActual=true;
+            if(defMaterial.contains(n))boundMaterial.insert(n);
+            boundActual=true;
         }else if(section=="DELIVERIES"){
             const int n=value(r,"@id").mid(1).toInt();
-            if(n)useMaterial.insert(n);
+            if(defMaterial.contains(n))boundMaterial.insert(n);
         }else if(section=="ACTUALS" || section=="ACTUAL_WORK" || section=="ACTUAL_OCCUPANCY"){
-            useActual=true;
+            boundActual=true;
         }else if(section=="SPACE_STATE" || section=="SPACE_CONDITIONS" || section=="SPACE_EFFECTS"){
             const int n=value(r,"@resource").mid(1).toInt();
-            if(n)useSpace.insert(n);
+            if(defSpace.contains(n))boundSpace.insert(n);
         }else if(section=="PATH_NODES" || section=="PATH_SEGMENTS" || section=="ROUTES"){
             const int n=value(r,"@id").mid(1).toInt();
-            if(n && defSpace.contains(n))useSpace.insert(n);
-        }else if(section=="PROCESSES" || section=="WORK_STEPS" || section=="STEP_LINKS"){
+            if(defSpace.contains(n))boundSpace.insert(n);
+        }else if(section=="WORK_STEPS" || section=="STEP_LINKS" || section=="PROCESS_LINKS"){
             const int n=value(r,"@process").mid(1).toInt();
-            if(n)useProcess.insert(n);
+            if(defProcess.contains(n))boundProcess.insert(n);
         }
     }
-    auto boundOnly=[&](const QSet<int> &defs,const QSet<int> &used){
-        QSet<int> out;for(int id:used)if(defs.isEmpty() || defs.contains(id) || true)out.insert(id);
-        return out;
-    };
-    const QSet<int> usedCrew=boundOnly(defCrew,useCrew), usedEquipment=boundOnly(defEquipment,useEquipment);
-    const QSet<int> usedSpace=boundOnly(defSpace,useSpace), usedMaterial=boundOnly(defMaterial,useMaterial);
-    const QSet<int> usedProcess=boundOnly(defProcess,useProcess);
     QSet<int> unboundCrew=defCrew,unboundEquipment=defEquipment,unboundSpace=defSpace,
         unboundMaterial=defMaterial,unboundProcess=defProcess;
-    for(int id:usedCrew)unboundCrew.remove(id);
-    for(int id:usedEquipment)unboundEquipment.remove(id);
-    for(int id:usedSpace)unboundSpace.remove(id);
-    for(int id:usedMaterial)unboundMaterial.remove(id);
-    for(int id:usedProcess)unboundProcess.remove(id);
+    for(int id:boundCrew)unboundCrew.remove(id);
+    for(int id:boundEquipment)unboundEquipment.remove(id);
+    for(int id:boundSpace)unboundSpace.remove(id);
+    for(int id:boundMaterial)unboundMaterial.remove(id);
+    for(int id:boundProcess)unboundProcess.remove(id);
+
+    auto labelsFor=[&](const QSet<int> &ids,const QMap<int,QString> &names){
+        QList<int> sorted;for(int id:ids)sorted<<id;
+        std::sort(sorted.begin(),sorted.end());
+        QStringList out;
+        for(int id:sorted){
+            const auto name=names.value(id);
+            out<<(name.isEmpty()?QString::number(id):name);
+        }
+        if(out.size()>6)return QString("%1 项").arg(out.size());
+        return out.join("、");
+    };
+    auto familyName=[](QString family){
+        if(family=="crew")return QStringLiteral("班组");
+        if(family=="equipment")return QStringLiteral("设备");
+        if(family=="space")return QStringLiteral("空间");
+        if(family=="material")return QStringLiteral("材料");
+        return QStringLiteral("工序");
+    };
+    auto joinSet=[&](const QSet<int> &ids,const QString &family){
+        return familyName(family)+" "+labelsFor(ids,labels);
+    };
 
     // Set-up facts: calendar exceptions, resource calendar exceptions, space
-    // confirmed states. Definitions alone do not count as use.
+    // states. Definitions alone do not count as use.
     int calendarExceptions=int(input->model.calendar.exceptions.size())+int(input->catalog.exceptions.size());
     int resourceCalendar=0;
     if(input->model.availableResources)
         for(const auto &r:*input->model.availableResources)
             resourceCalendar+=int(r.availabilityExceptions.size())+int(r.dailyCapacity.size());
     int spaceStates=0;
-    for(const auto &r:doc.records()){
-        if(r.at.section=="SPACE_STATE")++spaceStates;
-        if(r.at.section=="PATH_NODES" || r.at.section=="PATH_SEGMENTS" || r.at.section=="ROUTES")++resourceCalendar;
-    }
+    for(const auto &r:doc.records())if(r.at.section=="SPACE_STATE")++spaceStates;
 
     QStringList parts;
-    QStringList used;
-    if(!usedCrew.isEmpty())used<<"班组 "+idsText(usedCrew);
-    if(!usedEquipment.isEmpty())used<<"设备 "+idsText(usedEquipment);
-    if(!usedProcess.isEmpty())used<<"工序 "+idsText(usedProcess);
-    if(!usedSpace.isEmpty())used<<"空间 "+idsText(usedSpace);
-    if(!usedMaterial.isEmpty())used<<"材料 "+idsText(usedMaterial);
-    if(useActual)used<<"施工实绩";
-    if(!used.isEmpty())parts<<"工程已使用 "+used.join("、");
+    QStringList bound;
+    if(!boundCrew.isEmpty())bound<<joinSet(boundCrew,"crew");
+    if(!boundEquipment.isEmpty())bound<<joinSet(boundEquipment,"equipment");
+    if(!boundSpace.isEmpty())bound<<joinSet(boundSpace,"space");
+    if(!boundMaterial.isEmpty())bound<<joinSet(boundMaterial,"material");
+    if(!boundProcess.isEmpty())bound<<joinSet(boundProcess,"process");
+    if(boundActual)bound<<"施工实绩";
+    if(!bound.isEmpty())parts<<"已绑定："+bound.join("、");
 
     QStringList unbound;
-    if(!unboundCrew.isEmpty())unbound<<"班组 "+idsText(unboundCrew);
-    if(!unboundEquipment.isEmpty())unbound<<"设备 "+idsText(unboundEquipment);
-    if(!unboundProcess.isEmpty())unbound<<"工序 "+idsText(unboundProcess);
-    if(!unboundSpace.isEmpty())unbound<<"空间 "+idsText(unboundSpace);
-    if(!unboundMaterial.isEmpty())unbound<<"材料 "+idsText(unboundMaterial);
-    if(!unbound.isEmpty())parts<<"已定义未绑定 "+unbound.join("、");
+    if(!unboundCrew.isEmpty())unbound<<joinSet(unboundCrew,"crew");
+    if(!unboundEquipment.isEmpty())unbound<<joinSet(unboundEquipment,"equipment");
+    if(!unboundSpace.isEmpty())unbound<<joinSet(unboundSpace,"space");
+    if(!unboundMaterial.isEmpty())unbound<<joinSet(unboundMaterial,"material");
+    if(!unboundProcess.isEmpty())unbound<<joinSet(unboundProcess,"process");
+    if(!unbound.isEmpty())parts<<"已定义未绑定："+unbound.join("、");
 
     QStringList settings;
     if(calendarExceptions)settings<<QString("日历例外 %1 项").arg(calendarExceptions);
-    if(resourceCalendar)settings<<QString("资源/路径设置 %1 项").arg(resourceCalendar);
+    if(resourceCalendar)settings<<QString("资源日历 %1 项").arg(resourceCalendar);
     if(spaceStates)settings<<QString("空间状态 %1 项").arg(spaceStates);
-    if(!settings.isEmpty())parts<<"已设置 "+settings.join("、");
+    if(!settings.isEmpty())parts<<"已设置："+settings.join("、");
 
     if(current){
         if(currentResultValid()){
-            const int pending=int(current->pending.size());
-            const int conflicts=int(current->conflicts.size());
-            if(pending || conflicts){
-                QStringList limit;
-                if(pending)limit<<QString("%1 项待排").arg(pending);
-                if(conflicts){
-                    const auto first=current->conflicts.first();
-                    QString code=first.isEmpty()?"约束":first.first().code;
-                    limit<<QString("%1（%2 项）").arg(code).arg(conflicts);
+            // Pending and conflicts are reported separately and only from the
+            // current valid result.
+            const int pendingCount=int(current->pendingTaskIds.size());
+            int conflictEntries=0;
+            for(const auto &list:current->conflicts)conflictEntries+=int(list.size());
+            QStringList stats;
+            if(pendingCount)stats<<QString("待排 %1 项").arg(pendingCount);
+            if(conflictEntries)stats<<QString("冲突 %1 项").arg(conflictEntries);
+            parts<<(stats.isEmpty()?QStringLiteral("本次无待排或冲突"):"本次"+stats.join("、"));
+            // Even a feasible schedule can be delayed by explicit binding
+            // constraints. Only report objects/codes present in this valid result.
+            struct Limit {QSet<int> tasks;QSet<QString> codes;};
+            QMap<QString,Limit> limits;
+            auto noteLimit=[&](const QString &key,const QString &code,int taskId){
+                auto &item=limits[key];item.tasks.insert(taskId);item.codes.insert(code);
+            };
+            for(auto it=current->causes.cbegin();it!=current->causes.cend();++it){
+                for(const auto &c:it.value()){
+                    if(!c.binding)continue;
+                    if(c.resourceId && families.contains(c.resourceId))
+                        noteLimit("r:"+QString::number(c.resourceId),c.code,it.key());
+                    else if(c.spaceId && defSpace.contains(c.spaceId))
+                        noteLimit("s:"+QString::number(c.spaceId),c.code,it.key());
+                    else if(c.materialId && defMaterial.contains(c.materialId))
+                        noteLimit("m:"+QString::number(c.materialId),c.code,it.key());
                 }
-                parts<<"本次限制 "+limit.join("、");
-            }else parts<<"本次限制 无（当前结果有效）";
+            }
+            QStringList limitText;
+            for(auto it=limits.cbegin();it!=limits.cend();++it){
+                const auto &key=it.key();
+                const int id=key.mid(2).toInt();
+                const auto &info=it.value();
+                QString label;
+                if(key.startsWith("r:"))label=familyName(families.value(id))+" "+labels.value(id);
+                else if(key.startsWith("s:"))label="空间 "+labels.value(id);
+                else label="材料 "+labels.value(id);
+                QStringList codes;for(const auto &code:info.codes)codes<<code;
+                codes.sort();
+                QStringList tasks;for(int tid:info.tasks){
+                    for(const auto &a:input->model.tasks)if(a.id==tid){tasks<<text::activityId(a);break;}
+                }
+                tasks.sort();
+                QString reason;
+                if(codes.contains("CAPACITY"))reason=QStringLiteral("容量限制");
+                else if(codes.contains("RESOURCE_AVAILABLE"))reason=QStringLiteral("资源占用");
+                else if(codes.contains("RESOURCE_CALENDAR")||codes.contains("CREW_CALENDAR")||codes.contains("CREW_REST"))
+                    reason=QStringLiteral("日历限制");
+                else if(codes.contains("MATERIAL_READY")||codes.contains("MATERIAL_SHORTAGE"))
+                    reason=QStringLiteral("材料就绪");
+                else if(codes.contains("SPACE_READY")||codes.contains("SPACE_WINDOW"))
+                    reason=QStringLiteral("空间条件");
+                else reason=codes.value(0);
+                limitText<<QString("%1（%2，任务 %3）").arg(label,reason,tasks.join("、"));
+            }
+            if(!limitText.isEmpty())parts<<"限制："+limitText.join("；");
         }else if(current->stale || !current->inputDigest.isEmpty()){
             parts<<"结果已过期，限制原因未更新";
-        }else parts<<"结果来源无效，不推断限制原因";
+        }else{
+            parts<<"结果来源无效，不推断限制原因";
+        }
     }else if(!scheduleEvidenceNote.isEmpty()){
         parts<<scheduleEvidenceNote;
     }
@@ -444,7 +632,7 @@ void PflWindow::applyEditingDepthPreset(EditingDepth depth){
 void PflWindow::applyEditingDepthUi(bool persist){
     if(applyingEditingDepth) return;
     QScopedValueRollback<bool> guard(applyingEditingDepth, true);
-    ++counters.depthApplies;
+    if(!restoringNavigation) ++counters.depthApplies;
     const Features features = editingDepth.features();
     auto allowedFor=[&](const QString &page){
         if(temporaryView.active && page==temporaryView.targetPage)
@@ -566,7 +754,7 @@ void PflWindow::updateTemporaryBar(){
         temporaryLabel->setAccessibleName(text);
     }
 }
-bool PflWindow::beginTemporaryView(const QString &page,const QString &subpage,Feature required,
+bool PflWindow::beginTemporaryView(const QString &page,const QString &subpage,Features required,
                                    const QString &focusObject){
     const Features expanded=editingDepth.features()|required;
     if(!outerPages.contains(page))return false;
@@ -578,6 +766,10 @@ bool PflWindow::beginTemporaryView(const QString &page,const QString &subpage,Fe
         temporaryView.returnPage=activePage;
         temporaryView.returnSubpage=activeSubpage;
         temporaryView.returnTaskId=rows && rows->currentItem()?rows->currentItem()->data(0,Qt::UserRole).toInt():0;
+        if(auto *tree=primaryTreeFor(activePage,activeSubpage); tree && tree->currentItem()){
+            temporaryView.returnTreeName=tree->objectName();
+            temporaryView.returnTreeKey=treeSelectionKey(tree->currentItem());
+        }
         auto *fw=QApplication::focusWidget();
         temporaryView.returnFocus=fw?fw->objectName():QString();
         temporaryView.added=required & ~editingDepth.features();
@@ -590,10 +782,7 @@ bool PflWindow::beginTemporaryView(const QString &page,const QString &subpage,Fe
     temporaryView.targetSubpage=want;
     applyEditingDepthUi(false);
     navigate(page,want,true);
-    if(!focusObject.isEmpty())
-        QTimer::singleShot(0,this,[this,focusObject]{
-            if(auto *field=findChild<QWidget *>(focusObject))field->setFocus();
-        });
+    scheduleEditingFocus(focusObject);
     return true;
 }
 void PflWindow::endTemporaryView(){
@@ -612,17 +801,47 @@ void PflWindow::endTemporaryView(){
         if(!allowed.contains(sub))sub=resolveSubpage(page,{},features);
         if(sub.isEmpty()){page="tasks";sub="tree";}
     }
+    bool missing=false;
+    if(saved.returnTaskId>0 && !taskRows.contains(saved.returnTaskId))missing=true;
+    if(!missing && !saved.returnTreeName.isEmpty() && !saved.returnTreeKey.isEmpty()){
+        // The original object may have been deleted while the temporary view was open.
+        bool found=false;
+        if(auto *tree=findChild<QTreeWidget *>(saved.returnTreeName)){
+            QTreeWidgetItemIterator it(tree);
+            for(;*it;++it)if(treeSelectionKey(*it)==saved.returnTreeKey){found=true;break;}
+        }
+        if(!found)missing=true;
+    }
+    if(missing){
+        navigate("tasks","tree");
+        rows->clearSelection();
+        rows->setCurrentItem(nullptr);
+        statusBar()->showMessage("原对象已删除，已回到安全页面（任务）",6000);
+        ++navigationFocusToken;
+        return;
+    }
     navigate(page,sub);
     if(saved.returnTaskId>0 && taskRows.contains(saved.returnTaskId)){
         auto *item=taskRows.value(saved.returnTaskId);
         for(auto *ancestor=item->parent();ancestor;ancestor=ancestor->parent())ancestor->setExpanded(true);
         rows->setCurrentItem(item);
         rows->scrollToItem(item);
+    }else if(!saved.returnTreeName.isEmpty() && !saved.returnTreeKey.isEmpty()){
+        if(auto *tree=findChild<QTreeWidget *>(saved.returnTreeName)){
+            QTreeWidgetItemIterator it(tree);
+            for(;*it;++it)if(treeSelectionKey(*it)==saved.returnTreeKey){
+                tree->setCurrentItem(*it);tree->scrollToItem(*it);break;
+            }
+        }
     }
-    if(!saved.returnFocus.isEmpty())
-        QTimer::singleShot(0,this,[this,saved]{
-            if(auto *field=findChild<QWidget *>(saved.returnFocus))field->setFocus();
-        });
+    resumeSuspendedTaskDialog();
+    scheduleEditingFocus(saved.returnFocus);
+}
+void PflWindow::resumeSuspendedTaskDialog(){
+    if(!suspendedTaskResume)return;
+    auto resume=std::move(suspendedTaskResume);
+    suspendedTaskResume=nullptr;
+    resume();
 }
 void PflWindow::openWorkfaceCapacityManager(){
     if(!editingDepth.features().testFlag(Feature::WorkfaceCapacity)){
@@ -710,12 +929,17 @@ void PflWindow::openEditingDepthCompactPopup(){
     auto *layout = new QVBoxLayout(popup);
     auto *slider = new EditingDepthSlider(popup);
     slider->setObjectName("editingDepthCompactSlider");
-    slider->setMinimumWidth(320);
+    slider->setMinimumWidth(380);
     slider->setAppliedValue(int(editingDepth.sliderValue()));
     slider->setCustomMode(editingDepth.custom);
     auto *current = new QLabel(editingDepthCurrentText(), popup);
     current->setObjectName("editingDepthCompactCurrent");
     current->setTextFormat(Qt::PlainText);
+    // Long preview summaries must not resize the popup mid-drag; otherwise the
+    // release coordinate would map to a different tick than the one previewed.
+    current->setWordWrap(true);
+    current->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    current->setMinimumWidth(0);
     auto *hint = new QLabel("切换只改变界面显示，已设置的条件仍参与排程。", popup);
     hint->setWordWrap(true);
     auto *custom = new QPushButton("自定义…", popup);
@@ -730,11 +954,11 @@ void PflWindow::openEditingDepthCompactPopup(){
     // Hint: preview updates the shared controller; it never applies until release.
     QObject::connect(slider, &EditingDepthSlider::previewRequested, popup, [this, current, slider](int value){
         previewEditingDepth(value);
-        const auto &preset = editingDepthPreset(static_cast<EditingDepth>(value));
-        current->setText("预览 " + editingDepthDisplayName(preset.depth));
-        current->setToolTip(QString("%1\n新增：%2").arg(preset.summary, preset.additions.join("、")));
-        slider->setAccessibleDescription(QString("预览 %1：%2。松开应用，Esc 取消。")
-            .arg(editingDepthDisplayName(preset.depth), preset.summary));
+        const auto target=static_cast<EditingDepth>(value);
+        current->setText(editingDepthPreviewSummary(target));
+        current->setToolTip(editingDepthPreviewDetails(target)+"\n松开应用，Esc 取消。");
+        slider->setAccessibleDescription(
+            editingDepthPreviewDetails(target).replace('\n',"；")+" 松开应用，Esc 取消。");
     });
     QObject::connect(slider, &EditingDepthSlider::commitRequested, popup, [this, popup](int value){
         commitEditingDepth(value);
@@ -756,7 +980,8 @@ void PflWindow::openEditingDepthCompactPopup(){
         cancelEditingDepthPreview();
     });
     QTimer::singleShot(0, slider, [slider]{ slider->setFocus(); });
-    popup->resize(380, 170);
+    popup->setFixedWidth(420);
+    popup->resize(420, 190);
     popup->exec();
 }
 
@@ -779,25 +1004,150 @@ void PflWindow::resizeEvent(QResizeEvent *event){
 
 void PflWindow::openMissingModulesDialog(Feature context){
     Q_UNUSED(context);
-    const Features features = editingDepth.features();
-    QStringList rows;
-    for(const auto &module : editingModules()){
-        const bool available = (module.features & features) == module.features ||
-            (features & module.features) != Feature::None;
-        const bool complete = (module.features & ~features) == Feature::None;
-        if(complete) continue;
-        rows << QString("· %1（%2 起）：%3%4").arg(module.title, editingDepthDisplayName(module.preset),
-            module.description, available ? "（已部分开启）" : "");
+    const Features features=editingDepth.features();
+    struct Landing {QString page,sub;};
+    auto landingFor=[this](const QString &key)->Landing{
+        if(key=="logic")return Landing{"tasks","tree"};
+        if(key=="calendar")return Landing{"tasks","tree"};
+        if(key=="crew")return Landing{"resources","crew"};
+        if(key=="equipment")return Landing{"resources","equipment"};
+        if(key=="resourceCalendar")return Landing{"resources","calendar"};
+        if(key=="processLibrary")return Landing{"catalog","processes"};
+        if(key=="workfaceCapacity")return Landing{"space","workfaces"};
+        if(key=="spaceState")return Landing{"space","states"};
+        if(key=="transportPath")return Landing{"space","nodes"};
+        if(key=="materialSupply")return Landing{"resources","materials"};
+        if(key=="phaseOccupancy")return Landing{"site","timeline"};
+        if(key=="actualProgress")return Landing{"site","actuals"};
+        return Landing{"tasks","tree"};
+    };
+    auto landingTitle=[this](const Landing &landing,const QString &key){
+        Q_UNUSED(key);
+        QHash<QString,QString> pages{{"tasks","任务"},{"charts","进度图"},{"resources","资源"},
+            {"catalog","工序库"},{"space","空间与路径"},{"site","现场"},{"analysis","分析"}};
+        QHash<QString,QString> subs{{"tree","任务树"},{"crew","班组"},{"equipment","设备"},
+            {"calendar","资源日历"},{"materials","材料"},{"processes","工序标准"},{"workfaces","作业面/通道"},
+            {"nodes","路径"},{"states","空间状态"},{"routes","路线"},{"timeline","现场时间线"},{"actuals","实绩"}};
+        return pages.value(landing.page,landing.page)+" → "+subs.value(landing.sub,landing.sub);
+    };
+    QVector<const EditingModuleDef *> missingModules;
+    for(const auto &module:editingModules()){
+        const Features missing=module.features & ~features;
+        if(missing!=Feature::None)missingModules<<&module;
     }
-    QMessageBox box(this);
-    box.setObjectName("editingDepthMoreSettings");
-    box.setWindowTitle("更多设置");
-    box.setIcon(QMessageBox::Information);
-    box.setText("当前编辑深度未显示以下模块。它们仍参与排程计算。");
-    box.setInformativeText(rows.isEmpty() ? "当前已显示全部可选模块。" : rows.join("\n"));
-    auto *apply = rows.isEmpty() ? nullptr : box.addButton("打开自定义…", QMessageBox::ActionRole);
-    box.addButton("关闭", QMessageBox::RejectRole);
-    box.exec();
-    if(apply && box.clickedButton() == apply) openEditingDepthCustomDialog();
+    QDialog dialog(this);
+    dialog.setObjectName("editingDepthMoreSettings");
+    dialog.setWindowTitle("更多设置");
+    dialog.setMinimumWidth(620);
+    auto *layout=new QVBoxLayout(&dialog);
+    auto *intro=new QLabel(missingModules.isEmpty()
+        ? QStringLiteral("当前编辑深度已显示全部可选模块。")
+        : QStringLiteral("以下模块当前未显示完整；它们已设置的约束仍参与排程。可仅本次临时打开，或明确切换到对应预设。"));
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+    auto *status=new QLabel;
+    status->setObjectName("moreSettingsStatus");
+    status->setWordWrap(true);
+    status->setStyleSheet("color:#8a5a00;");
+    status->setVisible(false);
+    layout->addWidget(status);
+    if(missingModules.isEmpty()){
+        auto *empty=new QLabel(QStringLiteral("没有缺失模块。可继续使用“自定义…”调整组合。"));
+        empty->setObjectName("moreEmpty");
+        empty->setWordWrap(true);
+        layout->addWidget(empty);
+    }
+    QString requestedTempOpen,requestedCustom;
+    std::optional<EditingDepth> requestedSwitch;
+    for(const auto *module:missingModules){
+        auto *group=new QGroupBox(QString("%1（%2 起）").arg(module->title,editingDepthDisplayName(module->preset)),&dialog);
+        group->setObjectName("moreGroup_"+module->key);
+        auto *row=new QVBoxLayout(group);
+        auto *purpose=new QLabel(QStringLiteral("用途：")+module->description);
+        purpose->setObjectName("morePurpose_"+module->key);
+        purpose->setWordWrap(true);
+        row->addWidget(purpose);
+        const Features missing=module->features & ~features;
+        if((features & module->features)!=Feature::None){
+            QStringList names;
+            for(int bit=0;bit<31;++bit){
+                const Feature f=Feature(1u<<bit);
+                if(missing.testFlag(f))names<<featureDisplayName(f);
+            }
+            auto *partial=new QLabel(QStringLiteral("部分开放，缺少：")+names.join("、"));
+            partial->setObjectName("moreMissing_"+module->key);
+            partial->setWordWrap(true);
+            row->addWidget(partial);
+        }
+        auto *actions=new QHBoxLayout;
+        auto *preset=new QLabel("对应预设："+editingDepthDisplayName(module->preset));
+        actions->addWidget(preset,1);
+        auto *tempOpen=new QPushButton("仅本次打开",group);
+        tempOpen->setObjectName("moreTemp_"+module->key);
+        tempOpen->setAutoDefault(false);
+        tempOpen->setToolTip("临时展开该模块并打开"+landingTitle(landingFor(module->key),module->key)+"，返回后恢复原视图，不写入长期偏好");
+        auto *switchButton=new QPushButton("切换至 "+editingDepthCode(module->preset),group);
+        switchButton->setObjectName("moreSwitch_"+module->key);
+        switchButton->setAutoDefault(false);
+        switchButton->setToolTip("明确切换到预设 "+editingDepthDisplayName(module->preset)+"，并保留上次自定义组合");
+        actions->addWidget(tempOpen);
+        actions->addWidget(switchButton);
+        row->addLayout(actions);
+        layout->addWidget(group);
+        connect(tempOpen,&QPushButton::clicked,&dialog,[&,module,landing=landingFor(module->key),tempOpen]{
+            const bool taskSelected=activePage=="tasks" && rows && rows->currentItem() &&
+                rows->currentItem()->data(0,Qt::UserRole).isValid();
+            const bool alreadyThere=activePage==landing.page;
+            if(!taskSelected && !alreadyThere){
+                const QString text=QStringLiteral("请先在任务表选择一个目标任务，或进入“%1”管理页后再点“仅本次打开”。")
+                    .arg(landingTitle(landing,module->key));
+                status->setText(text);status->setVisible(true);
+                statusBar()->showMessage(text,6000);
+                tempOpen->setFocus();
+                return;
+            }
+            requestedTempOpen=module->key;
+            dialog.accept();
+        });
+        connect(switchButton,&QPushButton::clicked,&dialog,[&,preset=module->preset]{
+            requestedSwitch=preset;
+            dialog.accept();
+        });
+    }
+    auto *buttons=new QHBoxLayout;
+    auto *custom=new QPushButton("自定义…",&dialog);
+    custom->setObjectName("editingDepthMoreCustom");
+    custom->setAutoDefault(false);
+    custom->setToolTip("打开自定义编辑深度，按模块调整并单独记忆");
+    auto *close=new QPushButton("取消",&dialog);
+    close->setObjectName("editingDepthMoreClose");
+    close->setAutoDefault(false);
+    buttons->addWidget(custom);
+    buttons->addStretch();
+    buttons->addWidget(close);
+    layout->addLayout(buttons);
+    connect(custom,&QPushButton::clicked,&dialog,[&]{
+        requestedCustom="custom";
+        dialog.accept();
+    });
+    connect(close,&QPushButton::clicked,&dialog,&QDialog::reject);
+    if(dialog.exec()!=QDialog::Accepted)return;
+    if(!requestedTempOpen.isEmpty()){
+        const auto *module=editingModuleByKey(requestedTempOpen);
+        if(module){
+            const auto landing=landingFor(module->key);
+            if(!beginTemporaryView(landing.page,landing.sub,module->features)){
+                statusBar()->showMessage(QStringLiteral("无法临时打开模块：")+module->title,6000);
+            }
+        }
+        return;
+    }
+    if(requestedSwitch){
+        // Explicit switch commits exactly once; the previous custom combination
+        // stays stored by the controller and is preserved on restart.
+        commitEditingDepth(int(*requestedSwitch));
+        return;
+    }
+    if(!requestedCustom.isEmpty())openEditingDepthCustomDialog();
 }
 }

@@ -2,6 +2,7 @@
 #include "pfl_window.h"
 #include "editing_depth.h"
 #include "editing_depth_slider.h"
+#include "navigation_target.h"
 #include "pfl_display.h"
 #include "pfl_source_editor.h"
 #include "pfl_charts.h"
@@ -30,6 +31,7 @@
 #include <QTabWidget>
 #include <QTimer>
 #include <QToolBar>
+#include <QPointer>
 
 namespace pf::ui {
 class TaskItem final:public QTreeWidgetItem {
@@ -95,16 +97,7 @@ public:
     QString editingDepthTemporaryTarget() const{return temporaryView.returnPage+"/"+temporaryView.returnSubpage;}
     QString taskConditionSummaryFor(int taskId) const;
     QJsonObject currentResultSignature() const;
-    struct NavigationTarget {
-        QString kind;      // task, event, resource, material, process, space, rule, record
-        QString id;        // typed stable identifier (T1, EV2, C1, M1, ...)
-        QString subpage;   // optional destination subpage
-        QString section;   // optional record section for raw records/rules
-        int line=0;        // current-document fallback
-        QStringList recordKey; // positional arguments and interval/time for repeated entries
-        bool readOnly=false;
-        QString sourceTag; // history/archive context; never edits the current project
-    };
+    using NavigationTarget=pf::ui::NavigationTarget;
     explicit PflWindow(QString program={},int watchdogMs=-1);
     int checkEngine();
     bool load(const QString &selected,bool create,bool allowRepair=true);
@@ -211,7 +204,7 @@ private:
     void addRoute(const QString &page,const QString &subpage,QWidget *content);
     void navigate(const QString &page,const QString &subpage={},bool explicitTarget=false);
     void setActiveState(const QString &page,const QString &subpage);
-    bool beginTemporaryView(const QString &page,const QString &subpage,Feature required,
+    bool beginTemporaryView(const QString &page,const QString &subpage,Features required,
                             const QString &focusObject={});
     void endTemporaryView();
     void openWorkfaceCapacityManager();
@@ -220,9 +213,13 @@ private:
     void syncOuterTabVisibility();
     void applyFeatureGating();
     void registerActionGate(QAction *action,Features anyOf,bool hideWhenBlocked=true,bool autoEnable=true);
+    void setActionBusiness(QAction *action,std::function<bool()> business);
+    void registerDerivedMenu(QMenu *menu);
     bool actionFeatureAllowed(QAction *action) const;
-    struct ActionGate {Features anyOf=Feature::None;bool hide=false;bool autoEnable=true;};
+    bool actionBusinessAllowed(QAction *action) const;
+    struct ActionGate {Features anyOf=Feature::None;bool hide=true;bool autoEnable=true;std::function<bool()> business;};
     QHash<QAction *,ActionGate> actionGates;
+    QList<QMenu *> derivedMenus;
     bool routing=false;
     QHash<QString,QString> pageSubpageMemory;
     QHash<QString,QStringList> pageSubpageHistory;
@@ -233,13 +230,34 @@ private:
         Features added=Feature::None;
         bool sourcePinnedBefore=false;
         QString targetPage,targetSubpage;
+        QString returnTreeName,returnTreeKey;
     };
     TemporaryView temporaryView;
+    struct NavigationSnapshot {
+        EditingDepthState editingDepth;
+        TemporaryView temporaryView;
+        QString activePage,activeSubpage;
+        QHash<QString,QString> treePaths;
+        QPointer<QWidget> focusWidget;
+        int resourceCategoryIndex=0;
+        QString resourceSearchText;
+        bool sourcePinnedByUser=false;
+        QHash<QString,QString> pageSubpageMemory;
+        QHash<QString,QStringList> pageSubpageHistory;
+    };
+    NavigationSnapshot captureNavigationState() const;
+    void restoreNavigationState(const NavigationSnapshot &snapshot);
+    void scheduleEditingFocus(const QString &focusObject);
+    QTreeWidget *primaryTreeFor(const QString &page,const QString &subpage) const;
+    QString treeSelectionKey(QTreeWidgetItem *item) const;
+    quint64 navigationFocusToken=0;
+    bool restoringNavigation=false;
     QWidget *temporaryBar=nullptr;
     QLabel *temporaryLabel=nullptr;
     QToolButton *temporaryReturnButton=nullptr;
     QAction *workfaceCapacityAction=nullptr;
     RuntimeCounters counters;
+    std::function<void()> suspendedTaskResume;
     quint64 observedRevision=0;
     bool suppressTransactionCounter=false;
     std::function<void()> updateFindShortcut;
@@ -283,7 +301,9 @@ private:
     void updateEditingDepthWidgets();
     void updateProjectUsageSummary();
     QString taskConditionSummary(const Activity &task, const text::Input &input) const;
+    QVector<SummaryNavigationItem> taskConditionItems(const Activity &task, const text::Input &input) const;
     void updateTaskConditionSummaries();
+    void resumeSuspendedTaskDialog();
     void previewEditingDepth(int value);
     void commitEditingDepth(int value);
     void cancelEditingDepthPreview();
@@ -291,6 +311,8 @@ private:
     void openEditingDepthCompactPopup();
     void openMissingModulesDialog(Feature context=Feature::None);
     QString editingDepthCurrentText() const;
+    QString editingDepthPreviewSummary(EditingDepth target) const;
+    QString editingDepthPreviewDetails(EditingDepth target) const;
     Features activeFeatures() const {return editingDepth.features();}
     void updateActions();
     void filterIntervals();

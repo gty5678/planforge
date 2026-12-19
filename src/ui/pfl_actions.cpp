@@ -38,8 +38,13 @@ void PflWindow::contextActions(QTreeWidget *tree,QList<QAction *> actions){
         connect(tree,&QTreeWidget::currentItemChanged,&menu,&QMenu::close);
         QHash<QAction *,QAction *> commands;
         for(auto *a:actions){
-            if(!a){menu.addSeparator();continue;}
-            if(a->isEnabled())commands[menu.addAction(a->icon(),a->text())]=a;
+            if(!a){
+                if(!commands.isEmpty() && !menu.actions().isEmpty() && !menu.actions().last()->isSeparator())
+                    menu.addSeparator();
+                continue;
+            }
+            if(!a->isVisible() || !a->isEnabled())continue;
+            commands[menu.addAction(a->icon(),a->text())]=a;
         }
         auto point=keyboard?tree->visualItemRect(tree->currentItem()).center():event->pos();
         auto *command=commands.value(menu.exec(tree->viewport()->mapToGlobal(point)));
@@ -52,7 +57,9 @@ void PflWindow::setupResources(QToolBar *bar){
     auto *add=bar->addAction("新增资源");
     add->setObjectName("addResource");
     auto *edit=bar->addAction("编辑资源");
+    edit->setObjectName("editResource");
     auto *remove=bar->addAction("删除资源");
+    remove->setObjectName("removeResource");
     auto *calendar=bar->addAction("资源日历");
     calendar->setObjectName("resourceCalendar");
     auto *toggle=bar->addAction("停用资源");
@@ -189,9 +196,16 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
         for(auto *a:rows->actions())if(a->objectName().startsWith("locate") && a->objectName()!="locateSource")
             a->setEnabled(item && current && taskRows.contains(item->data(0,Qt::UserRole).toInt()));
     };
-    connect(rows,&QTreeWidget::currentItemChanged,this,updateTaskActions);
+    connect(rows,&QTreeWidget::currentItemChanged,this,[this]{
+        if(updateTaskActions)updateTaskActions();
+        applyFeatureGating();
+    });
     QList<QAction *> rowActions{edit,sibling,child,remove,nullptr,production,resources,spaces,links,materials,actual,start,progress,finish,
                          nullptr,split,flow,nullptr};
+    for(auto *a:rows->actions()){
+        if(a->objectName()=="refineTask" || a->objectName()=="shareEquipment" || a->objectName()=="generateFromTemplate")
+            rowActions<<a;
+    }
     for(auto *a:rows->actions())if(a->objectName().startsWith("locate") && a->objectName()!="locateSource")rowActions<<a;
     contextActions(rows,rowActions);
 }

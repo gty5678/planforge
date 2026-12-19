@@ -35,22 +35,66 @@ void PflWindow::applyDepth(){
 }
 void PflWindow::registerActionGate(QAction *action,Features anyOf,bool hideWhenBlocked,bool autoEnable){
     if(!action)return;
-    actionGates.insert(action,ActionGate{anyOf,hideWhenBlocked,autoEnable});
+    ActionGate gate;
+    gate.anyOf=anyOf;
+    gate.hide=hideWhenBlocked;
+    gate.autoEnable=autoEnable;
+    actionGates.insert(action,gate);
+}
+void PflWindow::setActionBusiness(QAction *action,std::function<bool()> business){
+    auto it=actionGates.find(action);
+    if(it==actionGates.end()){
+        // Ungated actions (core capabilities) can still carry a business condition.
+        ActionGate gate;
+        gate.anyOf=Feature::None;
+        gate.hide=false;
+        gate.autoEnable=true;
+        it=actionGates.insert(action,gate);
+    }
+    it->business=std::move(business);
+}
+void PflWindow::registerDerivedMenu(QMenu *menu){
+    if(menu && !derivedMenus.contains(menu))derivedMenus<<menu;
 }
 bool PflWindow::actionFeatureAllowed(QAction *action) const{
     const auto it=actionGates.constFind(action);
     if(it==actionGates.cend())return true;
+    if(it->anyOf==Feature::None)return true;
     return (editingDepth.features() & it->anyOf)!=Feature::None;
+}
+bool PflWindow::actionBusinessAllowed(QAction *action) const{
+    const auto it=actionGates.constFind(action);
+    if(it==actionGates.cend() || !it->business)return true;
+    return it->business();
 }
 void PflWindow::applyFeatureGating(){
     const Features features=editingDepth.features();
     for(auto it=actionGates.cbegin();it!=actionGates.cend();++it){
         QAction *action=it.key();
         if(!action)continue;
-        const bool allowed=(features & it->anyOf)!=Feature::None;
+        const bool allowed=it->anyOf==Feature::None || (features & it->anyOf)!=Feature::None;
         if(it->hide)action->setVisible(allowed);
-        if(!allowed)action->setEnabled(false);
-        else if(it->autoEnable && !path.isEmpty())action->setEnabled(true);
+        if(!allowed){
+            action->setEnabled(false);
+            continue;
+        }
+        if(it->autoEnable){
+            // Business conditions are recomputed on every refresh so raising the
+            // depth again never strands an action disabled by a previous apply.
+            const bool business=!it->business || it->business();
+            action->setEnabled(!path.isEmpty() && business);
+        }
+    }
+    // A parent menu is visible only when at least one of its own actions is
+    // visible; the toolbar/menu handle, context menu and shortcuts share it.
+    for(auto *menu:derivedMenus){
+        bool anyVisible=false;
+        for(auto *action:menu->actions()){
+            if(action->isSeparator())continue;
+            if(action->isVisible())anyVisible=true;
+        }
+        menu->menuAction()->setVisible(anyVisible);
+        menu->menuAction()->setEnabled(anyVisible);
     }
 }
 void PflWindow::updateActions(){
@@ -407,13 +451,46 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
         const auto latest=doc.snapshot();
         return latest?taskConditionSummary(current,*latest):QString();
     };
+    options.summaryItemsProvider=[this](const Activity &current){
+        const auto latest=doc.snapshot();
+        return latest?taskConditionItems(current,*latest):QVector<SummaryNavigationItem>{};
+    };
     if(!descendants.isEmpty())options.summary=doc.summaryInfo(id);
     TaskDialog dialog(options,task,this);
     dialog.setObjectName("taskEditor");
+    QPointer<TaskDialog> dialogGuard(&dialog);
+    connect(&dialog,&TaskDialog::navigationRequested,this,[this,dialogGuard](const NavigationTarget &target){
+        auto *active=dialogGuard.data();
+        if(!active)return;
+        // Preserve drafts/selection while the modal form is suspended for a
+        // cross-workspace temporary view or management dialog.
+        const bool wasModal=active->windowModality()!=Qt::NonModal;
+        active->hide();
+        active->setWindowModality(Qt::NonModal);
+        auto restore=[this,dialogGuard,wasModal]{
+            auto *d=dialogGuard.data();
+            if(!d)return;
+            d->setWindowModality(wasModal?Qt::ApplicationModal:Qt::NonModal);
+            d->show();d->raise();d->activateWindow();
+            static_cast<TaskDialog *>(d)->resumeAfterNavigation();
+        };
+        suspendedTaskResume=restore;
+        const bool ok=navigateTo(target);
+        if(!ok || !temporaryView.active){
+            auto resume=std::move(suspendedTaskResume);
+            suspendedTaskResume=nullptr;
+            if(!ok && doc.revision()!=0){/* no document change on failure */}
+            if(ok && doc.changedOnDisk()){/* handled by watcher */}
+            if(resume)resume();
+        }
+    });
     auto showSchedule=[this,&dialog,&id]{
         if(const auto latest=doc.snapshot()){
             for(const auto &currentTask:latest->model.tasks)
-                if(currentTask.id==id){dialog.setConditionSummary(taskConditionSummary(currentTask,*latest));break;}
+                if(currentTask.id==id){
+                    dialog.setConditionSummary(taskConditionSummary(currentTask,*latest),taskConditionItems(currentTask,*latest));
+                    break;
+                }
         }
         QMap<int,QString> resourceNames,taskKeys;
         QStringList bound;
@@ -538,7 +615,11 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             },dialog.syncCrew(),dialog.syncResources());
         if(!errors.empty()){
             dialog.focusError(errors.first());
-            return ok(errors);
+            ok(errors);
+            // Dismissing the modal warning must not steal focus from the
+            // revealed hidden field; re-apply reveal/focus after the message box.
+            dialog.focusError(errors.first());
+            return false;
         }
         if(!forms::confirmExecution(&dialog,doc,draft) || !valid())return false;
         if(dialog.isSummary() && draft.bytes()!=doc.bytes() && (dialog.editsSplitTotal() ||

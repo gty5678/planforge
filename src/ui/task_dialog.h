@@ -6,6 +6,8 @@
 #include "planforge/templates.h"
 #include "planforge/text/project_document.h"
 #include "editing_depth.h"
+#include "navigation_target.h"
+#include <QPointer>
 class QLineEdit;
 class QComboBox;
 class QSpinBox;
@@ -24,7 +26,9 @@ class QPushButton;
 
 // Categorized object-level task/event property editor. All related edits are kept on a
 // private staged document and committed with the task in one ProjectDocument transaction.
+using pf::ui::SummaryNavigationItem;
 class TaskDialog:public QDialog {
+    Q_OBJECT
 public:
     void showFieldEvidence(const QJsonObject &row);
     void beginReport(bool complete);
@@ -45,11 +49,14 @@ public:
         std::function<bool(QWidget *,const pf::text::ProjectDocument &,const QString &,std::optional<pf::text::Record>,QVector<pf::text::ProjectDocument::Change> &,const QString &,bool)> batchRelated;
         std::function<void(QWidget *,const QString &,const QString &)> locateRelated;
         std::function<QString(const pf::Activity &)> conditionSummaryProvider;
+        std::function<QVector<SummaryNavigationItem>(const pf::Activity &)> summaryItemsProvider;
     };
+    void setConditionItems(const QVector<SummaryNavigationItem> &items);
+    void resumeAfterNavigation();
     TaskDialog(const Options &options,pf::Activity task,QWidget *parent=nullptr,bool lockParent=false);
     void enableResourceCreation(std::function<void(QString)> create);
     void setSchedule(const QString &state,const QStringList &details);
-    void setConditionSummary(const QString &summary);
+    void setConditionSummary(const QString &summary,const QVector<SummaryNavigationItem> &items={});
     void appendResourceCandidates(const QVector<pf::Resource> &resources);
     pf::Activity task() const;
     QVector<int> resourceIds() const;
@@ -64,6 +71,8 @@ public:
     void selectCategory(const QString &focus);
     std::function<bool()> commit;
     void adoptCommit(int assignedId);
+signals:
+    void navigationRequested(const pf::ui::NavigationTarget &target);
 private:
     struct ActualWorkRow {
         std::optional<pf::text::Record> before;
@@ -198,8 +207,21 @@ private:
     QWidget *earliestRow_=nullptr;
     QPushButton *prerequisiteButton_=nullptr;
     QLabel *usageSummary_=nullptr;
+    QWidget *summaryBlock_=nullptr,*summaryLinks_=nullptr;
+    QLabel *summaryTempNotice_=nullptr;
+    QVector<SummaryNavigationItem> summaryItems_;
+    QSet<int> temporaryTabs_;
+    QList<QPair<QFormLayout*,QWidget*>> temporaryRows_;
+    QPointer<QWidget> lastSummaryFocus_;
+    QString lastSummaryKey_;
     QString conditionSummary_;
     bool conditionSummarySet_=false;
+    void rebuildSummaryLinks();
+    bool locateSummaryItem(const SummaryNavigationItem &item);
+    void activateSummaryItem(const SummaryNavigationItem &item);
+    void revealTemporaryRow(QFormLayout *form,QWidget *row);
+    void selectTreeLike(QTreeWidget *tree,const QString &key);
+    void revealTemporaryTab(int index);
     void refreshTaskContext();
     void refreshSpaceConditions();
     void refreshSpaceEffects();

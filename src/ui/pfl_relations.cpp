@@ -7,7 +7,7 @@
 
 namespace pf::ui {
 using namespace forms;
-void forms::shareEquipment(QWidget *parent,ProjectDocument &doc,int current){
+void forms::shareEquipment(QWidget *parent,ProjectDocument &doc,int current,Features features){
     const auto input=doc.snapshot();
     if(!input)return;
     auto draft=doc;
@@ -36,6 +36,8 @@ void forms::shareEquipment(QWidget *parent,ProjectDocument &doc,int current){
     settings->setObjectName("bindingSettings");
     calendar->setObjectName("bindingCalendar");
     QMap<QPair<QString,QString>,Record> existing;
+    const bool allowEquipment=features.testFlag(Feature::Equipment);
+    const bool allowWorkface=features.testFlag(Feature::WorkfaceCapacity);
     auto reload=[&](QString selected){
         QSignalBlocker guard(resource);
         existing.clear();resource->clear();
@@ -47,14 +49,17 @@ void forms::shareEquipment(QWidget *parent,ProjectDocument &doc,int current){
                     "容量 "+value(r,"capacity"):value(r,"available")=="true"?QString("上班"):QString("休息"));
         }
         for(const auto &r:doc.records()){
-            if(r.at.section!="RESOURCES" || !QStringList{"equipment","workface","resource"}.contains(value(r,"type")))continue;
+            const auto type=value(r,"type");
+            const bool allowed=type=="equipment"?allowEquipment:
+                type=="workface"?allowWorkface:(type=="resource" && (allowEquipment||allowWorkface));
+            if(r.at.section!="RESOURCES" || !allowed)continue;
             const auto id=r.at.entity;
             auto label=id+" "+value(r,"name")+" · 容量 "+(r.fields.contains("capacity")?value(r,"capacity"):QString("1"));
             if(!exceptions.value(id).empty())label+=QString(" · %1 条例外").arg(exceptions[id].size());
             resource->addItem(label,id);
             resource->setItemData(resource->count()-1,exceptions.value(id).join("\n"),Qt::ToolTipRole);
         }
-        resource->addItem("新建设备（容量 1）",QString());
+        if(allowEquipment)resource->addItem("新建设备（容量 1）",QString());
         if(!selected.isEmpty())resource->setCurrentIndex(resource->findData(selected));
         return resource->currentIndex()>=0;
     };
@@ -100,6 +105,7 @@ void forms::shareEquipment(QWidget *parent,ProjectDocument &doc,int current){
     QVector<Change> changes;
     QStringList notes;
     if(id.isEmpty()){
+        if(!allowEquipment){QMessageBox::warning(parent,title,"当前编辑深度未开放设备，请选择已有的资源");return;}
         if(name->text().trimmed().isEmpty()){QMessageBox::warning(parent,title,"请填写设备名称");return;}
         id="E"+QString::number(draft.nextId("RESOURCES"));
         Record r;r.at.section="RESOURCES";put(r,"@id",id);put(r,"type","equipment");
@@ -142,7 +148,7 @@ void forms::shareEquipment(QWidget *parent,ProjectDocument &doc,int current){
         acceptPreview(parent,doc,std::move(draft));
     }
 }
-void forms::refineTask(QWidget *parent,ProjectDocument &doc,int id){
+void forms::refineTask(QWidget *parent,ProjectDocument &doc,int id,Features features){
     auto draft=doc;
     const auto input=draft.snapshot();
     if(!input)return;
@@ -154,7 +160,18 @@ void forms::refineTask(QWidget *parent,ProjectDocument &doc,int id){
     int original=0;
     for(const auto &a:input->model.tasks)if(a.id==id)original=a.durationMinutes;
     QStringList keys;
-    for(const auto &r:doc.records())if(r.at.section=="REQUIREMENTS" && r.at.entity=="T"+QString::number(id))
+    auto allowedResource=[&](const QString &rid){
+        ResourceType type=ResourceType::Resource;
+        if(input->model.availableResources)
+            for(const auto &res:*input->model.availableResources)if(text::resourceId(res)==rid){type=res.type;break;}
+        if(type==ResourceType::Crew)return features.testFlag(Feature::Crew);
+        if(type==ResourceType::Equipment)return features.testFlag(Feature::Equipment);
+        if(type==ResourceType::Workface || type==ResourceType::Access)
+            return features.testAnyFlags(Feature::WorkfaceCapacity|Feature::SpaceState|Feature::TransportPath);
+        return features.testAnyFlags(Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity);
+    };
+    for(const auto &r:doc.records())if(r.at.section=="REQUIREMENTS" && r.at.entity=="T"+QString::number(id) &&
+        allowedResource(value(r,"@resource")))
         keys<<value(r,"@resource");
     auto *table=new QTableWidget(0,3+keys.size());
     table->setObjectName("refinementTable");
