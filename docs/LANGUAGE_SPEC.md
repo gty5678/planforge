@@ -133,3 +133,17 @@ P2 沿用 PFL v1。只控制同时进场数量时使用 workface 和 REQUIREMENT
 按数量管理时，预计到货可引用 source=EV4，保留原事件和独立的 FS。收货后编辑同一行，改为 status=received 并写入 time。重复行分别入账。撤销 MATERIAL_DEMANDS 不删除 ACTUAL_CONSUMPTION。
 
 PROJECT.data_date 以当日第一工作时段开始为界，休息日不顺移。ACTUALS.completed=0 表示已确认完成量为零，省略表示没有该记录。剩余量为零也须单独确认实际完工。仅在施或暂停可填写正数 remaining_minutes，清除后按工程量和已完量推算。PREVIOUS_PLAN 只表示偏好。
+
+## 任务施工方式
+
+见 [07-task-modes.pfl](../examples/07-task-modes.pfl)。保留 `[FORMAT] version=1`。材料使用 M，施工方式使用独立的 XM 正整数编号，全工程唯一、无前导零。重排和改名不改变编号。未声明方式的任务沿用原行为，规范输出不生成空节。
+
+| 分区与位置参数 | 字段及含义 |
+|---|---|
+| EXECUTION_MODES XM | 必填 task=T、name="名称"。固定工期允许 duration，工程量驱动允许 productivity、efficiency，共享班组允许 trade。省略即继承 TASKS |
+| MODE_REQUIREMENTS XM E | 专属设备。demand 默认为 1，须有限且为正。occupancy 取 full（默认）或 productive |
+| MODE_SELECTION T | 每任务至多一行。policy=auto 不带 method，省略整行等价。prefer 和 locked 都须带 method=XM，分别表示同分优先、只准此项 |
+| ACTUALS T | 已开工的多方式任务须有 actual_method=XM，暂停及完工也保留。与锁定冲突时拒绝 |
+| PREVIOUS_PLAN T | 可选 method=XM，提供首轮搜索的基准方式，不构成锁定 |
+
+只支持末级 work、logistics 的 fixed 和单共享班组 quantity。每个集合至少两项，名称去首尾空白后非空且任务内唯一。原任务只提供默认值。所有方式共享日历、工程量、单位、前置关系、时间约束、班组策略和共同需求。同一设备在同一方式中只能出现一次，不得同时属于共同需求。不同方式可以复用。使用 pool=inferred 的方式工程解析时保留完整资源定义并规范化为显式池，建议直接用默认的 explicit。

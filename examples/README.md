@@ -39,3 +39,7 @@
 - [普通任务细化](progressive-05-refined.pfl) T1 汇总两个按序执行的子项，T2 检查次日 09:00 完成。删除 T3 → T4 并补上 T3 → T2 可对照并行结果。
 
 [现场快照](progressive-05.pfl) 与 [增加吊车容量](progressive-05-alt.pfl) 只相差 E1 容量。用 compare 核对完工差值和绑定证据。
+
+## 07 施工方式
+
+运行 `planforge-cli solve examples/07-task-modes.pfl --json`。T1 选 XM2，用车运输 6 小时，T2 可以同时使用吊机，当日 17:00 完工。将选择行改成 `T1 policy=locked method=XM1`，T1 自身缩短至 2 小时，两任务合计使用吊机 10 小时，工程次工作日 10:00 完工。详见 [语言规范](../docs/LANGUAGE_SPEC.md)。

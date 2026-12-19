@@ -131,3 +131,13 @@ summary.scope 和非事件末级任务的 tasks[].scope 采用相同的六个键
 - 每组 objects 为已声明对象数。时间按工程日历、数据日期和各任务的时间条件分别计数。linked、binding、blocked 是有关联、有绑定证据、有直接冲突的非事件末级任务数，各自按任务去重，可重叠。unused_ids 列出未直接关联的对象，动态匹配的 crew 不报告此字段。
 - 任务组值 absent 表示未建模，unlinked 表示已声明但未关联，linked 表示已关联，binding 表示本次有绑定证据，blocked 表示有直接冲突，unknown 表示有链接但驱动未知。发生重叠时冲突先于绑定。绑定仅表示可开工时刻与本次计划一致，不能据此估算移除此条件可节省多少时间。核对具体对象请读 driving_constraints、conflicts、pending_roots 和 downstream。
 - 历史报告缺少 scope 时显示“该版本未提供”。计数范围与 activity_count 一致，汇总与事件另列。部分计划的 forecast_finish 仍为空，float_calculated=false 仍表示未计算 CPM 时差。
+
+## 施工方式扩展
+
+已排预测任务可带 method、method_name、method_source、effective_minutes、effective_trade。工程量驱动还带 effective_productivity、effective_efficiency。method_source 取 auto、preferred、locked 或 actual，preferred 表示符合偏好。actual_method 单独记录事实，完工不回填预测。待排任务没有 method。旧结果缺少字段时显示“未记录”。
+
+任务的 method_alternatives 列出各方式的状态、已记录尝试次数，以及存在完整方案时的最早项目完工时刻。selected 表示入选，actual 表示实绩固定，excluded_by_actual 和 excluded_by_lock 表示硬约束排除。untried 表示未尝试，unrecorded 表示证据截断。conflict_observed 仅说明尝试中出现过冲突，later_project_finish 表示有记录的相关完整方案均比入选项目完工晚，tried 不推断落选原因。
+
+search.combinations 为实际尝试的不同组合数。method_attempts 用 candidate 关联 attempt_conflicts，methods 为尝试的任务到 XM 映射。可发布候选记录 pending，完整方案记录 project_finish（工程民用时刻）。保留前 128 个候选且最多 100000 个任务方式对，未记录的尝试不推算原因。多项变化时仅比较整体结果。compare 在 task_changes 中列出方式和参数差异。
+
+外层信封与 schedule_v1 键沿用原约定。含施工方式的二进制载荷内部版本为 2，无方式仍为 1。读取器兼容两者。输入摘要覆盖所有方式、需求、策略、基准和实际方式，修改未胜出项同样使结果过期。

@@ -37,7 +37,7 @@ solve 和 present 可加 --progress。每条事件在 stderr 上以 PF_PROGRESS 
 
 | 字段 | 类型与语义 |
 |---|---|
-| protocol | 和 --capabilities --json 返回的对象全等。pfl_version、result_schema_version、view_schema_version 都为数字 1，features 为按序排列的 solve、present、view、progress-v1，result_envelopes 为 [1,2]，engine_build 为 CMake 对模型、引擎、文本和 CLI 源文件及相关头文件的 SHA-256 链式摘要。源文件字节变化会保守拒绝混用 |
+| protocol | 和 --capabilities --json 返回的对象全等。pfl_version、result_schema_version、view_schema_version 都为数字 1，features 为按序排列的 solve、present、view、progress-v1、task_execution_modes_v1，result_envelopes 为 [1,2]，engine_build 为 CMake 对模型、引擎、文本和 CLI 源文件及相关头文件的 SHA-256 链式摘要。源文件字节变化会保守拒绝混用 |
 | snapshot_sha256 | 读入的原始 PFL 字节，含注释、BOM 和换行 |
 | input_sha256 | 业务指纹，与 v1 input_sha256 相同 |
 | result_sha256 | 完整结果文件原始字节 |
@@ -61,3 +61,7 @@ GUI 在独占工作线程验证结果信封、退出码、报告状态、可发�
 ## P2.1
 
 CLI 展示报告附加 summary.scope 和 tasks[].scope，定义见 [结果契约](RESULT_SCHEMA.md)。沿用原校验和、版本及退出码，旧报告可省略范围统计。GUI 仅展示 CLI 给出的绑定、冲突和偏移。变更检查按历史基线日期筛选，不向求解进程传入筛选参数，也不回写历史快照。
+
+## 施工方式能力协商
+
+features 在 progress-v1 后增加 task_execution_modes_v1。GUI 对含方式的求解先调用 `--capabilities --json`，缺少能力则提示更换配套 CLI 并中止。无方式不增加子进程。旧 CLI 对未知分区返回 PFL100。展示仍核对构建、摘要、方式编号和来源，GUI 不计算目标分值。
