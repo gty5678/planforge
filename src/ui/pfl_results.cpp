@@ -73,12 +73,7 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
         item->setText(17,summary?QStringLiteral("—"):formatRemainingDuration(a,&result,&remainingDetail));
         item->setToolTip(17,summary?QStringLiteral("汇总任务不单独显示预计剩余"):remainingDetail);
         if(!summary){
-            double durationKey=-1;
-            if(a.type!=ActivityType::Milestone){
-                if(usesProduction(a.production.mode)){try{auto f=forecastMinutes(a);if(f)durationKey=*f;}catch(...){}}
-                else durationKey=a.durationMinutes;
-            }
-            item->setData(2,Qt::UserRole+1,durationKey);
+            item->setData(2,Qt::UserRole+1,plannedDurationSortKey(a,summary));
             double remainingKey=-1;
             if(result.remainingMinutes.contains(a.id))remainingKey=result.remainingMinutes[a.id];
             else if(a.execution.remainingDurationMinutes)remainingKey=*a.execution.remainingDurationMinutes;

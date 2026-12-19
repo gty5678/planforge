@@ -33,8 +33,6 @@ public:
     QVector<Diagnostic> changeTrade(quint64 expected,const QString &oldName,
                                     const QString &name,const QString &color,int order);
     QVector<Change> detachRoute(int id) const;
-    QVector<Change> detachProcess(int id) const;
-    QVector<Change> detachProcess(int id,bool preserveDerived) const;
     ProcessDetachPlan planDetachProcess(int id,bool preserveDerived=true) const;
     QVector<Change> copyProcesses(const ProjectDocument &source,const QSet<int> &selection={}) const;
     QVector<Diagnostic> sequenceFaces(quint64 expected,int parent,const QVector<int> &ordered,
@@ -62,7 +60,6 @@ public:
     }
     QVector<Diagnostic> addEquipment(int id,const QString &name);
     QVector<Diagnostic> open(const QString &path);
-    QVector<Diagnostic> setDuration(int taskId,int minutes);
     QVector<Diagnostic> save();
     ProjectDocument validationSnapshot() const;
     static QVector<Diagnostic> writeNewFile(const QString &path,const QByteArray &bytes);

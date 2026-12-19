@@ -1,21 +1,49 @@
 #include "planforge/model.h"
 #include "planforge/templates.h"
 #include "planforge/paths.h"
-#include <QRegularExpression>
 #include <stdexcept>
 #include <cmath>
 #include <limits>
+#include <array>
 namespace {
-template<class T> QString encode(T value, std::initializer_list<std::pair<T, const char *>> entries) {
+template<class T, std::size_t N> QString encode(T value, const std::array<std::pair<T, const char *>, N> &entries) {
     for (const auto &[key, text]:entries) if (key==value) return QString::fromLatin1(text);
     throw std::invalid_argument("未知领域枚举值");
 }
-template<class T> T decode(const QString &value, std::initializer_list<std::pair<T, const char *>> entries) {
+template<class T, std::size_t N> T decode(const QString &value, const std::array<std::pair<T, const char *>, N> &entries) {
     for (const auto &[key,text]:entries) if (value==QLatin1String(text)) return key;
     throw std::invalid_argument(("未知领域值: "+value).toStdString());
 }
 }
 namespace pf {
+namespace {
+constexpr std::array<std::pair<PathNodeType, const char *>, 6> kPathNodeTokens{{
+    {PathNodeType::Junction,"junction"},{PathNodeType::Entrance,"entrance"},{PathNodeType::Loading,"loading"},
+    {PathNodeType::Elevator,"elevator"},{PathNodeType::Stair,"stair"},{PathNodeType::Workface,"workface"}}};
+constexpr std::array<std::pair<PathDirection, const char *>, 2> kPathDirectionTokens{{
+    {PathDirection::TwoWay,"two_way"},{PathDirection::Forward,"forward"}}};
+constexpr std::array<std::pair<StepRole, const char *>, 4> kStepRoleTokens{{
+    {StepRole::Prerequisite,"prerequisite"},{StepRole::Execution,"execution"},
+    {StepRole::Postcondition,"postcondition"},{StepRole::Output,"output"}}};
+constexpr std::array<std::pair<OptimizationGoal, const char *>, 3> kOptimizationGoalTokens{{
+    {OptimizationGoal::Stable,"stable"},{OptimizationGoal::Earliest,"earliest"},{OptimizationGoal::Continuity,"continuity"}}};
+constexpr std::array<std::pair<ResourceLevelingMode, const char *>, 2> kResourceLevelingModeTokens{{
+    {ResourceLevelingMode::Delay,"delay"},{ResourceLevelingMode::AllowOverload,"allow_overload"}}};
+constexpr std::array<std::pair<ResourceType, const char *>, 6> kResourceTypeTokens{{
+    {ResourceType::Resource,"resource"},{ResourceType::Crew,"crew"},{ResourceType::Workface,"workface"},
+    {ResourceType::Access,"access"},{ResourceType::Equipment,"equipment"},{ResourceType::Inspector,"inspector"}}};
+constexpr std::array<std::pair<CalendarType, const char *>, 2> kCalendarTypeTokens{{
+    {CalendarType::Working,"working"},{CalendarType::Elapsed,"elapsed"}}};
+constexpr std::array<std::pair<ActivityType, const char *>, 5> kActivityTypeTokens{{
+    {ActivityType::Construction,"work"},{ActivityType::Logistics,"logistics"},{ActivityType::Waiting,"wait"},
+    {ActivityType::Inspection,"inspection"},{ActivityType::Milestone,"milestone"}}};
+constexpr std::array<std::pair<EventStatus, const char *>, 4> kEventStatusTokens{{
+    {EventStatus::Derived,"derived"},{EventStatus::Pending,"pending"},{EventStatus::Planned,"planned"},{EventStatus::Occurred,"occurred"}}};
+constexpr std::array<std::pair<LagCalendar, const char *>, 2> kLagCalendarTokens{{
+    {LagCalendar::Workday,"workday"},{LagCalendar::CalendarDay,"calendar_day"}}};
+constexpr std::array<std::pair<SpatialOccupancy, const char *>, 3> kSpatialOccupancyTokens{{
+    {SpatialOccupancy::Normal,"normal"},{SpatialOccupancy::Reduce,"reduce"},{SpatialOccupancy::Close,"close"}}};
+}
 std::optional<int> forecastMinutes(const Activity &task){
     const auto &model=task.production;const auto &facts=task.execution;
     if(model.mode<DurationMode::Fixed || model.mode>DurationMode::Estimate)throw std::invalid_argument("工期模式无效");
@@ -39,6 +67,17 @@ std::optional<int> forecastMinutes(const Activity &task){
     if(!std::isfinite(minutes) || minutes<1 || minutes>std::numeric_limits<int>::max())throw std::invalid_argument("预计工期超出分钟范围");
     return int(minutes);
 }
+namespace {
+void validateWorkIntervals(const QVector<Span> &intervals,QDateTime actualStart,QDateTime actualFinish,QDateTime boundary){
+    if(!actualStart.isValid() && !intervals.isEmpty())throw std::invalid_argument("未开工不能填报施工记录");
+    auto cursor=actualStart;
+    for(const auto &part:intervals){
+        if(!part.start.isValid() || part.start<cursor || part.finish<=part.start || (boundary.isValid() && part.finish>boundary) || (actualFinish.isValid() && part.finish>actualFinish))
+            throw std::invalid_argument("实际工作区间须有序、不重叠且在实绩范围内");
+        cursor=part.finish;
+    }
+}
+}
 void ActivityExecution::validate(QDateTime boundary) const {
     using enum ExecutionStatus;
     if(status<Unknown || status>Cancelled)throw std::invalid_argument("未知施工状态");
@@ -57,20 +96,9 @@ void ActivityExecution::validate(QDateTime boundary) const {
             throw std::invalid_argument("实际占用量无效");
     for(auto it=actualOccupancy.cbegin();it!=actualOccupancy.cend();++it){
         if(it.key()<=0 || it.key()==actualCrewId)throw std::invalid_argument("实际占用资源无效或重复");
-        ActivityExecution check;check.status=status;check.actualStart=actualStart;check.actualFinish=actualFinish;
-        check.actualWorkIntervals=it.value();check.validate(boundary);
+        validateWorkIntervals(it.value(),actualStart,actualFinish,boundary);
     }
-    auto cursor=actualStart;
-    for(const auto &part:actualWorkIntervals){
-        if(!part.start.isValid() || part.start<cursor || part.finish<=part.start || (boundary.isValid() && part.finish>boundary) || (actualFinish.isValid() && part.finish>actualFinish))
-            throw std::invalid_argument("实际工作区间须有序、不重叠且在实绩范围内");
-        cursor=part.finish;
-    }
-}
-QString cleanTaskName(QString name) {
-    static const QRegularExpression parentheses(QStringLiteral("[（(][^（）()]*[）)]"));
-    while (name.contains(parentheses)) name.remove(parentheses);
-    return name.trimmed();
+    validateWorkIntervals(actualWorkIntervals,actualStart,actualFinish,boundary);
 }
 QString Activity::displayName(bool summary) const {
     QStringList workfaces;
@@ -80,26 +108,26 @@ QString Activity::displayName(bool summary) const {
     return workfaces.isEmpty()?name:name+QStringLiteral(" · ")+workfaces.join(QStringLiteral("、"));
 }
 
-QString token(PathNodeType v) {return encode<PathNodeType>(v,{{PathNodeType::Junction,"junction"},{PathNodeType::Entrance,"entrance"},{PathNodeType::Loading,"loading"},{PathNodeType::Elevator,"elevator"},{PathNodeType::Stair,"stair"},{PathNodeType::Workface,"workface"}});}
-PathNodeType pathNodeType(const QString &v) {return decode<PathNodeType>(v,{{PathNodeType::Junction,"junction"},{PathNodeType::Entrance,"entrance"},{PathNodeType::Loading,"loading"},{PathNodeType::Elevator,"elevator"},{PathNodeType::Stair,"stair"},{PathNodeType::Workface,"workface"}});}
-QString token(PathDirection v) {return encode<PathDirection>(v,{{PathDirection::TwoWay,"two_way"},{PathDirection::Forward,"forward"}});}
-PathDirection pathDirection(const QString &v) {return decode<PathDirection>(v,{{PathDirection::TwoWay,"two_way"},{PathDirection::Forward,"forward"}});}
-QString token(StepRole v) {return encode<StepRole>(v,{{StepRole::Prerequisite,"prerequisite"},{StepRole::Execution,"execution"},{StepRole::Postcondition,"postcondition"},{StepRole::Output,"output"}});}
-StepRole stepRole(const QString &v) {return decode<StepRole>(v,{{StepRole::Prerequisite,"prerequisite"},{StepRole::Execution,"execution"},{StepRole::Postcondition,"postcondition"},{StepRole::Output,"output"}});}
-QString token(OptimizationGoal v) {return encode<OptimizationGoal>(v,{{OptimizationGoal::Stable,"stable"},{OptimizationGoal::Earliest,"earliest"},{OptimizationGoal::Continuity,"continuity"}});}
-QString token(ResourceLevelingMode v) {return encode<ResourceLevelingMode>(v,{{ResourceLevelingMode::Delay,"delay"},{ResourceLevelingMode::AllowOverload,"allow_overload"}});}
-OptimizationGoal optimizationGoal(const QString &v) {return decode<OptimizationGoal>(v,{{OptimizationGoal::Stable,"stable"},{OptimizationGoal::Earliest,"earliest"},{OptimizationGoal::Continuity,"continuity"}});}
-ResourceLevelingMode resourceLevelingMode(const QString &v) {return decode<ResourceLevelingMode>(v,{{ResourceLevelingMode::Delay,"delay"},{ResourceLevelingMode::AllowOverload,"allow_overload"}});}
-QString token(ResourceType v) {return encode<ResourceType>(v,{{ResourceType::Resource,"resource"},{ResourceType::Crew,"crew"},{ResourceType::Workface,"workface"},{ResourceType::Access,"access"},{ResourceType::Equipment,"equipment"},{ResourceType::Inspector,"inspector"}});}
-ResourceType resourceType(const QString &v) {return decode<ResourceType>(v,{{ResourceType::Resource,"resource"},{ResourceType::Crew,"crew"},{ResourceType::Workface,"workface"},{ResourceType::Access,"access"},{ResourceType::Equipment,"equipment"},{ResourceType::Inspector,"inspector"}});}
-QString token(CalendarType v) {return encode<CalendarType>(v,{{CalendarType::Working,"working"},{CalendarType::Elapsed,"elapsed"}});}
-QString token(ActivityType v) {return encode<ActivityType>(v,{{ActivityType::Construction,"work"},{ActivityType::Logistics,"logistics"},{ActivityType::Waiting,"wait"},{ActivityType::Inspection,"inspection"},{ActivityType::Milestone,"milestone"}});}
-QString token(EventStatus v) {return encode<EventStatus>(v,{{EventStatus::Derived,"derived"},{EventStatus::Pending,"pending"},{EventStatus::Planned,"planned"},{EventStatus::Occurred,"occurred"}});}
-QString token(LagCalendar v) {return encode<LagCalendar>(v,{{LagCalendar::Workday,"workday"},{LagCalendar::CalendarDay,"calendar_day"}});}
-QString token(SpatialOccupancy v) {return encode<SpatialOccupancy>(v,{{SpatialOccupancy::Normal,"normal"},{SpatialOccupancy::Reduce,"reduce"},{SpatialOccupancy::Close,"close"}});}
-CalendarType calendarType(const QString &v) {return decode<CalendarType>(v,{{CalendarType::Working,"working"},{CalendarType::Elapsed,"elapsed"}});}
-ActivityType activityType(const QString &v) {return decode<ActivityType>(v,{{ActivityType::Construction,"work"},{ActivityType::Logistics,"logistics"},{ActivityType::Waiting,"wait"},{ActivityType::Inspection,"inspection"},{ActivityType::Milestone,"milestone"}});}
-EventStatus eventStatus(const QString &v) {return decode<EventStatus>(v,{{EventStatus::Derived,"derived"},{EventStatus::Pending,"pending"},{EventStatus::Planned,"planned"},{EventStatus::Occurred,"occurred"}});}
-LagCalendar lagCalendar(const QString &v) {return decode<LagCalendar>(v,{{LagCalendar::Workday,"workday"},{LagCalendar::CalendarDay,"calendar_day"}});}
-SpatialOccupancy spatialOccupancy(const QString &v) {return decode<SpatialOccupancy>(v,{{SpatialOccupancy::Normal,"normal"},{SpatialOccupancy::Reduce,"reduce"},{SpatialOccupancy::Close,"close"}});}
+QString token(PathNodeType v) {return encode(v,kPathNodeTokens);}
+PathNodeType pathNodeType(const QString &v) {return decode(v,kPathNodeTokens);}
+QString token(PathDirection v) {return encode(v,kPathDirectionTokens);}
+PathDirection pathDirection(const QString &v) {return decode(v,kPathDirectionTokens);}
+QString token(StepRole v) {return encode(v,kStepRoleTokens);}
+StepRole stepRole(const QString &v) {return decode(v,kStepRoleTokens);}
+QString token(OptimizationGoal v) {return encode(v,kOptimizationGoalTokens);}
+QString token(ResourceLevelingMode v) {return encode(v,kResourceLevelingModeTokens);}
+OptimizationGoal optimizationGoal(const QString &v) {return decode(v,kOptimizationGoalTokens);}
+ResourceLevelingMode resourceLevelingMode(const QString &v) {return decode(v,kResourceLevelingModeTokens);}
+QString token(ResourceType v) {return encode(v,kResourceTypeTokens);}
+ResourceType resourceType(const QString &v) {return decode(v,kResourceTypeTokens);}
+QString token(CalendarType v) {return encode(v,kCalendarTypeTokens);}
+QString token(ActivityType v) {return encode(v,kActivityTypeTokens);}
+QString token(EventStatus v) {return encode(v,kEventStatusTokens);}
+QString token(LagCalendar v) {return encode(v,kLagCalendarTokens);}
+QString token(SpatialOccupancy v) {return encode(v,kSpatialOccupancyTokens);}
+CalendarType calendarType(const QString &v) {return decode(v,kCalendarTypeTokens);}
+ActivityType activityType(const QString &v) {return decode(v,kActivityTypeTokens);}
+EventStatus eventStatus(const QString &v) {return decode(v,kEventStatusTokens);}
+LagCalendar lagCalendar(const QString &v) {return decode(v,kLagCalendarTokens);}
+SpatialOccupancy spatialOccupancy(const QString &v) {return decode(v,kSpatialOccupancyTokens);}
 }

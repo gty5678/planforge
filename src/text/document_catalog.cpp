@@ -1,4 +1,5 @@
 #include "planforge/text/project_document.h"
+#include "common.h"
 
 namespace pf::text {
 namespace {
@@ -37,24 +38,9 @@ bool sameEffective(const Dependency &a,const Dependency &b){
     return a.lagDays==b.lagDays && a.calendar==b.calendar && a.category==b.category;
 }
 Record explicitDependency(const Dependency &d,const QMap<int,QString> &names){
-    Record r;
-    r.at.section="DEPENDENCIES";
-    r.at.entity=activityLabel(names,d.predecessor);
-    r.fields["@id"].value=r.at.entity;
-    r.fields["@arrow"].value="->";
-    r.fields["@to"].value=activityLabel(names,d.successor);
-    r.fields["lag_days"].value=QString::number(d.lagDays,'g',17);
-    r.fields["calendar"].value=token(d.calendar);
-    r.fields["category"].value=d.category;
-    r.fields["source"].value="manual";
-    return r;
+    return dependencyEdgeRecord(activityLabel(names,d.predecessor),activityLabel(names,d.successor),
+                                d.lagDays,d.calendar,d.category,"manual");
 }
-}
-QVector<ProjectDocument::Change> ProjectDocument::detachProcess(int id) const {
-    return detachProcess(id,true);
-}
-QVector<ProjectDocument::Change> ProjectDocument::detachProcess(int id,bool preserveDerived) const {
-    return planDetachProcess(id,preserveDerived).changes;
 }
 ProjectDocument::ProcessDetachPlan ProjectDocument::planDetachProcess(int id,bool preserveDerived) const {
     ProcessDetachPlan plan;

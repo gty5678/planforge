@@ -100,6 +100,7 @@ private:
     enum class Guard {Cancel,Continue,Applied};
     Guard guardDraft(QString advice={});
     bool resolveDraft(bool targeted=false);
+    void locateSourceRecord(const text::Record &record);
     void bindProject();
     void setPending(bool needed);
     std::optional<Context> pending;

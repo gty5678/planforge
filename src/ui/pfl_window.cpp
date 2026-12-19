@@ -179,11 +179,8 @@ void PflWindow::refresh(){
     title();
     const auto input=doc.snapshot();
     if(!input)return;
-    QMap<int,Resource> pool;
-    if(input->model.availableResources)for(const auto &r:*input->model.availableResources)pool[r.id]=r;
+    auto pool=displayResourcePool(*input);
     resourcesView->setProperty("explicitPool",input->model.availableResources.has_value());
-    if(!input->model.availableResources)
-        for(const auto &a:input->model.tasks)for(const auto &r:a.resources)pool[r.id]=r;
     auto ordered=input->model.tasks;
     std::sort(ordered.begin(),ordered.end(),[](const Activity &a,const Activity &b){
         return std::tie(a.sortOrder,a.id)<std::tie(b.sortOrder,b.id);
@@ -228,11 +225,7 @@ void PflWindow::refresh(){
         // Typed sort keys (never compare formatted display strings for numbers/dates).
         item->setData(1,Qt::UserRole+1,a.name);
         item->setData(7,Qt::UserRole+1,a.trade);
-        double durationKey=-1;
-        if(!summary && a.type!=ActivityType::Milestone){
-            if(usesProduction(a.production.mode)){try{auto f=forecastMinutes(a);if(f)durationKey=*f;}catch(...){} }
-            else durationKey=a.durationMinutes;
-        }
+        double durationKey=plannedDurationSortKey(a,summary);
         item->setData(2,Qt::UserRole+1,durationKey);
         item->setData(3,Qt::UserRole+1,QDateTime());
         item->setData(4,Qt::UserRole+1,QDateTime());

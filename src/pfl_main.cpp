@@ -22,6 +22,10 @@ int main(int argc,char **argv){
     if(parser.positionalArguments().size()>1)parser.showHelp(2);
 #ifdef Q_OS_MACOS
     const QDir package(QDir::cleanPath(app.applicationDirPath()+"/../../.."));
+#elif defined(Q_OS_WIN)
+    QDir package(app.applicationDirPath());
+    if(!QFileInfo(package.filePath("planforge.portable")).isFile() && package.dirName()=="bin")
+        package.cdUp();
 #else
     const QDir package(QDir::cleanPath(app.applicationDirPath()+"/.."));
 #endif

@@ -6,7 +6,12 @@
 #include <QStringList>
 #include <QTreeWidget>
 
+namespace pf::text { struct Input; }
+
 namespace pf::ui {
+// Read-only display index: an explicit resource pool wins even when empty;
+// otherwise task-bound resources are deduplicated by id with later entries winning.
+QMap<int, pf::Resource> displayResourcePool(const pf::text::Input &input);
 struct TaskColumnDef {
     int logical;
     QString key;
@@ -33,4 +38,6 @@ QString formatDurationText(int minutes, pf::CalendarType calendar, int *outDays 
 QString formatTaskDuration(const pf::Activity &task, const ScheduleResult *result, bool summary, QString *detail = nullptr);
 QString formatActualDuration(const pf::Activity &task, QString *detail = nullptr);
 QString formatRemainingDuration(const pf::Activity &task, const ScheduleResult *result, QString *detail = nullptr);
+// Numeric sort key for the task tree's planned-duration column; -1 means unknown/not applicable.
+double plannedDurationSortKey(const pf::Activity &task, bool summary);
 }

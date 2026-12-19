@@ -44,7 +44,6 @@ void validateSite(const ScheduleModel &model,const ScheduleOptions &options){
         check(need);if(!need.taskId || need.confirmedAt.isValid())throw std::invalid_argument("空间前置条件缺少任务");
     }
 }
-QStringList stockLabels(){return {"待到货","预计到货","实际到货","实际消耗","开始需求"};}
 void validateStock(const ScheduleModel &model,const ScheduleOptions &options){
     const auto boundary=civil(options.statusDate,model.calendar.sessions.first().first);
     QMap<int,QString> units;QSet<int> events,tasks,parents;

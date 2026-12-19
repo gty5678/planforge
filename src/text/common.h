@@ -13,6 +13,20 @@ QByteArray planningRecords(const Input &input);
 using CatalogLocations=QMap<QPair<QString,int>,Location>;
 void compileCatalog(Input &input,const CatalogLocations &locations);
 QString quote(QString value);
+inline Record dependencyEdgeRecord(const QString &predecessor,const QString &successor,double lagDays,
+                                   LagCalendar calendar,const QString &category,const QString &source){
+    Record r;
+    r.at.section="DEPENDENCIES";
+    r.at.entity=predecessor;
+    r.fields["@id"].value=predecessor;
+    r.fields["@arrow"].value="->";
+    r.fields["@to"].value=successor;
+    r.fields["lag_days"].value=QString::number(lagDays,'g',17);
+    r.fields["calendar"].value=token(calendar);
+    r.fields["category"].value=category;
+    r.fields["source"].value=source;
+    return r;
+}
 inline const QStringList modes{"fixed","quantity","physical","estimate"};
 inline const QStringList occupations{"full","productive","start","finish","until_release"};
 inline const QStringList executions{"unknown","not_started","in_progress","suspended","completed","cancelled"};

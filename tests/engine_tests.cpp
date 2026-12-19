@@ -1,5 +1,7 @@
 #include "../src/engine_internal.h"
 #include "planforge/resource_allocation.h"
+#include "planforge/paths.h"
+#include "planforge/templates.h"
 #include "planforge/result_codec.h"
 #include <QtTest>
 
@@ -219,6 +221,128 @@ private slots:
         auto alternative=partial;alternative.pendingTaskIds={2};
         alternative.objectives.pendingPenalty=100;
         QVERIFY(engine::better(partial,alternative,OptimizationGoal::Stable));
+    }
+    void executionIntervalValidation(){
+        ActivityExecution base;
+        base.status=ExecutionStatus::InProgress;
+        base.actualStart=start;
+        auto ok=[&](const ActivityExecution &x,QDateTime boundary={}){
+            try{x.validate(boundary);}catch(const std::exception &error){QFAIL(error.what());}
+        };
+        auto fails=[&](const ActivityExecution &x,const QString &message,QDateTime boundary={}){
+            try{x.validate(boundary);QFAIL("missing diagnostic");}
+            catch(const std::invalid_argument &error){QCOMPARE(QString::fromUtf8(error.what()),message);}
+        };
+        ok(base);
+        auto occupied=base;
+        occupied.actualWorkIntervals={{start,start.addSecs(3600)},{start.addSecs(3600),start.addSecs(7200)}};
+        ok(occupied);
+        auto overlapping=base;
+        overlapping.actualWorkIntervals={{start,start.addSecs(3600)},{start.addSecs(1800),start.addSecs(5400)}};
+        fails(overlapping,QStringLiteral("实际工作区间须有序、不重叠且在实绩范围内"));
+        auto reversed=base;
+        reversed.actualWorkIntervals={{start.addSecs(3600),start}};
+        fails(reversed,QStringLiteral("实际工作区间须有序、不重叠且在实绩范围内"));
+        auto beyondBoundary=base;
+        beyondBoundary.actualWorkIntervals={{start,start.addSecs(3*3600)}};
+        fails(beyondBoundary,QStringLiteral("实际工作区间须有序、不重叠且在实绩范围内"),start.addSecs(7200));
+        auto completed=base;
+        completed.status=ExecutionStatus::Completed;
+        completed.actualFinish=start.addSecs(3600);
+        completed.actualWorkIntervals={{start,start.addSecs(3600)}};
+        ok(completed);
+        auto beyondFinish=completed;
+        beyondFinish.actualWorkIntervals={{start,start.addSecs(5400)}};
+        fails(beyondFinish,QStringLiteral("实际工作区间须有序、不重叠且在实绩范围内"));
+        auto noStart=base;
+        noStart.status=ExecutionStatus::NotStarted;
+        noStart.actualStart={};
+        noStart.actualWorkIntervals.clear();
+        noStart.actualOccupancy[5]={{start,start.addSecs(3600)}};
+        fails(noStart,QStringLiteral("未开工不能填报施工记录"));
+        auto demandFirst=noStart;
+        demandFirst.actualDemand[5]=0;
+        fails(demandFirst,QStringLiteral("实际占用量无效"));
+        auto sameResourceOverlap=base;
+        sameResourceOverlap.actualOccupancy[5]={{start,start.addSecs(7200)},{start.addSecs(5400),start.addSecs(10800)}};
+        fails(sameResourceOverlap,QStringLiteral("实际工作区间须有序、不重叠且在实绩范围内"));
+        auto differentResources=base;
+        differentResources.actualOccupancy[5]={{start,start.addSecs(7200)}};
+        differentResources.actualOccupancy[6]={{start.addSecs(5400),start.addSecs(10800)}};
+        ok(differentResources);
+        auto duplicateCrew=base;
+        duplicateCrew.actualCrewId=5;
+        duplicateCrew.actualOccupancy[5]={{start,start.addSecs(3600)}};
+        fails(duplicateCrew,QStringLiteral("实际占用资源无效或重复"));
+        auto badOccupancyId=base;
+        badOccupancyId.actualOccupancy[0]={{start,start.addSecs(3600)}};
+        fails(badOccupancyId,QStringLiteral("实际占用资源无效或重复"));
+        auto badDemand=base;
+        badDemand.actualDemand[5]=1;
+        fails(badDemand,QStringLiteral("实际占用量无效"));
+        auto zeroDemand=base;
+        zeroDemand.actualOccupancy[5]={{start,start.addSecs(3600)}};
+        zeroDemand.actualDemand[5]=0;
+        fails(zeroDemand,QStringLiteral("实际占用量无效"));
+        auto emptyOccupancyDemand=base;
+        emptyOccupancyDemand.actualOccupancy[5]={};
+        emptyOccupancyDemand.actualDemand[5]=1;
+        fails(emptyOccupancyDemand,QStringLiteral("实际占用量无效"));
+    }
+    void modelTokenTable(){
+        auto check=[&](auto value,const char *text,auto decodeFn){
+            const QString expected=QString::fromLatin1(text);
+            QCOMPARE(pf::token(value),expected);
+            QCOMPARE(decodeFn(expected),value);
+        };
+        check(PathNodeType::Junction,"junction",pf::pathNodeType);
+        check(PathNodeType::Entrance,"entrance",pf::pathNodeType);
+        check(PathNodeType::Loading,"loading",pf::pathNodeType);
+        check(PathNodeType::Elevator,"elevator",pf::pathNodeType);
+        check(PathNodeType::Stair,"stair",pf::pathNodeType);
+        check(PathNodeType::Workface,"workface",pf::pathNodeType);
+        check(PathDirection::TwoWay,"two_way",pf::pathDirection);
+        check(PathDirection::Forward,"forward",pf::pathDirection);
+        check(StepRole::Prerequisite,"prerequisite",pf::stepRole);
+        check(StepRole::Execution,"execution",pf::stepRole);
+        check(StepRole::Postcondition,"postcondition",pf::stepRole);
+        check(StepRole::Output,"output",pf::stepRole);
+        check(OptimizationGoal::Stable,"stable",pf::optimizationGoal);
+        check(OptimizationGoal::Earliest,"earliest",pf::optimizationGoal);
+        check(OptimizationGoal::Continuity,"continuity",pf::optimizationGoal);
+        check(ResourceLevelingMode::Delay,"delay",pf::resourceLevelingMode);
+        check(ResourceLevelingMode::AllowOverload,"allow_overload",pf::resourceLevelingMode);
+        check(ResourceType::Resource,"resource",pf::resourceType);
+        check(ResourceType::Crew,"crew",pf::resourceType);
+        check(ResourceType::Workface,"workface",pf::resourceType);
+        check(ResourceType::Access,"access",pf::resourceType);
+        check(ResourceType::Equipment,"equipment",pf::resourceType);
+        check(ResourceType::Inspector,"inspector",pf::resourceType);
+        check(CalendarType::Working,"working",pf::calendarType);
+        check(CalendarType::Elapsed,"elapsed",pf::calendarType);
+        check(ActivityType::Construction,"work",pf::activityType);
+        check(ActivityType::Logistics,"logistics",pf::activityType);
+        check(ActivityType::Waiting,"wait",pf::activityType);
+        check(ActivityType::Inspection,"inspection",pf::activityType);
+        check(ActivityType::Milestone,"milestone",pf::activityType);
+        check(EventStatus::Derived,"derived",pf::eventStatus);
+        check(EventStatus::Pending,"pending",pf::eventStatus);
+        check(EventStatus::Planned,"planned",pf::eventStatus);
+        check(EventStatus::Occurred,"occurred",pf::eventStatus);
+        check(LagCalendar::Workday,"workday",pf::lagCalendar);
+        check(LagCalendar::CalendarDay,"calendar_day",pf::lagCalendar);
+        check(SpatialOccupancy::Normal,"normal",pf::spatialOccupancy);
+        check(SpatialOccupancy::Reduce,"reduce",pf::spatialOccupancy);
+        check(SpatialOccupancy::Close,"close",pf::spatialOccupancy);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,pf::pathNodeType("Junction"));
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,pf::lagCalendar("calendar-day"));
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,pf::resourceType("unknown"));
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,pf::token(static_cast<PathNodeType>(99)));
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,pf::token(static_cast<EventStatus>(99)));
+        try{pf::pathDirection("Unknown");QFAIL("missing diagnostic");}
+        catch(const std::invalid_argument &error){QCOMPARE(QString::fromUtf8(error.what()),QStringLiteral("未知领域值: Unknown"));}
+        try{pf::token(static_cast<StepRole>(99));QFAIL("missing diagnostic");}
+        catch(const std::invalid_argument &error){QCOMPARE(QString::fromUtf8(error.what()),QStringLiteral("未知领域枚举值"));}
     }
     void realLocations(){
         Resource left;left.id=10;left.type=ResourceType::Workface;

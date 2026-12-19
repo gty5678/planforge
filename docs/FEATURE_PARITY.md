@@ -15,7 +15,7 @@
 | FS/SS/FF/SF、自然日/工作日及小数间隔、业务类别 | scheduler.cpp、calendar.cpp、ui/relations_dialog.cpp | 四关系及日历间隔的原调用精确日期对照，typed relation 读取；GUI 关系搜索和存储元数据契约 |
 | 关系编辑/双击、批量删除、流水整组查找/删除、搜索循环跳转 | ui/relations_dialog.cpp、task_repository.cpp、project_queries.cpp | 控件处理器调用正式存储 API；关系编辑及整组删除的数据库结果断言，搜索过滤 GUI 回归；全部原生编辑操作尚未逐个执行 |
 | 全局/独立最早起点、后代继承、基准日前冻结、要求完工显示 | project_settings.cpp、scheduler.cpp、window.cpp | 早于全局起点、基准日冻结原调用对照；嵌套日期传播/清空契约、冻结后精确时段回归，原生完成/延期显示 |
-| 多班次、午休/夜间/周末/节假日加班、例外工作日 | calendar.cpp、project_settings.cpp、ui/project_dialog.cpp、ui/resource_dialogs.cpp | 原版 11 个日历测试、项目设置映射、额外班次/加班 API 测试；月历控件 GUI 回归 |
+| 多班次、午休/夜间/周末/节假日加班、例外工作日 | calendar.cpp、project_settings.cpp、ui/project_dialog.cpp（旧实现已退役，现行 PFL 项目表单见 ui/pfl_forms.cpp）、ui/resource_dialogs.cpp | 原版 11 个日历测试、项目设置映射、额外班次/加班 API 测试；月历控件 GUI 回归 |
 | 工作/自然连续时间、噪音限制及忽略开关 | calendar.cpp、scheduler.cpp、charts/chart_data.cpp | 原噪音/自然时间排程精确对照；工作时段留白/连续汇总及等待横道绘图回归 |
 | 自动派班、多个能力、无匹配待排、并行、软连续偏好 | crew_assignment.cpp、scheduler.cpp | 原能力、并行、最早结束、同作业面连续调用对照；无能力候选和保存班组契约 |
 | 班组逐日出勤、每天工时、连续工作上限、实际排班 | resource_allocation.cpp、ui/crew_calendar.cpp、ui/resource_dialogs.cpp | 原班组日历/实际排班对照；跨月多选与批量保存/恢复 GUI 回归；精确工作时段版本化/旧记录标识/前插休息回归 |

@@ -48,6 +48,10 @@ QString displayState(const text::Record &r){
         if(r.fields.contains(key))return displayValue(key)+"："+displayValue(value(r,key));
     return {};
 }
+const QStringList catalogSubpages{"processes","steps","step_links","links","instances","library"};
+const QStringList spaceSubpages{"workfaces","nodes","segments","routes","states","conditions","effects"};
+const QStringList siteSubpages{"actuals","materials","spatial","timeline"};
+const QStringList analysisSubpages{"report","chain","bottlenecks","compare","history"};
 }
 
 // Embedded record list used by work areas. It never duplicates business
@@ -57,9 +61,9 @@ public:
     SectionView(QWidget *host,text::ProjectDocument &doc,const QString &section,
                 const QStringList &headers,std::function<QStringList(const text::Record &,const text::ProjectDocument &)> cells,
                 std::function<void()> changed,std::function<void(const text::Record &)> locateSource,
-                std::function<bool(const text::Record &)> filter={})
+                std::function<std::function<bool(const text::Record &)>()> filterFactory={})
         :QWidget(host),doc_(doc),section_(section),headers_(headers),cells_(std::move(cells)),
-         changed_(std::move(changed)),locateSource_(std::move(locateSource)),filter_(std::move(filter)){
+         changed_(std::move(changed)),locateSource_(std::move(locateSource)),filterFactory_(std::move(filterFactory)){
         setObjectName("sectionView_"+section);
         auto *layout=new QVBoxLayout(this);
         layout->setContentsMargins(0,0,0,0);
@@ -145,6 +149,7 @@ public:
         auto selectedLine=tree_->currentItem()?tree_->currentItem()->data(0,Qt::UserRole+1).toInt():0;
         auto scroll=tree_->verticalScrollBar()->value();
         entries_.clear();tree_->clear();
+        filter_=filterFactory_?filterFactory_():std::function<bool(const text::Record &)>{};
         for(const auto &r:doc_.records()){
             if(r.at.section!=section_)continue;
             if(filter_ && !filter_(r))continue;
@@ -175,6 +180,7 @@ private:
     std::function<QStringList(const text::Record &,const text::ProjectDocument &)> cells_;
     std::function<void()> changed_;
     std::function<void(const text::Record &)> locateSource_;
+    std::function<std::function<bool(const text::Record &)>()> filterFactory_;
     std::function<bool(const text::Record &)> filter_;
     QTreeWidget *tree_=nullptr;
     QPushButton *add_=nullptr,*edit_=nullptr,*manage_=nullptr,*locate_=nullptr;
@@ -346,6 +352,12 @@ QWidget *PflWindow::buildResourcesWorkspace(){
     return resourcePages;
 }
 
+void PflWindow::locateSourceRecord(const text::Record &record){
+    source->sync();
+    if(!source->locateRecord(record)){statusBar()->showMessage("无法唯一定位源码",5000);return;}
+    navigate("source","editor");
+}
+
 QWidget *PflWindow::buildCatalogWorkspace(){
     auto *page=new QWidget;
     page->setObjectName("catalogWorkspace");
@@ -354,16 +366,11 @@ QWidget *PflWindow::buildCatalogWorkspace(){
     catalogTabs=new QTabWidget;
     catalogTabs->setObjectName("catalogTabs");
     catalogTabs->setDocumentMode(true);
-    auto locateSource=[this](const text::Record &r){
-        source->sync();
-        if(!source->locateRecord(r)){statusBar()->showMessage("无法唯一定位源码",5000);return;}
-        navigate("source","editor");
-    };
+    auto locateSource=[this](const text::Record &r){locateSourceRecord(r);};
     auto changed=[this]{refresh();};
     auto makeSection=[&](const QString &title,const QString &section,const QStringList &headers,
-                         std::function<QStringList(const text::Record &,const text::ProjectDocument &)> cells,
-                         std::function<bool(const text::Record &)> filter={}){
-        auto *view=new SectionView(page,doc,section,headers,std::move(cells),changed,locateSource,std::move(filter));
+                         std::function<QStringList(const text::Record &,const text::ProjectDocument &)> cells){
+        auto *view=new SectionView(page,doc,section,headers,std::move(cells),changed,locateSource);
         catalogTabs->addTab(view,title);
         return view;
     };
@@ -441,7 +448,7 @@ QWidget *PflWindow::buildCatalogWorkspace(){
     connect(newLib,&QPushButton::clicked,this,[this]{libraryDialog(this,doc,true);});
     catalogTabs->addTab(libraryPage,"公共库");
     layout->addWidget(catalogTabs,1);
-    static const QStringList subNames{"processes","steps","step_links","links","instances","library"};
+    const auto &subNames=catalogSubpages;
     for(int i=0;i<subNames.size();++i){
         QWidget *content=catalogTabs->widget(i);
         subpages.insert("catalog/"+subNames[i],content);
@@ -449,7 +456,7 @@ QWidget *PflWindow::buildCatalogWorkspace(){
         widgetRoutes.insert(content,{"catalog",subNames[i]});
     }
     connect(catalogTabs,&QTabWidget::currentChanged,this,[this](int index){
-        static const QStringList subNames{"processes","steps","step_links","links","instances","library"};
+        const auto &subNames=catalogSubpages;
         if(activePage=="catalog" && index>=0 && index<subNames.size())setActiveState("catalog",subNames[index]);
     });
     return page;
@@ -469,11 +476,7 @@ QWidget *PflWindow::buildSpaceWorkspace(){
     spaceTabs->setObjectName("spaceTabs");
     spaceTabs->setDocumentMode(true);
     layout->addWidget(spaceTabs,1);
-    auto locateSource=[this](const text::Record &r){
-        source->sync();
-        if(!source->locateRecord(r)){statusBar()->showMessage("无法唯一定位源码",5000);return;}
-        navigate("source","editor");
-    };
+    auto locateSource=[this](const text::Record &r){locateSourceRecord(r);};
     auto changed=[this]{refresh();};
     auto spatialIds=[this]{
         QSet<QString> ids;
@@ -488,8 +491,14 @@ QWidget *PflWindow::buildSpaceWorkspace(){
     };
     auto makeSection=[&](const QString &title,const QString &section,const QStringList &headers,
                          std::function<QStringList(const text::Record &,const text::ProjectDocument &)> cells,
-                         std::function<bool(const text::Record &)> filter={}){
-        auto *view=new SectionView(page,doc,section,headers,std::move(cells),changed,locateSource,std::move(filter));
+                         std::function<bool(const text::Record &,const QSet<QString> &)> filter={}){
+        std::function<std::function<bool(const text::Record &)>()> filterFactory;
+        if(filter)filterFactory=[spatialIds,filter=std::move(filter)]{
+            const auto ids=spatialIds();
+            return std::function<bool(const text::Record &)>(
+                [filter,ids](const text::Record &r){return filter(r,ids);});
+        };
+        auto *view=new SectionView(page,doc,section,headers,std::move(cells),changed,locateSource,std::move(filterFactory));
         spaceTabs->addTab(view,title);
         return view;
     };
@@ -498,8 +507,7 @@ QWidget *PflWindow::buildSpaceWorkspace(){
             return QStringList{r.at.entity,value(r,"name"),displayValue(value(r,"type")),value(r,"capacity"),value(r,"skills"),
                 displayValue(r.fields.contains("enabled")?value(r,"enabled"):QStringLiteral("true")),
                 displayValue(value(r,"type")=="workface"?"true":(r.fields.contains("is_workface")?value(r,"is_workface"):QStringLiteral("false"))),value(r,"notes")};
-        },[spatialIds](const text::Record &r){
-            auto ids=spatialIds();
+        },[](const text::Record &r,const QSet<QString> &ids){
             const auto type=value(r,"type").isEmpty()?QStringLiteral("resource"):value(r,"type");
             return type=="workface" || type=="access" || (value(r,"is_workface")=="true" && (type.isEmpty() || type=="resource")) || ids.contains(recordKey(r));
         });
@@ -547,7 +555,7 @@ QWidget *PflWindow::buildSpaceWorkspace(){
         auto showSource=[this](text::Record r){source->sync();if(source->locateRecord(r))navigate("source","editor");};
         catalogWorkspace(this,doc,true,[this](int id,bool route){instantiateTemplate(id,route);},showSource);
     });
-    static const QStringList subNames{"workfaces","nodes","segments","routes","states","conditions","effects"};
+    const auto &subNames=spaceSubpages;
     for(int i=0;i<subNames.size();++i){
         QWidget *content=spaceTabs->widget(i);
         subpages.insert("space/"+subNames[i],content);
@@ -555,7 +563,7 @@ QWidget *PflWindow::buildSpaceWorkspace(){
         widgetRoutes.insert(content,{"space",subNames[i]});
     }
     connect(spaceTabs,&QTabWidget::currentChanged,this,[this](int index){
-        static const QStringList subNames{"workfaces","nodes","segments","routes","states","conditions","effects"};
+        const auto &subNames=spaceSubpages;
         if(activePage=="space" && index>=0 && index<subNames.size())setActiveState("space",subNames[index]);
     });
     return page;
@@ -659,7 +667,7 @@ QWidget *PflWindow::buildSiteWorkspace(){
     timeLayout->addWidget(timelineFilter);
     timeLayout->addWidget(timeline,1);
     siteTabs->addTab(siteTimelinePage,"现场时间线与冲突");
-    static const QStringList subNames{"actuals","materials","spatial","timeline"};
+    const auto &subNames=siteSubpages;
     for(int i=0;i<subNames.size();++i){
         QWidget *content=siteTabs->widget(i);
         subpages.insert("site/"+subNames[i],content);
@@ -670,7 +678,7 @@ QWidget *PflWindow::buildSiteWorkspace(){
     subpagePages.insert("site/timelineTree",siteTimelinePage);
     widgetRoutes.insert(timeline,{"site","timeline"});
     connect(siteTabs,&QTabWidget::currentChanged,this,[this](int index){
-        static const QStringList subNames{"actuals","materials","spatial","timeline"};
+        const auto &subNames=siteSubpages;
         if(activePage=="site" && index>=0 && index<subNames.size())setActiveState("site",subNames[index]);
     });
     return page;
@@ -774,10 +782,10 @@ QWidget *PflWindow::buildAnalysisWorkspace(){
     historyLayout->addStretch();
     analysisTabs->addTab(analysisHistoryPage,"结果历史");
     connect(analysisTabs,&QTabWidget::currentChanged,this,[this](int index){
-        static const QStringList subNames{"report","chain","bottlenecks","compare","history"};
+        const auto &subNames=analysisSubpages;
         if(activePage=="analysis" && index>=0 && index<subNames.size())setActiveState("analysis",subNames[index]);
     });
-    static const QStringList subNames{"report","chain","bottlenecks","compare","history"};
+    const auto &subNames=analysisSubpages;
     for(int i=0;i<subNames.size();++i){
         QWidget *content=analysisTabs->widget(i);
         subpages.insert("analysis/"+subNames[i],content);
@@ -846,19 +854,19 @@ void PflWindow::navigate(const QString &page,const QString &subpage){
         }else if(index==2)resourceStack->setCurrentWidget(resourceCalendarPage);
         else resourceStack->setCurrentWidget(subpagePages.value("resources/"+want));
     }else if(page=="catalog" && catalogTabs){
-        static const QStringList names{"processes","steps","step_links","links","instances","library"};
+        const auto &names=catalogSubpages;
         int index=std::max(0,int(names.indexOf(want)));
         QSignalBlocker inner(catalogTabs);catalogTabs->setCurrentIndex(index);
     }else if(page=="space" && spaceTabs){
-        static const QStringList names{"workfaces","nodes","segments","routes","states","conditions","effects"};
+        const auto &names=spaceSubpages;
         int index=std::max(0,int(names.indexOf(want)));
         QSignalBlocker inner(spaceTabs);spaceTabs->setCurrentIndex(index);
     }else if(page=="site" && siteTabs){
-        static const QStringList names{"actuals","materials","spatial","timeline"};
+        const auto &names=siteSubpages;
         int index=std::max(0,int(names.indexOf(want)));
         QSignalBlocker inner(siteTabs);siteTabs->setCurrentIndex(index);
     }else if(page=="analysis" && analysisTabs){
-        static const QStringList names{"report","chain","bottlenecks","compare","history"};
+        const auto &names=analysisSubpages;
         int index=std::max(0,int(names.indexOf(want)));
         QSignalBlocker inner(analysisTabs);analysisTabs->setCurrentIndex(index);
     }
@@ -876,9 +884,7 @@ void PflWindow::refreshWorkspaceViews(){
         const auto previous=selected.isEmpty()?QString():selected.first()->data(0,Qt::UserRole).toString();
         resourceCalendarSummary->clear();
         if(input){
-            QMap<int,Resource> pool;
-            if(input->model.availableResources)for(const auto &r:*input->model.availableResources)pool[r.id]=r;
-            else for(const auto &t:input->model.tasks)for(const auto &r:t.resources)pool[r.id]=r;
+            auto pool=displayResourcePool(*input);
             for(const auto &r:pool){
                 auto addDay=[&](const QStringList &cells){
                     auto *row=new QTreeWidgetItem(resourceCalendarSummary,cells);

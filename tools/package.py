@@ -83,6 +83,13 @@ def package(build, output, ci=False, clean=False):
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         stage = Path(tmp) / name
         run("cmake", "--install", build, "--prefix", stage)
+        if system == "windows":
+            # Keep the Qt runtime beside both executables for Windows DLL lookup.
+            bindir = stage / "bin"
+            for entry in list(bindir.iterdir()):
+                entry.rename(stage / entry.name)
+            bindir.rmdir()
+            (stage / "qt.conf").write_text("[Paths]\nPrefix = .\nPlugins = plugins\n", encoding="ascii")
         (stage / "planforge.portable").touch()
         wrapper = ["xvfb-run", "-a"] if system == "linux" and not os.getenv("DISPLAY") else []
         run(*wrapper, "cmake", f"-DPLANFORGE_INSTALL_PREFIX={stage.as_posix()}",

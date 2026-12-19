@@ -4140,7 +4140,14 @@ private slots:
         QCOMPARE(edited.requirements.size(),1);
         QCOMPARE(edited.requirements.first().demand,0.5);
         QCOMPARE(edited.requirements.first().occupancy,pf::OccupancyMode::ProductiveTime);
-        QVERIFY(doc.setDuration(9,75).isEmpty());
+        auto durationTask=doc.snapshot()->model.tasks.first();
+        QVector<int> durationResources;
+        for(const auto &q:durationTask.requirements)durationResources<<q.resourceId;
+        durationTask.durationMinutes=75;
+        auto durationDraft=doc.candidate();
+        auto durationErrors=durationDraft.editTask(durationTask,durationResources,false,false,false,{});
+        QVERIFY2(durationErrors.empty(),qPrintable(durationErrors.isEmpty()?"":durationErrors.first().message));
+        QVERIFY(doc.commitCandidate(doc.revision(),durationDraft,"编辑任务 T9").empty());
         QVERIFY(doc.save().isEmpty());
         QTRY_COMPARE(rows->topLevelItem(0)->text(2),"1 小时 15 分钟");
         trigger("计算排程");
@@ -4243,6 +4250,62 @@ private slots:
         window.reset(pf::ui::createPflWindow(path));
         QVERIFY(window);
         QCOMPARE(QDir(dir.path()).entryList({"*.db","*-wal","*.planforge"},QDir::Files).size(),0);
+    }
+    void durationOnlyTaskDialogKeepsDocument(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        const auto path=dir.filePath("工期表单.pfl");
+        const QByteArray original="\xef\xbb\xbf[FORMAT]\r\nversion=1\r\n[PROJECT]\r\nstart=2026-12-07T08:00\r\n"
+            "[RESOURCES]\r\nC1 type=crew name=\"班组\" skills=杂工\r\nS2 type=workface name=\"作业面\"\r\n"
+            "[TASKS]\r\n  T1 name=\"检查（东侧） # 一\" duration=2h crew_required=false # 保留\r\n"
+            "T2 name=\"后续\" duration=1h crew_required=false\r\n"
+            "[REQUIREMENTS]\r\nT1 S2 demand=1\r\n"
+            "[DEPENDENCIES]\r\nT1 -> T2 lag_days=1 calendar=workday category=legal source=manual\r\n";
+        QVERIFY(pf::text::ProjectDocument::writeNewFile(path,original).empty());
+        std::unique_ptr<QMainWindow> window(pf::ui::createPflWindow(path));
+        QVERIFY(window);
+        window->show();
+        auto *rows=window->findChild<QTreeWidget *>("taskTree");
+        QVERIFY(rows);
+        QCOMPARE(rows->topLevelItemCount(),2);
+        auto trigger=[&](QString name){
+            for(auto *action:window->findChildren<QAction *>())if(action->text()==name){action->trigger();return;}
+            QFAIL(qPrintable("action missing: "+name));
+        };
+        ModalSteps dialog("duration only",[](QDialog *form){
+            auto *unit=form->findChild<QComboBox *>("durationUnit");
+            auto *value=form->findChild<QDoubleSpinBox *>("durationValue");
+            auto *save=form->findChild<QPushButton *>("saveTask");
+            if(!unit || !value || !save){form->reject();return;}
+            unit->setCurrentIndex(unit->findData(1));
+            value->setValue(30);
+            save->click();
+        });
+        rows->itemDoubleClicked(rows->topLevelItem(0),2);
+        QCOMPARE(rows->topLevelItem(0)->text(2),"30 分钟");
+        trigger("保存");
+        auto expected=QByteArray(original).replace("duration=2h","duration=30min");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(),expected);
+        file.close();
+        pf::text::ProjectDocument doc;
+        QVERIFY(doc.open(path).isEmpty());
+        QCOMPARE(doc.bytes(),expected);
+        QCOMPARE(doc.snapshot()->model.tasks.first().requirements.size(),1);
+        QCOMPARE(doc.snapshot()->model.dependencies.size(),1);
+        QCOMPARE(doc.snapshot()->model.dependencies.first().category,"legal");
+        QCOMPARE(doc.snapshot()->comments,QStringList{"# 保留"});
+        trigger("撤销");
+        QCOMPARE(rows->topLevelItem(0)->text(2),"2 小时");
+        trigger("重做");
+        QCOMPARE(rows->topLevelItem(0)->text(2),"30 分钟");
+        trigger("保存");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(),expected);
+        file.close();
+        QCOMPARE(doc.snapshot()->model.tasks.first().name,"检查（东侧） # 一");
     }
     void taskWorkloadEditing(){
         QTemporaryDir dir;
@@ -5840,6 +5903,121 @@ private slots:
         QVERIFY(resourcesInSpatial.contains("R5"));
         QVERIFY(!resourcesInSpatial.contains("C1"));
         QVERIFY(!resourcesInSpatial.contains("E2"));
+    }
+    void spatialFilterAndDisplayIndex(){
+        QTemporaryDir dir;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto write=[&](QString name,QByteArray body){
+            auto path=dir.filePath(name);
+            QFile file(path);
+            if(!file.open(QIODevice::WriteOnly))return QString();
+            file.write(body);
+            return path;
+        };
+        auto spaceIds=[&](pf::ui::PflWindow &w,QStringList &ids){
+            pf::ui::PflWindow::NavigationTarget target;target.kind="space";target.id="S4";
+            QString reason;
+            if(!w.navigateTo(target,&reason))return false;
+            auto *spaces=w.findChild<QTreeWidget *>("spaceResourceView");
+            if(!spaces)return false;
+            for(int i=0;i<spaces->topLevelItemCount();++i)ids<<spaces->topLevelItem(i)->text(0);
+            return true;
+        };
+        const QByteArray explicitSource="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\n"
+            "[RESOURCES]\nS4 type=workface name=\"空间\"\nR5 type=access name=\"通道\"\n"
+            "R3 type=resource name=\"标记作业面\" is_workface=true\nE2 type=equipment name=\"设备\"\n"
+            "R6 type=resource name=\"普通资源\"\nC1 type=crew name=\"班组\" skills=杂工\n"
+            "[TASKS]\nT1 name=\"甲\" duration=1h crew_required=false\n"
+            "[REQUIREMENTS]\nT1 R6 demand=1\nT1 E2 demand=1\n";
+        auto explicitPath=write("explicit.pfl",explicitSource);
+        QVERIFY(!explicitPath.isEmpty()&&QFileInfo::exists(explicitPath));
+        {
+            pf::ui::PflWindow w;
+            QVERIFY(w.load(explicitPath,false));
+            w.resize(1100,760);
+            w.show();
+            QTest::qWait(10);
+            QStringList ids;
+            QVERIFY(spaceIds(w,ids));
+            QStringList expected{"S4","R5","R3"};
+            QCOMPARE(ids,expected);
+            auto *tree=w.findChild<QTreeWidget *>("resourceTree");
+            QVERIFY(tree);
+            QCOMPARE(tree->topLevelItemCount(),6);
+            QStringList all;
+            for(int i=0;i<tree->topLevelItemCount();++i)all<<tree->topLevelItem(i)->text(0);
+            QVERIFY(all.contains("R6"));
+            QVERIFY(all.contains("C1"));
+            for(int i=0;i<tree->topLevelItemCount();++i)
+                QVERIFY(!tree->topLevelItem(i)->text(6).contains("推导资源池"));
+        }
+        const QByteArray inferredSource="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\npool=inferred\n"
+            "[RESOURCES]\nS4 type=workface name=\"空间\"\nR5 type=access name=\"通道\"\n"
+            "R3 type=resource name=\"标记作业面\" is_workface=true\nE2 type=equipment name=\"设备\"\n"
+            "R6 type=resource name=\"普通资源\"\n"
+            "[TASKS]\nT1 name=\"甲\" duration=1h crew_required=false\n"
+            "[REQUIREMENTS]\nT1 S4\nT1 R5\nT1 R3\nT1 E2\nT1 R6\n";
+        auto inferredPath=write("inferred.pfl",inferredSource);
+        QVERIFY(!inferredPath.isEmpty()&&QFileInfo::exists(inferredPath));
+        {
+            pf::ui::PflWindow w;
+            QVERIFY(w.load(inferredPath,false));
+            w.resize(1100,760);
+            w.show();
+            QTest::qWait(10);
+            QStringList ids;
+            QVERIFY(spaceIds(w,ids));
+            QStringList expected{"S4","R5","R3"};
+            QCOMPARE(ids,expected);
+            auto *tree=w.findChild<QTreeWidget *>("resourceTree");
+            QVERIFY(tree);
+            QCOMPARE(tree->topLevelItemCount(),5);
+            bool readonly=false;
+            for(int i=0;i<tree->topLevelItemCount();++i){
+                if(tree->topLevelItem(i)->text(0)=="R6")readonly=tree->topLevelItem(i)->text(6).contains("推导资源池（只读）");
+            }
+            QVERIFY(readonly);
+        }
+        const QByteArray emptySource="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-11-02T08:00\npool=explicit\n"
+            "[TASKS]\nT1 name=\"甲\" duration=1h crew_required=false\n";
+        auto emptyPath=write("empty.pfl",emptySource);
+        QVERIFY(!emptyPath.isEmpty()&&QFileInfo::exists(emptyPath));
+        {
+            pf::ui::PflWindow w;
+            QVERIFY(w.load(emptyPath,false));
+            w.resize(1100,760);
+            w.show();
+            QTest::qWait(10);
+            auto *viewSpace=w.findChild<QAction *>("view_space");
+            QVERIFY(viewSpace);
+            viewSpace->trigger();
+            auto *spaces=w.findChild<QTreeWidget *>("spaceResourceView");
+            QVERIFY(spaces);
+            QCOMPARE(spaces->topLevelItemCount(),0);
+            auto *tree=w.findChild<QTreeWidget *>("resourceTree");
+            QVERIFY(tree);
+            QCOMPARE(tree->topLevelItemCount(),0);
+        }
+        // Shared display index: an explicit empty pool stays empty, while task resources deduplicate by id with later entries winning.
+        pf::text::Input input;
+        pf::Activity first;first.id=1;first.durationMinutes=60;
+        pf::Resource old;old.id=5;old.type=pf::ResourceType::Equipment;old.name=QStringLiteral("旧");
+        first.resources={old};
+        input.model.tasks={first};
+        auto pool=pf::ui::displayResourcePool(input);
+        QCOMPARE(pool.size(),1);
+        QCOMPARE(pool.value(5).name,QStringLiteral("旧"));
+        pf::Activity second=first;second.id=2;
+        pf::Resource newer=old;newer.name=QStringLiteral("新");
+        second.resources={newer};
+        input.model.tasks.append(second);
+        pool=pf::ui::displayResourcePool(input);
+        QCOMPARE(pool.size(),1);
+        QCOMPARE(pool.value(5).name,QStringLiteral("新"));
+        input.model.availableResources.emplace();
+        pool=pf::ui::displayResourcePool(input);
+        QVERIFY(pool.isEmpty());
     }
     void p1NewTaskCrossCategoryTransaction(){
         ModalSteps confirmations("new task",acceptExecution);

@@ -32,12 +32,6 @@ using NavigationTarget=PflWindow::NavigationTarget;
 namespace {
 QString recordKey(const text::Record &r){return r.at.entity.isEmpty()?value(r,"@id"):r.at.entity;}
 QString resourceKeyFor(const Resource &r){return text::resourceId(r);}
-QMap<int,Resource> resourcePool(const text::Input &input){
-    QMap<int,Resource> pool;
-    if(input.model.availableResources)for(const auto &r:*input.model.availableResources)pool[r.id]=r;
-    else for(const auto &a:input.model.tasks)for(const auto &r:a.resources)pool[r.id]=r;
-    return pool;
-}
 bool selectTreeRecord(QTreeWidget *tree,const QString &id,int line,QString *reason){
     if(!tree){if(reason)*reason=QStringLiteral("目标工作区不可用");return false;}
     for(int i=0;i<tree->topLevelItemCount();++i){
@@ -88,7 +82,7 @@ QVector<EntityChoice> collectEntities(const text::Input &input,const text::Proje
         out.append({event?"event":"task",text::activityId(a),a.name,a.type==ActivityType::Milestone?"EVENTS":"TASKS",
             QString("类型 %1 · 工种 %2").arg(displayValue(token(a.type)),a.trade)});
     }
-    QMap<int,Resource> pool=resourcePool(input);
+    QMap<int,Resource> pool=displayResourcePool(input);
     for(const auto &r:pool){
         bool space=r.servesAsWorkface() || r.type==ResourceType::Access;
         out.append({space?"space":"resource",text::resourceId(r),r.name,"RESOURCES",
@@ -266,7 +260,7 @@ bool PflWindow::navigateTo(const NavigationTarget &target,QString *outsideReason
         return true;
     }
     if(kind=="resource" || (kind=="record" && target.section=="RESOURCES")){
-        auto pool=resourcePool(*input);
+        auto pool=displayResourcePool(*input);
         const Resource *res=nullptr;
         for(const auto &r:pool)if(resourceKeyFor(r)==id){res=&r;break;}
         if(!res)return fail("资源不存在或已删除："+id);
@@ -342,7 +336,7 @@ bool PflWindow::navigateTo(const NavigationTarget &target,QString *outsideReason
         }
         if(section.isEmpty())section=target.subpage.isEmpty()?"RESOURCES":QString();
         if(section=="RESOURCES"){
-            auto pool=resourcePool(*input);
+            auto pool=displayResourcePool(*input);
             const Resource *res=nullptr;
             for(const auto &r:pool)if(resourceKeyFor(r)==id){res=&r;break;}
             if(!res || !(res->servesAsWorkface() || res->type==ResourceType::Access))return fail("作业面或通道不存在或已删除："+id);
@@ -488,7 +482,7 @@ void PflWindow::showTaskResources(int id){
     const Activity *task=nullptr;
     for(const auto &a:input->model.tasks)if(a.id==id){task=&a;break;}
     if(!task)return;
-    QMap<int,Resource> pool=resourcePool(*input);
+    QMap<int,Resource> pool=displayResourcePool(*input);
     QDialog dialog(this);
     dialog.setObjectName("taskResourcesDialog");
     dialog.setWindowTitle("关联资源 · "+text::activityId(*task)+" "+task->name);
@@ -548,7 +542,7 @@ void PflWindow::showTaskResources(int id){
 void PflWindow::resourceRelatedDialog(const QString &resourceId){
     auto input=doc.snapshot();
     if(!input)return;
-    auto pool=resourcePool(*input);
+    auto pool=displayResourcePool(*input);
     const auto res=pool.value(resourceId.mid(1).toInt(),Resource{});
     QMap<QString,QStringList> links;
     for(const auto &r:doc.records()){
