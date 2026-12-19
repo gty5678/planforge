@@ -679,7 +679,7 @@ void PflWindow::applyEditingDepthUi(bool persist){
         return visibleSubpages(page,features);
     };
 
-    // Work area tabs: keep all eight registered pages; hide by stable route so
+    // Work area tabs: keep all registered pages; hide by stable route so
     // indices never shift and drafts/editors stay alive.
     {
         QSignalBlocker block(tabs);
@@ -1047,7 +1047,7 @@ void PflWindow::openMissingModulesDialog(Feature context){
     struct Landing {QString page,sub;};
     auto landingFor=[this](const QString &key)->Landing{
         if(key=="logic")return Landing{"tasks","tree"};
-        if(key=="calendar")return Landing{"tasks","tree"};
+        if(key=="calendar")return Landing{"calendar","month"};
         if(key=="crew")return Landing{"resources","crew"};
         if(key=="executionModes")return Landing{"tasks","tree"};
         if(key=="equipment")return Landing{"resources","equipment"};
@@ -1063,9 +1063,9 @@ void PflWindow::openMissingModulesDialog(Feature context){
     };
     auto landingTitle=[this](const Landing &landing,const QString &key){
         Q_UNUSED(key);
-        QHash<QString,QString> pages{{"tasks","任务"},{"charts","进度图"},{"resources","资源"},
+        QHash<QString,QString> pages{{"tasks","任务"},{"charts","进度图"},{"calendar","日历"},{"resources","资源"},
             {"catalog","工序库"},{"space","空间与路径"},{"site","现场"},{"analysis","分析"}};
-        QHash<QString,QString> subs{{"tree","任务树"},{"crew","班组"},{"equipment","设备"},
+        QHash<QString,QString> subs{{"tree","任务树"},{"month","项目月历"},{"crew","班组"},{"equipment","设备"},
             {"calendar","资源日历"},{"materials","材料"},{"processes","工序标准"},{"workfaces","作业面/通道"},
             {"nodes","路径"},{"states","空间状态"},{"routes","路线"},{"timeline","现场时间线"},{"actuals","实绩"}};
         return pages.value(landing.page,landing.page)+" → "+subs.value(landing.sub,landing.sub);

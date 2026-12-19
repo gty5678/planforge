@@ -218,6 +218,7 @@ EditingDepthChanges editingDepthChanges(Features from, Features to){
 }
 bool workspaceVisible(const QString &page, Features features){
     if(page == "tasks" || page == "charts" || page == "analysis" || page == "source") return true;
+    if(page == "calendar") return features.testFlag(Feature::Calendar);
     if(page == "resources")
         return features.testAnyFlags(Feature::Crew | Feature::Equipment | Feature::ResourceCalendar);
     if(page == "catalog") return features.testFlag(Feature::ProcessLibrary);
@@ -230,6 +231,7 @@ bool workspaceVisible(const QString &page, Features features){
 }
 QStringList visibleSubpages(const QString &page, Features features){
     if(page == "tasks") return {"tree"};
+    if(page == "calendar" && workspaceVisible(page,features)) return {"month"};
     if(page == "charts"){
         QStringList out{"gantt"};
         if(features.testFlag(Feature::NetworkCharts)) out << "dual" << "single";

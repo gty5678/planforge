@@ -270,6 +270,8 @@ private:
     QWidget *currentPageContent() const{return activeContent;}
     QWidget *buildTasksWorkspace();
     QWidget *buildChartsWorkspace();
+    QWidget *buildCalendarWorkspace(std::function<void(QDate)> editDate);
+    std::function<void()> refreshProjectCalendar;
     QWidget *buildResourcesWorkspace();
     QWidget *buildCatalogWorkspace();
     QWidget *buildSpaceWorkspace();

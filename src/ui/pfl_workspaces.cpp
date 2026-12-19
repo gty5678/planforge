@@ -235,6 +235,87 @@ QWidget *PflWindow::buildTasksWorkspace(){
     return page;
 }
 
+QWidget *PflWindow::buildCalendarWorkspace(std::function<void(QDate)> editDate){
+    auto *page=new QWidget;
+    page->setObjectName("projectCalendarPage");
+    auto *layout=new QVBoxLayout(page);
+    auto *rules=new QLabel;
+    rules->setWordWrap(true);
+    auto *edit=new QPushButton("编辑工作日与班次…");
+    edit->setObjectName("editProjectCalendar");
+    auto *header=new QHBoxLayout;
+    header->addWidget(rules,1);
+    header->addWidget(edit);
+    layout->addLayout(header);
+    auto *month=new QCalendarWidget;
+    month->setObjectName("projectMonth");
+    month->setVerticalHeaderFormat(QCalendarWidget::NoVerticalHeader);
+    auto *list=new QTreeWidget;
+    list->setHeaderLabels({"日期例外","出勤","备注"});
+    list->setRootIsDecorated(false);
+    list->header()->setSectionResizeMode(0,QHeaderView::ResizeToContents);
+    list->header()->setSectionResizeMode(1,QHeaderView::ResizeToContents);
+    auto *split=new QSplitter;
+    split->addWidget(month);
+    split->addWidget(list);
+    split->setStretchFactor(0,2);
+    split->setStretchFactor(1,1);
+    layout->addWidget(split,1);
+    auto *detail=new QLabel;
+    auto *change=new QPushButton("编辑所选日期…");
+    change->setObjectName("editProjectDate");
+    auto *footer=new QHBoxLayout;
+    footer->addWidget(detail,1);
+    footer->addWidget(change);
+    layout->addLayout(footer);
+    connect(edit,&QPushButton::clicked,page,[editDate]{editDate({});});
+    connect(change,&QPushButton::clicked,page,[=]{editDate(month->selectedDate());});
+    connect(month,&QCalendarWidget::activated,page,editDate);
+    connect(list,&QTreeWidget::currentItemChanged,page,[month](QTreeWidgetItem *item){
+        if(item)month->setSelectedDate(QDate::fromString(item->text(0),Qt::ISODate));
+    });
+    auto showDay=[this,month,detail]{
+        auto input=doc.snapshot();
+        if(!input){detail->clear();return;}
+        const auto date=month->selectedDate();
+        const auto &calendar=input->model.calendar;
+        detail->setText(date.toString("yyyy-MM-dd  dddd")+
+            (calendar.isWorkingDay(date)?"  上班":"  休息")+
+            (calendar.exceptions.contains(date)?"（日期例外）":"（常规规则）"));
+    };
+    connect(month,&QCalendarWidget::selectionChanged,page,showDay);
+    refreshProjectCalendar=[=,this,start=QDate()]() mutable {
+        auto input=doc.snapshot();
+        page->setEnabled(bool(input));
+        list->clear();
+        month->setDateTextFormat(QDate(),QTextCharFormat());
+        rules->clear();
+        showDay();
+        if(!input)return;
+        if(start!=input->model.projectStart.date()){
+            start=input->model.projectStart.date();
+            month->setSelectedDate(start);
+        }
+        const auto &calendar=input->model.calendar;
+        QStringList sessions;
+        for(const auto &[from,to]:calendar.sessions)
+            sessions<<from.toString("HH:mm")+"–"+to.toString("HH:mm");
+        rules->setText(QString("项目日历    %1    %2").arg(calendar.weekendWorking?"周一至周日":"周一至周五",sessions.join("    ")));
+        QMap<QDate,QString> notes;
+        for(const auto &record:doc.records())
+            if(record.at.section=="CALENDAR_EXCEPTIONS" && value(record,"@id").isEmpty())
+                notes.insert(QDate::fromString(value(record,"@date"),Qt::ISODate),value(record,"name"));
+        for(auto it=calendar.exceptions.cbegin();it!=calendar.exceptions.cend();++it){
+            QTextCharFormat style;
+            style.setBackground(QColor(it.value()?"#ccefe4":"#ffd6d6"));
+            style.setForeground(QColor("#182735"));
+            month->setDateTextFormat(it.key(),style);
+            new QTreeWidgetItem(list,{it.key().toString(Qt::ISODate),it.value()?"上班":"休息",notes.value(it.key())});
+        }
+    };
+    return page;
+}
+
 QWidget *PflWindow::buildChartsWorkspace(){
     chartTabs=new QTabWidget;
     chartTabs->setObjectName("chartTabs");
@@ -837,6 +918,7 @@ void PflWindow::setActiveState(const QString &page,const QString &subpage){
     activeSubpage=subpage.isEmpty()?QStringLiteral("tree"):subpage;
     activeContent=nullptr;
     if(page=="tasks")activeContent=rows;
+    else if(page=="calendar")activeContent=outerPages.value(page);
     else if(page=="charts"){
         activeContent=subpages.value("charts/"+activeSubpage);
         if(!activeContent)activeContent=gantt;
@@ -967,6 +1049,7 @@ void PflWindow::navigate(const QString &page,const QString &subpage,bool explici
 
 void PflWindow::refreshWorkspaceViews(){
     auto input=doc.snapshot();
+    if(refreshProjectCalendar)refreshProjectCalendar();
     // Resource calendar overview
     if(resourceCalendarSummary){
         const auto selected=resourceCalendarSummary->selectedItems();
