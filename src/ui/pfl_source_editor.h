@@ -19,7 +19,7 @@ public:
     void sync(bool reset=false);
     void bind(quint64 epoch);
     std::optional<QByteArray> localBytes() const {return stale() || converted ? std::nullopt : candidate();}
-    void showHelp(bool examples=false);
+    void showHelp();
     void exportDraft();
     bool exportTo(const QString &target);
     static QThreadPool &validationPool();

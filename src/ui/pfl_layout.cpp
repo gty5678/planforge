@@ -999,7 +999,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             "日期示例 2026-10-01，时刻示例 2026-10-01T08:30:15。");
     })->setShortcut(QKeySequence::HelpContents);
     help->addAction("语言规范",this,[this]{source->showHelp();});
-    help->addAction("示例",this,[this]{source->showHelp(true);});
+
     help->addAction("关于 Planforge",this,[this]{
         QMessageBox::about(this,"关于 Planforge","Planforge · PFL 施工计划与排程");
     })->setMenuRole(QAction::AboutRole);

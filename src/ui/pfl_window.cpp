@@ -953,10 +953,8 @@ QMainWindow *createPflWindow(const QString &path){
     return window.release();
 }
 int PflWindow::checkEngine(){
-    for(auto path:{":/pfl/docs/LANGUAGE_SPEC.md",":/pfl/examples/README.md",":/pfl/examples/minimal.pfl"}){
-        QFile help(path);
-        if(!help.open(QIODevice::ReadOnly) || help.size()==0)return 8;
-    }
+    QFile help(":/pfl/docs/LANGUAGE_SPEC.md");
+    if(!help.open(QIODevice::ReadOnly) || help.size()==0)return 8;
     QTemporaryDir root;
     if(!root.isValid())return 2;
     QFile file(root.filePath("安装 检查.pfl"));

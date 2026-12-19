@@ -1992,12 +1992,10 @@ T1 E4
         QCOMPARE(tree->topLevelItem(0)->child(1)->text(0),second);
     }
     void offlineHelp(){
-        QVERIFY(QFile::exists(":/pfl/docs/LANGUAGE_SPEC.md"));
-        for(auto file:{"minimal.pfl","02-dependencies.pfl","03-crew-leveling.pfl","04-site-constraints.pfl","05-concrete-pour.pfl","construction.pfl","native.pfl","coverage.pfl"}){
-            QFile f(":/pfl/examples/"+QString(file));
-            QVERIFY(f.open(QIODevice::ReadOnly));
-            QVERIFY(pf::text::parse(f.readAll(),file).input);
-        }
+        QFile spec(":/pfl/docs/LANGUAGE_SPEC.md");
+        QVERIFY(spec.open(QIODevice::ReadOnly));
+        QVERIFY(spec.size()>0);
+        QVERIFY(!QDir(":/pfl/examples").exists());
     }
     void initTestCase(){
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
