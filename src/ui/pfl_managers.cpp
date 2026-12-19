@@ -207,12 +207,12 @@ protected:
     }
 };
 }
-QString manage(QWidget *parent,ProjectDocument &doc,QString section,QString selected,int focusLine,std::function<void(Record)> locate,QString taskKey){
+QString manage(QWidget *parent,ProjectDocument &doc,QString section,QString selected,int focusLine,std::function<void(Record)> locate,QString taskKey,const BusinessContext &context){
     if(!doc.snapshot())return {};
-    if(selected=="+"){editBusiness(parent,doc,section,{});return {};}
+    if(selected=="+"){editBusiness(parent,doc,section,{},nullptr,{},false,false,false,context);return {};}
     if(!selected.isEmpty()){
         for(const auto &r:doc.records())if(r.at.section==section && r.at.entity==selected){
-            editBusiness(parent,doc,section,r);
+            editBusiness(parent,doc,section,r,nullptr,{},false,false,false,context);
             return {};
         }
         return {};
@@ -392,7 +392,7 @@ QString manage(QWidget *parent,ProjectDocument &doc,QString section,QString sele
     if(section=="DEPENDENCIES" && !taskKey.isEmpty()){
         button("添加前置任务",[&](int){editBusiness(&dialog,doc,section,{},nullptr,taskKey,true);});
         button("添加后置任务",[&](int){editBusiness(&dialog,doc,section,{},nullptr,taskKey);});
-    }else button("新增",[&](int){editBusiness(&dialog,doc,section,{},nullptr,taskKey);});
+    }else button("新增",[&](int){editBusiness(&dialog,doc,section,{},nullptr,taskKey,false,false,false,context);});
     if(taskKey.isEmpty() && (section.startsWith("ACTUAL") || section.startsWith("SPACE_") ||
        section=="MATERIAL_DEMANDS" || section=="DELIVERIES" || section=="REQUIREMENTS"))
         button("批量新增",[&](int){batchSite(&dialog,doc,section);});
@@ -412,7 +412,7 @@ QString manage(QWidget *parent,ProjectDocument &doc,QString section,QString sele
         }
         editBusiness(&dialog,doc,section,entries[i],nullptr,taskKey,false,false,true);
     })->setObjectName("receiveDelivery");
-    auto *edit=button("编辑",[&](int i){if(i>=0 && list->selectedItems().size()==1)editBusiness(&dialog,doc,section,entries[i],nullptr,taskKey);});
+    auto *edit=button("编辑",[&](int i){if(i>=0 && list->selectedItems().size()==1)editBusiness(&dialog,doc,section,entries[i],nullptr,taskKey,false,false,false,context);});
     QObject::connect(list,&QTreeWidget::itemDoubleClicked,edit,&QPushButton::click);
     if(section=="RESOURCES")button("资源日历",[&](int i){if(i>=0)calendarEditor(&dialog,doc,entries[i].at.entity);});
     if(section=="MATERIALS"){

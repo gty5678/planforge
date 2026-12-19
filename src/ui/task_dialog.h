@@ -107,7 +107,9 @@ private:
     QLabel *forecast_;
     QLabel *syncPreview_=nullptr;
     QLabel *resourceNote_=nullptr;
+    QLabel *efficiencySummary_=nullptr,*scheduleOptionsSummary_=nullptr,*workHoursLabel_=nullptr;
     QCheckBox *syncProcess_;
+    QCheckBox *efficiencyAdvanced_=nullptr,*moreSchedule_=nullptr;
     QFormLayout *form_=nullptr; // duration & productivity page
     QFormLayout *basicForm_=nullptr,*resourceForm_=nullptr,*spaceForm_=nullptr,*materialForm_=nullptr,*actualForm_=nullptr,*resultForm_=nullptr;
     QList<QWidget *> productionRows_;
@@ -147,7 +149,28 @@ private:
     QMap<int,pf::OccupancyMode> reqOccupancy_;
     QMap<int,int> reqPhase_;
     QMap<int,QString> reqRelease_;
+    // Per-resource stable drafts so switching occupancy mode is reversible.
+    QMap<int,int> reqStartMinutes_;
+    QMap<int,int> reqFinishMinutes_;
+    QMap<int,QString> reqReleaseEvent_;
+    QString requirementFocusKey_;
+    int requirementFocusColumn_=-1;
     void rebuildRequirementTable();
+    bool validReleaseEvent(const QString &key) const;
+    QStringList releaseEventKeys() const;
+    void syncRequirementColumns();
+    bool locateRequirementRow(const QString &resourceKey,int column,const QString &fieldHint={});
+    void captureRequirementFocus();
+    void restoreRequirementFocus();
+    QWidget *requirementCell(const QString &resourceKey,int column) const;
+    bool confirmRequirementParameterRemoval(const QString &taskKey,const pf::text::Document &records);
+    QString materialSearchBackup_;
+    QString materialSearchTempKey_;
+    bool materialSearchTemporary_=false;
+    void restoreMaterialSearchIfNeeded(const QString &keepKey={});
+    void reportFormLocateIssue(const QString &message);
+    void selectExactTreeRow(QTreeWidget *tree,const QString &rowKey,bool &ok,int &matches);
+    bool locateRequirementInForm(const QString &resourceKey,int column,const QString &fieldHint,const QString &group,const QString &rowLabel);
     // dependency editor
     struct DependencyRow {
         bool incoming=false;
@@ -188,6 +211,15 @@ private:
     QVector<pf::text::Record> removedActualWork_;
     QVector<pf::text::Record> occupancyRows_;
     QTreeWidget *occupancyTree_=nullptr;
+    QWidget *actualStartRow_=nullptr,*actualFinishRow_=nullptr,*actualResumeRow_=nullptr;
+    QWidget *actualWorkButtons_=nullptr,*actualOccupancyButtons_=nullptr;
+    QLabel *actualHint_=nullptr,*actualWorkLabel_=nullptr,*actualOccupancyLabel_=nullptr;
+    QLabel *actualWorkSummary_=nullptr,*actualOccupancySummary_=nullptr,*actualValidationNotice_=nullptr;
+    QPushButton *addActualWorkButton_=nullptr,*removeActualWorkButton_=nullptr;
+    QPushButton *addActualOccupancyButton_=nullptr,*editActualOccupancyButton_=nullptr,*removeActualOccupancyButton_=nullptr;
+    QPushButton *actualRestoreStatusButton_=nullptr;
+    bool actualValid_=true;
+    void refreshActualState();
     pf::ExecutionStatus initialActualStatus_=pf::ExecutionStatus::Unknown;
     bool initialHasActualStart_=false,initialHasActualFinish_=false,initialHasResume_=false;
     QDateTime initialActualStart_,initialActualFinish_,initialResume_;
@@ -222,6 +254,11 @@ private:
     void revealTemporaryRow(QFormLayout *form,QWidget *row);
     void selectTreeLike(QTreeWidget *tree,const QString &key);
     void revealTemporaryTab(int index);
+    bool temporaryRowBusinessAllowed(QWidget *row) const;
+    bool temporaryTabBusinessAllowed(int index) const;
+    bool hasSelectedAccess() const;
+    QWidget *conditionButtons_=nullptr,*effectButtons_=nullptr,*resourceCreationPanel_=nullptr;
+    QLabel *spaceHint_=nullptr,*resourcePhaseHint_=nullptr;
     void refreshTaskContext();
     void refreshSpaceConditions();
     void refreshSpaceEffects();
@@ -234,6 +271,9 @@ private:
     void updateType();
     void updateProduction();
     bool productionForecast(int &minutes,QString &message) const;
+    bool productionValidation(QString &field,QString &message) const;
+    void focusProductionField(const QString &field);
+    void refreshScheduleRowVisibility();
     void save();
     void applyOnly();
     bool commitEdits(bool closeAfter);

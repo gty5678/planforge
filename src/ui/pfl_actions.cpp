@@ -9,6 +9,27 @@
 
 namespace pf::ui {
 using namespace forms;
+namespace {
+BusinessContext resourceContext(Features features,const QString &subpage){
+    QStringList allowed;
+    if(features.testFlag(Feature::Crew))allowed<<"crew";
+    if(features.testFlag(Feature::Equipment))allowed<<"equipment";
+    if(features.testFlag(Feature::WorkfaceCapacity))allowed<<QString("workface")<<"resource";
+    if(features.testFlag(Feature::TransportPath))allowed<<"access";
+    if(allowed.isEmpty())allowed={"crew","equipment","access","workface","inspector","resource"};
+    else if(!allowed.contains("inspector"))allowed<<"inspector";
+    QString preferred;
+    if(subpage=="crew" && allowed.contains("crew"))preferred="crew";
+    else if(subpage=="equipment" && allowed.contains("equipment"))preferred="equipment";
+    else if(allowed.contains("equipment"))preferred="equipment";
+    else preferred=allowed.value(0);
+    BusinessContext context;
+    context.allowedResourceTypes=allowed;
+    context.defaultResourceType=preferred;
+    context.createResourceType=preferred;
+    return context;
+}
+}
 
 // Use a snapshot of the menu labels. Only dispatch after rechecking the document and selection.
 class RowMenu final:public QObject {
@@ -124,7 +145,8 @@ void PflWindow::setupResources(QToolBar *bar){
             return;
         }
         QScopedValueRollback lock(editing,true);
-        if(action==add || action==edit)manage(this,doc,"RESOURCES",action==add?"+":id);
+        if(action==add || action==edit)manage(this,doc,"RESOURCES",action==add?"+":id,0,{}, {},
+            resourceContext(editingDepth.features(),activeSubpage));
         else if(action==calendar)calendarEditor(this,doc,id);
         else for(const auto &r:doc.records())if(r.at.section=="RESOURCES" && r.at.entity==id){
             Change change{r,{}};

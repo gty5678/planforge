@@ -580,7 +580,19 @@ void PflWindow::editTask(int id,std::optional<int> parentId,QString focus,bool o
             // Only the resource form can modify this preview. commitPreview checks its
             // session, single revision step and exact predecessor bytes.
             auto preview=doc;
-            manage(&dialog,preview,"RESOURCES",resourceKey);
+            BusinessContext resourceCtx;
+            const auto features=editingDepth.features();
+            if(features.testFlag(Feature::Crew))resourceCtx.allowedResourceTypes<<"crew";
+            if(features.testFlag(Feature::Equipment))resourceCtx.allowedResourceTypes<<"equipment";
+            if(features.testFlag(Feature::WorkfaceCapacity))resourceCtx.allowedResourceTypes<<QString("workface")<<"resource";
+            if(features.testFlag(Feature::TransportPath))resourceCtx.allowedResourceTypes<<"access";
+            if(resourceCtx.allowedResourceTypes.isEmpty())
+                resourceCtx.allowedResourceTypes={"crew","equipment","access","workface","inspector","resource"};
+            else if(!resourceCtx.allowedResourceTypes.contains("inspector"))resourceCtx.allowedResourceTypes<<"inspector";
+            resourceCtx.defaultResourceType=resourceCtx.allowedResourceTypes.contains("equipment")?
+                QStringLiteral("equipment"):resourceCtx.allowedResourceTypes.value(0);
+            resourceCtx.createResourceType=resourceCtx.defaultResourceType;
+            manage(&dialog,preview,"RESOURCES",resourceKey,0,{}, {},resourceCtx);
             if(preview.revision()==expected.revision || !valid())return;
             if(!doc.commitPreview(std::move(preview))){
                 QMessageBox::warning(&dialog,"提交资源失败","工程版本已改变，请重新打开任务表单。");

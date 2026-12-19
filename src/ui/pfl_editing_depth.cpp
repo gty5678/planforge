@@ -255,7 +255,7 @@ QVector<SummaryNavigationItem> PflWindow::taskConditionItems(const Activity &tas
     QSet<QString> seen;
     auto add=[&](const QString &label,NavigationTarget target,const QString &category,const QString &field,
                  const QString &rowKey,bool inForm,const QString &hint){
-        const QString key=target.kind+"|"+target.id+"|"+field+"|"+label;
+        const QString key=target.kind+"|"+target.id+"|"+field+"|"+rowKey+"|"+label;
         if(seen.contains(key))return;
         seen.insert(key);
         SummaryNavigationItem item;
@@ -339,8 +339,12 @@ QVector<SummaryNavigationItem> PflWindow::taskConditionItems(const Activity &tas
         const Resource res=pool.value(rid.mid(1).toInt());
         const QString rname=res.name.isEmpty()?QString():QString(" ")+res.name;
         const bool condition=section=="SPACE_CONDITIONS";
-        add(QString(condition?"空间前提 ":"完成效果 ")+rid+rname,taskTarget,"spatial",
-            condition?"conditionTree":"effectTree",rid,true,
+        QStringList detail;
+        for(auto key:{"handed_over","accessible","restricted","protected","closed","accepted"})
+            if(r.fields.contains(key))detail<<QString(key)+"="+value(r,key);
+        const QString recordKey=QString(rid)+"#"+QString::number(r.at.line);
+        add(QString(condition?"空间前提 ":"完成效果 ")+rid+rname+(detail.isEmpty()?QString():" "+detail.join(",")),
+            taskTarget,"spatial",condition?"conditionTree":"effectTree",recordKey,true,
             QString("作业面与空间 / ")+(condition?"空间前提行":"完成效果行"));
     }
     const auto &e=task.execution;
