@@ -3,6 +3,7 @@
 #include "pfl_charts.h"
 #include "pfl_display.h"
 #include <QElapsedTimer>
+#include <QJsonArray>
 #include <QFileDialog>
 #include <QSaveFile>
 #include <QStatusBar>
@@ -133,6 +134,9 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
     populateAnalysisPanels(controlChainTree,bottleneckTree,view.report,result);
     mark("analysis");
     current=result;
+    scheduleEvidenceNote.clear();
+    ++resultGeneration;
+    updateProjectUsageSummary();
     updateActions();
     auto finish=result.isComplete()?result.objectives.finish:result.objectives.subsetFinish;
     QString label=result.isComplete()?"计划完工  ":"已排部分完成  ";
@@ -165,10 +169,54 @@ void PflWindow::resultDialog(bool save){
     }catch(const std::exception &e){QMessageBox::warning(this,"结果文件",QString::fromUtf8(e.what()));}
 }
 void PflWindow::solve(){request(std::nullopt);}
+QJsonObject PflWindow::currentResultSignature() const{
+    QJsonObject out;
+    if(!current)return out;
+    auto spanJson=[](const Span &s){return QString("%1→%2").arg(text::timestamp(s.start),text::timestamp(s.finish));};
+    QJsonObject dates;
+    for(auto [id,s]:current->dates.asKeyValueRange())dates[QString::number(id)]=spanJson(s);
+    out["dates"]=dates;
+    out["valid"]=currentResultValid();
+    out["complete"]=current->isComplete();
+    QJsonObject pending;
+    for(auto [id,why]:current->pending.asKeyValueRange())pending[QString::number(id)]=why;
+    out["pending"]=pending;
+    QJsonObject assignments;
+    for(auto [id,crew]:current->crewAssignments.asKeyValueRange())assignments[QString::number(id)]=crew;
+    out["crewAssignments"]=assignments;
+    QJsonObject occupancy;
+    for(auto [id,byRes]:current->occupancy.asKeyValueRange()){
+        QJsonObject res;
+        for(auto [rid,spans]:byRes.asKeyValueRange()){
+            QStringList list;for(const auto &s:spans)list<<spanJson(s);
+            res[QString::number(rid)]=list.join(";");
+        }
+        occupancy[QString::number(id)]=res;
+    }
+    out["occupancy"]=occupancy;
+    QJsonObject reservations;
+    for(auto [id,byMat]:current->reservations.asKeyValueRange()){
+        QJsonObject mat;
+        for(auto [mid,qty]:byMat.asKeyValueRange())mat[QString::number(mid)]=qty;
+        reservations[QString::number(id)]=mat;
+    }
+    out["reservations"]=reservations;
+    QJsonObject remaining;
+    for(auto [id,m]:current->remainingMinutes.asKeyValueRange())remaining[QString::number(id)]=m;
+    out["remainingMinutes"]=remaining;
+    QVector<int> pendingSorted;
+    for(int id:current->pendingTaskIds)pendingSorted.append(id);
+    std::sort(pendingSorted.begin(),pendingSorted.end());
+    QJsonArray pendingIds;
+    for(int id:pendingSorted)pendingIds.append(id);
+    out["pendingTaskIds"]=pendingIds;
+    return out;
+}
 void PflWindow::request(std::optional<ScheduleResult> existing,QString importPath){
     setPending(false);
     auto input=doc.snapshot();
     if(!input)return;
+    ++counters.solveStarts;
     cancelAction->setEnabled(true);
     state->setText(existing || !importPath.isEmpty()?"准备展示…":"排程中…");
     state->setToolTip({});

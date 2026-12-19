@@ -207,6 +207,66 @@ bool PflWindow::navigateTo(const NavigationTarget &target,QString *outsideReason
     auto input=doc.snapshot();
     if(!input)return fail("当前工程无效，无法定位");
     QString kind=target.kind,id=target.id;
+    // Explicit object navigation may temporarily expand a hidden feature,
+    // page and subpage needed by the target; long-term preferences and depth
+    // are never modified, and the temporary banner offers a return action.
+    Feature temporaryNeed=Feature::None;
+    QString temporaryPage,temporarySubpage;
+    bool closeTemporaryAfterDialog=false;
+    auto spaceNeed=[](const QString &section){
+        if(section=="PATH_NODES" || section=="PATH_SEGMENTS" || section=="ROUTES")return Feature::TransportPath;
+        if(section=="SPACE_STATE" || section=="SPACE_CONDITIONS" || section=="SPACE_EFFECTS")return Feature::SpaceState;
+        return Feature::WorkfaceCapacity;
+    };
+    if(kind=="task" || kind=="event" || (kind=="record" && (target.section=="TASKS"||target.section=="EVENTS"))){
+        if(target.subpage==ActualsPage){
+            temporaryNeed=Feature::ActualProgress;
+            temporaryPage="tasks";temporarySubpage="tree";closeTemporaryAfterDialog=true;
+        }
+    }else if(kind=="material" || (kind=="record" && target.section=="MATERIALS")){
+        temporaryNeed=Feature::MaterialSupply;temporaryPage="resources";temporarySubpage="materials";
+    }else if(kind=="process" || (kind=="record" && (target.section=="PROCESSES"||target.section=="WORK_STEPS"||target.section=="STEP_LINKS"||target.section=="PROCESS_LINKS"))){
+        temporaryNeed=Feature::ProcessLibrary;temporaryPage="catalog";
+        const auto sec=target.section.isEmpty()?"PROCESSES":target.section;
+        temporarySubpage=sec=="WORK_STEPS"?"steps":sec=="STEP_LINKS"?"step_links":sec=="PROCESS_LINKS"?"links":"processes";
+    }else if(kind=="space" || (kind=="record" && QStringList{"PATH_NODES","PATH_SEGMENTS","ROUTES","SPACE_STATE","SPACE_CONDITIONS","SPACE_EFFECTS","RESOURCES"}.contains(target.section))){
+        QString section=target.section;
+        if(section=="RESOURCES")section="RESOURCES";
+        else if(section.isEmpty() && !target.subpage.isEmpty()){
+            static const QHash<QString,QString> map{{"workfaces","RESOURCES"},{"nodes","PATH_NODES"},{"segments","PATH_SEGMENTS"},
+                {"routes","ROUTES"},{"states","SPACE_STATE"},{"conditions","SPACE_CONDITIONS"},{"effects","SPACE_EFFECTS"}};
+            section=map.value(target.subpage);
+        }
+        if(section.isEmpty())section="RESOURCES";
+        temporaryNeed=spaceNeed(section);
+        temporaryPage="space";
+        temporarySubpage=section=="RESOURCES"?"workfaces":section=="PATH_NODES"?"nodes":section=="PATH_SEGMENTS"?"segments":
+            section=="ROUTES"?"routes":section=="SPACE_STATE"?"states":section=="SPACE_CONDITIONS"?"conditions":"effects";
+    }else if(kind=="resource" || (kind=="record" && target.section=="RESOURCES")){
+        auto pool=displayResourcePool(*input);
+        const Resource *res=nullptr;
+        for(const auto &r:pool)if(resourceKeyFor(r)==id){res=&r;break;}
+        if(res){
+            if(res->servesAsWorkface() || res->type==ResourceType::Access){
+                temporaryNeed=Feature::WorkfaceCapacity;temporaryPage="space";temporarySubpage="workfaces";
+            }else if(res->type==ResourceType::Crew){
+                temporaryNeed=Feature::Crew;temporaryPage="resources";temporarySubpage="crew";
+            }else if(res->type==ResourceType::Equipment){
+                temporaryNeed=Feature::Equipment;temporaryPage="resources";temporarySubpage="equipment";
+            }
+        }
+    }
+    bool startedTemporary=false;
+    if(temporaryNeed!=Feature::None && !editingDepth.features().testAnyFlags(temporaryNeed)){
+        if(closeTemporaryAfterDialog && temporaryView.active){
+            // Already inside a temporary session: extend the temporary feature set.
+            editingDepth.temporary|=temporaryNeed;
+            applyEditingDepthUi(false);
+        }else if(beginTemporaryView(temporaryPage,temporarySubpage,
+                 temporaryNeed,closeTemporaryAfterDialog?QString("actualStatus"):QString())){
+            startedTemporary=true;
+        }
+    }
     if(!target.subpage.isEmpty()){
         const bool supported=((kind=="task" || kind=="event") &&
             QStringList{"properties",ActualsPage,"gantt","dual","single"}.contains(target.subpage))
@@ -254,8 +314,8 @@ bool PflWindow::navigateTo(const NavigationTarget &target,QString *outsideReason
         for(int parent:ancestorsOf(doc,num))if(auto *p=taskRows.value(parent))p->setExpanded(true);
         item->setExpanded(true);
         rows->setCurrentItem(item);rows->scrollToItem(item);
-        if(target.subpage==ActualsPage){editTask(num,{},ActualsPage);return true;}
-        if(target.subpage=="properties"){editTask(num);return true;}
+        if(target.subpage==ActualsPage){editTask(num,{},ActualsPage);if(startedTemporary)endTemporaryView();return true;}
+        if(target.subpage=="properties"){editTask(num);if(startedTemporary)endTemporaryView();return true;}
         if(target.subpage=="gantt"||target.subpage=="dual"||target.subpage=="single")return locateTaskInChart(num,target.subpage);
         return true;
     }
@@ -277,6 +337,7 @@ bool PflWindow::navigateTo(const NavigationTarget &target,QString *outsideReason
             auto rev=doc.revision();
             calendarEditor(this,doc,key);
             if(doc.revision()!=rev)refresh();
+            if(startedTemporary)endTemporaryView();
             return true;
         }
         navigate("resources",crew?"crew":"equipment");

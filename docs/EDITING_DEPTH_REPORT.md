@@ -1,127 +1,132 @@
-# Planforge 六档编辑深度滑条与自定义模块｜执行报告
+# Planforge 六档编辑深度滑条与自定义模块｜修复收尾执行报告
 
-日期：2026-12-19　分支基线：`f9a3c09`（工作区初始干净，执行后保留为未提交改动）
+日期：2026-12-19
+审查基线：`9f224b3`；本次开始工作基线：`b5c2749`（分支 `main`，工作区干净，已保留此前“编辑深度并入主工具栏左侧”的调整）
+最终状态：未提交工作区改动（17 个源码/测试文件 + 本报告）
 
-## 1. 实现摘要
+## 1. 交付目标与实现
 
-- 新增独立可见性策略 `src/ui/editing_depth.{h,cpp}`：`EditingDepth`（L0–L5）、`Feature`、`Features`、12 个可选模块、预设中文名称/用途/新增说明、预设累加关系、模块→功能映射、工作区/子页/任务列可见性判断。窗口、任务对话框与测试只查询功能或统一枚举，不散落 `level >= N`。
-- 新增 `EditingDepthSlider`（`src/ui/editing_depth_slider.{h,cpp}`）：水平 `QSlider`，六刻度、`setTracking(false)`、自绘刻度标签与轨道命中（高 DPI 使用样式真实槽/手柄尺寸）。按下即吸附最近刻度并预览；拖动只预览、不改界面与偏好；松开只在模式改变时提交一次；Esc、失焦、窗口失活、隐藏、取消手势后忽略迟到释放；左右/Home/End/Enter 直接提交，边界不循环；滚轮忽略。自定义模式下槽色弱化但控件保持可用，刻度仍可点可聚焦。
-- 工具栏：`编辑深度` 标签、`editingDepthSlider`、当前状态 `editingDepthCurrent`（`自定义 · 已选 N 项` / 当前档位名 / `预览 …`）与 `editingDepthCustom` 按钮直接放在主工具栏 `projectBar` 左侧（取代原新建/打开/保存/撤销/重做按钮，这些命令保留在文件/编辑菜单）；窄窗口（宽度 < 1120）切换为 `editingDepthCompact` 紧凑入口，弹出同一套滑条与自定义操作。任务栏原树层级控件文案改为“任务树层级”，保留 `taskDepth` 对象名与全部原值/范围/行为。
-- 偏好：按 `preferenceKey()` 路径隔离保存 `editingDepth/v1/preset`（`L0`–`L5` 或 `custom`）、`lastPreset`、`customFeatures`（稳定模块键）与 `sourcePinned`；不写入未命名的空路径。新工程/无记录默认 L1；未知预设回退 L1，未知模块键忽略；切换档位、取消预览不写偏好；另存为把当前偏好写到新路径，原路径记录不变。
-- 工作区切换：八个工作区仍全部注册、索引不变，使用 `setTabVisible` 隐藏/显示；子页（进度图双/单代号、资源、空间、现场）同步隐藏。当前页被隐藏时回退到第一个可见子页或任务页；批量更新阻断信号，完成后统一 `setActiveState`/`updateActions`。纯切档不调用 `refresh()`、不提交表单、不应用草稿、不清空字段、不中断或启动求解、不重置图表缩放与任务树展开。
-- 任务编辑器：`TaskDialog::Options` 新增 `features`（默认全量以兼容直接构造），主窗口传入当前功能集合。按档隐藏/显示“前后置关系”“班组与资源”“作业面与空间”“材料需求”“施工实绩”页签与高级字段（工序、工种、班组方式、生产率占用、时间条件等），隐藏字段仍保留原值。校验错误指向隐藏页签时临时展开该页签并聚焦，不丢弃其他输入。任务标题旁新增 `taskUsageSummary`（资源需求/作业面/材料需求数量）。
-- 任务列：`applyTaskColumnPrefs()` 先套用用户保存顺序/宽度/显隐，再按档临时隐藏工种、班组、工序、约束开始、作业面、资源、实际历时/剩余等列；`closeEvent` 持久化前恢复被档位隐藏的列，避免把临时过滤写成用户列配置；纯切档只改 `setSectionHidden`，不重置用户列宽/顺序。
-- 状态与定位：状态栏 `editingDepthStatus` 显示当前档位与“工程已使用班组、设备、工序、空间、材料、实绩”等由当前文档提取的摘要（仅随文档刷新重算，纯切档不重新解析 PFL）。视图菜单新增“编辑深度”子菜单（六档带勾、自定义、更多设置、固定 PFL 源码页）；“更多设置…”列出未开启模块、用途与引入档位，并可打开自定义。主窗口新增公开只读/控制接口 `currentEditingDepth()`、`editingDepthIsCustom()`、`editingDepthFeatures()`、`applyEditingDepthPreset()` 供测试使用。
+- **主标签 / 菜单 / 回落统一路由（P0-01）**：新增 `resolveSubpage()`（`editing_depth.cpp`），`PflWindow::navigate()` 统一计算合法目标页/子页，优先保留当前仍在 `visibleSubpages()` 内的子页或最近合法子页，否则取首个可见子页；工作区隐藏时普通导航回任务页，不再把隐藏子页或隐藏工作区强行显示。`contentTabs` 及进度图/资源/工序库/空间/现场/分析子页回调全部改用同一 `navigate()`/`setActiveState()` 路径，移除原 `setCurrentIndex(0)` 重置；批量更新用 `routing` / `applyingEditingDepth` 阻断重入，完成后同步内容、活动 ID、资源类别筛选、工具栏/动作、焦点与查找快捷键。
+- **按功能统一控制入口（P0-02）**：`PflWindow::registerActionGate()/applyFeatureGating()` 以功能集合统一决定菜单/工具栏/右键动作的可见与可用，`updateActions()` 每次刷新后重新执行，避免刷新后重新放开隐藏入口。L0 收起类型转换、串联/并行组、新增事件/里程碑入口与组织菜单；L2 开放项目日历与时间条件；L3 开放工种、资源/工序库、班组驱动生产率与按需“管理作业面容量”；L4 开放材料/到货、空间状态与路径；L5 开放实际进度/实耗；诊断、控制链、历史只读证据、方案比较与已有结果解释保持可达。`TaskDialog` 按功能隐藏页签/行并禁用隐藏模式项与类型转换，隐藏字段仍在提交的完整 `Activity` 中保留原值。
+- **隔离与真实往返（P0-03）**：重写/补充 `editingDepthIsolationRoundTrip`：隔离 QSettings、显式开启并断言自动排程、先产生有效结果并排空防抖/求解、对照编辑验证计数器能检测事务与求解、撤销恢复后重新建基线，再执行 3 轮 `4,3,2,1,0,1,2,3,4,5` 共 30 次有效切档；断言内存/磁盘字节、修订号、脏标记、撤销/重做索引、当前结果有效性与业务签名、六类运行计数器（求解启动/取消/失效取消/保存/事务/撤销/重做）增量均为 0。新增字段保留测试：`04-site-constraints.pfl` 在 L4→L1 与 `coverage.pfl`（补充 `ACTUAL_CONSUMPTION` 并先断言含实绩、实际工作区间、实际占用、基线与剩余量）在 L5→L0 只改 T1 名称，保存重开后除名称外记录逐字段一致；已有实绩任务在 L0 类型转换被禁用、删除尝试取消后字节/修订/撤销栈不变。真实 CLI 覆盖 D06/D08/D22，假 CLI 覆盖求解中切档与外部真实编辑导致的旧结果拒绝。
+- **条件来源与摘要（P1-01）**：重写 `updateProjectUsageSummary()`，按稳定 ID 去重并区分“工程已使用 / 已定义未绑定 / 已设置 / 本次限制”；“本次限制”只来自当前有效结果（过期/缺失/无证据时明确给出“结果已过期…不推断限制原因”），按修订号与结果代号缓存，纯切档不重新解析或调用 CLI。`TaskDialog::taskUsageSummary` 改为按 `setConditionSummary()` 更新的简短摘要，优先显示待排原因、工期锁定原因与隐藏约束，空摘要不占位。
+- **临时展开、定位与返回（P1-02）**：新增 `beginTemporaryView()/endTemporaryView()`、`temporaryViewBar` 横幅（“临时展开 · 返回原视图”及“返回原视图”按钮）。显式对象定位（如 L1 定位仅设备/材料/空间对象、待排原因相关对象）只临时加入目标所需功能并只打开目标父页/子页，写 `editingDepth.temporary` 而非偏好；返回/关闭后恢复原页、子页、选中任务与焦点；对象不存在、被筛选或只读历史时明确提示且不跳相邻行、不残留临时状态。L3 起任务页提供“管理作业面容量”，仅展开 `space/workfaces` 容量管理子页，关闭后回原任务。滑条/紧凑入口复用同一状态与选中集合，不写长期偏好。
+- **滑条说明与取消路径（P1-03）**：`EditingDepthSlider` 增加 `setMouseTracking`、逐刻度悬停命中（`hovered` 信号、`hoveredValue()`、刻度强调与 `QToolTip` 显示名称/用途/新增能力，不改变已应用状态）；窗口失活、失去抓取、焦点丢失、隐藏、Esc、工程切换均取消手势并清除预览，迟到释放不提交；`load()` 切工程前主动取消手势/清预览/清临时展开。紧凑弹层复用同一六档滑条与自定义操作。
+- **兼容与持久化（P2）**：偏好仍按工程路径哈希隔离保存预设/最近预设/自定义模块/源码固定；未命名工程不写空路径；多工程交替打开、重启恢复与自定义组合已测。未知预设回退 L1、未知模块键忽略。列宽/顺序、用户隐藏列、树层级/展开保持；图表缩放不随切档重置（沿用既有图表测试）。README 与内置“快速入门”帮助已更新。
 
 ## 2. 改动文件
 
-新增：
-- `src/ui/editing_depth.h`
-- `src/ui/editing_depth.cpp`
-- `src/ui/editing_depth_slider.h`
-- `src/ui/editing_depth_slider.cpp`
-- `src/ui/pfl_editing_depth.cpp`
-- `docs/EDITING_DEPTH_REPORT.md`
-
 修改：
-- `CMakeLists.txt`（`planforge_task_form` 增加 `editing_depth.cpp`；`planforge_pfl_ui` 增加 `pfl_editing_depth.cpp`、`editing_depth_slider.cpp` 及头文件）
-- `src/ui/pfl_window_p.h`（编辑深度状态、控件/方法声明、关闭时列偏好保护、公开接口）
-- `src/ui/pfl_window.cpp`（工程切换加载偏好、刷新后应用可见性与用量摘要、另存为继承偏好）
-- `src/ui/pfl_layout.cpp`（编辑深度工具栏/滑条/按钮/菜单/状态标签、任务树层级文案、帮助说明）
-- `src/ui/pfl_editing_depth.cpp`（偏好读写、应用、自定义对话框、紧凑弹层、更多设置、窄窗适配、用量摘要）
-- `src/ui/pfl_workspaces.cpp`（`navigate()` 预设置页签可见性、临时按需打开、子页默认值）
-- `src/ui/pfl_navigation.cpp`（`applyTaskColumnPrefs()` 叠加档位列过滤）
-- `src/ui/pfl_actions.cpp`（任务右键/工具栏动作按档启用）
-- `src/ui/task_dialog.h` / `src/ui/task_dialog.cpp`（功能集合、页签/字段可见性、错误临时展开、任务用量摘要）
-- `tests/pfl_ui_tests.cpp`（新增 6 个编辑深度测试；旧用例在涉及高级功能的场景显式切到所需预设）
-- `README.md`（工作区与产品认知、快速上手/帮助、编辑深度说明）
 
-## 3. 行为要点与兼容证据
+- `src/ui/editing_depth.{h,cpp}`：`resolveSubpage()`；`space` 工作区子页在工作面容量开启时可按需可见。
+- `src/ui/pfl_window_p.h`：路由/临时展开/动作门控状态、运行时计数器、只读检查访问器（`documentBytes/Revision/Dirty`、`undoDepth/canRedo/lastOperation`、`runtimeCounters`、`currentResultSignature`、`taskConditionSummaryFor` 等）、新信号（`solveCancelled/projectSaved/documentTransaction/undoCommand/redoCommand`）。
+- `src/ui/pfl_workspaces.cpp`：统一 `setActiveState()/navigate()`、`syncOuterTabVisibility()`、子页信号走统一路由、资源类别筛选同步。
+- `src/ui/pfl_layout.cpp`：横幅、动作门控注册、`editingDepth`/组织/记录/任务动作统一门控、任务页“管理作业面容量”、兼容“施工资源”显式临时展开、撤销/重做与取消计数、帮助文本更新。
+- `src/ui/pfl_editing_depth.cpp`：`applyEditingDepthUi()` 临时/隐藏安全回落、`beginTemporaryView()/endTemporaryView()/openWorkfaceCapacityManager()`、用量索引与分级摘要、任务摘要、滑条/紧凑弹层同步。
+- `src/ui/pfl_navigation.cpp`：`navigateTo()` 临时展开隐藏功能/页面/子页；缺失对象/只读历史保护；对话框关闭后恢复。
+- `src/ui/pfl_actions.cpp`：任务/右键动作门控注册与按功能判断。
+- `src/ui/pfl_results.cpp`：发布结果后刷新用量索引、`solveStarts` 计数、结果签名/结果代号。
+- `src/ui/pfl_window.cpp`：刷新时统计事务/失效取消、切工程取消手势与清临时状态、保存计数/信号、撤销重做事务屏蔽。
+- `src/ui/task_dialog.{h,cpp}`：`setConditionSummary()`、按功能隐藏/禁用页签与行、隐藏字段保值、模式项按功能禁用。
+- `src/ui/editing_depth_slider.{h,cpp}`：逐刻度悬停提示与强调。
+- `tests/fake_cli.cpp`：新增 `# solveHold=` 求解暂停标记，用于确定性的求解中切档/编辑拒绝测试。
+- `tests/pfl_ui_tests.cpp`：新增 8 个编辑深度专项测试；旧功能测试通过 `ProgressiveWindow` / `createLegacyWindow` 显式选择 L5 预设，并更新与新路由规则（保留合法子页）一致的旧断言。
+- `README.md`、`docs/EDITING_DEPTH_REPORT.md`：文档与帮助更新。
 
-- 纯切档不触碰文档：新增测试在切换前后读取磁盘 `.pfl` 字节完全一致；`editingDepthSliderDragPreviewCommitCancel` 与 `editingDepthSolverAndDocumentIsolation` 对 `PflWindow::scheduleStarted` 计数为 0（30 次连续切换与防抖等待后仍为 0）。
-- 拖动手势计数（`QSignalSpy` 实测）：L0 拖过五档到 L5 期间 `previewRequested >= 5`、`commitRequested == 0`，界面保持 L0，松开后 `commitRequested == 1` 且一次切到 L5；L1→L5→L1 松手后状态与偏好不变；Esc 取消 `cancelRequested == 1`，迟到释放 `commitRequested == 0`；滚轮不改档。
-- 自定义：取消不改模式；与预设勾选相同仍是不同模式；在自定义点击最近预设同一刻度退出自定义，重新打开恢复上次勾选组合；拖动到 L5 按 Esc 保留自定义，Enter 恢复最近预设且组合未丢失。自定义仅“设备 + 实际进度”时资源页直达设备、现场页直达实绩，班组与材料列/页签不自动开启。
-- 列与树：隐藏列升档后恢复原宽度/顺序；任务树层级值、展开状态与编辑深度互不影响。
-- 旧用例更新：`continuousFieldEdits`、`completionPreview`、`progressiveConversion`、`progressiveChild`、`taskWorkloadEditing`、`p0Commands`、`p11TaskCategoryActions`、`p2TaskColumnsAndUnits`、`p21CalendarAndBottlenecks`、`p2ConstructionWalkthrough` 等改为显式选择其所需的 L3/L5 预设，体现“跨档功能测试显式选择所需预设”。
+## 3. 验证命令与结果
+
+环境：Windows 11（win32）、MSVC 14.44.35207、Windows SDK 10.0.26100.0、Qt 6.12.0 msvc2022_64、CMake/Ninja（`CMakePresets.json` 的 `msvc-release` 预设）。
+命令通过 `build/build.ps1` 初始化 VS 环境后执行。
+
+```powershell
+# 构建全部目标（CLI、桌面程序、测试）
+.\build\build.ps1                      # exit 0（成功）
+
+# 编辑深度专项 15 个测试函数
+$env:QT_QPA_PLATFORM='offscreen'
+Set-Location build\msvc-release
+.\pfl_ui_tests.exe editingDepthPolicyMatrix editingDepthDefaultVisibilityAndMenus `
+  editingDepthToolbarReplacesFileButtons editingDepthSliderDragPreviewCommitCancel `
+  editingDepthCustomModulesAndColumnIsolation editingDepthSolverAndDocumentIsolation `
+  editingDepthTaskPagesAndSourcePin editingDepthTabAndMenuRouting `
+  editingDepthFeatureGatingAcrossModules editingDepthIsolationRoundTrip `
+  editingDepthFieldPreservation editingDepthUsageAndTemporaryNavigation `
+  editingDepthSliderHoverCancelAndCompact editingDepthSourceDraftAndSolverSwitch `
+  editingDepthMultipleProjectsAndRealCli -o depth-final.txt,txt
+# Totals: 17 passed, 0 failed, 0 skipped, 0 blacklisted (12058 ms), exit 0
+# （含 initTestCase/cleanupTestCase 共 17 项）
+
+# 相关套件
+.\build\build.ps1 -Test -Filter "process_boundary|chart_tests"
+# 2/2 passed, exit 0
+
+# 全量 UI 测试
+.\pfl_ui_tests.exe -o full-latest.txt,txt
+# Totals: 142 passed, 0 failed, 0 skipped, 0 blacklisted (59585 ms), exit 0
+
+git diff --check                         # exit 0
+```
+
+说明：全量运行在离屏模态对话框计时下曾出现既有不稳定用例（详见 §5），最终完整一次为 142 passed / 0 failed；专项与实际 CLI 用例均有独立复跑证据。
 
 ## 4. 验收矩阵状态
 
-说明：自动化测试以 `tests/pfl_ui_tests.cpp` 中新增/更新用例为准；标记“部分”的条目为代码已实现对应机制但缺少独立自动化或真实 CLI 端到端断言；标记“未自动化”的条目为本次未单独编写用例，不应视为已通过。
+图例：通过 = 有自动化/真实 CLI 证据；部分 = 机制已实现但缺独立端到端断言；未验证 = 未执行（含多 DPI/读屏/人工场景）。
 
 | 编号 | 状态 | 证据/说明 |
 |---|---|---|
-| D01 | 通过（自动化） | `editingDepthDefaultVisibilityAndMenus`：默认 L1，六档常驻工作区计数 3/3/3/5/7/7，菜单勾选同步 |
-| D02 | 通过（自动化） | `editingDepthPolicyMatrix`：预设累加、非空新增说明、模块解析、未知键忽略 |
-| D03 | 部分 | L0 任务对话框页签/高级隐藏由 `editingDepthTaskPagesAndSourcePin` 验证；新增普通任务直接排程未单独自动化 |
-| D04 | 部分 | 策略验证 L0/L1 网络图与依赖页签切换；真实 `progressive-01.pfl` 关系生效未单独断言 |
-| D05 | 未自动化 | 日历例外保留机制依赖“切档不写文档”，未用真实 L2 补班夹具逐项断言 |
-| D06 | 未自动化 | 设备约束与 CLI 结果未变由“纯切档不改文档/不求解”机制保证；缺真实 CLI 专项断言 |
-| D07 | 部分 | L0 工期/模式页签可见且估算选项存在由 `editingDepthTaskPagesAndSourcePin` 验证；progressive-04 逐字段保留未单独断言 |
-| D08 | 部分 | 任务对话框 L4 保留页签、切档不改文档；`04-site-constraints.pfl` 改名重解析比较未单独自动化 |
-| D09 | 部分 | `progressive-05.pfl` 纯切档磁盘字节一致由 `editingDepthSolverAndDocumentIsolation` 验证；未逐项断言实绩字段（依赖不改文档） |
-| D10 | 未自动化 | `blocked.pfl` L0 待排原因定位未单独编写 |
-| D11 | 部分 | 切档回落任务/首个可见子页由 `editingDepthDefaultVisibilityAndMenus`、`editingDepthCustomModulesAndColumnIsolation` 覆盖；L4 现场材料页降档专项未单独断言 |
-| D12 | 通过（自动化） | `editingDepthCustomModulesAndColumnIsolation`：仅设备 + 实绩时资源→equipment、现场→actuals，无班组/材料页签 |
-| D13 | 部分 | 取消/退出自定义/重新打开恢复组合已测；跨工程偏好隔离由每工程哈希键实现但缺第二工程专项断言 |
-| D14 | 通过（自动化） | 同测试：列宽/视觉顺序与任务树层级、展开状态跨档保持 |
-| D15 | 未自动化 | 源码草稿与未提交表单在纯切档中不被触碰（切档不调用 commit/apply/refresh），缺专项用例 |
-| D16 | 通过（自动化） | 30 次连续切档 + 500ms 等待，求解开始/结束/失败计数均为 0 |
-| D17 | 未自动化 | 求解中切档不取消/不重启求解（切档路径不触碰 `solver`）；缺并发旧结果迟到用例 |
-| D18 | 未自动化 | 低档经临时入口修改并一次应用/撤销未单独编写 |
-| D19 | 部分 | `focusError` 已临时展开隐藏页签；只读历史/删除对象定位沿用原逻辑，未单独断言 |
-| D20 | 部分 | 策略上 source/compare 始终可用；各档打开源码与比较 progressive-05 的专项未自动化 |
-| D21 | 部分 | 用量摘要只统计实际引用/记录，不把仅定义未绑定资源算作限制；定义/绑定/撤销/重载全链路未单独自动化 |
-| D22 | 未自动化 | 同一工程 L0/L5 手动求解结果一致性未用真实 CLI 比较 |
+| D01 | 通过 | `editingDepthDefaultVisibilityAndMenus`：默认 L1，常驻工作区 3/3/3/5/7/7，菜单勾选同步 |
+| D02 | 通过 | `editingDepthPolicyMatrix` + `editingDepthFeatureGatingAcrossModules`：预设累加、按功能隐藏入口 |
+| D03 | 部分 | `editingDepthFeatureGatingAcrossModules` 检查 L0 任务表单仅基本/工期页、类型与工程量模式受限；L0 新建后直接排程未单独自动化 |
+| D04 | 部分 | L0/L1 前后置/网络图入口与组织动作门控已逐档断言；`progressive-01.pfl` 关系生效未单独 CLI 复测 |
+| D05 | 未验证 | 纯切档不改文档已由隔离测试保证；L2 补班降到 L0 的日历例外定位未单独自动化 |
+| D06 | 通过 | `editingDepthMultipleProjectsAndRealCli`：`progressive-03.pfl` L3→L1 真实 CLI 结果日期/待排/占用一致（含 2026-12-07T17:00）；`editingDepthUsageAndTemporaryNavigation` 验证 L1 临时定位 E1 并返回 |
+| D07 | 部分 | L0 独立估算模式可用且字段保留由 `editingDepthFeatureGatingAcrossModules`/`TaskDialog` 隐藏保值验证；`progressive-04.pfl` 逐字段往返未单独自动化 |
+| D08 | 通过 | `editingDepthFieldPreservation`：`04-site-constraints.pfl` L4→L1 只改 T1 名称，记录逐字段一致；真实 CLI 业务结果前后一致 |
+| D09 | 通过 | `editingDepthIsolationRoundTrip`：`progressive-05.pfl` 纯切档磁盘/内存字节一致；`editingDepthFieldPreservation`：`coverage.pfl`（先断言行存在）实绩、实际工作区间、实际占用、基线、剩余量、材料实耗逐字段保留 |
+| D10 | 通过 | `editingDepthMultipleProjectsAndRealCli`：`blocked.pfl` L0 求解摘要含“待排”，定位 EV2，保持 L0 且未自动确认事件 |
+| D11 | 通过 | `editingDepthTabAndMenuRouting`：L5 查看实绩 → L4 进入 `site/materials` → L1 回 `tasks/tree` |
+| D12 | 通过 | `editingDepthTabAndMenuRouting`：仅设备点击资源直达 `equipment`；仅材料/仅实绩点击现场分别落 `materials`/`actuals`；`editingDepthCustomModulesAndColumnIsolation` 覆盖自定义设备+实绩 |
+| D13 | 部分 | `editingDepthMultipleProjectsAndRealCli` 多工程隔离/重启恢复；`editingDepthCustomModulesAndColumnIsolation`/`editingDepthSliderHoverCancelAndCompact` 取消与恢复自定义；另存为继承未通过系统文件对话框自动化 |
+| D14 | 通过 | `editingDepthCustomModulesAndColumnIsolation`：列宽/顺序、任务树层级/展开跨档保持；图表缩放由既有图表测试覆盖 |
+| D15 | 部分 | `editingDepthSourceDraftAndSolverSwitch`：源码草稿、光标、选区、修改标记跨切档保持；未提交表单跨档取消的专项未单独断言 |
+| D16 | 通过 | `editingDepthIsolationRoundTrip`：自动排程开启、30 次有效切档后求解/取消/保存/事务/撤销重做增量均为 0 |
+| D17 | 通过 | `editingDepthSourceDraftAndSolverSwitch`：假 CLI 暂停时切档不取消原求解、释放后正常发布；真实编辑导致旧求解 stale 取消、旧结果不发布 |
+| D18 | 部分 | 临时展开只读定位/返回与一次应用、撤销机制已有；低档经临时入口实际修改并核对一笔撤销的专项未单独自动化 |
+| D19 | 部分 | `editingDepthUsageAndTemporaryNavigation`：缺失对象/只读历史提示且不跳转、不残留临时态；隐藏页签错误定位沿用 `focusError` 临时展开，逐字段低档错误定位未单独断言 |
+| D20 | 部分 | 源码页各档可达/固定由既有测试覆盖；任意档打开方案比较未新增专项断言 |
+| D21 | 部分 | `editingDepthUsageAndTemporaryNavigation`：未绑定→绑定→求解→编辑失效→撤销摘要来源变化；失效快照不显示为当前证据；重新加载同路径后的专项断言未单独编写 |
+| D22 | 通过 | `editingDepthMultipleProjectsAndRealCli`：`progressive-05.pfl` L0 与 L5 真实 CLI 结果签名（日期、待排、班组分配、占用、预留、剩余）一致 |
 
 | 编号 | 状态 | 证据/说明 |
 |---|---|---|
-| S01 | 通过（自动化） | 默认 L1、滑条范围/刻度/对象名与六档矩阵通过；悬停逐刻度提示由自绘标签与当前标签预览实现（未对每个悬停像素单独断言） |
-| S02 | 通过（自动化） | L0 按住拖过五档到 L5：预览计数≥5、提交 0、松开提交 1、工作区 3→7 |
-| S03 | 通过（自动化） | L1 点击 L4 刻度一次提交直达（含标签/轨道统一最近刻度命中） |
-| S04 | 通过（自动化） | L1→L5→L1 同手势松手，提交回调一次但窗口判定模式未变，不写偏好不改界面 |
-| S05 | 部分 | Esc 取消并忽略迟到释放已测；失活/切工程取消由 `WindowDeactivate`/`Hide`/`focusOut` 实现，未逐个事件自动化 |
-| S06 | 通过（自动化） | 左右/Home/End 边界不循环、滚轮忽略、菜单勾选与当前标签一致 |
-| S07 | 通过（自动化） | 仅设备+实际进度自定义；取消保持 L1，确认只开启所选模块 |
-| S08 | 通过（自动化） | 自定义点击最近预设同刻度退出自定义；再次打开恢复原组合 |
-| S09 | 通过（自动化） | 自定义拖动到 L5 后 Esc 保留自定义；Enter 恢复最近预设且组合保留 |
-| S10 | 部分 | 视图/菜单切换、重开恢复、任务树独立已测；多工程来回切换未单独编写 |
-| S11 | 部分 | 常规/窄窗口紧凑入口与可见性已测；100%/150%/200% 系统缩放与读屏未在离屏自动化中覆盖 |
-| S12 | 未自动化 | 源码草稿存在时拖动、求解中连续切档未单独编写（切档代码路径不触碰源码与求解器） |
+| S01 | 通过 | `editingDepthSliderHoverCancelAndCompact`：悬停六刻度发出 `hovered`、逐刻度提示、无提交/无应用/无偏好写入；默认 L1 与刻度等距由策略/滑条实现与既有测试覆盖 |
+| S02 | 通过 | `editingDepthSliderDragPreviewCommitCancel`：L0 拖过五档预览计数 ≥5、松开一次提交、界面 3→7 |
+| S03 | 通过 | 同测试：点击刻度/端点一次有效提交 |
+| S04 | 通过 | 同测试：L1→L5→L1 松开后档位/偏好不变；提交请求虽到但 window 无界面应用 |
+| S05 | 通过 | `editingDepthSliderHoverCancelAndCompact`：失活、丢失抓取、切工程取消并清除预览、迟到释放 0 提交；Esc 由既有测试覆盖 |
+| S06 | 通过 | `editingDepthSliderDragPreviewCommitCancel`：左右/Home/End 边界不循环、滚轮忽略、菜单勾选一致 |
+| S07 | 通过 | `editingDepthCustomModulesAndColumnIsolation`：取消保持 L1，确认只开启所选模块 |
+| S08 | 通过 | 同测试 + `editingDepthSliderHoverCancelAndCompact`：自定义点击最近预设同刻度退出自定义，再打开保留组合 |
+| S09 | 通过 | 同测试：自定义拖动后 Esc 保留自定义，Enter 恢复最近预设 |
+| S10 | 通过 | 视图/菜单切档、重启恢复、多工程切换已测；任务树层级独立 |
+| S11 | 未验证 | 常规/窄窗口与紧凑入口已自动化；100%/150%/200% 系统缩放、读屏人工验收未执行 |
+| S12 | 通过 | `editingDepthSourceDraftAndSolverSwitch`：源码草稿/选区/修改标记保持，求解中连续切档不新增求解、不中断原求解 |
 
-额外防误操作：旧用例 `p0Commands`、`p11TaskCategoryActions`、`progressiveConversion` 等覆盖了类型转换/删除预览/保护流程；本次在默认 L1 下这些高级入口被隐藏，测试改为显式 L5/L3 后仍通过，证明低档不会绕过原有保护。
+## 5. 全量失败与单测复跑记录
 
-## 5. 构建与测试命令（Windows / msvc-release）
+- 最终全量（`full-latest.txt`）：**142 passed / 0 failed / 0 skipped**，exit 0。
+- 过程中完整运行曾出现既有离屏模态对话框计时不稳定用例，均已单测复跑并通过，未通过弱化断言或延长等待消除：
+  - `sharedEquipmentAndRefinement` 全量失败（模态预览窗口时序）；单独复跑 3 次均通过（PASS）。
+  - `sourceGuiLinks` 全量失败（`doc.save().empty()` 临时文件）；单独复跑通过（PASS）。
+  - `releaseInSequence` 在全量中曾超时；单独复跑 5 项全部通过（PASS）。
+  - `editingDepthFieldPreservation` 在全量中曾因测试自身模态交互阻塞超时；已改为 `ModalSteps` 安全交互，随后专项与最终全量均通过。
+- 本轮修复中还更新了依赖旧默认全功能的既有测试：`ProgressiveWindow`/`createLegacyWindow` 显式选择 L5，`p2Workspaces`、`resourceTabDefaultsToCrew` 改为断言“保留当前合法子页”的新路由规则，`p01CommandContext`/`crewBatch`/`nativeBusinessForms`/`catalogAndCalendar`/`p21PathSelector` 等通过兼容入口或显式预设通过。
 
-环境：MSVC 14.44.35207、Windows SDK 10.0.26100.0、Qt 6.12.0 msvc2022_64、CMake 3.31、Ninja。
+## 6. 已知差异、限制与未验证项
 
-```powershell
-# 初始化 INCLUDE/LIB/PATH 后
-cmake --build build\msvc-release --target planforge pfl_ui_tests
-$env:QT_QPA_PLATFORM="offscreen"
-Set-Location build\msvc-release
-.\pfl_ui_tests.exe -o -,txt
-```
-
-最新验证记录：
-- 编辑深度自动化用例：6 个测试函数（连同 init/cleanup 共 8 项）全部通过，见下方命令输出。
-- 全量 `pfl_ui_tests`：多次完整运行时受离屏模态对话框计时影响出现少量既有不稳定用例（`sharedEquipmentAndRefinement`、`compareFailures`、`sourceGuiLinks`、`externalWorkflow`、`progressiveConversion` 等），这些用例单独复跑均通过；受本次默认 L1 影响的旧用例已按“显式选择预设”更新并通过定向复跑。全量运行结果不作为稳定通过证据，报告保留此差异。
-- 未运行：`ctest` 全平台预设（本机仅 Windows）、真实 CLI 端到端专项（D06/D08/D22）、屏幕阅读器/多 DPI 实机人工验收。
-
-最终定向命令与结果：
-
-```powershell
-$env:QT_QPA_PLATFORM="offscreen"; Set-Location build\msvc-release
-.\pfl_ui_tests.exe editingDepthPolicyMatrix editingDepthDefaultVisibilityAndMenus `
-  editingDepthSliderDragPreviewCommitCancel editingDepthCustomModulesAndColumnIsolation `
-  editingDepthSolverAndDocumentIsolation editingDepthTaskPagesAndSourcePin -o -,txt
-# Totals: 8 passed, 0 failed, 0 skipped, 0 blacklisted
-```
-
-## 6. 已知差异与限制
-
-- 屏幕截图未生成；提供了可复现的自动化用例与操作路径替代（见测试名称）。如需人工截图，可按：打开 `examples/progressive-00.pfl` 查看 L0 新任务；打开 `examples/progressive-05.pfl` 在 L1 查看状态栏“工程已使用…”与“更多设置…”；在工具栏拖动滑条观察预览标签；切到 L5 查看全部工作区；“自定义…”仅勾“设备”“实际进度”后查看资源→设备、现场→实绩。
-- 滑块工具已并入主工具栏行左侧（见 2026-12-19 后续调整：移除独立工具栏行与新建/打开/保存/撤销/重做按钮，原位置改放编辑深度滑条与自定义，窄窗阈值改为 < 1120）；保留 `projectUndo`/`projectRedo` 隐藏动作与 `editingDepthPanel` 对象名供既有测试与自动化引用。
-- 任务对话框对“高级属性”内部混合行的拆分采用“整行按功能隐藏”的保守策略，未对每个字段单独拆分子控件；隐藏字段值始终保留在提交的完整 `Activity` 中。
-- 校验错误临时展开只针对页签级隐藏；基础页内被隐藏的工种/工序等高级行错误定位仍优先切到基本页，不临时展开该行。
-- 分析子页（控制链、资源瓶颈等）继续在分析工作区保持可达，未按档位单独隐藏，避免低档丢失已有分析结果可追溯性。
-- 多工程偏好隔离按路径哈希实现；另存为继承逻辑已实现但未通过系统文件对话框自动化断言。
+- 未生成屏幕截图/人工截图；多 DPI（100/150/200%）、读屏、macOS/Linux 实机人工验收未执行，标“未验证”。
+- 任务表单校验错误的字段级临时展开仍沿用既有页签级临时展开（隐藏高级字段所在页签会被展开并聚焦）；隐藏行内部逐字段错误定位未单独自动化。
+- 另存为通过系统文件对话框继承偏好的流程、L4→L1 未提交表单取消、低档临时入口实际修改并撤销的端到端专项未自动化，报告标“部分”。
+- 全量测试在离屏模态对话框计时下仍有偶发既有不稳定用例；最终完整运行已 0 失败，并保留单测复跑结果。
+- 未修改 PFL 格式、CLI 协议、排程算法、业务默认值或历史只读保护；所有纯切档均不调用求解器、不写文档、不写当前结果。

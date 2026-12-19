@@ -1,6 +1,7 @@
 #include "pfl_window_p.h"
 #include "pfl_display.h"
 #include "pfl_forms.h"
+#include "pfl_form_p.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -23,6 +24,7 @@
 #include <QVBoxLayout>
 
 namespace pf::ui {
+using namespace forms;
 namespace {
 constexpr const char *kPresetKey = "editingDepth/v1/preset";
 constexpr const char *kLastPresetKey = "editingDepth/v1/lastPreset";
@@ -82,6 +84,7 @@ void PflWindow::loadEditingDepthPreferences(const QString &key, bool useCurrentW
 
 void PflWindow::saveEditingDepthTo(const QString &key){
     if(key.isEmpty() || path.isEmpty()) return; // never write settings for an untitled window
+    ++counters.depthPreferenceWrites;
     QSettings settings;
     settings.setValue(key + kPresetKey,
         editingDepth.custom ? QStringLiteral("custom") : editingDepthCode(editingDepth.applied));
@@ -149,62 +152,261 @@ void PflWindow::updateEditingDepthWidgets(){
     }
 }
 
+bool PflWindow::currentResultValid() const{
+    if(!current || current->stale)return false;
+    const auto input=doc.snapshot();
+    return input && current->inputDigest==text::fingerprint(*input);
+}
+QString PflWindow::taskConditionSummary(const Activity &task,const text::Input &input) const{
+    QStringList parts;
+    const Features features=editingDepth.features();
+    const bool valid=current && !current->stale && current->inputDigest==text::fingerprint(input);
+    if(valid){
+        if(current->pending.contains(task.id))parts<<"待排原因："+current->pending.value(task.id);
+        else if(current->reasons.contains(task.id))parts<<"原因："+current->reasons.value(task.id);
+    }
+    if(task.type==ActivityType::Milestone)parts<<"事件/里程碑无工期";
+    else if(task.production.mode==DurationMode::Estimate)parts<<"工期由独立估算锁定";
+    else if(task.production.mode==DurationMode::QuantityDriven)parts<<"工期由工程量预测锁定";
+    else if(task.execution.status==ExecutionStatus::InProgress || task.execution.status==ExecutionStatus::Suspended)
+        parts<<"已有实绩，剩余工期按预测";
+    QStringList hidden;
+    QMap<int,Resource> pool=displayResourcePool(input);
+    if(!features.testFlag(Feature::Crew) &&
+       (task.crewPolicy()!=Activity::CrewPolicy::None || task.execution.actualCrewId.has_value()))
+        hidden<<"班组";
+    if(!features.testFlag(Feature::Dependencies)){
+        for(const auto &d:input.model.dependencies)
+            if(d.predecessor==task.id || d.successor==task.id){hidden<<"前后置";break;}
+    }
+    if(!features.testFlag(Feature::TimeConditions) && (task.earliestStart.isValid() || task.noisy))
+        hidden<<"时间条件";
+    for(const auto &q:task.requirements){
+        const auto r=pool.value(q.resourceId);
+        if(r.type==ResourceType::Equipment && !features.testFlag(Feature::Equipment))hidden<<"设备";
+        if(r.servesAsWorkface() && !features.testFlag(Feature::WorkfaceCapacity) &&
+           !features.testFlag(Feature::SpaceState))hidden<<"作业面容量";
+    }
+    for(const auto &r:task.resources){
+        if(r.type==ResourceType::Equipment && !features.testFlag(Feature::Equipment))hidden<<"设备";
+        if(r.type==ResourceType::Crew && !features.testFlag(Feature::Crew))hidden<<"班组";
+        if((r.servesAsWorkface() || r.type==ResourceType::Access) &&
+           !features.testFlag(Feature::WorkfaceCapacity) && !features.testFlag(Feature::SpaceState))hidden<<"作业面";
+    }
+    const QString taskKey=text::activityId(task);
+    for(const auto &r:doc.records()){
+        const auto id=value(r,"@id");
+        if(r.at.section=="MATERIAL_DEMANDS" && id==taskKey && !features.testFlag(Feature::MaterialSupply))
+            hidden<<"材料需求";
+        if((r.at.section=="SPACE_CONDITIONS" || r.at.section=="SPACE_EFFECTS") &&
+           (id==taskKey || value(r,"@task")==taskKey) &&
+           !features.testFlag(Feature::SpaceState) && !features.testFlag(Feature::PhaseOccupancy))
+            hidden<<"空间前提/效果";
+        if((r.at.section=="ACTUALS" || r.at.section=="ACTUAL_WORK" || r.at.section=="ACTUAL_OCCUPANCY" ||
+            r.at.section=="ACTUAL_CONSUMPTION") && (id==taskKey || value(r,"@task")==taskKey) &&
+           !features.testFlag(Feature::ActualProgress) && !features.testFlag(Feature::ActualConsumption))
+            hidden<<"施工实绩";
+    }
+    const auto &e=task.execution;
+    if((e.status!=ExecutionStatus::Unknown || e.actualStart.isValid() || e.actualFinish.isValid() ||
+        !e.actualWorkIntervals.isEmpty() || !e.actualOccupancy.isEmpty() || e.completedQuantity ||
+        e.remainingDurationMinutes || e.actualCrewId) && !features.testFlag(Feature::ActualProgress))
+        hidden<<"施工实绩";
+    hidden.removeDuplicates();
+    if(!hidden.isEmpty())parts<<"隐藏约束："+hidden.join("、")+"（仍参与排程）";
+    if(parts.isEmpty()){
+        QStringList usage;
+        if(!task.requirements.isEmpty())usage<<QString("%1 个资源需求").arg(task.requirements.size());
+        int spaces=0;
+        for(const auto &r:task.resources)if(r.servesAsWorkface() || r.type==ResourceType::Access)++spaces;
+        if(spaces)usage<<QString("%1 个作业面").arg(spaces);
+        int materials=0;
+        for(const auto &r:doc.records())
+            if(r.at.section=="MATERIAL_DEMANDS" && value(r,"@id")==taskKey)++materials;
+        if(materials)usage<<QString("%1 项材料需求").arg(materials);
+        if(!usage.isEmpty())parts<<usage.join(" · ");
+    }
+    return parts.join(" · ");
+}
+QString PflWindow::taskConditionSummaryFor(int taskId) const{
+    const auto input=doc.snapshot();
+    if(!input)return {};
+    for(const auto &a:input->model.tasks)if(a.id==taskId)return taskConditionSummary(a,*input);
+    return {};
+}
 void PflWindow::updateProjectUsageSummary(){
-    QStringList used;
-    int highest = -1;
-    auto note = [&](const QString &label, int depth){
-        if(!used.contains(label)) used << label;
-        highest = std::max(highest, depth);
-    };
-    const auto input = doc.snapshot();
+    const auto input=doc.snapshot();
     if(!input){
         projectUsageSummary.clear();
-    }else{
-        QSet<int> crewIds, equipmentIds;
-        if(input->model.availableResources)
-            for(const auto &r : *input->model.availableResources){
-                if(r.type == ResourceType::Crew) crewIds.insert(r.id);
-                else if(r.type == ResourceType::Equipment) equipmentIds.insert(r.id);
-            }
-        bool crew = false, equipment = false, material = false, actual = false, space = false, process = false;
-        for(const auto &a : input->model.tasks){
-            if(a.needsSharedCrew() || a.crewPolicy() != Activity::CrewPolicy::None) crew = true;
-            for(const auto &r : a.resources){
-                if(r.type == ResourceType::Crew) crew = true;
-                else if(r.type == ResourceType::Equipment) equipment = true;
-            }
-            for(const auto &q : a.requirements){
-                if(crewIds.contains(q.resourceId)) crew = true;
-                if(equipmentIds.contains(q.resourceId)) equipment = true;
-            }
-            if(a.processTemplateId || a.workTemplateStepId || a.templateInstanceId) process = true;
-            const auto &e = a.execution;
-            if(e.status != ExecutionStatus::Unknown || e.actualStart.isValid() || e.actualFinish.isValid() ||
-               e.resumeAt.isValid() || !e.actualWorkIntervals.isEmpty() ||
-               !e.actualOccupancy.isEmpty() || e.actualCrewId || e.completedQuantity || e.remainingDurationMinutes)
-                actual = true;
-        }
-        for(const auto &r : doc.records()){
-            if(r.at.section == "MATERIALS" || r.at.section == "MATERIAL_DEMANDS" || r.at.section == "DELIVERIES")
-                material = true;
-            else if(r.at.section == "ACTUALS" || r.at.section == "ACTUAL_WORK" || r.at.section == "ACTUAL_CONSUMPTION" ||
-                    r.at.section == "ACTUAL_OCCUPANCY")
-                actual = true;
-            else if(r.at.section == "SPACE_STATE" || r.at.section == "SPACE_CONDITIONS" || r.at.section == "SPACE_EFFECTS")
-                space = true;
-            else if(r.at.section == "PROCESSES" || r.at.section == "WORK_STEPS")
-                process = true;
-        }
-        if(crew) note("班组", 3);
-        if(equipment) note("设备", 3);
-        if(process) note("工序", 3);
-        if(space) note("空间", 4);
-        if(material) note("材料", 4);
-        if(actual) note("实绩", 5);
-        if(used.isEmpty()) projectUsageSummary = "工程未声明高级模块";
-        else projectUsageSummary = "工程已使用" + used.join("、") +
-            (highest > 0 ? QString(" · 最高涉及 %1").arg(editingDepthDisplayName(static_cast<EditingDepth>(highest))) : QString());
+        updateEditingDepthWidgets();
+        return;
     }
+    // Cache by document revision + result identity: pure depth switching and
+    // widget refreshes never re-parse the project or invoke the solver.
+    if(usageRevision==doc.revision() && usageResultGeneration==resultGeneration){
+        updateEditingDepthWidgets();
+        return;
+    }
+    usageRevision=doc.revision();
+    usageResultGeneration=resultGeneration;
+
+    auto idsText=[](const QSet<int> &ids){
+        QStringList out;for(int id:ids)out<<QString::number(id);
+        std::sort(out.begin(),out.end());
+        if(out.size()>4)return QString("%1 项").arg(out.size());
+        return out.join("、");
+    };
+    QSet<int> defCrew,defEquipment,defSpace,defMaterial,defProcess;
+    if(input->model.availableResources){
+        for(const auto &r:*input->model.availableResources){
+            if(r.type==ResourceType::Crew)defCrew.insert(r.id);
+            else if(r.type==ResourceType::Equipment)defEquipment.insert(r.id);
+            else if(r.servesAsWorkface() || r.type==ResourceType::Access)defSpace.insert(r.id);
+        }
+    }
+    for(const auto &r:doc.records()){
+        if(r.at.section=="MATERIALS"){
+            const int n=value(r,"@id").mid(1).toInt();if(n)defMaterial.insert(n);
+        }else if(r.at.section=="PROCESSES"){
+            const int n=value(r,"@id").mid(1).toInt();if(n)defProcess.insert(n);
+        }
+    }
+    QSet<int> useCrew,useEquipment,useSpace,useMaterial,useProcess;
+    bool useActual=false;
+    for(const auto &a:input->model.tasks){
+        if(a.crewPolicy()!=Activity::CrewPolicy::None)for(int id:defCrew)useCrew.insert(id);
+        for(const auto &r:a.resources){
+            if(r.type==ResourceType::Crew)useCrew.insert(r.id);
+            else if(r.type==ResourceType::Equipment)useEquipment.insert(r.id);
+            else if(r.servesAsWorkface() || r.type==ResourceType::Access)useSpace.insert(r.id);
+        }
+        for(const auto &q:a.requirements){
+            if(defCrew.contains(q.resourceId))useCrew.insert(q.resourceId);
+            else if(defEquipment.contains(q.resourceId))useEquipment.insert(q.resourceId);
+            else if(defSpace.contains(q.resourceId))useSpace.insert(q.resourceId);
+        }
+        if(a.processTemplateId || a.workTemplateStepId || a.templateInstanceId){
+            if(a.processTemplateId)useProcess.insert(*a.processTemplateId);
+            else if(a.workTemplateStepId)useProcess.insert(*a.workTemplateStepId);
+        }
+        if(a.execution.actualCrewId)useCrew.insert(*a.execution.actualCrewId);
+        for(auto [rid,spans]:a.execution.actualOccupancy.asKeyValueRange()){
+            Q_UNUSED(spans);
+            if(defCrew.contains(rid))useCrew.insert(rid);
+            if(defEquipment.contains(rid))useEquipment.insert(rid);
+            if(defSpace.contains(rid))useSpace.insert(rid);
+        }
+        const auto &e=a.execution;
+        if(e.status!=ExecutionStatus::Unknown || e.actualStart.isValid() || e.actualFinish.isValid() ||
+           e.resumeAt.isValid() || !e.actualWorkIntervals.isEmpty() || !e.actualOccupancy.isEmpty() ||
+           e.completedQuantity || e.remainingDurationMinutes)
+            useActual=true;
+    }
+    for(const auto &d:input->model.dependencies){
+        for(const auto &a:input->model.tasks)
+            if(a.id==d.predecessor || a.id==d.successor){
+                if(a.processTemplateId)useProcess.insert(*a.processTemplateId);
+            }
+    }
+    for(const auto &r:doc.records()){
+        const auto section=r.at.section;
+        if(section=="MATERIAL_DEMANDS"){
+            const int n=value(r,"@material").mid(1).toInt();
+            if(n)useMaterial.insert(n);
+        }else if(section=="ACTUAL_CONSUMPTION"){
+            const int n=value(r,"@material").mid(1).toInt();
+            if(n)useMaterial.insert(n);
+            useActual=true;
+        }else if(section=="DELIVERIES"){
+            const int n=value(r,"@id").mid(1).toInt();
+            if(n)useMaterial.insert(n);
+        }else if(section=="ACTUALS" || section=="ACTUAL_WORK" || section=="ACTUAL_OCCUPANCY"){
+            useActual=true;
+        }else if(section=="SPACE_STATE" || section=="SPACE_CONDITIONS" || section=="SPACE_EFFECTS"){
+            const int n=value(r,"@resource").mid(1).toInt();
+            if(n)useSpace.insert(n);
+        }else if(section=="PATH_NODES" || section=="PATH_SEGMENTS" || section=="ROUTES"){
+            const int n=value(r,"@id").mid(1).toInt();
+            if(n && defSpace.contains(n))useSpace.insert(n);
+        }else if(section=="PROCESSES" || section=="WORK_STEPS" || section=="STEP_LINKS"){
+            const int n=value(r,"@process").mid(1).toInt();
+            if(n)useProcess.insert(n);
+        }
+    }
+    auto boundOnly=[&](const QSet<int> &defs,const QSet<int> &used){
+        QSet<int> out;for(int id:used)if(defs.isEmpty() || defs.contains(id) || true)out.insert(id);
+        return out;
+    };
+    const QSet<int> usedCrew=boundOnly(defCrew,useCrew), usedEquipment=boundOnly(defEquipment,useEquipment);
+    const QSet<int> usedSpace=boundOnly(defSpace,useSpace), usedMaterial=boundOnly(defMaterial,useMaterial);
+    const QSet<int> usedProcess=boundOnly(defProcess,useProcess);
+    QSet<int> unboundCrew=defCrew,unboundEquipment=defEquipment,unboundSpace=defSpace,
+        unboundMaterial=defMaterial,unboundProcess=defProcess;
+    for(int id:usedCrew)unboundCrew.remove(id);
+    for(int id:usedEquipment)unboundEquipment.remove(id);
+    for(int id:usedSpace)unboundSpace.remove(id);
+    for(int id:usedMaterial)unboundMaterial.remove(id);
+    for(int id:usedProcess)unboundProcess.remove(id);
+
+    // Set-up facts: calendar exceptions, resource calendar exceptions, space
+    // confirmed states. Definitions alone do not count as use.
+    int calendarExceptions=int(input->model.calendar.exceptions.size())+int(input->catalog.exceptions.size());
+    int resourceCalendar=0;
+    if(input->model.availableResources)
+        for(const auto &r:*input->model.availableResources)
+            resourceCalendar+=int(r.availabilityExceptions.size())+int(r.dailyCapacity.size());
+    int spaceStates=0;
+    for(const auto &r:doc.records()){
+        if(r.at.section=="SPACE_STATE")++spaceStates;
+        if(r.at.section=="PATH_NODES" || r.at.section=="PATH_SEGMENTS" || r.at.section=="ROUTES")++resourceCalendar;
+    }
+
+    QStringList parts;
+    QStringList used;
+    if(!usedCrew.isEmpty())used<<"班组 "+idsText(usedCrew);
+    if(!usedEquipment.isEmpty())used<<"设备 "+idsText(usedEquipment);
+    if(!usedProcess.isEmpty())used<<"工序 "+idsText(usedProcess);
+    if(!usedSpace.isEmpty())used<<"空间 "+idsText(usedSpace);
+    if(!usedMaterial.isEmpty())used<<"材料 "+idsText(usedMaterial);
+    if(useActual)used<<"施工实绩";
+    if(!used.isEmpty())parts<<"工程已使用 "+used.join("、");
+
+    QStringList unbound;
+    if(!unboundCrew.isEmpty())unbound<<"班组 "+idsText(unboundCrew);
+    if(!unboundEquipment.isEmpty())unbound<<"设备 "+idsText(unboundEquipment);
+    if(!unboundProcess.isEmpty())unbound<<"工序 "+idsText(unboundProcess);
+    if(!unboundSpace.isEmpty())unbound<<"空间 "+idsText(unboundSpace);
+    if(!unboundMaterial.isEmpty())unbound<<"材料 "+idsText(unboundMaterial);
+    if(!unbound.isEmpty())parts<<"已定义未绑定 "+unbound.join("、");
+
+    QStringList settings;
+    if(calendarExceptions)settings<<QString("日历例外 %1 项").arg(calendarExceptions);
+    if(resourceCalendar)settings<<QString("资源/路径设置 %1 项").arg(resourceCalendar);
+    if(spaceStates)settings<<QString("空间状态 %1 项").arg(spaceStates);
+    if(!settings.isEmpty())parts<<"已设置 "+settings.join("、");
+
+    if(current){
+        if(currentResultValid()){
+            const int pending=int(current->pending.size());
+            const int conflicts=int(current->conflicts.size());
+            if(pending || conflicts){
+                QStringList limit;
+                if(pending)limit<<QString("%1 项待排").arg(pending);
+                if(conflicts){
+                    const auto first=current->conflicts.first();
+                    QString code=first.isEmpty()?"约束":first.first().code;
+                    limit<<QString("%1（%2 项）").arg(code).arg(conflicts);
+                }
+                parts<<"本次限制 "+limit.join("、");
+            }else parts<<"本次限制 无（当前结果有效）";
+        }else if(current->stale || !current->inputDigest.isEmpty()){
+            parts<<"结果已过期，限制原因未更新";
+        }else parts<<"结果来源无效，不推断限制原因";
+    }else if(!scheduleEvidenceNote.isEmpty()){
+        parts<<scheduleEvidenceNote;
+    }
+    if(parts.isEmpty())parts<<"工程未声明高级模块";
+    projectUsageSummary=parts.join(" ｜ ");
     updateEditingDepthWidgets();
 }
 
@@ -242,7 +444,13 @@ void PflWindow::applyEditingDepthPreset(EditingDepth depth){
 void PflWindow::applyEditingDepthUi(bool persist){
     if(applyingEditingDepth) return;
     QScopedValueRollback<bool> guard(applyingEditingDepth, true);
+    ++counters.depthApplies;
     const Features features = editingDepth.features();
+    auto allowedFor=[&](const QString &page){
+        if(temporaryView.active && page==temporaryView.targetPage)
+            return QStringList{temporaryView.targetSubpage};
+        return visibleSubpages(page,features);
+    };
 
     // Work area tabs: keep all eight registered pages; hide by stable route so
     // indices never shift and drafts/editors stay alive.
@@ -254,48 +462,56 @@ void PflWindow::applyEditingDepthUi(bool persist){
             bool visible = workspaceVisible(it.key(), features);
             if(it.key() == "source")
                 visible = sourcePinnedByUser || activePage == "source";
+            if(temporaryView.active && it.key()==temporaryView.targetPage) visible = true;
             tabs->setTabVisible(index, visible);
         }
         if(chartTabs){
             QSignalBlocker inner(chartTabs);
-            const bool networks = features.testFlag(Feature::NetworkCharts);
+            const auto allowed=allowedFor("charts");
             if(chartTabs->count() >= 3){
-                chartTabs->setTabVisible(0, true);
-                chartTabs->setTabVisible(1, networks);
-                chartTabs->setTabVisible(2, networks);
+                chartTabs->setTabVisible(0, allowed.contains("gantt"));
+                chartTabs->setTabVisible(1, allowed.contains("dual"));
+                chartTabs->setTabVisible(2, allowed.contains("single"));
             }
         }
         if(resourceTabs){
             QSignalBlocker inner(resourceTabs);
+            const auto allowed=allowedFor("resources");
             if(resourceTabs->count() >= 5){
-                resourceTabs->setTabVisible(0, features.testFlag(Feature::Crew));
-                resourceTabs->setTabVisible(1, features.testFlag(Feature::Equipment));
-                resourceTabs->setTabVisible(2, features.testFlag(Feature::ResourceCalendar));
-                resourceTabs->setTabVisible(3, features.testFlag(Feature::Crew));
-                resourceTabs->setTabVisible(4, features.testFlag(Feature::MaterialSupply));
+                resourceTabs->setTabVisible(0, allowed.contains("crew"));
+                resourceTabs->setTabVisible(1, allowed.contains("equipment"));
+                resourceTabs->setTabVisible(2, allowed.contains("calendar"));
+                resourceTabs->setTabVisible(3, allowed.contains("intervals"));
+                resourceTabs->setTabVisible(4, allowed.contains("materials"));
             }
         }
         if(spaceTabs){
             QSignalBlocker inner(spaceTabs);
             const QStringList names{"workfaces", "nodes", "segments", "routes", "states", "conditions", "effects"};
-            const auto allowed = visibleSubpages("space", features);
+            const auto allowed = allowedFor("space");
             for(int i = 0; i < names.size() && i < spaceTabs->count(); ++i)
                 spaceTabs->setTabVisible(i, allowed.contains(names[i]));
         }
         if(siteTabs){
             QSignalBlocker inner(siteTabs);
             const QStringList names{"actuals", "materials", "spatial", "timeline"};
-            const auto allowed = visibleSubpages("site", features);
+            const auto allowed = allowedFor("site");
             for(int i = 0; i < names.size() && i < siteTabs->count(); ++i)
                 siteTabs->setTabVisible(i, allowed.contains(names[i]));
         }
         if(catalogTabs){
             QSignalBlocker inner(catalogTabs);
-            for(int i = 0; i < catalogTabs->count(); ++i) catalogTabs->setTabVisible(i, true);
+            const auto allowed=allowedFor("catalog");
+            const QStringList names{"processes","steps","step_links","links","instances","library"};
+            for(int i = 0; i < catalogTabs->count(); ++i)
+                catalogTabs->setTabVisible(i, i<names.size()?allowed.contains(names[i]):true);
         }
         if(analysisTabs){
             QSignalBlocker inner(analysisTabs);
-            for(int i = 0; i < analysisTabs->count(); ++i) analysisTabs->setTabVisible(i, true);
+            const auto allowed=allowedFor("analysis");
+            const QStringList names{"report","chain","bottlenecks","compare","history"};
+            for(int i = 0; i < analysisTabs->count(); ++i)
+                analysisTabs->setTabVisible(i, i<names.size()?allowed.contains(names[i]):true);
         }
     }
 
@@ -303,15 +519,16 @@ void PflWindow::applyEditingDepthUi(bool persist){
     // subpage or choose the first visible subpage; otherwise fall back to tasks.
     QString page = activePage;
     QString sub = activeSubpage;
+    const bool temporaryPage = temporaryView.active && page==temporaryView.targetPage;
     if(page == "source"){
         // Source is on-demand at every depth and stays visible while viewed.
-    }else if(page.isEmpty() || !workspaceVisible(page, features)){
+    }else if(page.isEmpty() || (!workspaceVisible(page, features) && !temporaryPage)){
         page = "tasks";
         sub = "tree";
     }else{
-        const auto allowed = visibleSubpages(page, features);
+        const auto allowed = allowedFor(page);
         if(!allowed.contains(sub)){
-            sub = defaultSubpage(page, features);
+            sub = allowed.isEmpty()?QString():allowed.first();
             if(sub.isEmpty()){ page = "tasks"; sub = "tree"; }
         }
     }
@@ -330,10 +547,89 @@ void PflWindow::applyEditingDepthUi(bool persist){
             header->setSectionHidden(def.logical, !(featureVisible && userVisible));
         }
     }
+    updateTemporaryBar();
+    applyFeatureGating();
     updateEditingDepthWidgets();
     updateActions();
     if(updateTaskActions) updateTaskActions();
     if(persist) saveEditingDepthPreferences();
+}
+
+void PflWindow::updateTemporaryBar(){
+    if(!temporaryBar)return;
+    temporaryBar->setVisible(temporaryView.active);
+    if(temporaryLabel && temporaryView.active){
+        QString text="临时展开 · 返回原视图";
+        if(!temporaryView.returnPage.isEmpty())
+            text+=QString("（原 %1 / %2）").arg(temporaryView.returnPage,temporaryView.returnSubpage);
+        temporaryLabel->setText(text);
+        temporaryLabel->setAccessibleName(text);
+    }
+}
+bool PflWindow::beginTemporaryView(const QString &page,const QString &subpage,Feature required,
+                                   const QString &focusObject){
+    const Features expanded=editingDepth.features()|required;
+    if(!outerPages.contains(page))return false;
+    QString want=resolveSubpage(page,subpage,expanded);
+    if(want.isEmpty() && !(page=="space" && subpage=="workfaces"))return false;
+    if(want.isEmpty())want=subpage;
+    if(!temporaryView.active){
+        temporaryView.active=true;
+        temporaryView.returnPage=activePage;
+        temporaryView.returnSubpage=activeSubpage;
+        temporaryView.returnTaskId=rows && rows->currentItem()?rows->currentItem()->data(0,Qt::UserRole).toInt():0;
+        auto *fw=QApplication::focusWidget();
+        temporaryView.returnFocus=fw?fw->objectName():QString();
+        temporaryView.added=required & ~editingDepth.features();
+        editingDepth.temporary |= temporaryView.added;
+        temporaryView.sourcePinnedBefore=sourcePinnedByUser;
+    }else{
+        editingDepth.temporary |= (required & ~editingDepth.features());
+    }
+    temporaryView.targetPage=page;
+    temporaryView.targetSubpage=want;
+    applyEditingDepthUi(false);
+    navigate(page,want,true);
+    if(!focusObject.isEmpty())
+        QTimer::singleShot(0,this,[this,focusObject]{
+            if(auto *field=findChild<QWidget *>(focusObject))field->setFocus();
+        });
+    return true;
+}
+void PflWindow::endTemporaryView(){
+    if(!temporaryView.active)return;
+    const auto saved=temporaryView;
+    temporaryView=TemporaryView{};
+    editingDepth.temporary=Feature::None;
+    sourcePinnedByUser=saved.sourcePinnedBefore;
+    applyEditingDepthUi(false);
+    const Features features=editingDepth.features();
+    QString page=saved.returnPage,sub=saved.returnSubpage;
+    if(page.isEmpty() || (!workspaceVisible(page,features) && page!="source")){
+        page="tasks";sub="tree";
+    }else{
+        const auto allowed=visibleSubpages(page,features);
+        if(!allowed.contains(sub))sub=resolveSubpage(page,{},features);
+        if(sub.isEmpty()){page="tasks";sub="tree";}
+    }
+    navigate(page,sub);
+    if(saved.returnTaskId>0 && taskRows.contains(saved.returnTaskId)){
+        auto *item=taskRows.value(saved.returnTaskId);
+        for(auto *ancestor=item->parent();ancestor;ancestor=ancestor->parent())ancestor->setExpanded(true);
+        rows->setCurrentItem(item);
+        rows->scrollToItem(item);
+    }
+    if(!saved.returnFocus.isEmpty())
+        QTimer::singleShot(0,this,[this,saved]{
+            if(auto *field=findChild<QWidget *>(saved.returnFocus))field->setFocus();
+        });
+}
+void PflWindow::openWorkfaceCapacityManager(){
+    if(!editingDepth.features().testFlag(Feature::WorkfaceCapacity)){
+        statusBar()->showMessage("当前编辑深度未开启作业面容量",5000);
+        return;
+    }
+    beginTemporaryView("space","workfaces",Feature::WorkfaceCapacity);
 }
 
 void PflWindow::openEditingDepthCustomDialog(){

@@ -18,6 +18,7 @@
 #include <QScrollBar>
 #include <QStatusBar>
 #include <QSignalBlocker>
+#include <QScopedValueRollback>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTimer>
@@ -232,8 +233,9 @@ QWidget *PflWindow::buildChartsWorkspace(){
     chartsDualPage=addChartPage(network,"双代号时标网络图","dual");
     chartsSinglePage=addChartPage(single,"单代号时标网络图","single");
     connect(chartTabs,&QTabWidget::currentChanged,this,[this](int index){
+        if(routing || applyingEditingDepth)return;
         static const QStringList names{"gantt","dual","single"};
-        if(index>=0 && index<names.size() && activePage=="charts")setActiveState("charts",names[index]);
+        if(index>=0 && index<names.size() && activePage=="charts")navigate("charts",names[index]);
     });
     return chartTabs;
 }
@@ -320,25 +322,10 @@ QWidget *PflWindow::buildResourcesWorkspace(){
     connect(filterCrew,&QCheckBox::toggled,this,[this]{filterIntervals();});
     connect(crewMonth,&QCalendarWidget::selectionChanged,this,[this]{filterIntervals();});
     connect(resourceTabs,&QTabBar::currentChanged,this,[this](int index){
-        if(index<=1){
-            resourceStack->setCurrentWidget(resourceListPage);
-            if(auto *type=findChild<QComboBox *>("resourceCategory")){
-                QSignalBlocker block(type);
-                type->setCurrentIndex(std::max(0,type->findData(index==0?"crew":"equipment")));
-            }
-            if(resourceStack->currentWidget()==resourceListPage && activePage=="resources")
-                setActiveState("resources",index==0?"crew":"equipment");
-            if(filterResources)filterResources();
-        }else if(index==2){
-            resourceStack->setCurrentWidget(resourceCalendarPage);
-            if(activePage=="resources")setActiveState("resources","calendar");
-        }else if(index==4){
-            resourceStack->setCurrentWidget(subpagePages.value("resources/materials"));
-            if(activePage=="resources")setActiveState("resources","materials");
-        }else{
-            resourceStack->setCurrentWidget(resourceIntervalsPage);
-            if(activePage=="resources")setActiveState("resources","intervals");
-        }
+        if(routing || applyingEditingDepth)return;
+        if(activePage!="resources")return;
+        const QString want=index==0?"crew":index==1?"equipment":index==2?"calendar":index==4?"materials":"intervals";
+        navigate("resources",want);
     });
     addRoute("resources","crew",resourcesView);
     subpages.insert("resources/crew",resourcesView);
@@ -456,8 +443,9 @@ QWidget *PflWindow::buildCatalogWorkspace(){
         widgetRoutes.insert(content,{"catalog",subNames[i]});
     }
     connect(catalogTabs,&QTabWidget::currentChanged,this,[this](int index){
+        if(routing || applyingEditingDepth)return;
         const auto &subNames=catalogSubpages;
-        if(activePage=="catalog" && index>=0 && index<subNames.size())setActiveState("catalog",subNames[index]);
+        if(activePage=="catalog" && index>=0 && index<subNames.size())navigate("catalog",subNames[index]);
     });
     return page;
 }
@@ -563,8 +551,9 @@ QWidget *PflWindow::buildSpaceWorkspace(){
         widgetRoutes.insert(content,{"space",subNames[i]});
     }
     connect(spaceTabs,&QTabWidget::currentChanged,this,[this](int index){
+        if(routing || applyingEditingDepth)return;
         const auto &subNames=spaceSubpages;
-        if(activePage=="space" && index>=0 && index<subNames.size())setActiveState("space",subNames[index]);
+        if(activePage=="space" && index>=0 && index<subNames.size())navigate("space",subNames[index]);
     });
     return page;
 }
@@ -678,8 +667,9 @@ QWidget *PflWindow::buildSiteWorkspace(){
     subpagePages.insert("site/timelineTree",siteTimelinePage);
     widgetRoutes.insert(timeline,{"site","timeline"});
     connect(siteTabs,&QTabWidget::currentChanged,this,[this](int index){
+        if(routing || applyingEditingDepth)return;
         const auto &subNames=siteSubpages;
-        if(activePage=="site" && index>=0 && index<subNames.size())setActiveState("site",subNames[index]);
+        if(activePage=="site" && index>=0 && index<subNames.size())navigate("site",subNames[index]);
     });
     return page;
 }
@@ -782,8 +772,9 @@ QWidget *PflWindow::buildAnalysisWorkspace(){
     historyLayout->addStretch();
     analysisTabs->addTab(analysisHistoryPage,"结果历史");
     connect(analysisTabs,&QTabWidget::currentChanged,this,[this](int index){
+        if(routing || applyingEditingDepth)return;
         const auto &subNames=analysisSubpages;
-        if(activePage=="analysis" && index>=0 && index<subNames.size())setActiveState("analysis",subNames[index]);
+        if(activePage=="analysis" && index>=0 && index<subNames.size())navigate("analysis",subNames[index]);
     });
     const auto &subNames=analysisSubpages;
     for(int i=0;i<subNames.size();++i){
@@ -823,42 +814,78 @@ void PflWindow::setActiveState(const QString &page,const QString &subpage){
     }else if(page=="analysis")activeContent=subpages.value("analysis/"+activeSubpage,analysisTabs?analysisTabs->currentWidget():nullptr);
     else if(page=="source")activeContent=source;
     if(auto *chart=qobject_cast<ChartView *>(activeContent))chartPages.ensure(chart);
+    pageSubpageMemory[page]=activeSubpage;
+    auto &history=pageSubpageHistory[page];
+    history.removeAll(activeSubpage);
+    history.prepend(activeSubpage);
+    while(history.size()>4)history.removeLast();
+    updateTemporaryBar();
+    if(updateFindShortcut)updateFindShortcut();
     updateActions();
 }
-
-void PflWindow::navigate(const QString &page,const QString &subpage){
-    if(!outerPages.contains(page))return;
+QString PflWindow::rememberedSubpage(const QString &page) const{
+    if(activePage==page)return activeSubpage;
+    return pageSubpageMemory.value(page);
+}
+void PflWindow::syncOuterTabVisibility(){
+    if(!tabs)return;
     const Features features=editingDepth.features();
-    auto want=subpage;
-    if(want.isEmpty())want=defaultSubpage(page,features);
-    if(want.isEmpty()){
-        static const QHash<QString,QString> defaults{
-            {"tasks","tree"},{"charts","gantt"},{"resources","crew"},{"catalog","processes"},
-            {"space","workfaces"},{"site","actuals"},{"analysis","report"},{"source","editor"}};
-        want=defaults.value(page);
+    QSignalBlocker block(tabs);
+    for(auto it=outerPages.cbegin();it!=outerPages.cend();++it){
+        const int index=tabs->indexOf(it.value());
+        if(index<0)continue;
+        bool visible=workspaceVisible(it.key(),features);
+        if(it.key()=="source")visible=sourcePinnedByUser || activePage=="source";
+        if(temporaryView.active && it.key()==temporaryView.targetPage)visible=true;
+        tabs->setTabVisible(index,visible);
     }
-    // Ordinary entries stay hidden, while explicit navigation (summary links,
-    // object locator, View menu on-demand opening) may temporarily reveal the
-    // target page without changing the applied editing depth or preferences.
+}
+void PflWindow::navigate(const QString &page,const QString &subpage,bool explicitTarget){
+    if(!outerPages.contains(page) || routing)return;
+    QScopedValueRollback guard(routing,true);
+    const Features features=editingDepth.features();
+    QString targetPage=page;
+    if(targetPage!="source" && !workspaceVisible(targetPage,features) &&
+       !(temporaryView.active && targetPage==temporaryView.targetPage) && !explicitTarget)
+        targetPage="tasks";
+    if(targetPage=="source" && !workspaceVisible("source",features) && !temporaryView.active && !explicitTarget)
+        targetPage="tasks";
+    QString want=subpage;
+    const bool temporaryTarget=temporaryView.active && targetPage==temporaryView.targetPage;
+    auto allowed=visibleSubpages(targetPage,features);
+    if(temporaryTarget)allowed=QStringList{temporaryView.targetSubpage};
+    if(want.isEmpty()){
+        want=resolveSubpage(targetPage,rememberedSubpage(targetPage),features);
+        if(temporaryTarget)want=temporaryView.targetSubpage;
+    }else if(!allowed.contains(want)){
+        // Ordinary navigation never selects a hidden subpage. Explicit routes
+        // must first add their temporary feature expansion.
+        want=temporaryTarget?temporaryView.targetSubpage:resolveSubpage(targetPage,rememberedSubpage(targetPage),features);
+    }
+    if(want.isEmpty()){
+        targetPage="tasks";
+        want="tree";
+    }
+    if(!outerPages.contains(targetPage))return;
     {
-        QSignalBlocker outerVisibility(tabs);
+        QSignalBlocker outerBlock(tabs);
         for(auto it=outerPages.cbegin();it!=outerPages.cend();++it){
             const int index=tabs->indexOf(it.value());
             if(index<0)continue;
             bool visible=workspaceVisible(it.key(),features);
-            if(it.key()=="source")visible=sourcePinnedByUser || page=="source";
-            else if(it.key()==page)visible=true;
+            if(it.key()=="source")visible=sourcePinnedByUser || targetPage=="source";
+            if(it.key()==targetPage)visible=true;
+            if(temporaryView.active && it.key()==temporaryView.targetPage)visible=true;
             tabs->setTabVisible(index,visible);
         }
+        tabs->setCurrentWidget(outerPages.value(targetPage));
     }
-    QSignalBlocker outerBlock(tabs);
-    tabs->setCurrentWidget(outerPages.value(page));
-    if(page=="charts" && chartTabs){
+    if(targetPage=="charts" && chartTabs){
         QSignalBlocker inner(chartTabs);
         if(auto *pg=subpagePages.value("charts/"+want))chartTabs->setCurrentWidget(pg);
-    }else if(page=="resources" && resourceTabs){
+    }else if(targetPage=="resources" && resourceTabs){
         QSignalBlocker inner(resourceTabs);
-        int index=want=="crew"?0:want=="equipment"?1:want=="calendar"?2:want=="materials"?4:3;
+        const int index=want=="crew"?0:want=="equipment"?1:want=="calendar"?2:want=="materials"?4:3;
         resourceTabs->setCurrentIndex(index);
         if(index<=1){
             resourceStack->setCurrentWidget(resourceListPage);
@@ -868,26 +895,33 @@ void PflWindow::navigate(const QString &page,const QString &subpage){
             }
             if(filterResources)filterResources();
         }else if(index==2)resourceStack->setCurrentWidget(resourceCalendarPage);
+        else if(index==4)resourceStack->setCurrentWidget(subpagePages.value("resources/materials"));
         else resourceStack->setCurrentWidget(subpagePages.value("resources/"+want));
-    }else if(page=="catalog" && catalogTabs){
+        if(index>=2){
+            if(auto *type=findChild<QComboBox *>("resourceCategory")){
+                QSignalBlocker block(type);
+                type->setCurrentIndex(0); // no stale hidden crew/equipment filter
+            }
+        }
+    }else if(targetPage=="catalog" && catalogTabs){
         const auto &names=catalogSubpages;
-        int index=std::max(0,int(names.indexOf(want)));
+        const int index=std::max(0,int(names.indexOf(want)));
         QSignalBlocker inner(catalogTabs);catalogTabs->setCurrentIndex(index);
-    }else if(page=="space" && spaceTabs){
+    }else if(targetPage=="space" && spaceTabs){
         const auto &names=spaceSubpages;
-        int index=std::max(0,int(names.indexOf(want)));
+        const int index=std::max(0,int(names.indexOf(want)));
         QSignalBlocker inner(spaceTabs);spaceTabs->setCurrentIndex(index);
-    }else if(page=="site" && siteTabs){
+    }else if(targetPage=="site" && siteTabs){
         const auto &names=siteSubpages;
-        int index=std::max(0,int(names.indexOf(want)));
+        const int index=std::max(0,int(names.indexOf(want)));
         QSignalBlocker inner(siteTabs);siteTabs->setCurrentIndex(index);
-    }else if(page=="analysis" && analysisTabs){
+    }else if(targetPage=="analysis" && analysisTabs){
         const auto &names=analysisSubpages;
-        int index=std::max(0,int(names.indexOf(want)));
+        const int index=std::max(0,int(names.indexOf(want)));
         QSignalBlocker inner(analysisTabs);analysisTabs->setCurrentIndex(index);
     }
-    if(page=="source")source->sync();
-    setActiveState(page,want);
+    if(targetPage=="source")source->sync();
+    setActiveState(targetPage,want);
 }
 
 // ---- workspace refresh -----------------------------------------------------

@@ -100,6 +100,11 @@ QString featureGroupTitle(Feature feature);
 bool workspaceVisible(const QString &page, Features features);
 QStringList visibleSubpages(const QString &page, Features features);
 QString defaultSubpage(const QString &page, Features features);
+// Unified ordinary-navigation subpage choice: keep a legal preferred/remembered
+// subpage for the target page, otherwise choose the first visible subpage.
+// Returns an empty string when the workspace itself is hidden.
+QString resolveSubpage(const QString &page, const QString &preferred, Features features,
+                       const QStringList &remembered = {});
 QString columnFeatureKey(int logicalColumn); // empty when always visible
 bool columnVisible(int logicalColumn, Features features);
 bool needsSourceFeature(const QString &section);

@@ -158,29 +158,34 @@ void PflWindow::setupTaskMenu(QAction *edit,QAction *sibling,QAction *child,QAct
     auto *start=category("记录开工","reportStart");
     auto *progress=category("填报进度","reportProgress");
     auto *finish=category("标记完工","reportFinish");
+    registerActionGate(resources,Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity,true,false);
+    registerActionGate(spaces,Feature::WorkfaceCapacity|Feature::SpaceState|Feature::TransportPath|Feature::PhaseOccupancy,true,false);
+    registerActionGate(links,Feature::Dependencies,true,false);
+    registerActionGate(materials,Feature::MaterialSupply,true,false);
+    registerActionGate(actual,Feature::ActualProgress,true,false);
+    for(auto *action:{start,progress,finish})registerActionGate(action,Feature::ActualProgress,true,false);
     updateTaskActions=[=,this]{
         auto *item=activePage=="tasks"?rows->currentItem():nullptr;
+        const auto features=editingDepth.features();
+        auto allowed=[&](QAction *action){return actionFeatureAllowed(action);};
         sibling->setEnabled(activePage=="tasks" && !path.isEmpty());
         edit->setEnabled(item!=nullptr);
         remove->setEnabled(item!=nullptr);
         bool task=item && item->text(0).startsWith('T');
         child->setEnabled(task);
         auto caps=TaskCapabilities::forType(task?ActivityType::Construction:ActivityType::Milestone,item && item->childCount());
-        const auto features=editingDepth.features();
-        for(auto *a:{production})a->setEnabled(item && caps.execution());
+        for(auto *a:{production})a->setEnabled(item && caps.execution() && allowed(a));
         const bool deepActual=features.testFlag(Feature::ActualProgress);
-        for(auto *a:{actual,start,progress,finish})a->setEnabled(item && caps.execution() && deepActual);
+        for(auto *a:{actual,start,progress,finish})a->setEnabled(item && caps.execution() && deepActual && allowed(a));
         const bool deepResources=features.testAnyFlags(Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity);
-        resources->setEnabled(item && caps.execution() && deepResources);
-        materials->setEnabled(item && caps.execution() && features.testFlag(Feature::MaterialSupply));
+        resources->setEnabled(item && caps.execution() && deepResources && allowed(resources));
+        materials->setEnabled(item && caps.execution() && features.testFlag(Feature::MaterialSupply) && allowed(materials));
         const bool deepSpace=features.testAnyFlags(Feature::WorkfaceCapacity|Feature::SpaceState|
             Feature::TransportPath|Feature::PhaseOccupancy);
-        links->setEnabled(item && caps.leaf && features.testFlag(Feature::Dependencies));
-        spaces->setEnabled(item && caps.leaf && deepSpace);
-        for(auto *a:{links,spaces})a->setEnabled(item && caps.leaf && ((a==links && features.testFlag(Feature::Dependencies)) ||
-            (a==spaces && features.testAnyFlags(Feature::WorkfaceCapacity|Feature::SpaceState|Feature::TransportPath|Feature::PhaseOccupancy))));
-        split->setEnabled(task && resourcesView->property("explicitPool").toBool());
-        flow->setEnabled(task && item->childCount() && resourcesView->property("explicitPool").toBool());
+        links->setEnabled(item && caps.leaf && features.testFlag(Feature::Dependencies) && allowed(links));
+        spaces->setEnabled(item && caps.leaf && deepSpace && allowed(spaces));
+        split->setEnabled(task && resourcesView->property("explicitPool").toBool() && allowed(split));
+        flow->setEnabled(task && item->childCount() && resourcesView->property("explicitPool").toBool() && allowed(flow));
         for(auto *a:rows->actions())if(a->objectName().startsWith("locate") && a->objectName()!="locateSource")
             a->setEnabled(item && current && taskRows.contains(item->data(0,Qt::UserRole).toInt()));
     };

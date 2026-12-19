@@ -6,6 +6,7 @@
 #include <QPainter>
 #include <QStyleOptionSlider>
 #include <QStylePainter>
+#include <QToolTip>
 #include <QWheelEvent>
 #include <algorithm>
 
@@ -48,6 +49,7 @@ EditingDepthSlider::EditingDepthSlider(QWidget *parent) : QSlider(Qt::Horizontal
     setTickPosition(QSlider::TicksBelow);
     setTracking(false);
     setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
     setMinimumHeight(44);
     setMinimumWidth(210);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -129,7 +131,10 @@ void EditingDepthSlider::mousePressEvent(QMouseEvent *event){
 }
 void EditingDepthSlider::mouseMoveEvent(QMouseEvent *event){
     if(!gesture_){
-        event->ignore();
+        // Hovering explains each tick without touching applied/preview state.
+        const int value=valueAt(event->pos());
+        updateHover(value,event->globalPosition().toPoint());
+        event->accept();
         return;
     }
     const int value = valueAt(event->pos());
@@ -140,6 +145,28 @@ void EditingDepthSlider::mouseMoveEvent(QMouseEvent *event){
         update();
     }
     event->accept();
+}
+void EditingDepthSlider::updateHover(int value,const QPoint &globalPos){
+    value=std::clamp(value,minimum(),maximum());
+    if(value!=hoverValue_){
+        hoverValue_=value;
+        emit hovered(value);
+        update();
+    }
+    if(hoverValue_>=0){
+        const auto &preset=editingDepthPreset(static_cast<EditingDepth>(hoverValue_));
+        const QString text=QString("%1\n用途：%2\n新增：%3")
+            .arg(editingDepthDisplayName(preset.depth),preset.summary,preset.additions.join("、"));
+        QToolTip::showText(globalPos,text,this);
+        setAccessibleDescription(text);
+    }
+}
+void EditingDepthSlider::leaveEvent(QEvent *event){
+    if(!gesture_){
+        hoverValue_=-1;
+        update();
+    }
+    QSlider::leaveEvent(event);
 }
 void EditingDepthSlider::mouseReleaseEvent(QMouseEvent *event){
     if(event->button() != Qt::LeftButton){
@@ -245,7 +272,7 @@ void EditingDepthSlider::paintEvent(QPaintEvent *){
         const QString label = editingDepthPreset(static_cast<EditingDepth>(value)).code;
         const QRect band(x - 16, height() - LabelBand + 2, 32, LabelBand - 2);
         QFont labelFont = font;
-        labelFont.setBold(value == shown || (custom_ && value == applied_ && preview_ < 0));
+        labelFont.setBold(value == shown || value == hoverValue_ || (custom_ && value == applied_ && preview_ < 0));
         painter.setFont(labelFont);
         QColor color = normal;
         if(value == shown && !custom_) color = palette().color(QPalette::Highlight);
@@ -255,6 +282,9 @@ void EditingDepthSlider::paintEvent(QPaintEvent *){
         if(value == shown && !custom_){
             painter.setPen(QPen(palette().color(QPalette::Highlight), 2));
             painter.drawLine(x - 5, height() - 1, x + 5, height() - 1);
+        }else if(value == hoverValue_ && value != shown){
+            painter.setPen(QPen(palette().color(QPalette::Highlight), 1, Qt::DotLine));
+            painter.drawLine(x - 4, height() - 2, x + 4, height() - 2);
         }
     }
 }

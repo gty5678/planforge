@@ -14,6 +14,7 @@ public:
     void setCustomMode(bool custom);
     bool customMode() const { return custom_; }
     bool gestureActive() const { return gesture_; }
+    int hoveredValue() const { return hoverValue_; }
     QRect sliderArea() const;
     int tickX(int value) const;
 public slots:
@@ -22,10 +23,12 @@ signals:
     void previewRequested(int value);
     void commitRequested(int value);
     void cancelRequested();
+    void hovered(int value);
 protected:
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
+    void leaveEvent(QEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void focusOutEvent(QFocusEvent *event) override;
@@ -34,8 +37,10 @@ protected:
 private:
     int valueAt(const QPoint &pos) const;
     void beginGesture(int value);
+    void updateHover(int value,const QPoint &globalPos);
     int applied_ = 1;
     int preview_ = -1;
+    int hoverValue_ = -1;
     bool gesture_ = false;
     bool cancelled_ = false;
     bool custom_ = false;

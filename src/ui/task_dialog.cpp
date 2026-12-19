@@ -411,6 +411,16 @@ void TaskDialog::refreshSummaries(){
         (!actualCrew_->currentText().trimmed().isEmpty() && actualCrew_->currentText()!="—");
     showCount(actualLink_,"施工实绩",caps.execution()?int(actual)+actualWorkTable_->rowCount()+occupancyTree_->topLevelItemCount():0);
 }
+void TaskDialog::setConditionSummary(const QString &summary){
+    conditionSummary_=summary;
+    conditionSummarySet_=true;
+    if(!usageSummary_)return;
+    usageSummary_->setText(conditionSummary_);
+    usageSummary_->setToolTip(conditionSummary_);
+    usageSummary_->setVisible(!conditionSummary_.isEmpty());
+    if(usageSummary_->parentWidget() && usageSummary_->parentWidget()->layout())
+        usageSummary_->parentWidget()->layout()->activate();
+}
 void TaskDialog::refreshTaskContext(){
     const auto id=original_.id?pf::text::activityId(original_):provisionalOwner_;
     const auto text=name_->text().trimmed();
@@ -418,6 +428,12 @@ void TaskDialog::refreshTaskContext(){
         (summary_?" · 汇总任务":""));
     taskContext_->setToolTip("对象编号用于事务定位；修改名称不会改变编号。");
     if(usageSummary_){
+        if(conditionSummarySet_){
+            usageSummary_->setText(conditionSummary_);
+            usageSummary_->setToolTip(conditionSummary_);
+            usageSummary_->setVisible(!conditionSummary_.isEmpty());
+            return;
+        }
         int requirementCount=original_.requirements.size();
         int spaceCount=0;
         for(const auto &r:original_.resources)
@@ -947,6 +963,8 @@ void TaskDialog::appendResourceCandidates(const QVector<pf::Resource> &resources
             r.type==pf::ResourceType::Equipment?QStringLiteral("设备"):r.type==pf::ResourceType::Inspector?QStringLiteral("检查人员"):QStringLiteral("资源");
         auto *item=new QListWidgetItem("["+type+"] "+r.name+(r.enabled?QString():QStringLiteral("（已停用）")),list);
         item->setData(Qt::UserRole,r.id);item->setFlags(item->flags()|Qt::ItemIsUserCheckable);
+        item->setData(Qt::UserRole+1,r.type==pf::ResourceType::Equipment?QStringLiteral("equipment"):
+            r.type==pf::ResourceType::Crew?QStringLiteral("crew"):QStringLiteral("other"));
         item->setCheckState(selected.contains(r.id)?Qt::Checked:Qt::Unchecked);
         if(summary_ && r.servesAsWorkface())item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
     }
@@ -1388,38 +1406,83 @@ void TaskDialog::updateProduction() {
 void TaskDialog::applyFeatureVisibility(){
     const bool logic=hasFeature(pf::ui::Feature::Dependencies);
     const bool crew=hasFeature(pf::ui::Feature::Crew);
-    const bool resources=crew || hasFeature(pf::ui::Feature::Equipment) || hasFeature(pf::ui::Feature::WorkfaceCapacity);
+    const bool equipment=hasFeature(pf::ui::Feature::Equipment);
+    const bool resources=crew || equipment || hasFeature(pf::ui::Feature::WorkfaceCapacity);
     const bool space=hasFeature(pf::ui::Feature::WorkfaceCapacity) || hasFeature(pf::ui::Feature::SpaceState) ||
         hasFeature(pf::ui::Feature::TransportPath) || hasFeature(pf::ui::Feature::PhaseOccupancy);
+    const bool material=hasFeature(pf::ui::Feature::MaterialSupply);
+    const bool actual=hasFeature(pf::ui::Feature::ActualProgress);
+    const bool processLib=hasFeature(pf::ui::Feature::ProcessLibrary);
     if(categoryTabs_){
         categoryTabs_->setTabVisible(2,resources);
         categoryTabs_->setTabVisible(3,space);
         categoryTabs_->setTabVisible(4,logic);
-        categoryTabs_->setTabVisible(5,hasFeature(pf::ui::Feature::MaterialSupply));
-        categoryTabs_->setTabVisible(6,hasFeature(pf::ui::Feature::ActualProgress));
+        categoryTabs_->setTabVisible(5,material);
+        categoryTabs_->setTabVisible(6,actual);
         // Current hidden tab falls back to the always-visible basic page.
         if(categoryTabs_->currentIndex()>=0 && !categoryTabs_->isTabVisible(categoryTabs_->currentIndex()))
             categoryTabs_->setCurrentIndex(0);
     }
+    if(type_){
+        // Existing hidden types keep their value and remain readable; only the
+        // ordinary new/conversion entry is closed at low depth.
+        type_->setEnabled(logic && !summary_);
+        if(!logic)
+            type_->setToolTip("当前编辑深度不提供活动类型转换；已有类型原值保留并继续参与排程。");
+    }
+    if(mode_ && !crew){
+        if(auto *model=qobject_cast<QStandardItemModel *>(mode_->model())){
+            for(const auto &key:{"quantity","physical"}){
+                const int index=mode_->findData(key);
+                if(auto *item=model->item(index)){
+                    const auto flags=item->flags()&~Qt::ItemIsEnabled;
+                    if(item->flags()!=flags)item->setFlags(flags);
+                }
+            }
+        }
+    }
     if(basicForm_){
         if(prerequisiteButton_)basicForm_->setRowVisible(prerequisiteButton_,logic);
-        if(!hasFeature(pf::ui::Feature::ProcessLibrary))basicForm_->setRowVisible(process_,false);
+        if(!processLib)basicForm_->setRowVisible(process_,false);
         if(!crew){
             basicForm_->setRowVisible(trade_,false);
             basicForm_->setRowVisible(applyTrade_,false);
             basicForm_->setRowVisible(crewRequirement_,false);
             basicForm_->setRowVisible(crewPolicy_,false);
         }
-        if(!crew && !hasFeature(pf::ui::Feature::ProcessLibrary)){
+        if(!crew && !processLib){
             basicForm_->setRowVisible(advanced_,false);
         }
     }
     if(form_){
-        if(!crew)form_->setRowVisible(crewOccupancy_,false);
+        if(!crew){
+            form_->setRowVisible(crewOccupancy_,false);
+            form_->setRowVisible(quantityHint_,false);
+        }
+        if(!processLib){
+            form_->setRowVisible(syncProcess_,false);
+            form_->setRowVisible(syncPreview_,false);
+        }
         if(!hasFeature(pf::ui::Feature::TimeConditions)){
             form_->setRowVisible(calendar_,false);
             if(earliestRow_)form_->setRowVisible(earliestRow_,false);
         }
+    }
+    if(resourceForm_){
+        for(int i=0;i<resources_->count();++i){
+            auto *item=resources_->item(i);
+            const QString category=item->data(Qt::UserRole+1).toString();
+            const bool visible=category=="equipment"?equipment:true;
+            item->setHidden(!visible);
+        }
+        for(int i=0;i<spaces_->count();++i){
+            auto *item=spaces_->item(i);
+            item->setHidden(!(hasFeature(pf::ui::Feature::WorkfaceCapacity) || hasFeature(pf::ui::Feature::SpaceState) ||
+                              hasFeature(pf::ui::Feature::TransportPath) || hasFeature(pf::ui::Feature::PhaseOccupancy)));
+        }
+        resourceForm_->setRowVisible(resources_,equipment || crew);
+        resourceForm_->setRowVisible(requirementTable_,resources);
+        if(spaceForm_)spaceForm_->setRowVisible(spaces_,space);
     }
 }
 bool TaskDialog::productionForecast(int &minutes,QString &message) const {
@@ -1827,6 +1890,8 @@ void TaskDialog::adoptCommit(int assignedId){
     refreshDependencies();refreshMaterials();refreshSpaceRelated();refreshActualOccupancy();
     refreshSummaries();
     refreshTaskContext();
+    if(options_.conditionSummaryProvider)
+        setConditionSummary(options_.conditionSummaryProvider(current));
     if(applyStatus_)applyStatus_->setText(QStringLiteral("已应用到内存工程（尚未保存到磁盘）"));
 }
 

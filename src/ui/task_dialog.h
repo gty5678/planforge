@@ -44,10 +44,12 @@ public:
         // Related-record editors reuse the shared business form in the owning window.
         std::function<bool(QWidget *,const pf::text::ProjectDocument &,const QString &,std::optional<pf::text::Record>,QVector<pf::text::ProjectDocument::Change> &,const QString &,bool)> batchRelated;
         std::function<void(QWidget *,const QString &,const QString &)> locateRelated;
+        std::function<QString(const pf::Activity &)> conditionSummaryProvider;
     };
     TaskDialog(const Options &options,pf::Activity task,QWidget *parent=nullptr,bool lockParent=false);
     void enableResourceCreation(std::function<void(QString)> create);
     void setSchedule(const QString &state,const QStringList &details);
+    void setConditionSummary(const QString &summary);
     void appendResourceCandidates(const QVector<pf::Resource> &resources);
     pf::Activity task() const;
     QVector<int> resourceIds() const;
@@ -196,6 +198,8 @@ private:
     QWidget *earliestRow_=nullptr;
     QPushButton *prerequisiteButton_=nullptr;
     QLabel *usageSummary_=nullptr;
+    QString conditionSummary_;
+    bool conditionSummarySet_=false;
     void refreshTaskContext();
     void refreshSpaceConditions();
     void refreshSpaceEffects();

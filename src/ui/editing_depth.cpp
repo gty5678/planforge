@@ -220,7 +220,9 @@ QStringList visibleSubpages(const QString &page, Features features){
     }
     if(page == "space"){
         QStringList out;
-        if(workspaceVisible("space", features)) out << "workfaces";
+        if(features.testAnyFlags(Feature::WorkfaceCapacity | Feature::SpaceState |
+                                 Feature::TransportPath | Feature::PhaseOccupancy))
+            out << "workfaces";
         if(features.testFlag(Feature::TransportPath)) out << "nodes" << "segments" << "routes";
         if(features.testFlag(Feature::SpaceState) || features.testFlag(Feature::PhaseOccupancy))
             out << "states" << "conditions" << "effects";
@@ -242,6 +244,15 @@ QStringList visibleSubpages(const QString &page, Features features){
 QString defaultSubpage(const QString &page, Features features){
     const auto pages = visibleSubpages(page, features);
     return pages.isEmpty() ? QString() : pages.first();
+}
+QString resolveSubpage(const QString &page, const QString &preferred, Features features,
+                       const QStringList &remembered){
+    const auto allowed = visibleSubpages(page, features);
+    if(allowed.isEmpty()) return {};
+    if(!preferred.isEmpty() && allowed.contains(preferred)) return preferred;
+    for(const auto &candidate : remembered)
+        if(allowed.contains(candidate)) return candidate;
+    return allowed.first();
 }
 QString columnFeatureKey(int logicalColumn){
     // Task column logical indices follow taskColumnDefs() in pfl_display.cpp.

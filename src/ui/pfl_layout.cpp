@@ -130,7 +130,28 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     tabs->setObjectName("contentTabs");
     tabs->setDocumentMode(true);
     setWindowTitle("Planforge");
-    setCentralWidget(tabs);
+    auto *central=new QWidget(this);
+    auto *centralLayout=new QVBoxLayout(central);
+    centralLayout->setContentsMargins(0,0,0,0);
+    centralLayout->setSpacing(0);
+    temporaryBar=new QWidget(central);
+    temporaryBar->setObjectName("temporaryViewBar");
+    auto *temporaryLayout=new QHBoxLayout(temporaryBar);
+    temporaryLayout->setContentsMargins(6,3,6,3);
+    temporaryLabel=new QLabel(temporaryBar);
+    temporaryLabel->setObjectName("temporaryViewLabel");
+    temporaryLabel->setTextFormat(Qt::PlainText);
+    temporaryReturnButton=new QToolButton(temporaryBar);
+    temporaryReturnButton->setObjectName("temporaryViewReturn");
+    temporaryReturnButton->setText("返回原视图");
+    temporaryReturnButton->setToolTip("结束临时展开并返回之前的页面、对象和焦点，不写入长期偏好");
+    connect(temporaryReturnButton,&QToolButton::clicked,this,[this]{endTemporaryView();});
+    temporaryLayout->addWidget(temporaryLabel,1);
+    temporaryLayout->addWidget(temporaryReturnButton);
+    temporaryBar->setVisible(false);
+    centralLayout->addWidget(temporaryBar);
+    centralLayout->addWidget(tabs,1);
+    setCentralWidget(central);
     state->setObjectName("scheduleState");
     auto *busy=new QProgressBar;
     busy->setRange(0,0);
@@ -234,6 +255,8 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     auto *external=files->addAction("检查外部修改…",this,[this]{if(!editing)externalChange();});
     auto *save=files->addAction("保存",this,[this]{
         if(!path.isEmpty() && applyDraft() && ok(doc.save())){
+            ++counters.saves;
+            emit projectSaved(path);
             watch();
             title();
         }
@@ -297,7 +320,12 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         menuUndo->setEnabled(local()?editor->document()->isUndoAvailable():undo->isEnabled());
         menuRedo->setEnabled(local()?editor->document()->isRedoAvailable():redo->isEnabled());
     };
-    source->history=[this](bool undo){if(undo?doc.undo():doc.redo())refresh();};
+    source->history=[this](bool undo){
+        suppressTransactionCounter=true;
+        const bool changed=undo?doc.undo():doc.redo();
+        if(changed)refresh();
+        suppressTransactionCounter=false;
+    };
     connect(editor,&QPlainTextEdit::undoAvailable,this,updateHistory);
     connect(editor,&QPlainTextEdit::redoAvailable,this,updateHistory);
     for(bool back:{true,false}){
@@ -307,6 +335,10 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             auto result=guardDraft(back?"应用并继续将立即撤销刚应用的源码事务。":"应用新事务将清除工程重做分支。");
             if(result==Guard::Cancel || (!back && result==Guard::Applied))return;
             if(source->localSession())source->sync(true);
+            if(!source->localSession()){
+                if(back){++counters.undoCommands;emit undoCommand();}
+                else{++counters.redoCommands;emit redoCommand();}
+            }
             source->history(back);
         });
         connect(back?menuUndo:menuRedo,&QAction::triggered,this,[=]{
@@ -499,7 +531,14 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         if(!path.isEmpty())QSettings().setValue(preferenceKey()+"autoPlan",on);
         setPending(on && !current && !cancelAction->isEnabled());
     });
-    cancelAction=projectBar->addAction("取消排程",this,[this]{solver.cancel();setPending(false);cancelAction->setEnabled(false);state->setText(current?"已取消 · 保留有效方案":"已取消");});
+    cancelAction=projectBar->addAction("取消排程",this,[this]{
+        const auto st=solver.state();
+        if(st==SolverProcess::State::Starting || st==SolverProcess::State::Running ||
+           st==SolverProcess::State::Validating){
+            ++counters.solveCancels;
+            emit solveCancelled(false);
+        }
+        solver.cancel();setPending(false);cancelAction->setEnabled(false);state->setText(current?"已取消 · 保留有效方案":"已取消");});
     connect(cancelAction,&QAction::changed,busy,[this,busy]{busy->setVisible(cancelAction->isEnabled());});
     cancelAction->setEnabled(false);
     approveAction=history->addAction("将当前排程设为计划基线",this,[this]{if(resolveDraft(true) && current && ok(doc.approve(*current)))refresh();});
@@ -593,6 +632,12 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         locateSource->setObjectName("locateSource");
     }
     // Keep object names for existing automation. The dependency/overview actions open legacy dialogs.
+    workfaceCapacityAction=new QAction("管理作业面容量",this);
+    workfaceCapacityAction->setObjectName("manageWorkfaceCapacity");
+    workfaceCapacityAction->setToolTip("按需打开作业面与通道容量管理，关闭后返回原任务，不改长期编辑深度");
+    connect(workfaceCapacityAction,&QAction::triggered,this,[this]{openWorkfaceCapacityManager();});
+    bar->addAction(workfaceCapacityAction);
+    resourceBar->addAction(workfaceCapacityAction);
     auto *organize=new QMenu("施工组织",bar);
     organize->setObjectName("organizeMenu");
     bar->addAction(organize->menuAction());
@@ -722,7 +767,11 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     auto *compatResources=new QAction("施工资源",this);
     compatResources->setObjectName("view_legacy_resources");
     connect(compatResources,&QAction::triggered,this,[this]{
-        navigate("resources","crew");
+        const auto features=editingDepth.features();
+        if(features.testAnyFlags(Feature::Crew|Feature::Equipment|Feature::ResourceCalendar))
+            navigate("resources","crew");
+        else
+            beginTemporaryView("resources","crew",Feature::Crew);
         if(auto *type=findChild<QComboBox *>("resourceCategory")){
             QSignalBlocker block(type);
             type->setCurrentIndex(0);
@@ -819,7 +868,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
             "普通细化可按行填写名称、时长和单位，勾选资源后调整顺序。汇总修改只影响本项，均分工期或同步班组、设备需勾选并预览。\n\n"
             "应用任务修改或单独新增资源后，请查看“排程结果”。显示已过期时，请重新计算。任务摘要随当前勾选更新，新增设备后还需勾选才能绑定。\n\n"
             "先打开或新建工程。主窗口注册八个工作区：任务、进度图（横道图/双代号/单代号内部切换）、资源（班组/设备/资源日历/工作区间/材料）、工序库、空间与路径、现场、分析（含只读结果历史）和 PFL 源码；高级工程记录在“工具 → 高级工程记录”。\n\n"
-            "工具栏“编辑深度”六档滑条默认 L1 逻辑计划：L0 基础计划（任务、甘特图、基础分析）、L1 逻辑计划、L2 时间计划、L3 资源计划（资源、工序库）、L4 现场计划（空间与路径、现场）、L5 动态计划（实际进度）。切换只改变普通界面入口的显示，不修改 PFL、不重置缩放或任务树展开；已设置的条件仍全部参与排程。PFL 源码在“视图”中按需打开，可在“视图 → 编辑深度”固定。滑块拖动只预览，松开一次应用，Esc 或失活取消。“自定义…”可按模块勾选并单独记忆。\n\n"
+            "工具栏“编辑深度”六档滑条默认 L1 逻辑计划：L0 基础计划（任务、甘特图、基础分析）、L1 逻辑计划（前后置、网络图）、L2 时间计划（项目日历、时间条件）、L3 资源计划（资源、工序库、班组生产率、按需“管理作业面容量”）、L4 现场计划（空间与路径、现场材料与到货）、L5 动态计划（实际进度与实耗）。切换只改变普通界面入口的显示，不修改 PFL、不重置缩放或任务树展开；已设置的条件仍全部参与排程，隐藏字段保留原值。PFL 源码、诊断、控制链、历史只读证据、方案比较和已有结果解释在任何档位都可达；PFL 源码可在“视图 → 编辑深度”固定。主标签、菜单与回落使用同一路由，保留当前合法子页；定位隐藏对象时显示“临时展开 · 返回原视图”，只临时打开所需页面/字段，不写入偏好，返回后恢复原页、对象和焦点。滑条拖动只预览，松开一次应用，Esc、失活、失去抓取或切换工程取消；悬停刻度显示用途与新增能力；“自定义…”可按模块勾选并单独记忆。\n\n"
             "任务表右侧“任务树层级”只控制任务树展开深度，与“编辑深度”相互独立。低档隐藏的高级字段仍保留在工程中，改任务名称不会影响它们。\n\n"
             "任务表默认显示"+names.join("、")+"。点击表头排序，编号按事件、任务分组后按数字排序。列设置可显示计划顺序，恢复默认会重置顺序、可见性和宽度。工期按工日（480 分钟）/自然日（1440 分钟）/小时/分钟显示；工程量模式读取领域公式，汇总、未记录和未计算不推断。\n\n"
             "任务属性按分类页签组织：“应用”提交到内存并保持窗口，“应用并关闭”成功后关闭，“取消”丢弃未应用修改，只有“保存”写盘；跨分类修改为一次事务、一次撤销。列表管理器逐项提交，关闭前提示已保留修改或未提交草稿。\n\n"
@@ -872,30 +921,22 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     connect(saveResult,&QAction::changed,archive,[this,archive]{archive->setEnabled(saveResult->isEnabled());});
     setupTaskMenu(edit,sibling,child,remove,production,split,flow);
     connect(tabs,&QTabWidget::currentChanged,this,[this]{
+        if(routing || applyingEditingDepth)return;
         if(tabs->currentIndex()<0)return;
-        for(auto it=outerPages.cbegin();it!=outerPages.cend();++it)
-            if(it.value()==tabs->currentWidget()){
-                if(activePage!=it.key()){
-                    static const QHash<QString,QString> defaults{
-                        {"tasks","tree"},{"charts","gantt"},{"resources","crew"},{"catalog","processes"},
-                        {"space","workfaces"},{"site","actuals"},{"analysis","report"},{"source","editor"}};
-                    auto sub=defaults.value(it.key());
-                    if(it.key()=="resources"){
-                        // The crew tab may already be selected, so currentChanged won't apply its filter.
-                        navigate(it.key(),sub);
-                        return;
-                    }
-                    if(catalogTabs)catalogTabs->setCurrentIndex(0);
-                    if(spaceTabs)spaceTabs->setCurrentIndex(0);
-                    if(siteTabs)siteTabs->setCurrentIndex(0);
-                    if(analysisTabs)analysisTabs->setCurrentIndex(0);
-                    if(chartTabs && activeSubpage!="gantt" && activeSubpage!="dual" && activeSubpage!="single")chartTabs->setCurrentIndex(0);
-                    setActiveState(it.key(),sub);
-                }
-                break;
+        for(auto it=outerPages.cbegin();it!=outerPages.cend();++it){
+            if(it.value()!=tabs->currentWidget())continue;
+            const Features features=editingDepth.features();
+            QString sub=resolveSubpage(it.key(),rememberedSubpage(it.key()),features);
+            if(sub.isEmpty()){
+                // A hidden workspace can never become a normal landing page.
+                navigate("tasks","tree");
+                return;
             }
-        chartPages.ensure(currentPageContent());
-        updateActions();
+            navigate(it.key(),sub);
+            chartPages.ensure(currentPageContent());
+            updateActions();
+            return;
+        }
     });
 
     // chart context menus / double click
@@ -903,6 +944,48 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         chart->setContextMenuPolicy(Qt::CustomContextMenu);
         chart->viewport()->installEventFilter(this);
     }
+    // Feature gates: all ordinary entry points share one visibility/enable
+    // decision derived from the editing-depth feature set. Explicit on-demand
+    // navigation (summary links/error location) goes through temporary views.
+    registerActionGate(workfaceCapacityAction,Feature::WorkfaceCapacity,true,true);
+    for(const QString &key:{"view_resources","view_catalog","view_space","view_site"}){
+        Features mask=Feature::None;
+        if(key=="view_resources")mask=Feature::Crew|Feature::Equipment|Feature::ResourceCalendar;
+        else if(key=="view_catalog")mask=Feature::ProcessLibrary;
+        else if(key=="view_space")mask=Feature::SpaceState|Feature::TransportPath|Feature::PhaseOccupancy;
+        else mask=Feature::MaterialSupply|Feature::SpaceState|Feature::ActualProgress|Feature::ActualConsumption|Feature::PhaseOccupancy;
+        registerActionGate(findChild<QAction *>(key),mask,true,true);
+    }
+    registerActionGate(findChild<QAction *>("projectCalendar"),Feature::Calendar,true,true);
+    registerActionGate(recordActions.value("TRADES"),Feature::Crew,true,true);
+    registerActionGate(findChild<QAction *>("siteProgressSettings"),Feature::ActualProgress,true,true);
+    {
+        const QMap<QString,Features> masks{
+            {"PROCESSES",Feature::ProcessLibrary},{"PROCESS_LINKS",Feature::ProcessLibrary},
+            {"WORK_STEPS",Feature::ProcessLibrary},{"STEP_LINKS",Feature::ProcessLibrary},
+            {"SITE",Feature::WorkfaceCapacity|Feature::SpaceState|Feature::TransportPath},
+            {"PATH_NODES",Feature::TransportPath},{"PATH_SEGMENTS",Feature::TransportPath},
+            {"ROUTES",Feature::TransportPath},{"ROUTE_STEPS",Feature::TransportPath},
+            {"SPACE_STATE",Feature::SpaceState},{"SPACE_CONDITIONS",Feature::SpaceState},
+            {"SPACE_EFFECTS",Feature::SpaceState},
+            {"ACTUALS",Feature::ActualProgress},{"ACTUAL_WORK",Feature::ActualProgress},
+            {"ACTUAL_OCCUPANCY",Feature::ActualProgress},{"ACTUAL_CONSUMPTION",Feature::ActualProgress},
+            {"MATERIALS",Feature::MaterialSupply},{"MATERIAL_DEMANDS",Feature::MaterialSupply},
+            {"DELIVERIES",Feature::MaterialSupply},{"REQUIREMENTS",Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity},
+            {"DEPENDENCIES",Feature::Dependencies}
+        };
+        for(auto it=masks.cbegin();it!=masks.cend();++it){
+            if(auto *action=recordActions.value(it.key()))registerActionGate(action,it.value(),true,true);
+        }
+    }
+    // Series/parallel/milestone editing entries belong to the logical-planning level.
+    registerActionGate(relations->menuAction(),Feature::Dependencies,true,true);
+    for(auto *action:relations->actions())registerActionGate(action,Feature::Dependencies,true,true);
+    registerActionGate(organize->menuAction(),Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity|Feature::ProcessLibrary,true,true);
+    for(auto *action:organize->actions())
+        registerActionGate(action,Feature::Crew|Feature::Equipment|Feature::WorkfaceCapacity|Feature::ProcessLibrary,true,true);
+    // Re-apply all gates after every refresh (updateActions calls applyFeatureGating).
+    applyFeatureGating();
     // record/action states
     connect(records,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item){
         editRecord(records->indexOfTopLevelItem(item));
