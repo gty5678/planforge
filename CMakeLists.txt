@@ -144,7 +144,14 @@ if(BUILD_TESTING)
 endif()
 if(PLANFORGE_BUILD_GUI)
   install(TARGETS planforge BUNDLE DESTINATION . RUNTIME DESTINATION bin)
-  qt_generate_deploy_app_script(TARGET planforge OUTPUT_SCRIPT deploy_script NO_UNSUPPORTED_PLATFORM_ERROR)
+  if(WIN32)
+    # Widgets uses raster painting and built-in PNG support.
+    set(planforge_deploy_options NO_TRANSLATIONS NO_COMPILER_RUNTIME
+      DEPLOY_TOOL_OPTIONS --no-system-d3d-compiler --no-system-dxc-compiler --no-opengl-sw
+        --skip-plugin-types generic,iconengines,imageformats,networkinformation,tls)
+  endif()
+  qt_generate_deploy_app_script(TARGET planforge OUTPUT_SCRIPT deploy_script
+    NO_UNSUPPORTED_PLATFORM_ERROR ${planforge_deploy_options})
   install(SCRIPT ${deploy_script})
 endif()
 # Reconfigure on engine edits so incremental builds cannot advertise a stale protocol.

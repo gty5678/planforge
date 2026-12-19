@@ -29,7 +29,20 @@ def run(*args):
     subprocess.run(args, cwd=ROOT, check=True)
 
 
-def package(build, output):
+def clean_output(output):
+    out = ROOT / "out"
+    if output != out or out.is_symlink() or out.resolve() != out:
+        raise SystemExit("--clean only supports the project's real out directory")
+    for item in out.iterdir():
+        if item.is_symlink() or not item.is_dir():
+            item.unlink()
+        elif item.resolve() != item:
+            raise SystemExit(f"Refusing to clean redirected directory: {item}")
+        else:
+            shutil.rmtree(item)
+
+
+def package(build, output, ci=False, clean=False):
     system = {"Darwin": "macos"}.get(platform.system(), platform.system().lower())
     machine = platform.machine().lower()
     arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(machine, machine)
@@ -50,9 +63,16 @@ def package(build, output):
             raise SystemExit("Use the MSVC x64 developer environment")
     if build is None:
         build = ROOT / "build" / f"package-{system}-{arch}"
-        run("cmake", "--preset", PRESETS[system], "-B", build, "-DBUILD_TESTING=OFF",
+        if clean:
+            if build.resolve() != build:
+                raise SystemExit(f"Refusing to clean redirected build directory: {build}")
+            clean_output(output)
+        # Let CMake reset its cache and build products without removing vcpkg_installed.
+        configure_flags = ["--fresh"] if clean else []
+        build_flags = ["--clean-first"] if clean else []
+        run("cmake", *configure_flags, "--preset", PRESETS[system], "-B", build, "-DBUILD_TESTING=OFF",
             "-DPLANFORGE_BUILD_GUI=ON")
-        run("cmake", "--build", build, "--target", "planforge", "planforge-cli",
+        run("cmake", "--build", build, *build_flags, "--target", "planforge", "planforge-cli",
             "--parallel", "3")
     cache = (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines()
     if "CMAKE_BUILD_TYPE:STRING=Release" not in cache or (
@@ -72,6 +92,7 @@ def package(build, output):
         # Exclude settings created by deployment checks.
         (stage / "data").rename(Path(tmp) / "probe-data")
         (stage / "data" / "libraries").mkdir(parents=True)
+        shutil.copytree(ROOT / "examples", stage / "examples")
         shutil.copy2(ROOT / "LICENSE", stage)
         if system == "windows":
             archive = Path(tmp) / (name + ".zip")
@@ -83,10 +104,11 @@ def package(build, output):
             archive = Path(tmp) / (name + ".tar.gz")
             with tarfile.open(archive, "w:gz") as tar:
                 tar.add(stage, arcname=name)
-        sidecar = Path(str(archive) + ".sha256")
-        sidecar.write_text(checksum(archive), encoding="ascii")
+        if ci:
+            sidecar = Path(str(archive) + ".sha256")
+            sidecar.write_text(checksum(archive), encoding="ascii")
+            sidecar.replace(output / sidecar.name)
         print(archive.replace(output / archive.name))
-        sidecar.replace(output / sidecar.name)
 
 
 def collect(source, output, require_all):
@@ -129,16 +151,22 @@ def collect(source, output, require_all):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--clean", action="store_true",
+                      help="empty out/ and rebuild from a fresh CMake cache, keeping vcpkg caches")
     mode.add_argument("--build-dir", type=Path, help="reuse a native Release build without rebuilding")
     mode.add_argument("--collect", type=Path, help="scan unpacked artifact directories recursively")
     parser.add_argument("--require-all", action="store_true", help="require all three platforms")
-    parser.add_argument("--output", type=Path, default=ROOT / "dist" / "packages")
+    ci = os.getenv("GITHUB_ACTIONS") == "true"
+    default_output = ROOT / "dist" / "packages" if ci else ROOT / "out"
+    parser.add_argument("--output", type=Path, default=default_output)
     args = parser.parse_args()
     output = args.output.resolve()
+    if args.clean and output != ROOT / "out":
+        parser.error("--clean requires the project out/ directory")
     output.mkdir(parents=True, exist_ok=True)
     if args.collect:
         collect(args.collect, output, args.require_all)
     elif args.require_all:
         parser.error("--require-all needs --collect")
     else:
-        package(args.build_dir.resolve() if args.build_dir else None, output)
+        package(args.build_dir.resolve() if args.build_dir else None, output, ci=ci, clean=args.clean)
