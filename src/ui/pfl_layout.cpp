@@ -227,10 +227,10 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         action->setIcon(actionIcon(icon));
         bar->addAction(action);
     };
-    auto *createFile=files->addAction("新建",this,[this]{choose(true);});
-    createFile->setShortcut(QKeySequence::New);
-    auto *openFile=files->addAction("打开",this,[this]{choose(false);});
-    openFile->setShortcut(QKeySequence::Open);
+    // File commands live only in the File menu; the toolbar keeps room for
+    // workflow controls instead of duplicating New/Open/Save buttons.
+    files->addAction("新建",this,[this]{choose(true);})->setShortcut(QKeySequence::New);
+    files->addAction("打开",this,[this]{choose(false);})->setShortcut(QKeySequence::Open);
     auto *external=files->addAction("检查外部修改…",this,[this]{if(!editing)externalChange();});
     auto *save=files->addAction("保存",this,[this]{
         if(!path.isEmpty() && applyDraft() && ok(doc.save())){
@@ -254,7 +254,6 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     files->insertMenu(save,menu);
     files->addAction(external);
     files->addAction("退出",this,&QWidget::close)->setShortcut(QKeySequence::Quit);
-    projectBar->addActions({createFile,openFile,save});
     projectActions={save,saveAs,external};
     connect(menu,&QMenu::aboutToShow,this,[this,menu]{
         menu->clear();
@@ -267,8 +266,10 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     finishCard->setAlignment(Qt::AlignCenter);
 
     auto *editor=source->findChild<QPlainTextEdit *>("pflSource");
-    auto *undo=projectBar->addAction("撤销");
-    auto *redo=projectBar->addAction("重做");
+    // Undo/redo are exposed by the Edit menu; keep the project-history actions
+    // as hidden programmatic handles so toolbar and tests share one semantics.
+    auto *undo=new QAction("撤销",this);
+    auto *redo=new QAction("重做",this);
     undo->setObjectName("projectUndo");
     redo->setObjectName("projectRedo");
     undo->setToolTip("撤销上一工程事务");
@@ -525,7 +526,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     });
     auto *stretch=new QWidget;
     stretch->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
-    projectBar->insertWidget(automatic,stretch);
+    auto *stretchAction=projectBar->insertWidget(automatic,stretch);
     auto *solveAction=projectBar->addAction(actionIcon("hammer","#ffffff"),"计算排程",this,[this]{
         QScopedValueRollback manual(manualSolve,true);
         if(resolveDraft())solve();
@@ -567,16 +568,9 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     editingLayout->addWidget(editingDepthCurrent);
     editingLayout->addWidget(editingDepthCustomButton);
     editingLayout->addWidget(editingDepthCompactButton);
-    auto *editingBar=new QToolBar("编辑深度",this);
-    editingBar->setObjectName("editingDepthBar");
-    editingBar->setMovable(false);
-    editingBar->setIconSize(QSize(16,16));
-    auto *editingSpacer=new QWidget(editingBar);
-    editingSpacer->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
-    editingBar->addWidget(editingSpacer);
-    editingBar->addWidget(editingDepthPanel);
-    addToolBarBreak(Qt::TopToolBarArea);
-    addToolBar(Qt::TopToolBarArea,editingBar);
+    // Editing depth replaces the old file/undo buttons at the left of the
+    // project toolbar; there is no separate second toolbar row anymore.
+    projectBar->insertWidget(stretchAction,editingDepthPanel);
     connect(editingDepthSlider,&EditingDepthSlider::previewRequested,this,[this](int value){previewEditingDepth(value);});
     connect(editingDepthSlider,&EditingDepthSlider::commitRequested,this,[this](int value){commitEditingDepth(value);});
     connect(editingDepthSlider,&EditingDepthSlider::cancelRequested,this,[this]{cancelEditingDepthPreview();});

@@ -1,4 +1,5 @@
 #include "ui/pfl_window_p.h"
+#include "ui/appearance.h"
 #include <QApplication>
 #include <QDir>
 #include <QMessageBox>
@@ -7,6 +8,7 @@
 #include <QCommandLineParser>
 int main(int argc,char **argv){
     QApplication app(argc,argv);
+    configureApplicationAppearance(app);
 #ifdef Q_OS_WIN
     // Native QSettings needs a registry organization even without a company name.
     app.setOrganizationName("Planforge");

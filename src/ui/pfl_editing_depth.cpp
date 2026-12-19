@@ -469,7 +469,9 @@ void PflWindow::resizeEvent(QResizeEvent *event){
     if(!editingDepthPanel) return;
     // Narrow windows collapse the inline controls into a compact entry that
     // opens the same six-tick slider and custom action in a popup.
-    const bool narrow = width() < 980;
+    // The inline controls share the project toolbar with schedule actions and
+    // the finish card, so collapse earlier than the old standalone row did.
+    const bool narrow = width() < 1120;
     if(narrow && editingDepthSlider && editingDepthSlider->gestureActive())
         editingDepthSlider->cancelGesture();
     if(editingDepthLabel) editingDepthLabel->setVisible(!narrow);

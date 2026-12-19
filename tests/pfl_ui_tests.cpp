@@ -7412,6 +7412,55 @@ private slots:
             QCOMPARE(custom.currentEditingDepth(),EditingDepth::L2);
         }
     }
+    void editingDepthToolbarReplacesFileButtons(){
+        using namespace pf::ui;
+        ProgressiveSettings settings;
+        auto path=settings.dir.filePath("depth-toolbar.pfl");
+        QVERIFY(QFile::copy(QString(EXAMPLES_DIR)+"progressive-00.pfl",path));
+        PflWindow w{CLI_PATH};
+        QVERIFY(w.load(path,false));
+        w.resize(1320,820);w.show();QTest::qWait(30);
+        auto *projectBar=w.findChild<QToolBar *>("projectBar");
+        auto *panel=w.findChild<QWidget *>("editingDepthPanel");
+        QVERIFY(projectBar && panel);
+        // Editing depth now leads the project toolbar; the separate row is gone.
+        QVERIFY(!w.findChild<QToolBar *>("editingDepthBar"));
+        QCOMPARE(panel->parentWidget(),projectBar);
+        QVERIFY(!projectBar->actions().isEmpty());
+        QCOMPARE(projectBar->widgetForAction(projectBar->actions().first()),panel);
+        QVERIFY(w.findChild<EditingDepthSlider *>("editingDepthSlider")->isVisible());
+        QVERIFY(w.findChild<QToolButton *>("editingDepthCustom")->isVisible());
+        // New/Open/Save/Undo/Redo are no longer toolbar buttons.
+        auto *save=w.findChild<QAction *>("saveProject");
+        auto *undo=w.findChild<QAction *>("projectUndo");
+        auto *redo=w.findChild<QAction *>("projectRedo");
+        QVERIFY(save && undo && redo);
+        const QStringList removedNames{"新建","打开","保存","撤销","重做"};
+        for(auto *action:projectBar->actions()){
+            QVERIFY2(!removedNames.contains(action->text()),qPrintable(action->text()));
+            QVERIFY(action!=save && action!=undo && action!=redo);
+        }
+        QVERIFY(!projectBar->widgetForAction(save));
+        QVERIFY(!projectBar->widgetForAction(undo));
+        QVERIFY(!projectBar->widgetForAction(redo));
+        // They remain reachable from the File and Edit menus.
+        QMenu *files=nullptr,*edit=nullptr;
+        for(auto *a:w.menuBar()->actions()){
+            if(a->text()=="文件")files=a->menu();
+            else if(a->text()=="编辑")edit=a->menu();
+        }
+        QVERIFY(files && edit);
+        QSet<QString> fileTexts;
+        for(auto *a:files->actions())fileTexts.insert(a->text());
+        QVERIFY(files->actions().contains(save));
+        QVERIFY(fileTexts.contains("新建") && fileTexts.contains("打开") && fileTexts.contains("保存"));
+        QVERIFY(edit->actions().contains(w.findChild<QAction *>("menuUndo")));
+        QVERIFY(edit->actions().contains(w.findChild<QAction *>("menuRedo")));
+        // Shared row collapses to the compact entry before it could overflow.
+        w.resize(1000,700);QTest::qWait(30);
+        QVERIFY(w.findChild<QToolButton *>("editingDepthCompact")->isVisible());
+        QVERIFY(!w.findChild<EditingDepthSlider *>("editingDepthSlider")->isVisibleTo(&w));
+    }
     void editingDepthSliderDragPreviewCommitCancel(){
         using namespace pf::ui;
         ProgressiveSettings settings;
