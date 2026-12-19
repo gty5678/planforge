@@ -107,6 +107,25 @@ ScheduleResult readResult(const QByteArray &data,const Input &input,const QStrin
         if(result.producerBuild.size()!=64 || !build.match(result.producerBuild).hasMatch() || metadata!=producer(result))
             throw std::invalid_argument("求解来源或预算不匹配");
     }
+    QMap<int,int> methods,actuals;
+    QMap<int,Resource> pool;
+    if(!result.methods.isEmpty() && input.model.availableResources)
+        for(const auto &r:*input.model.availableResources)pool[r.id]=r;
+    for(const auto &a:input.model.tasks){
+        if(a.actualMethod)actuals[a.id]=a.actualMethod;
+        if(a.methods.isEmpty() || !result.forecast.contains(a.id))continue;
+        int method=result.methods.value(a.id);
+        if(!a.methods.contains(method) || (a.actualMethod && method!=a.actualMethod) ||
+           (a.selection.policy==ModePolicy::Locked && a.selection.method!=method))
+            throw std::invalid_argument("归档的施工方式与任务不匹配");
+        const auto effective=effectiveActivity(a,method,pool);
+        const MethodParameters params{forecastMinutes(effective).value_or(0),effective.trade,
+            effective.production.unitsPerCrewHour,effective.production.efficiency};
+        if(result.effectiveMethods.value(a.id)!=params || result.remainingMinutes.value(a.id)!=params.minutes)
+            throw std::invalid_argument("归档施工方式有效参数不一致");
+        methods[a.id]=method;
+    }
+    if(methods!=result.methods || actuals!=result.actualMethods)throw std::invalid_argument("施工方式记录不一致");
     if(!result.publishable() || result.legacy || result.stale || result.inputDigest!=digest ||
        obj["status"]!=(result.status==ScheduleStatus::Feasible?"feasible":"partial") || obj.size()!=6)
         throw std::invalid_argument("结果信封与载荷不符");

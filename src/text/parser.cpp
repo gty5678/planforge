@@ -16,6 +16,7 @@ const QMap<QString,QStringList> positions{
     {"FORMAT",{}},{"PROJECT",{}},{"CALENDAR",{}},{"CALENDAR_EXCEPTIONS",{"@date"}},
     {"RESOURCES",{"@id"}},{"RESOURCE_AVAILABILITY",{"@id","@date"}},{"RESOURCE_CAPACITY",{"@id","@date"}},
     {"TASKS",{"@id"}},{"EVENTS",{"@id"}},{"DEPENDENCIES",{"@id","@arrow","@to"}},
+    {"EXECUTION_MODES",{"@id"}},{"MODE_REQUIREMENTS",{"@id","@resource"}},{"MODE_SELECTION",{"@id"}},
     {"REQUIREMENTS",{"@id","@resource"}},{"ACTUALS",{"@id"}},{"ACTUAL_WORK",{"@id"}},
     {"ACTUAL_OCCUPANCY",{"@id","@resource"}},{"SPACE_STATE",{"@id"}},
     {"SPACE_EFFECTS",{"@id","@resource"}},{"SPACE_CONDITIONS",{"@id","@resource"}},

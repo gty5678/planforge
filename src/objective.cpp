@@ -118,6 +118,10 @@ bool better(const ScheduleResult &a,const ScheduleResult &b,OptimizationGoal goa
     if(x.subsetFinish.isValid() && y.subsetFinish.isValid() && x.subsetFinish!=y.subsetFinish)
         return x.subsetFinish<y.subsetFinish;
     if(x.switches!=y.switches)return x.switches<y.switches;
-    return x.crewIdleMs && y.crewIdleMs && *x.crewIdleMs<*y.crewIdleMs;
+    if(x.crewIdleMs!=y.crewIdleMs)return x.crewIdleMs && y.crewIdleMs && *x.crewIdleMs<*y.crewIdleMs;
+    if(x.subsetFinish!=y.subsetFinish)return false;
+    if(goal==OptimizationGoal::Stable && (x.startDeviationMs.has_value()!=y.startDeviationMs.has_value() ||
+       x.finishDeviationMs.has_value()!=y.finishDeviationMs.has_value() || x.crewChanges!=y.crewChanges))return false;
+    return a.preferences>b.preferences;
 }
 }

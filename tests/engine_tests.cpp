@@ -14,6 +14,29 @@ class EngineTests:public QObject {
         Resource r;r.id=id;r.type=ResourceType::Crew;r.skills={"杂工"};return r;
     }
 private slots:
+    void methodPreferenceScope(){
+        ScheduleResult a,b;
+        a.status=b.status=ScheduleStatus::Partial;
+        a.preferences=1;
+        a.pendingTaskIds={1};b.pendingTaskIds={2};
+        for(auto goal:{OptimizationGoal::Earliest,OptimizationGoal::Stable,OptimizationGoal::Continuity}){
+            QVERIFY(!engine::better(a,b,goal));QVERIFY(!engine::better(b,a,goal));
+        }
+        b.pendingTaskIds=a.pendingTaskIds;
+        QVERIFY(engine::better(a,b,OptimizationGoal::Earliest));
+        a.objectives.switches=1;
+        QVERIFY(engine::better(b,a,OptimizationGoal::Continuity));
+        a.objectives.startDeviationMs=0;a.objectives.finishDeviationMs=0;
+        b.objectives.startDeviationMs=1000;b.objectives.finishDeviationMs=0;
+        QVERIFY(engine::better(a,b,OptimizationGoal::Stable));
+        auto t=task(1);
+        t.methods[1].name="A";t.methods[2].name="B";t.previousMethod=2;
+        ScheduleOptions options;options.maxCandidates=1;
+        ScheduleModel m{{t},{},start};
+        QCOMPARE(SchedulingEngine::calculate(m,options).methods.value(1),2);
+        m.tasks[0].selection={ModePolicy::Prefer,1};
+        QCOMPARE(SchedulingEngine::calculate(m,options).methods.value(1),1);
+    }
     void fieldBoundary(){
         auto friday=civil(QDate(2026,12,11),QTime(11,0));
         ScheduleModel m{{task(1,120)},{},friday};

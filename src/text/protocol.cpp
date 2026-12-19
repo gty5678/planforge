@@ -9,7 +9,7 @@ QString sha256(const QByteArray &bytes){
 }
 QJsonObject capabilities(){
     return {{"result_envelopes",QJsonArray{1,2}},{"pfl_version",1},{"result_schema_version",1},{"view_schema_version",1},
-            {"engine_build",ENGINE_BUILD},{"features",QJsonArray{"solve","present","view","progress-v1"}}};
+            {"engine_build",ENGINE_BUILD},{"features",QJsonArray{"solve","present","view","progress-v1","task_execution_modes_v1"}}};
 }
 Presentation verifyPresentation(const Input &input,const ScheduleResult &result,const QString &snapshotHash,
                                 const QByteArray &bytes,const QByteArray &output,const QByteArray &view){
@@ -43,6 +43,10 @@ Presentation verifyPresentation(const Input &input,const ScheduleResult &result,
     for(auto row:report["tasks"].toArray()){
         int id=ids.value(row.toObject()["id"].toString());
         auto task=row.toObject();
+        if(result.methods.contains(id))require(task["method"]=="XM"+QString::number(result.methods[id]) &&
+            task["method_source"]==result.methodSources.value(id));
+        else require(!task.contains("method"));
+        if(result.actualMethods.contains(id))require(task["actual_method"]=="XM"+QString::number(result.actualMethods[id]));
         require(remaining.contains(id) && task["name"]==remaining.take(id) &&
                 task["pending"]==result.pending.contains(id) && task["pending_reason"]==result.pending.value(id) &&
                 task["reason"]==result.reasons.value(id) && task["kind"].isString());

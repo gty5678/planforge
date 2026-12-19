@@ -140,6 +140,19 @@ static QByteArray render(const Input &input,bool decisions){
         w.line("DEPENDENCIES",aid(d.predecessor)+" -> "+aid(d.successor)+" lag_days="+n(d.lagDays)
         +" calendar="+token(d.calendar)+" category="+d.category+" source="+d.sourceType);
     for(auto &a:tasks){
+        for(auto [id,v]:a.methods.asKeyValueRange()){
+            auto key="XM"+QString::number(id);
+            auto line=key+" task="+activityId(a)+" name="+quote(v.name);
+            if(v.duration)line+=" duration="+QString::number(*v.duration)+"min";
+            if(v.productivity)line+=" productivity="+n(*v.productivity);
+            if(v.efficiency)line+=" efficiency="+n(*v.efficiency);
+            if(!v.trade.isEmpty())line+=" trade="+quote(v.trade);
+            w.line("EXECUTION_MODES",line);
+            for(const auto &q:v.requirements)
+                w.line("MODE_REQUIREMENTS",key+" "+rid(q.resourceId)+" demand="+n(q.demand)+" occupancy="+value(occupations,int(q.occupancy)));
+        }
+        if(a.selection.policy!=ModePolicy::Auto)
+            w.line("MODE_SELECTION",activityId(a)+" policy="+(a.selection.policy==ModePolicy::Locked?"locked":"prefer")+" method=XM"+QString::number(a.selection.method));
         auto resources=a.resources;
         std::sort(resources.begin(),resources.end(),[](auto &x,auto &y){return x.id<y.id;});
         for(auto &v:resources){
@@ -158,6 +171,7 @@ static QByteArray render(const Input &input,bool decisions){
         }
         QString row=activityId(a)+" status="+value(executions,int(x.status))+at("start",x.actualStart)+at("finish",x.actualFinish)
             +at("resume",x.resumeAt)+opt("crew",x.actualCrewId,"C")+opt("remaining_minutes",x.remainingDurationMinutes,"");
+        if(a.actualMethod)row+=" actual_method=XM"+QString::number(a.actualMethod);
         if(x.completedQuantity)row+=" completed="+n(*x.completedQuantity);
         w.line("ACTUALS",row);
     }
@@ -182,8 +196,9 @@ static QByteArray render(const Input &input,bool decisions){
         else w.line("DELIVERIES",row+" status="+value(deliveries,int(e.kind))+(e.taskId?" source="+aid(e.taskId):""));
     }
     for(auto &a:tasks){
-        if(!a.previousDates && !a.previousCrewId && !a.previousProductiveIntervals)continue;
+        if(!a.previousMethod && !a.previousDates && !a.previousCrewId && !a.previousProductiveIntervals)continue;
         QString row=activityId(a)+(a.previousDates?span(*a.previousDates):"")+opt("crew",a.previousCrewId,"C");
+        if(a.previousMethod)row+=" method=XM"+QString::number(a.previousMethod);
         if(a.previousProductiveIntervals){
             QStringList parts;
             for(auto part:*a.previousProductiveIntervals)parts<<timestamp(part.start)+"/"+timestamp(part.finish);

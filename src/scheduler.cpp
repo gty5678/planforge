@@ -12,6 +12,7 @@ using namespace pf;
 using namespace pf::engine;
 struct CancelledCalculation {};
 struct Limit {QString reason;};
+struct DeferredRepair {};
 void checkCancellation(const ScheduleOptions &options){
     if(options.cancelRequested && options.cancelRequested->load())throw CancelledCalculation{};
 }
@@ -41,6 +42,10 @@ struct Search {
     const QMap<int,Activity> &tasks=graph.byId;
     std::optional<ScheduleResult> best;
     int candidates=0,verified=0;
+    bool firstPass=false;
+    const ScheduleModel *original=nullptr;
+    QMap<int,int> combination;
+    std::function<void(const ScheduleResult &)> record;
 
     Search(const ScheduleModel &m,const ScheduleOptions &o):model(m),options(o),graph(m){}
     QDateTime fastest;
@@ -66,8 +71,23 @@ struct Search {
                 }
             }
             if(!r.conflicts.isEmpty())attempts.insert(candidates,r.conflicts);
+            if(rollback && firstPass)throw DeferredRepair{};
             if(rollback)continue;
-            SchedulingEngine::validate(model,options,r);
+            if(original)for(const auto &a:original->tasks){
+                if(a.actualMethod)r.actualMethods[a.id]=a.actualMethod;
+                if(a.methods.isEmpty() || !r.forecast.contains(a.id))continue;
+                int id=combination.value(a.id);
+                r.methods[a.id]=id;
+                const auto &task=tasks[a.id];
+                r.effectiveMethods[a.id]={forecastMinutes(task).value_or(0),task.trade,
+                    task.production.unitsPerCrewHour,task.production.efficiency};
+                bool preferred=a.selection.policy==ModePolicy::Prefer && a.selection.method==id;
+                if(preferred)++r.preferences;
+                r.methodSources[a.id]=a.actualMethod?"actual":a.selection.policy==ModePolicy::Locked?"locked":preferred?"preferred":"auto";
+                QString source=a.actualMethod?"实绩固定":a.selection.policy==ModePolicy::Locked?"用户锁定":preferred?"符合偏好":"按项目目标选择";
+                r.reasons[a.id]+="；施工方式 "+a.methods[id].name+" (XM"+QString::number(id)+") · "+source;
+            }
+            SchedulingEngine::validate(original?*original:model,options,r);
             ++verified;
             if(options.progress)options.progress("verified",candidates,verified);
             r.search.strategy=goal;
@@ -75,6 +95,7 @@ struct Search {
             r.objectives=evaluate(graph,options,r);
             if(r.isComplete() && (!fastest.isValid() || r.objectives.finish<fastest))fastest=r.objectives.finish;
             if(!best || better(r,*best))best=r;
+            if(record)record(r);
             return r;
         }
     }
@@ -123,14 +144,17 @@ struct Search {
             }
         }
     }
+    bool hasBaseline() const {
+        return std::any_of(graph.leafOrder.cbegin(),graph.leafOrder.cend(),[&](int id){
+            const auto &a=tasks[id];
+            return a.execution.status!=ExecutionStatus::Cancelled && a.execution.status!=ExecutionStatus::Completed &&
+                   a.eventStatus!=EventStatus::Occurred && (a.previousDates || (a.previousCrewId && a.needsSharedCrew()));
+        });
+    }
     void optimize(const QVector<Dependency> &dependencies,int rounds=3){
         const auto goal=options.optimizationGoal;
         if(goal==OptimizationGoal::Stable){
-            const bool baseline=std::any_of(graph.leafOrder.cbegin(),graph.leafOrder.cend(),[&](int id){
-                const auto &a=tasks[id];
-                return a.execution.status!=ExecutionStatus::Cancelled && a.execution.status!=ExecutionStatus::Completed &&
-                       a.eventStatus!=EventStatus::Occurred && (a.previousDates || (a.previousCrewId && a.needsSharedCrew()));
-            });
+            const bool baseline=hasBaseline();
             if(!baseline)fallbackReason="no_baseline";
             attempt(dependencies,baseline?goal:OptimizationGoal::Earliest);
             if(baseline){
@@ -203,6 +227,171 @@ struct Search {
         }
     }
 };
+// Generate by increasing number of changes from the initial assignment.
+// Only the active indices and assignment are needed, even for 3^20 choices.
+using Assignment=QMap<int,int>;
+template<class Visit>
+void combinations(const QMap<int,QList<int>> &choices,const QSet<int> &bottlenecks,Visit visit){
+    Assignment current;
+    QList<int> freeIds;
+    for(auto [id,values]:choices.asKeyValueRange()){
+        current[id]=values.first();
+        if(values.size()>1)freeIds.append(id);
+    }
+    visit(current);
+    const int n=int(freeIds.size());
+    for(int k=1;k<=n;++k){
+        if(k==2)std::stable_partition(freeIds.begin(),freeIds.end(),[&](int id){return bottlenecks.contains(id);});
+        QVector<int> positions(k),digits(k,1);
+        for(int i=0;i<k;++i)positions[i]=i;
+        for(;;){
+            for(int i=0;i<k;++i){
+                int id=freeIds[positions[i]];
+                current[id]=choices[id][digits[i]];
+            }
+            visit(current);
+            int i=k-1;
+            while(i>=0 && ++digits[i]>=choices[freeIds[positions[i]]].size())digits[i--]=1;
+            if(i>=0)continue;
+            for(int p:positions)current[freeIds[p]]=choices[freeIds[p]].first();
+            i=k-1;
+            while(i>=0 && positions[i]==n-k+i)--i;
+            if(i<0)break;
+            ++positions[i];
+            for(int j=i+1;j<k;++j)positions[j]=positions[j-1]+1;
+        }
+    }
+}
+ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &options){
+    QMap<int,QList<int>> choices;
+    QMap<int,Resource> pool;
+    if(model.availableResources)for(const auto &r:*model.availableResources)pool[r.id]=r;
+    for(const auto &a:model.tasks)if(!a.methods.isEmpty()){
+        auto &ids=choices[a.id];
+        ids=a.methods.keys();
+        if(a.actualMethod)ids={a.actualMethod};
+        else if(a.selection.policy==ModePolicy::Locked)ids={a.selection.method};
+        else{
+            if(a.previousMethod)ids.move(ids.indexOf(a.previousMethod),0);
+            if(a.selection.policy==ModePolicy::Prefer)ids.move(ids.indexOf(a.selection.method),0);
+        }
+    }
+    auto resolve=[&](const Assignment &assignment){
+        auto copy=model;
+        for(auto &a:copy.tasks)if(!a.methods.isEmpty())a=effectiveActivity(a,assignment.value(a.id),pool);
+        return copy;
+    };
+    int count=0,verified=0,tried=0;
+    QMap<int,Assignment> evidence;
+    QMap<int,QDateTime> finishes;
+    QMap<int,int> pendingCounts;
+    const int evidenceLimit=std::min(128,100000/int(choices.size()));
+    QMap<int,CauseMap> conflicts;
+    QDateTime fastest;
+    QString stop;
+    Assignment winner;
+    std::optional<ScheduleResult> best;
+    QSet<int> bottlenecks;
+    bool covered=false;
+    auto run=[&](const Assignment &ids,bool first){
+        if(count>=options.maxCandidates)throw Limit{"candidate_limit"};
+        model.calendar.poll();
+        auto effective=resolve(ids);
+        Search search(effective,options);
+        search.firstPass=first;
+        search.original=&model;search.combination=ids;
+        search.candidates=count;search.verified=verified;
+        search.record=[&](const ScheduleResult &r){
+            if(first){
+                for(auto [id,list]:r.conflicts.asKeyValueRange()){
+                    bottlenecks.insert(id);
+                    for(const auto &c:list)for(int other:c.blockers)bottlenecks.insert(other);
+                }
+                for(auto [id,span]:r.forecast.asKeyValueRange())if(span.finish==r.objectives.subsetFinish)bottlenecks.insert(id);
+            }
+            if(search.candidates<=evidenceLimit && r.publishable()){
+                pendingCounts[search.candidates]=int(r.pendingTaskIds.size());
+                if(r.isComplete())finishes[search.candidates]=r.objectives.finish;
+            }
+            if(r.isComplete() && (!fastest.isValid() || r.objectives.finish<fastest))fastest=r.objectives.finish;
+            if(!best || search.better(r,*best)){
+                best=r;winner=ids;
+                best->search.fallbackReason=search.fallbackReason;
+            }
+        };
+        auto collect=[&]{
+            if(first && search.candidates>count)++tried;
+            for(int i=count;i<search.candidates && i<evidenceLimit;++i)evidence[i+1]=ids;
+            count=search.candidates;verified=search.verified;
+            for(auto [i,causes]:std::as_const(search.attempts).asKeyValueRange())
+                if(i<=evidenceLimit)conflicts.insert(i,causes);
+        };
+        try{
+            if(first){
+                auto goal=options.optimizationGoal;
+                if(goal==OptimizationGoal::Stable && !search.hasBaseline()){
+                    goal=OptimizationGoal::Earliest;
+                    search.fallbackReason="no_baseline";
+                }
+                search.attempt(model.dependencies,goal);
+            }else{
+                if(options.optimizationGoal==OptimizationGoal::Earliest){
+                    search.attempt(model.dependencies,OptimizationGoal::Continuity);
+                    search.attempt(model.dependencies,OptimizationGoal::Stable);
+                }else search.optimize(model.dependencies);
+                const auto initial=*search.best;
+                search.repairConflicts(initial,{},0);
+            }
+        }catch(const DeferredRepair &){
+            // Replay with the original repair loop after all primary attempts.
+        }catch(const Limit &){collect();throw;}
+        collect();
+    };
+    try{
+        combinations(choices,bottlenecks,[&](const Assignment &ids){run(ids,true);});
+        covered=true;
+        combinations(choices,bottlenecks,[&](const Assignment &ids){run(ids,false);});
+    }catch(const Limit &limit){stop=limit.reason;}
+    checkCancellation(options);
+    ScheduleResult r;
+    if(best){
+        r=std::move(*best);
+        if(!covered && r.status==ScheduleStatus::Infeasible){
+            r.impossible.clear();r.status=ScheduleStatus::Partial;
+        }
+        auto effective=resolve(winner);
+        effective.calendar.checkpoint=[&](QDate){checkCancellation(options);};
+        analyze(Compiled(effective),options,r);
+        if(r.isComplete())r.search.finishCostMs=fastest.msecsTo(r.objectives.finish);
+    }else{
+        r.status=ScheduleStatus::Invalid;r.violations[0]<<"搜索预算耗尽，尚无经过校验的候选方案";
+    }
+    r.search.attempts=std::move(conflicts);
+    if(best && r.search.fallbackReason.isEmpty() && r.search.strategy!=options.optimizationGoal)
+        r.search.fallbackReason="alternate_strategy";
+    r.search.fallback=!r.search.fallbackReason.isEmpty();
+    r.candidateFinishes=std::move(finishes);r.candidatePending=std::move(pendingCounts);
+    r.attemptedMethods=std::move(evidence);r.combinations=tried;
+    r.candidates=count;r.verified=verified;
+    r.termination=!stop.isEmpty()?stop:r.status==ScheduleStatus::Invalid?"no_valid_candidate":
+        !r.impossible.isEmpty()?"task_capacity_gap":r.pendingTaskIds.isEmpty()?"completed":"search_exhausted";
+    for(auto [id,notes]:std::as_const(r.historicalConflicts).asKeyValueRange())if(id)r.reasons[id]+="；历史异常："+notes.join("、");
+    if(r.isComplete() && choices.size()==1){
+        int task=choices.firstKey();
+        QMap<int,QDateTime> alternatives;
+        for(auto [i,finish]:std::as_const(r.candidateFinishes).asKeyValueRange()){
+            int id=r.attemptedMethods.value(i).value(task);
+            if(id!=winner.value(task) && (!alternatives.contains(id) || finish<alternatives.value(id)))alternatives[id]=finish;
+        }
+        int shown=0;
+        for(auto [id,finish]:std::as_const(alternatives).asKeyValueRange()){
+            if(++shown>3)break;
+            r.reasons[task]+=QString("；XM%1 已试完整方案最早完工 %2").arg(id).arg(finish.toString("yyyy-MM-dd HH:mm"));
+        }
+    }
+    if(!stop.isEmpty())for(int id:r.methods.keys())r.reasons[id]+="；预算内最佳已验证方案";
+    return r;
+}
 ScheduleResult solve(const ScheduleModel &input,const ScheduleOptions &options,const QElapsedTimer &timer){
     checkCancellation(options);
     auto copy=input;
@@ -216,6 +405,7 @@ ScheduleResult solve(const ScheduleModel &input,const ScheduleOptions &options,c
         if(--remaining<0)throw Limit{"iteration_limit"};
         if(options.timeoutMs && timer.hasExpired(options.timeoutMs))throw Limit{"timeout"};
     };
+    for(const auto &a:std::as_const(model.tasks))if(!a.methods.isEmpty())return solveMethods(model,options);
     Search search(model,options);
     QString stop;
     try{

@@ -30,7 +30,17 @@ Status statusOf(ScheduleStatus status){
 int exitCode(ScheduleStatus s){return statusOf(s).code;}
 
 Object report(const Input &input,const ScheduleResult &result,int only,CriticalPathResult *chainOut){
-    const auto &m=input.model;
+    auto m=input.model;
+    QMap<int,Resource> pool;
+    QMap<int,QString> names;
+    QMap<int,const Activity *> definitions;
+    for(const auto &a:input.model.tasks)if(!a.methods.isEmpty())definitions.insert(a.id,&a);
+    if(m.availableResources)for(const auto &r:*m.availableResources)pool[r.id]=r;
+    if(!result.methods.isEmpty())for(auto &a:m.tasks)if(result.methods.contains(a.id)){
+        int method=result.methods.value(a.id);
+        names[a.id]=a.methods.value(method).name;
+        a=effectiveActivity(a,method,pool);
+    }
     QSet<int> parents;
     QMap<int,QString> ids,resources;
     for(auto &a:m.tasks){
@@ -92,6 +102,8 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
         return "resource";
     };
     for(const auto &key:resources)coverage[resourceFamily(key)].objects.insert(key);
+    for(const auto &a:input.model.tasks)for(const auto &v:a.methods)for(const auto &q:v.requirements)
+        coverage["resource"].used.insert(resources.value(q.resourceId));
     for(const auto &mat:site.materials)coverage["material"].objects.insert("M"+QString::number(mat.id));
     for(const auto &key:ids)if(key.startsWith("EV"))coverage["event"].objects.insert(key);
     QMap<int,QSet<QString>> gates;
@@ -213,6 +225,45 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
         for(auto [mid,u]:balances.asKeyValueRange())
             materials.append(Object{{"material_id","M"+QString::number(mid)},{"unit",u.unit},{"demand",u.demand},
                 {"consumed",u.consumed},{"remaining",std::max(0.,u.demand-u.consumed)}});
+        if(const auto *taskInput=definitions.value(id)){
+            Array alternatives;
+            const bool truncated=result.attemptedMethods.size()<result.candidates;
+            for(auto [method,v]:taskInput->methods.asKeyValueRange()){
+                int attempts=0;
+                QDateTime earliest;
+                bool blocked=false;
+                for(auto [candidate,assignment]:result.attemptedMethods.asKeyValueRange()){
+                    if(assignment.value(id)!=method)continue;
+                    ++attempts;
+                    const auto finish=result.candidateFinishes.value(candidate);
+                    if(finish.isValid() && (!earliest.isValid() || finish<earliest))earliest=finish;
+                    if(result.search.attempts.value(candidate).contains(id))blocked=true;
+                }
+                QString state;
+                if(taskInput->actualMethod)state=taskInput->actualMethod==method?"actual":"excluded_by_actual";
+                else if(taskInput->selection.policy==ModePolicy::Locked && taskInput->selection.method!=method)state="excluded_by_lock";
+                else if(result.methods.value(id)==method)state="selected";
+                else if(!attempts)state=truncated?"unrecorded":"untried";
+                else if(earliest.isValid() && result.isComplete() && earliest>result.objectives.finish)state="later_project_finish";
+                else if(!earliest.isValid() && blocked)state="conflict_observed";
+                else state="tried";
+                Object entry{{"method","XM"+QString::number(method)},{"name",v.name},{"state",state},{"recorded_attempts",attempts}};
+                if(earliest.isValid())entry["earliest_project_finish"]=when(earliest);
+                alternatives.append(entry);
+            }
+            row["method_alternatives"]=alternatives;
+        }
+        if(result.actualMethods.contains(id))row["actual_method"]="XM"+QString::number(result.actualMethods[id]);
+        if(result.methods.contains(id)){
+            row["method"]="XM"+QString::number(result.methods[id]);
+            row["method_name"]=names[id];row["method_source"]=result.methodSources.value(id);
+            row["effective_trade"]=a.trade;
+            row["effective_minutes"]=number(forecastMinutes(a));
+            if(a.production.mode==DurationMode::QuantityDriven){
+                row["effective_productivity"]=a.production.unitsPerCrewHour;
+                row["effective_efficiency"]=a.production.efficiency;
+            }
+        }
         row["scope"]=scope;
         row["materials"]=materials;
         row["space_requirements"]=spaceRules.value(id);
@@ -322,6 +373,19 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
         {"max_candidates",info.maxCandidates},{"repair_depth",info.repairDepth},{"max_iterations",info.maxIterations},
         {"timeout_ms",info.timeoutMs},{"horizon_days",info.horizonDays},{"elapsed_ms",info.elapsedMs},
         {"finish_cost_ms",number(info.finishCostMs)},{"attempt_conflicts",attempts}};
+    if(result.combinations){
+        search["combinations"]=result.combinations;
+        Array evidence;
+        for(auto [candidate,assignment]:result.attemptedMethods.asKeyValueRange()){
+            Object methods;
+            for(auto [task,id]:assignment.asKeyValueRange())methods[ids.value(task)]="XM"+QString::number(id);
+            Object entry{{"candidate",candidate},{"methods",methods}};
+            if(result.candidatePending.contains(candidate))entry["pending"]=result.candidatePending[candidate];
+            if(result.candidateFinishes.contains(candidate))entry["project_finish"]=when(result.candidateFinishes[candidate]);
+            evidence.append(entry);
+        }
+        search["method_attempts"]=evidence;
+    }
     auto path=criticalPath(m.tasks,m.dependencies,result,m.calendar,input.options.crewMaxDailyHours);
     if(chainOut)*chainOut=path;
     auto ordered=path.taskIds.values();std::sort(ordered.begin(),ordered.end());

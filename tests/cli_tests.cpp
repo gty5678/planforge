@@ -31,6 +31,22 @@ class CliTests:public QObject {
         return businessResult(doc.object());
     }
 private slots:
+    void executionModes(){
+        QVERIFY(call({"--capabilities"})["features"].toArray().contains("task_execution_modes_v1"));
+        auto file=sample("07-task-modes");
+        const auto report=call({"solve",file,"--result",path("methods.json")});
+        QCOMPARE(report["tasks"][0]["method"].toString(),QString("XM2"));
+        QCOMPARE(report["search"]["combinations"].toInt(),2);
+        QCOMPARE(report["tasks"][0]["method_alternatives"][0]["state"].toString(),QString("later_project_finish"));
+        QCOMPARE(report["objectives"]["forecast_finish"].toString(),QString("2026-12-07T17:00"));
+        auto other=save(path("locked.pfl"),bytes(file).replace("policy=auto","policy=locked method=XM1"));
+        const auto locked=call({"solve",other});
+        QCOMPARE(locked["tasks"][0]["method"].toString(),QString("XM1"));
+        QCOMPARE(locked["tasks"][0]["method_source"].toString(),QString("locked"));
+        QCOMPARE(locked["objectives"]["forecast_finish"].toString(),QString("2026-12-08T10:00"));
+        auto diff=call({"compare",file,other});
+        QCOMPARE(diff["task_changes"][0]["changes"]["method"]["after"].toString(),QString("XM1"));
+    }
     void auditCalendarAndEvents(){
         auto solve=[&](QByteArray body,int code=0){
             return call({"solve",save(path("audit.pfl"),body)},code);

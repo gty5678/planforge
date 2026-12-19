@@ -63,7 +63,7 @@ QVector<Span> expected(const Resource &r,Span span,const QVector<Span> &work,QDa
 }
 }
 void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions &options,ScheduleResult &result){
-    const auto model=normalize(input,options);
+    auto model=normalize(input,options);
     result.factIssues.clear();result.hardIssues.clear();
     result.violations.clear();result.historicalConflicts.clear();
     auto violation=[&](int id,QString code,QString message,int resource=0,Span window={}){
@@ -76,6 +76,35 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
         result.factIssues[id].append(c);
         result.historicalConflicts[id].append(message);
     };
+    QMap<int,Resource> equipment;
+    if(model.availableResources)for(const auto &r:*model.availableResources)equipment.insert(r.id,r);
+    QMap<int,int> expectedMethods,factsByTask;
+    for(auto &a:model.tasks){
+        if(a.methods.isEmpty())continue;
+        if(a.actualMethod)factsByTask[a.id]=a.actualMethod;
+        int id=a.actualMethod;
+        if(result.forecast.contains(a.id)){
+            id=result.methods.value(a.id);
+            expectedMethods[a.id]=id;
+            if(!a.methods.contains(id) || (a.actualMethod && a.actualMethod!=id) ||
+               (a.selection.policy==ModePolicy::Locked && a.selection.method!=id)){
+                violation(a.id,"INVALID_METHOD","未选施工方式或违反方式约束");
+                continue;
+            }
+            const auto effective=effectiveActivity(a,id,equipment);
+            const MethodParameters parameters{forecastMinutes(effective).value_or(0),effective.trade,
+                effective.production.unitsPerCrewHour,effective.production.efficiency};
+            if(result.effectiveMethods.value(a.id)!=parameters ||
+               result.remainingMinutes.value(a.id,-1)!=forecastMinutes(effective).value_or(-1))
+                violation(a.id,"METHOD_DURATION","方式有效工时与剩余分钟不一致");
+            for(const auto &q:a.methods[id].requirements)if(!equipment.value(q.resourceId).enabled)
+                violation(a.id,"RESOURCE_DISABLED","方式设备停用",q.resourceId);
+        }
+        if(id)a=effectiveActivity(a,id,equipment);
+    }
+    if(expectedMethods!=result.methods || factsByTask!=result.actualMethods ||
+       expectedMethods.keys()!=result.effectiveMethods.keys() || expectedMethods.keys()!=result.methodSources.keys())
+        violation(0,"METHOD_MISMATCH","施工方式与排程或实绩不一致");
     const auto &calendar=model.calendar;
     const auto boundary=civil(options.statusDate,calendar.sessions.first().first);
     QMap<int,Activity> tasks;QMap<int,Resource> pool;QSet<int> parents;
@@ -122,8 +151,23 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
            (!work && a.execution.status!=ExecutionStatus::Completed && result.occupancy.contains(id)))
             violation(id,"RESULT_KIND_MISMATCH","预测记录与任务类型不一致");
     }
-    for(int id:result.impossible){
+    for(int id:result.impossible.values()){
         bool proof=false;
+        const auto task=tasks.value(id);
+        if(!task.methods.isEmpty()){
+            bool alternative=false;
+            for(int method:task.methods.keys()){
+                if(task.selection.policy==ModePolicy::Locked && task.selection.method!=method)continue;
+                bool gap=false;
+                for(const auto &r:effectiveActivity(task,method,equipment).resources){
+                    double cap=r.capacity;
+                    for(int n:r.dailyCapacity)cap=std::max(cap,double(n));
+                    if(r.demand>cap+1e-9)gap=true;
+                }
+                proof|=gap;alternative|=!gap;
+            }
+            if(alternative && proof)result.impossible.remove(id);
+        }
         for(const auto &r:taskResources(tasks.value(id))){
             double cap=r.capacity;for(int n:r.dailyCapacity)cap=std::max(cap,double(n));
             if(r.demand>cap+1e-9)proof=true;

@@ -127,6 +127,39 @@ QVector<Diagnostic> ProjectDocument::accept(QByteArray candidate,const QString &
     Document syntax;
     auto parsed=parse(candidate,path,&syntax);
     if(!parsed.input)return parsed.diagnostics;
+    if(edit && input_){
+        QMap<int,const Activity *> next;
+        for(const auto &a:parsed.input->model.tasks)next[a.id]=&a;
+        QSet<int> consumed;
+        for(const auto &e:input_->model.site.stock)if(e.kind==StockKind::Consumed)consumed.insert(e.taskId);
+        for(const auto &old:input_->model.tasks){
+            auto current=next.value(old.id);
+            if(old.methods.isEmpty() && (!current || current->methods.isEmpty()))continue;
+            if(!old.execution.actualStart.isValid() && old.execution.actualOccupancy.isEmpty() && !consumed.contains(old.id))continue;
+            const auto message=activityId(old)+" 已有实绩或消耗，不能切换、删除或改变已执行方式的工期、工种和设备";
+            if(!current || old.actualMethod!=current->actualMethod || old.methods.keys()!=current->methods.keys())
+                return fileError(path,message);
+            auto signature=[](const Activity &a){
+                QStringList values;
+                auto add=[&](const ResourceRequirement &q){
+                    values<<QString("%1/%2/%3/%4/%5").arg(q.resourceId).arg(q.demand,0,'g',17)
+                        .arg(int(q.occupancy)).arg(q.phaseMinutes).arg(q.releaseEventId.value_or(0));
+                };
+                for(const auto &q:a.requirements)add(q);
+                for(const auto &r:a.resources)add(r.requirement());
+                values.sort();
+                return std::tuple(a.production.mode,a.production.quantity,a.production.unit,a.production.efficiency,
+                    a.production.unitsPerCrewHour,a.durationMinutes,a.trade,a.crewPolicy(),a.crewOccupancy,a.calendar,values);
+            };
+            auto fixed=[&](const Activity &a,const ScheduleModel &model,int method){
+                QMap<int,Resource> pool;
+                if(model.availableResources)for(const auto &r:*model.availableResources)pool[r.id]=r;
+                return signature(effectiveActivity(a,method,pool));
+            };
+            for(int id:old.methods.keys())if(!old.actualMethod || id==old.actualMethod)
+                if(fixed(old,input_->model,id)!=fixed(*current,parsed.input->model,id))return fileError(path,message);
+        }
+    }
     if(edit && !edit->renumberResources && input_){
         const auto issues=bindingConflicts(input_->model,parsed.input->model);
         if(!issues.isEmpty())return fileError(path,issues);
@@ -498,6 +531,9 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
     }
     const bool exists=tasks.contains(task.id);
     const auto before=tasks.value(task.id);
+    if(!before.methods.isEmpty() && (syncProcess || task.processTemplateId!=before.processTemplateId ||
+       task.workTemplateStepId!=before.workTemplateStepId || task.routeTemplateId!=before.routeTemplateId))
+        return fileError(path_,"请先转为普通任务，再套用或切换模板");
     const auto oldKey=exists?activityId(before):QString();
     const auto newKey=activityId(task);
     const bool event=task.type==ActivityType::Milestone;
@@ -777,6 +813,7 @@ QVector<Diagnostic> ProjectDocument::splitImpl(int parent,const QMap<int,int> &m
     const auto faces=workfaceIds(*input_);
     const Activity *parentTask=nullptr;
     for(const auto &a:model.tasks)if(a.id==parent){parentTask=&a;break;}
+    if(parentTask && !parentTask->methods.isEmpty())return fileError(path_,"请先将施工方式转为普通任务后再拆分");
     if(!parentTask || parentTask->type==ActivityType::Milestone)return fileError(path_,"只能拆分施工任务");
     if(ordinary){
         if(parentTask->type!=ActivityType::Construction || parentTask->production.mode!=DurationMode::Fixed)

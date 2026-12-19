@@ -1,0 +1,30 @@
+[FORMAT]
+version=1
+
+[PROJECT]
+name="共用吊机的运输与安装"
+start=2026-12-07T08:00
+objective=earliest
+resource_leveling=delay
+
+[RESOURCES]
+E1 type=equipment name="吊机" capacity=1
+E2 type=equipment name="运输车" capacity=1
+
+[TASKS]
+T1 name="运输" mode=fixed duration=6h crew_required=false
+T2 name="安装" mode=fixed duration=8h crew_required=false
+
+[REQUIREMENTS]
+T2 E1 demand=1 occupancy=productive
+
+[EXECUTION_MODES]
+XM1 task=T1 name="吊机运输" duration=2h
+XM2 task=T1 name="车辆运输" duration=6h
+
+[MODE_REQUIREMENTS]
+XM1 E1 demand=1 occupancy=productive
+XM2 E2 demand=1 occupancy=productive
+
+[MODE_SELECTION]
+T1 policy=auto

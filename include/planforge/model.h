@@ -135,6 +135,17 @@ LagCalendar lagCalendar(const QString &value);
 SpatialOccupancy spatialOccupancy(const QString &value);
 QString cleanTaskName(QString name);
 
+enum class ModePolicy { Auto, Prefer, Locked };
+struct ModeSelection {
+    ModePolicy policy=ModePolicy::Auto;
+    int method=0;
+};
+struct ExecutionMode {
+    QString name,trade;
+    std::optional<int> duration;
+    std::optional<double> productivity,efficiency;
+    QVector<ResourceRequirement> requirements;
+};
 struct Activity {
     int id = 0;
     QString name;
@@ -169,6 +180,9 @@ struct Activity {
     OccupancyMode crewOccupancy=OccupancyMode::ProductiveTime;
 
     QVector<ResourceRequirement> requirements;
+    QMap<int,ExecutionMode> methods;
+    ModeSelection selection;
+    int actualMethod=0,previousMethod=0;
     QString displayName(bool summary = false) const;
     enum class CrewPolicy { None, Independent, Shared };
     CrewPolicy crewPolicy() const {
@@ -180,6 +194,7 @@ struct Activity {
     }
     bool needsSharedCrew() const { return crewRequired && !independentCrew; }
 };
+Activity effectiveActivity(const Activity &task,int method,const QMap<int,Resource> &pool);
 std::optional<int> forecastMinutes(const Activity &task);
 // The successor can start after the predecessor finishes and the lag has elapsed.
 struct Dependency {
@@ -243,7 +258,20 @@ struct SearchInfo {
     std::optional<qint64> finishCostMs;
     QMap<int,CauseMap> attempts;
 };
+struct MethodParameters {
+    int minutes=0;
+    QString trade;
+    double productivity=0,efficiency=1;
+    bool operator==(const MethodParameters &) const = default;
+};
 struct ScheduleResult {
+    QMap<int,MethodParameters> effectiveMethods;
+    QMap<int,QDateTime> candidateFinishes;
+    QMap<int,int> candidatePending;
+    QMap<int,int> methods,actualMethods;
+    QMap<int,QString> methodSources;
+    QMap<int,QMap<int,int>> attemptedMethods;
+    int combinations=0,preferences=0;
     ObjectiveValues objectives;
     SearchInfo search;
     CauseMap causes,hardIssues,factIssues;

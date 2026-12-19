@@ -74,6 +74,7 @@ struct Reader {
     QDataStream &operator<<(QDataStream &s,const Type &v){Writer{s}(__VA_ARGS__);return s;} \
     void readRecord(Reader &reader,Type &v){reader(__VA_ARGS__);}
 
+RECORD(MethodParameters,v.minutes,v.trade,v.productivity,v.efficiency)
 RECORD(Span,v.start,v.finish)
 RECORD(ActivityExecution,v.status,v.actualStart,v.actualFinish,v.resumeAt,v.remainingDurationMinutes,
        v.completedQuantity,v.actualWorkIntervals,v.actualCrewId,v.actualOccupancy,v.actualDemand)
@@ -96,7 +97,10 @@ QByteArray encodeSchedule(const ScheduleResult &result){
     QByteArray payload;
     QDataStream out(&payload,QIODevice::WriteOnly);
     out.setVersion(QDataStream::Qt_6_0);
-    out<<version<<result;
+    const bool extended=result.combinations || !result.actualMethods.isEmpty() || !result.methods.isEmpty();
+    out<<(extended?quint32(2):version)<<result;
+    if(extended)Writer{out}(result.methods,result.actualMethods,result.methodSources,result.attemptedMethods,result.combinations,result.preferences,
+        result.effectiveMethods,result.candidateFinishes,result.candidatePending);
     if(out.status()!=QDataStream::Ok)throw std::runtime_error("排程版本编码失败");
     return QCryptographicHash::hash(payload,QCryptographicHash::Sha256)+payload;
 }
@@ -109,9 +113,12 @@ ScheduleResult decodeSchedule(const QByteArray &bytes){
     in.setVersion(QDataStream::Qt_6_0);
     quint32 format=0;
     in>>format;
-    if(format!=version)throw std::runtime_error("不支持的排程版本");
+    if(format!=version && format!=2)throw std::runtime_error("不支持的排程版本");
     ScheduleResult result;
-    Reader{in}.field(result);
+    Reader reader{in};
+    reader.field(result);
+    if(format==2)reader(result.methods,result.actualMethods,result.methodSources,result.attemptedMethods,result.combinations,result.preferences,
+        result.effectiveMethods,result.candidateFinishes,result.candidatePending);
     if(in.status()!=QDataStream::Ok || !in.atEnd() || result.status<ScheduleStatus::Feasible || result.status>ScheduleStatus::Cancelled)
         throw std::runtime_error("排程版本数据损坏");
     return result;

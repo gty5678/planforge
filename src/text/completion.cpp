@@ -68,6 +68,12 @@ Completion completions(const Document &rows,QString section,QString line,int cur
     if(!sectionArguments().contains(section))return out;
     auto fields=fieldHints(section);
     conditions(fields,section,seen);
+    if(section=="EXECUTION_MODES")for(const auto &row:rows){
+        if(row.at.section!="TASKS" || row.at.entity!=seen.value("task"))continue;
+        if(row.fields.value("mode").value=="quantity")fields.remove("duration");
+        else{fields.remove("productivity");fields.remove("efficiency");}
+        if(row.fields.value("crew_required").value=="false" || row.fields.value("independent_crew").value=="true")fields.remove("trade");
+    }
     if(section=="PROJECT" || section=="FORMAT" || section=="CALENDAR")
         for(const auto &r:rows)if(r.at.section==section && r.at.line!=number)
             for(auto k:r.fields.keys())seen[k]=r.fields.value(k).value;
@@ -89,6 +95,7 @@ Completion completions(const Document &rows,QString section,QString line,int cur
         for(auto [field,kind]:fields.asKeyValueRange()){
             if(seen.contains(field) && !(keepValue && field==line.mid(out.start,out.end-out.start)))continue;
             auto hint=descriptions.value(field,kind);
+            if(section=="EXECUTION_MODES" && field=="duration")hint="固定工期 · 省略继承任务工期";
             if(required(section,field) || (section=="DELIVERIES" && field=="time" && seen.value("status")=="received"))hint+=" · 必填";
             offer(field+(keepValue?"":kind=="string"?"=\"\"":"="),hint);
         }
@@ -129,7 +136,7 @@ Completion completions(const Document &rows,QString section,QString line,int cur
         if(key=="to")excluded.insert(seen.value("from"));
         if(section=="DEPENDENCIES" || section.startsWith("SPACE_") || section.startsWith("ACTUAL") || section=="MATERIAL_DEMANDS")
             excluded.unite(summaries);
-        static const QRegularExpression identifier("^(?:EV|[TCESRM])?([1-9][0-9]*)$");
+        static const QRegularExpression identifier("^(?:XM|EV|[TCESRM])?([1-9][0-9]*)$");
         const auto resourceTypes=fieldHints("RESOURCES").value("type").split('/');
         for(const auto &r:rows){
             auto s=r.at.section,id=r.at.entity,name=r.fields.value("name").value;
@@ -143,6 +150,7 @@ Completion completions(const Document &rows,QString section,QString line,int cur
             if(s=="RESOURCES"){
                 if(!resourceTypes.contains(kind) ||
                    !id.startsWith(pf::text::prefix(resourceType(kind))))continue;
+                if(section=="MODE_REQUIREMENTS" && kind!="equipment")continue;
                 if(section=="REQUIREMENTS" && kind=="crew")continue;
                 if(section.startsWith("SPACE_") && kind!="workface" && kind!="access")continue;
             }
@@ -154,7 +162,13 @@ Completion completions(const Document &rows,QString section,QString line,int cur
             if((s=="TASKS" || s=="EVENTS" || s=="RESOURCES" || s=="MATERIALS" || s=="PROCESSES" ||
                 s=="ROUTES" || s=="PATH_NODES" || s=="PATH_SEGMENTS" || s=="WORK_STEPS") &&
                (name.trimmed().isEmpty() || !r.fields.value("name").quoted))continue;
-            if(s!="TASKS" && s!="EVENTS" && s!="RESOURCES" && s!="MATERIALS" && s!="TRADES" && id.toInt()<=0)continue;
+            if(s=="TASKS" && (section=="EXECUTION_MODES" || section=="MODE_SELECTION")){
+                if(summaries.contains(id) || !(kind.isEmpty() || kind=="work" || kind=="logistics"))continue;
+                const auto mode=r.fields.value("mode").value;
+                if(!mode.isEmpty() && mode!="fixed" && mode!="quantity")continue;
+            }
+            if(s=="EXECUTION_MODES" && (key=="method" || key=="actual_method") && r.fields.value("task").value!=self)continue;
+            if(s!="EXECUTION_MODES" && s!="TASKS" && s!="EVENTS" && s!="RESOURCES" && s!="MATERIALS" && s!="TRADES" && id.toInt()<=0)continue;
             offer(id,name+"  L"+QString::number(r.at.line));
             if(out.values.size()==120)break;
         }

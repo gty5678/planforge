@@ -145,6 +145,161 @@ void sameAfterRename(const Input &original,Input renamed,Symbol symbol,int next)
 class TextTests:public QObject {
     Q_OBJECT
 private slots:
+    void methodSearch(){
+        auto raw=sample("07-task-modes");
+        auto input=parse(raw).input.value();
+        auto &a=input.model.tasks[0];
+        a.selection={ModePolicy::Prefer,1};
+        QCOMPARE(solve(input).methods.value(1),2);
+        a.methods[1].requirements.clear();
+        QCOMPARE(solve(input).methods.value(1),1);
+        input=parse(raw).input.value();
+        input.model.tasks[0].methods[1].requirements[0].demand=2;
+        auto r=solve(input);
+        QVERIFY(r.isComplete());QCOMPARE(r.methods.value(1),2);
+        input.options.maxCandidates=1;
+        r=solve(input);
+        QCOMPARE(r.termination,QString("candidate_limit"));QCOMPARE(r.status,ScheduleStatus::Partial);
+        QVERIFY(!r.methods.contains(1));
+        input.options.maxCandidates=32;
+        input.model.tasks[0].selection={ModePolicy::Locked,1};
+        r=solve(input);QCOMPARE(r.status,ScheduleStatus::Infeasible);
+        input.model.tasks[0].selection={};
+        input.model.tasks[0].methods[2].requirements[0].demand=2;
+        r=solve(input);QCOMPARE(r.termination,QString("task_capacity_gap"));
+        for(auto goal:{OptimizationGoal::Stable,OptimizationGoal::Continuity}){
+            input=parse(raw).input.value();input.options.optimizationGoal=goal;
+            QCOMPARE(solve(input).methods.value(1),2);
+        }
+    }
+    void methodProduction(){
+        auto raw=header+R"([RESOURCES]
+C1 type=crew name="slow" skills=A
+C2 type=crew name="fast" skills=B
+[TASKS]
+T1 name="wall" mode=quantity trade=A quantity=80 unit=m2 productivity=10
+[EXECUTION_MODES]
+XM1 task=T1 name="slow"
+XM2 task=T1 name="fast" trade=B productivity=20
+)";
+        auto p=parse(raw);QVERIFY(p.input);
+        auto r=solve(*p.input);QCOMPARE(r.methods.value(1),2);
+        QCOMPARE(r.crewAssignments.value(1),2);QCOMPARE(r.remainingMinutes.value(1),240);
+        p.input->model.availableResources->last().availableFrom=QDate(2026,10,5);
+        r=solve(*p.input);QCOMPARE(r.methods.value(1),1);QCOMPARE(r.remainingMinutes.value(1),480);
+        auto facts=raw+"[ACTUALS]\nT1 status=in_progress start=2026-10-01T08:00 completed=30 crew=C1";
+        facts.replace("[PROJECT]\n","[PROJECT]\ndata_date=2026-10-02\n");
+        QVERIFY(!parse(facts).input);
+        facts+=" actual_method=XM1";
+        p=parse(facts);QVERIFY(p.input);
+        r=solve(*p.input);QCOMPARE(r.methods.value(1),1);QCOMPARE(r.remainingMinutes.value(1),300);
+        p=parse(facts+" remaining_minutes=120");QVERIFY(p.input);
+        r=solve(*p.input);QCOMPARE(r.remainingMinutes.value(1),120);
+        auto paused=facts;paused.replace("in_progress","suspended");
+        p=parse(paused+" resume=2026-10-05T08:00");QVERIFY(p.input);
+        QCOMPARE(solve(*p.input).methods.value(1),1);
+        facts.replace("in_progress","completed");facts.replace("completed=30","completed=80");
+        p=parse(facts+" finish=2026-10-01T17:00");QVERIFY(p.input);
+        r=solve(*p.input);QVERIFY(r.forecast.isEmpty());QVERIFY(r.methods.isEmpty());QCOMPARE(r.actualMethods.value(1),1);
+    }
+    void methodSharedSite(){
+        auto raw=sample("07-task-modes")+R"(
+[RESOURCES]
+S3 type=workface name="zone" capacity=2
+E4 type=equipment name="stage" capacity=1
+E5 type=equipment name="hold" capacity=1
+[EVENTS]
+EV4 name="release" status=planned time=2026-12-07T16:00
+[REQUIREMENTS]
+T1 E5 occupancy=until_release release=EV4
+T1 S3
+T2 S3
+T2 E4 occupancy=start phase_minutes=30
+[MATERIALS]
+M1 name="stock" unit=t opening=2 opening_at=2026-12-07T08:00
+[MATERIAL_DEMANDS]
+T1 M1 quantity=1 unit=t
+T2 M1 quantity=1 unit=t
+[EXECUTION_MODES]
+XM3 task=T2 name="slow" duration=9h
+XM4 task=T2 name="normal"
+[TASKS]
+T3 name="done" duration=1h crew_required=false
+[DEPENDENCIES]
+T2 -> T3
+)";
+        auto p=parse(raw);QVERIFY(p.input);
+        auto r=solve(*p.input);
+        QVERIFY(r.isComplete());QCOMPARE(r.combinations,4);QCOMPARE(r.methods.value(1),2);
+        QCOMPARE(r.methods.value(2),4);QCOMPARE(r.reservations[1][1],1.);
+        QCOMPARE(r.reservations[2][1],1.);QCOMPARE(r.usage[4].loadHours,0.5);
+        QVERIFY(r.forecast[3].start>=r.forecast[2].finish);
+        QCOMPARE(r.occupancy[1][5].last().finish,r.dates[4].finish);
+    }
+    void methodBudget(){
+        auto input=parse(header).input.value();
+        for(int i=1;i<=20;++i){
+            Activity a;a.id=i;a.name=QString::number(i);a.durationMinutes=30;
+            for(int j=1;j<=3;++j)a.methods[i*3+j].name=QString::number(j);
+            input.model.tasks.append(a);
+        }
+        for(int limit:{1,32}){
+            input.options.maxCandidates=limit;
+            const auto r=solve(input);
+            QCOMPARE(r.candidates,limit);QCOMPARE(r.combinations,limit);
+            QCOMPARE(r.termination,QString("candidate_limit"));
+            QCOMPARE(r.methods,solve(input).methods);
+        }
+        std::atomic_bool cancel=true;input.options.cancelRequested=&cancel;
+        QCOMPARE(solve(input).status,ScheduleStatus::Cancelled);
+        cancel=false;input.options.timeoutMs=1;
+        input.options.progress=[](const char *,int,int){QThread::msleep(5);};
+        QCOMPARE(solve(input).termination,QString("timeout"));
+    }
+    void methodRoundTrip(){
+        auto raw=sample("07-task-modes");
+        auto input=parse(raw).input.value();
+        auto canonical=encode(input);QVERIFY(parse(canonical).input);
+        QCOMPARE(encode(*parse(canonical).input),canonical);
+        auto r=solve(input);
+        auto data=resultFile(r,"test");auto loaded=readResult(data,input,"test");
+        QCOMPARE(loaded.methods,r.methods);QCOMPARE(loaded.attemptedMethods,r.attemptedMethods);
+        input.model.tasks[0].methods[1].duration=130;
+        QVERIFY(fingerprint(input)!=r.inputDigest);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,readResult(data,input,"test"));
+        for(auto extra:{"[EXECUTION_MODES]\nXM1 task=T1 name=\"bad\"","[MODE_SELECTION]\nT2 policy=auto",
+            "[MODE_REQUIREMENTS]\nXM1 E1","[EXECUTION_MODES]\nXM3 task=T1 name=\"bad\" productivity=4"}){
+            auto p=parse(raw+extra);QVERIFY(!p.input);QVERIFY(!p.diagnostics.isEmpty());
+            QVERIFY(p.diagnostics.first().at.line>0);
+        }
+    }
+    void executionModes(){
+        auto raw=sample("07-task-modes");
+        auto p=parse(raw);
+        QVERIFY(p.input);
+        auto r=solve(*p.input);
+        QVERIFY(r.isComplete());
+        QCOMPARE(r.methods.value(1),2);
+        QCOMPARE(r.forecast[1].start,p.input->model.projectStart);
+        QCOMPARE(r.forecast[1].finish.time(),QTime(15,0));
+        QCOMPARE(r.forecast[2].start,p.input->model.projectStart);
+        QCOMPARE(r.objectives.finish,p.input->model.projectStart.addSecs(9*3600));
+        for(int i:{0,1,2}){
+            auto fake=r;
+            if(i==0)fake.methods[1]=1;
+            if(i==1)fake.occupancy[1].clear();
+            if(i==2)fake.methods[2]=2;
+            SchedulingEngine::validate(p.input->model,p.input->options,fake);
+            QVERIFY(!fake.publishable());
+        }
+        p=parse(raw.replace("policy=auto","policy=locked method=XM1"));
+        QVERIFY(p.input);
+        r=solve(*p.input);
+        QCOMPARE(r.methods.value(1),1);
+        QCOMPARE(r.objectives.finish,p.input->model.projectStart.addDays(1).addSecs(7200));
+        QCOMPARE(r.usage[1].loadHours,10.);
+        QVERIFY(!r.occupancy[1].contains(2));
+    }
     void undoSiteCondition(){
         ProjectDocument doc;
         QVERIFY(doc.open(QString(EXAMPLES_DIR)+"04-site-constraints.pfl").empty());

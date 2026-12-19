@@ -1,4 +1,5 @@
 #include "planforge/site_conditions.h"
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -32,6 +33,31 @@ void checkCopy(const ResourceDefinition &a,const ResourceDefinition &b){
     if(a.availableUntil!=b.availableUntil)invalid(a.id,"availableUntil");
 }
 }
+Activity effectiveActivity(const Activity &task,int method,const QMap<int,Resource> &pool){
+    if(!task.methods.contains(method))throw std::invalid_argument("施工方式不属于任务");
+    const auto &v=task.methods[method];
+    Activity a=task;
+    if(v.duration)a.durationMinutes=*v.duration;
+    if(v.productivity)a.production.unitsPerCrewHour=*v.productivity;
+    if(v.efficiency)a.production.efficiency=*v.efficiency;
+    if(!v.trade.isEmpty())a.trade=v.trade;
+    QSet<int> used;
+    for(const auto &r:task.resources)used.insert(r.id);
+    for(const auto &q:task.requirements)used.insert(q.resourceId);
+    for(const auto &q:v.requirements){
+        auto r=pool.value(q.resourceId);
+        if(r.type!=ResourceType::Equipment || used.contains(r.id) || !std::isfinite(q.demand) || q.demand<=0 ||
+           q.phaseMinutes || q.releaseEventId || (q.occupancy!=OccupancyMode::FullActivitySpan && q.occupancy!=OccupancyMode::ProductiveTime))
+            invalid(q.resourceId,"施工方式设备缺失、重复或占用无效");
+        used.insert(r.id);
+        r.demand=q.demand;r.occupancy=q.occupancy;r.phaseMinutes=0;r.releaseEventId.reset();
+        a.resources.append(r);
+    }
+    a.methods.clear();a.selection={};a.actualMethod=0;a.previousMethod=0;
+    forecastMinutes(a);
+    return a;
+}
+
 ScheduleModel SchedulingEngine::normalize(ScheduleModel m,const ScheduleOptions &o){
     token(o.optimizationGoal);token(o.resourceLevelingMode);
     m.calendar.validate();
@@ -105,7 +131,34 @@ ScheduleModel SchedulingEngine::normalize(ScheduleModel m,const ScheduleOptions 
         }
         a.resources.clear();
     }
+    if(!m.availableResources && std::any_of(m.tasks.cbegin(),m.tasks.cend(),[](const auto &a){return !a.methods.isEmpty();}))
+        m.availableResources=pool.values();
+    QSet<int> methodIds;
     for(auto &a:m.tasks){
+        const auto policy=a.selection.policy;
+        if((a.previousMethod && !a.methods.contains(a.previousMethod)) ||
+           policy<ModePolicy::Auto || policy>ModePolicy::Locked ||
+           (policy==ModePolicy::Auto?a.selection.method!=0:!a.methods.contains(a.selection.method)) ||
+           (a.actualMethod && (!a.methods.contains(a.actualMethod) || !a.execution.actualStart.isValid() ||
+             (policy==ModePolicy::Locked && a.actualMethod!=a.selection.method))))
+            throw std::invalid_argument("施工方式选择或实绩引用无效");
+        if(!a.methods.isEmpty()){
+            const bool fixed=a.production.mode==DurationMode::Fixed;
+            if(a.methods.size()<2 || summaries.contains(a.id) ||
+               (a.type!=ActivityType::Construction && a.type!=ActivityType::Logistics) ||
+               (!fixed && a.production.mode!=DurationMode::QuantityDriven))
+                throw std::invalid_argument("施工方式至少两项且仅适用于固定或工程量末级施工、物流任务");
+            if(a.execution.actualStart.isValid() && !a.actualMethod)throw std::invalid_argument("实绩缺少 actual_method");
+            QSet<QString> names;
+            for(auto [id,v]:std::as_const(a.methods).asKeyValueRange()){
+                if(id<=0 || methodIds.contains(id) || names.contains(v.name.trimmed()) || v.name.trimmed().isEmpty() ||
+                   (fixed && (v.productivity || v.efficiency)) || (v.duration && (!fixed || *v.duration<=0)) ||
+                   (!v.trade.isEmpty() && (!a.needsSharedCrew() || v.trade.trimmed().isEmpty())))
+                    throw std::invalid_argument("施工方式编号、名称或覆盖字段无效");
+                names.insert(v.name.trimmed());methodIds.insert(id);
+                effectiveActivity(a,id,pool);
+            }
+        }
         QSet<int> used;
         for(const auto &q:std::as_const(a.requirements)){
             const int id=q.resourceId;

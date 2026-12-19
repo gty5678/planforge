@@ -13,7 +13,7 @@ QMap<QString,QString> fieldHints(const QString &section){
         {"RESOURCE_CAPACITY","capacity:int"},
         {"ACTUAL_WORK","start:datetime finish:datetime"},
         {"ACTUAL_OCCUPANCY","start:datetime finish:datetime demand:number"},
-        {"PREVIOUS_PLAN","start:datetime finish:datetime crew:crew intervals:intervals"},
+        {"PREVIOUS_PLAN","method:EXECUTION_MODES start:datetime finish:datetime crew:crew intervals:intervals"},
         {"DELIVERIES","quantity:number unit:string status:pending/expected/received source:EVENTS time:datetime"},
         {"MATERIAL_DEMANDS","quantity:number unit:string"},
         {"ACTUAL_CONSUMPTION","quantity:number unit:string time:datetime"},
@@ -22,7 +22,10 @@ QMap<QString,QString> fieldHints(const QString &section){
         {"EVENTS","status:derived/pending/planned/occurred time:datetime"},
         {"DEPENDENCIES","lag_days:number calendar:calendar_day/workday category:process/material/drawing/inspection/handover/legal/logistics source:manual/process_template/work_template/workface_flow/route_template"},
         {"REQUIREMENTS","demand:number occupancy:full/productive/start/finish/until_release phase_minutes:int release:EVENTS"},
-        {"ACTUALS","status:unknown/not_started/in_progress/suspended/completed/cancelled start:datetime finish:datetime resume:datetime completed:number remaining_minutes:int crew:crew"},
+        {"EXECUTION_MODES","task:TASKS name:string duration:duration productivity:number efficiency:number trade:TRADES"},
+        {"MODE_REQUIREMENTS","demand:number occupancy:full/productive"},
+        {"MODE_SELECTION","policy:auto/prefer/locked method:EXECUTION_MODES"},
+        {"ACTUALS","actual_method:EXECUTION_MODES status:unknown/not_started/in_progress/suspended/completed/cancelled start:datetime finish:datetime resume:datetime completed:number remaining_minutes:int crew:crew"},
         {"MATERIALS","name:string unit:string opening:number opening_at:datetime"},
         {"WORK_STEPS","name:string process:PROCESSES sort_order:int type:work/logistics/inspection/wait/milestone role:prerequisite/execution/postcondition/output trade:TRADES duration_minutes:int calendar:working/elapsed noisy:bool status:derived/pending notes:string"},
         {"ROUTE_STEPS","route:ROUTES segment:PATH_SEGMENTS reverse:bool demand:number duration_minutes:int sort_order:int"},
@@ -60,13 +63,15 @@ QString positional(QString section,QString key){
     if(key=="@date" || key=="@arrow")return {};
     if(key=="@material" || section=="DELIVERIES")return "MATERIALS";
     if(key=="@resource" || section=="SPACE_STATE" || (section.startsWith("RESOURCE_") && key=="@id"))return "RESOURCES";
+    if(section=="MODE_REQUIREMENTS")return "EXECUTION_MODES";
+    if(section=="MODE_SELECTION")return "TASKS";
     if(section=="DEPENDENCIES" || section=="PREVIOUS_PLAN" || section.startsWith("SPACE_"))return "activity";
     if(section.startsWith("ACTUAL") || section=="REQUIREMENTS" || section=="MATERIAL_DEMANDS")return "TASKS";
     return {};
 }
 bool required(QString section,QString key){
     static const QMap<QString,QString> mandatory{
-        {"FORMAT","version"},{"PROJECT","start"},{"TRADES","name color"},{"RESOURCES","name type"},
+        {"EXECUTION_MODES","task name"},{"MODE_SELECTION","policy method"},{"FORMAT","version"},{"PROJECT","start"},{"TRADES","name color"},{"RESOURCES","name type"},
         {"TASKS","name quantity productivity unit"},{"EVENTS","name time"},{"REQUIREMENTS","phase_minutes release"},
         {"PATH_SEGMENTS","name from to resource"},{"PATH_NODES","name"},{"WORK_STEPS","name process"},
         {"PROCESSES","name unit"},{"ROUTES","name"},{"ROUTE_STEPS","route segment duration_minutes"},
@@ -91,6 +96,7 @@ FieldCondition fieldCondition(const QString &section,const QString &key){
         {"TASKS.unit",{"mode",{"quantity","estimate"}}},{"TASKS.efficiency",{"mode",{"quantity","estimate"}}},
         {"PROCESSES.unit",{"productivity",{}}},{"PROCESSES.efficiency",{"productivity",{}}},
         {"RESOURCES.crew_demand",{"type",{"crew"}}},{"EVENTS.time",{"status",{"planned","occurred"}}},
+        {"MODE_SELECTION.method",{"policy",{"prefer","locked"}}},
         {"REQUIREMENTS.phase_minutes",{"occupancy",{"start","finish"}}},
         {"REQUIREMENTS.release",{"occupancy",{"until_release"}}},
         {"DELIVERIES.time",{"status",{"expected","received"}}}
@@ -115,7 +121,7 @@ QJsonObject languageSchema(){
         {"FORMAT","语言版本"},{"PROJECT","工程设置"},{"CALENDAR","周历与工作时段"},
         {"CALENDAR_EXCEPTIONS","指定日期出勤"},{"RESOURCE_AVAILABILITY","资源出勤例外"},
         {"RESOURCE_CAPACITY","每日容量"},{"RESOURCES","资源池"},{"TASKS","任务定义"},
-        {"EVENTS","零工期事件"},{"DEPENDENCIES","完成到开始关系"},{"REQUIREMENTS","固定资源需求"},
+        {"EXECUTION_MODES","施工方式"},{"MODE_REQUIREMENTS","方式设备"},{"MODE_SELECTION","方式策略"},{"EVENTS","零工期事件"},{"DEPENDENCIES","完成到开始关系"},{"REQUIREMENTS","固定资源需求"},
         {"ACTUALS","执行状态"},{"ACTUAL_WORK","实际工作区间"},{"ACTUAL_OCCUPANCY","实际资源占用"},
         {"MATERIALS","期初库存"},{"DELIVERIES","材料到货"},{"MATERIAL_DEMANDS","材料需求"},
         {"ACTUAL_CONSUMPTION","实际消耗"},{"PREVIOUS_PLAN","工程内历史基准"},{"TRADES","工种名称与颜色"},
@@ -178,7 +184,9 @@ QJsonObject languageSchema(){
                 p["type"]=target=="TRADES"?"label":"id";
                 if(t=="access" || t=="crew")p["resourceType"]=t;
             }
-            if(!mandatory && defaults.contains(k) && !(s=="DELIVERIES" && k=="source")){
+            if(s=="MODE_REQUIREMENTS" && k=="@resource")p["resourceType"]="equipment";
+            if(s=="EXECUTION_MODES" && k!="@id" && k!="name" && k!="task")p["inherits"]="TASKS."+k;
+            if(s!="EXECUTION_MODES" && !mandatory && defaults.contains(k) && !(s=="DELIVERIES" && k=="source")){
                 auto d=defaults[k];
                 if(k=="type" && s=="PATH_NODES")d="junction";
                 if(k=="calendar" && fields.contains("lag_days"))d="calendar_day";
@@ -197,7 +205,7 @@ QJsonObject languageSchema(){
             if(p["type"]=="id"){
                 auto group=target.isEmpty()?s:target;
                 p["leadingZerosAllowed"]=group!="TASKS" && group!="EVENTS" && group!="activity" &&
-                    group!="RESOURCES" && group!="MATERIALS";
+                    group!="RESOURCES" && group!="MATERIALS" && group!="EXECUTION_MODES";
             }
             if(k=="unit" || k=="trade" || k=="skills")p["quoting"]="optional";
             props[k]=p;
@@ -214,7 +222,7 @@ QJsonObject languageSchema(){
     }
     return {{"schema_version",1},{"pfl_version",1},{"repeatSections",true},{"sections",sections},
         {"validation","planforge-cli validate FILE --json (PFL100..PFL500)"},
-        {"namespaces",QJsonArray{"T|EV","C|E|S|R","M"}},{"activity",QJsonArray{"TASKS","EVENTS"}},
-        {"prefixes",QJsonObject{{"TASKS","T"},{"EVENTS","EV"},{"RESOURCES","C|E|S|R"},{"MATERIALS","M"}}},{"idRange","1..2147483647"}};
+        {"namespaces",QJsonArray{"T|EV","C|E|S|R","M","XM"}},{"activity",QJsonArray{"TASKS","EVENTS"}},
+        {"prefixes",QJsonObject{{"TASKS","T"},{"EVENTS","EV"},{"RESOURCES","C|E|S|R"},{"EXECUTION_MODES","XM"},{"MATERIALS","M"}}},{"idRange","1..2147483647"}};
 }
 }

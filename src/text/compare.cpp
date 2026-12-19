@@ -31,6 +31,7 @@ struct Snapshot {
             auto &x=a.execution;
             if(x.status!=ExecutionStatus::Unknown){
                 auto actual=tasks[id]["actual"].toObject();
+                if(a.actualMethod)actual["actual_method"]="XM"+QString::number(a.actualMethod);
                 actual["status"]=executionName(x.status);
                 if(x.completedQuantity)actual["unit"]=a.production.unit;
                 facts["ACTUALS/"+id]=actual;
@@ -92,7 +93,7 @@ QJsonObject compare(const Input &a,const Input &b){
         if(!after.contains(key)){removed.append(key);continue;}
         retained.append(key);
         Object fields;
-        for(auto field:{"kind","forecast","crew_id","occupancy","material_reservations","productive_intervals","pending","pending_reason","driving_constraints"}){
+        for(auto field:{"kind","forecast","method","method_source","effective_trade","effective_minutes","effective_productivity","effective_efficiency","crew_id","occupancy","material_reservations","productive_intervals","pending","pending_reason","driving_constraints"}){
             auto l=before[key].value(field),r=after[key].value(field);
             if(l!=r)fields[field]=Object{{"before",l},{"after",r}};
         }
@@ -113,11 +114,11 @@ QJsonObject compare(const Input &a,const Input &b){
         auto time=[&](const Object &doc){return QDateTime::fromString(finish(doc)+"Z",Qt::ISODateWithMs);};
         delta=time(left).msecsTo(time(right));
     }
-    using Baseline=QMap<int,std::pair<std::optional<Span>,std::optional<int>>>;
+    using Baseline=QMap<int,std::tuple<std::optional<Span>,std::optional<int>,int>>;
     auto baseline=[](const Input &input){
         Baseline rows;
-        for(const auto &task:input.model.tasks)if(task.previousDates || task.previousCrewId)
-            rows[task.id]={task.previousDates,task.previousCrewId};
+        for(const auto &task:input.model.tasks)if(task.previousDates || task.previousCrewId || task.previousMethod)
+            rows[task.id]={task.previousDates,task.previousCrewId,task.previousMethod};
         return rows;
     };
     const bool sameBaseline=baseline(a)==baseline(b);

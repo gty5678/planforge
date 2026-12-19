@@ -22,7 +22,7 @@ QDateTime parseTime(QString s){
     return QDateTime::fromString(s+"Z",Qt::ISODateWithMs);
 }
 struct Symbols {
-    QMap<int,QString> tasks,resources,materials;
+    QMap<int,QString> tasks,resources,materials,methods;
 };
 struct Reader {
     Record row;
@@ -102,12 +102,12 @@ struct Reader {
     }
     int id(QString key,QString allowed,bool declare=false){
         auto s=get(key);
-        static const QRegularExpression re("^(EV|[TCESRM])([1-9][0-9]*)$");
+        static const QRegularExpression re("^(XM|EV|[TCESRM])([1-9][0-9]*)$");
         auto match=re.match(s);
         auto p=match.captured(1);
         int n=match.captured(2).toInt();
         if(!n || !allowed.split('|').contains(p))fail("编号或类型错误 "+s,"PFL300");
-        const auto &table=p=="M"?symbols.materials:(p=="T" || p=="EV")?symbols.tasks:symbols.resources;
+        const auto &table=p=="XM"?symbols.methods:p=="M"?symbols.materials:(p=="T" || p=="EV")?symbols.tasks:symbols.resources;
         if(!declare && table.value(n)!=s)fail("引用未定义或类型错误 "+s,"PFL300");
         return n;
     }
@@ -285,6 +285,10 @@ void resource(Reader &r,Resource &v){
 void previous(Reader &r,Activity &a){
     if(r.has("start") || r.has("finish"))a.previousDates=r.span();
     r.optionalId("crew","C",a.previousCrewId);
+    if(r.has("method")){
+        a.previousMethod=r.id("method","XM");
+        require(a.methods.contains(a.previousMethod),"基准方式不属于任务");
+    }
     if(!r.has("intervals"))return;
     auto &parts=a.previousProductiveIntervals.emplace();
     auto list=r.get("intervals");
@@ -352,14 +356,15 @@ void convert(const Document &records,ParseResult &out,Location root){
         }
     };
     pass([&](Reader &r,QString s){
-        if(s!="TASKS" && s!="EVENTS" && s!="RESOURCES" && s!="MATERIALS")return;
-        auto &table=s=="RESOURCES"?names.resources:s=="MATERIALS"?names.materials:names.tasks;
-        int id=r.id("@id",s=="TASKS"?"T":s=="EVENTS"?"EV":s=="MATERIALS"?"M":resourceKinds,true);
+        if(s!="EXECUTION_MODES" && s!="TASKS" && s!="EVENTS" && s!="RESOURCES" && s!="MATERIALS")return;
+        auto &table=s=="EXECUTION_MODES"?names.methods:s=="RESOURCES"?names.resources:s=="MATERIALS"?names.materials:names.tasks;
+        int id=r.id("@id",s=="EXECUTION_MODES"?"XM":s=="TASKS"?"T":s=="EVENTS"?"EV":s=="MATERIALS"?"M":resourceKinds,true);
         if(table.contains(id))r.fail("编号冲突 "+table[id],"PFL200");
         table[id]=r.row.at.entity;
     });
     if(!errors.isEmpty())return;
     pass([&](Reader &r,QString s){
+        if(s=="EXECUTION_MODES" || s=="MODE_REQUIREMENTS" || s=="MODE_SELECTION")return;
         if(s=="PROJECT")project(r,input);
         else if(s=="CALENDAR")calendar(r,m.calendar);
         else if(s=="CALENDAR_EXCEPTIONS"){
@@ -404,6 +409,31 @@ void convert(const Document &records,ParseResult &out,Location root){
         resource.pathSegmentId=edge.id;
     }
     if(m.availableResources)m.availableResources=resources.values();
+    QMap<int,QSet<QString>> methodNames;
+    QMap<int,int> owners;
+    QMap<QPair<int,int>,Location> equipmentAt;
+    QMap<int,Location> methodAt;
+    pass([&](Reader &r,QString s){
+        if(s!="EXECUTION_MODES")return;
+        int id=r.id("@id","XM");
+        auto &a=tasks[r.id("task","T")];
+        require(!summaries.contains(a.id) && (a.type==ActivityType::Construction || a.type==ActivityType::Logistics) &&
+            (a.production.mode==DurationMode::Fixed || a.production.mode==DurationMode::QuantityDriven),"任务不支持施工方式");
+        methodAt[a.id]=r.row.at;owners[id]=a.id;
+        auto name=r.name();
+        require(!methodNames[a.id].contains(name.trimmed()),"方式重名");
+        methodNames[a.id].insert(name.trimmed());
+        auto &v=a.methods[id];v.name=name;
+        if(a.production.mode==DurationMode::Fixed){
+            if(r.has("duration")){v.duration=r.duration(a.calendar==CalendarType::Elapsed);require(*v.duration>0,"方式工期须为正");}
+        }else{
+            if(r.has("productivity")){v.productivity=r.number("productivity");require(*v.productivity>0,"产量须为正");}
+            if(r.has("efficiency")){v.efficiency=r.number("efficiency");require(*v.efficiency>0 && *v.efficiency<=1,"效率无效");}
+        }
+        if(a.needsSharedCrew() && r.has("trade")){v.trade=r.get("trade",{},true);require(!v.trade.trimmed().isEmpty(),"工种为空");}
+        r.finish();
+    });
+    if(!errors.isEmpty())return;
     pass([&](Reader &r,QString s){
         auto leaf=[&](QString key="@id",QString allowed="T"){
             int id=r.id(key,allowed);
@@ -420,6 +450,23 @@ void convert(const Document &records,ParseResult &out,Location root){
             const QStringList sources{"manual","process_template","work_template","workface_flow","route_template"};
             d.category=categories[r.choice("category",categories,0)];d.sourceType=sources[r.choice("source",sources,0)];
             m.dependencies.append(d);
+        }else if(s=="MODE_REQUIREMENTS"){
+            int id=r.id("@id","XM");
+            auto v=resources.value(r.id("@resource","E"));
+            require(v.type==ResourceType::Equipment,"仅支持设备");
+            used.insert(v.id);unique(r,resourceId(v));
+            equipmentAt[{id,v.id}]=r.here;
+            v.demand=r.number("demand",1);require(v.demand>0,"需求须为正");
+            v.occupancy=OccupancyMode(r.choice("occupancy",{"full","productive"},0));
+            tasks[owners[id]].methods[id].requirements.append(v.requirement());
+        }else if(s=="MODE_SELECTION"){
+            unique(r);auto &a=tasks[leaf()];
+            require(!a.methods.isEmpty(),"任务没有施工方式");
+            a.selection.policy=ModePolicy(r.choice("policy",{"auto","prefer","locked"}));
+            if(a.selection.policy!=ModePolicy::Auto){
+                a.selection.method=r.id("method","XM");
+                require(a.methods.contains(a.selection.method),"方式不属于任务");
+            }
         }else if(s=="REQUIREMENTS"){
             // Split work keeps shared bindings on the parent for editing. Only leaves consume capacity.
             auto &a=tasks[r.id("@id","T")];auto v=resources.value(r.id("@resource",resourceKinds));
@@ -432,6 +479,10 @@ void convert(const Document &records,ParseResult &out,Location root){
             if(m.availableResources)a.requirements.append(v.requirement());else a.resources.append(v);
         }else if(s=="ACTUALS"){
             unique(r);auto &a=tasks[leaf()];actualAt[a.id]=r.row.at;actual(r,a.execution);
+            if(r.has("actual_method")){
+                a.actualMethod=r.id("actual_method","XM");
+                require(a.methods.contains(a.actualMethod) && a.execution.actualStart.isValid(),"实际方式无效");
+            }
         }else if(s=="ACTUAL_WORK" || s=="ACTUAL_OCCUPANCY"){
             auto &a=tasks[leaf()];auto &x=a.execution;
             int id=s=="ACTUAL_WORK"?0:r.id("@resource",resourceKinds);
@@ -492,6 +543,18 @@ void convert(const Document &records,ParseResult &out,Location root){
         try{
             if(summaries.contains(a.id))require(a.production.mode==DurationMode::Fixed,"汇总不能设置生产率");
             else if(a.type!=ActivityType::Milestone)require(a.durationMinutes>0,"末级活动工期须为正");
+            for(auto [method,v]:a.methods.asKeyValueRange()){
+                std::sort(v.requirements.begin(),v.requirements.end(),[](auto &x,auto &y){return x.resourceId<y.resourceId;});
+                for(const auto &q:v.requirements){
+                    auto same=[&](auto &resource){return resource.resourceId==q.resourceId;};
+                    if(std::any_of(a.requirements.cbegin(),a.requirements.cend(),same) ||
+                       std::any_of(a.resources.cbegin(),a.resources.cend(),[&](auto &resource){return resource.id==q.resourceId;}))
+                        errors.append({equipmentAt[{method,q.resourceId}],"PFL500","专属设备与共同需求重复"});
+                }
+            }
+            if(a.methods.size()==1)errors.append({methodAt[a.id],"PFL500","施工方式至少两项"});
+            if(!a.methods.isEmpty() && a.execution.actualStart.isValid())
+                require(a.actualMethod && (a.selection.policy!=ModePolicy::Locked || a.selection.method==a.actualMethod),"actual_method 缺失或与锁定冲突");
             a.execution.validate(boundary);forecastMinutes(a);
             std::sort(a.requirements.begin(),a.requirements.end(),[](auto &x,auto &y){return x.resourceId<y.resourceId;});
             std::sort(a.resources.begin(),a.resources.end(),[](auto &x,auto &y){return x.id<y.id;});
@@ -500,6 +563,7 @@ void convert(const Document &records,ParseResult &out,Location root){
         }
     }
     if(!errors.isEmpty())return;
+    if(!names.methods.isEmpty() && !m.availableResources)m.availableResources=resources.values();
     m.tasks=tasks.values();
     try{compileCatalog(input,locations);}
     catch(Diagnostic d){if(d.at.file.isEmpty())d.at.file=root.file;errors.append(d);return;}

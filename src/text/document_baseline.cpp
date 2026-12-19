@@ -26,6 +26,7 @@ QVector<Diagnostic> ProjectDocument::approve(const ScheduleResult &result){
     if(result.dates.isEmpty())return fileError(path_,"没有可批准的日期");
     auto baseline=*input_;
     for(auto &a:baseline.model.tasks){
+        a.previousMethod=result.methods.value(a.id);
         a.previousDates.reset();
         a.previousCrewId.reset();
         a.previousProductiveIntervals.reset();
@@ -82,6 +83,7 @@ QVector<Diagnostic> ProjectDocument::importBaseline(const QString &source,const 
         }
         if(!conflict.isEmpty()){preview<<"跳过（"+conflict+"） "+id;continue;}
         ++count;
+        a.previousMethod=a.methods.contains(result.methods.value(a.id))?result.methods.value(a.id):0;
         a.previousDates=span;
         a.previousCrewId.reset();
         a.previousProductiveIntervals.reset();
