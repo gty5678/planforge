@@ -47,7 +47,7 @@ if(PLANFORGE_BUILD_GUI)
   add_library(planforge_charts src/charts/chart_data.cpp src/charts/chart_view.cpp src/charts/gantt_widget.cpp src/charts/network_widget.cpp src/charts/png_export.cpp)
   target_include_directories(planforge_charts PUBLIC src)
   target_link_libraries(planforge_charts PUBLIC planforge_model Qt6::Widgets PRIVATE ${PLANFORGE_ZLIB_TARGET})
-  add_library(planforge_task_form src/ui/task_dialog.cpp src/ui/task_dialog.h src/ui/navigation_target.h src/ui/appearance.cpp src/ui/task_tree.cpp src/ui/icons.cpp src/ui/editing_depth.cpp)
+  add_library(planforge_task_form src/ui/task_dialog.cpp src/ui/task_dialog.h src/ui/navigation_target.h src/ui/appearance.cpp src/ui/task_tree.cpp src/ui/icons.cpp src/ui/editing_depth.cpp src/ui/disclosure_rules.cpp src/ui/disclosure_rules.h)
   qt_add_resources(planforge_task_form planforge_assets PREFIX "/planforge" BASE assets FILES assets/planforge_icon.png)
   target_link_libraries(planforge_task_form PUBLIC planforge_model planforge_document Qt6::Widgets)
   add_library(planforge_pfl_ui

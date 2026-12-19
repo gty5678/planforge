@@ -38,6 +38,7 @@ private:
     int valueAt(const QPoint &pos) const;
     void beginGesture(int value);
     void updateHover(int value,const QPoint &globalPos);
+    QString tooltipTextFor(int value) const;
     int applied_ = 1;
     int preview_ = -1;
     int hoverValue_ = -1;

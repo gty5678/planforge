@@ -466,10 +466,18 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
                 const bool siteWorkspace=key=="SITE" || key=="PATH_NODES" || key=="ROUTES" || key=="ROUTE_STEPS" ||
                     key=="SPACE_STATE" || key=="SPACE_CONDITIONS" || key=="SPACE_EFFECTS";
                 QString target;
+                BusinessContext context;
+                context.features=editingDepth.features();
                 if(key=="PROCESSES" || key=="PROCESS_LINKS" || key=="WORK_STEPS" || key=="STEP_LINKS" || siteWorkspace){
                     const bool site=siteWorkspace;
-                    run([&]{target=catalogWorkspace(this,doc,site,[this](int id,bool route){instantiateTemplate(id,route);},showSource,key=="SITE"?QString():key);});
-                }else run([&]{target=manage(this,doc,key,{},0,showSource);});
+                    if(site){
+                        const auto resource=resourceBusinessContext(context.features.value(),{});
+                        context.allowedResourceTypes=resource.allowedResourceTypes;
+                        context.defaultResourceType=resource.defaultResourceType;
+                        context.createResourceType=resource.createResourceType;
+                    }
+                    run([&]{target=catalogWorkspace(this,doc,site,[this](int id,bool route){instantiateTemplate(id,route);},showSource,key=="SITE"?QString():key,context);});
+                }else run([&]{target=manage(this,doc,key,{},0,showSource,{},context);});
                 if(!target.isEmpty() && resolveDraft(true)){
                     NavigationTarget nav;nav.kind=target.startsWith("EV")?"event":"task";nav.id=target;
                     navigateTo(nav);
@@ -480,7 +488,12 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
         }
     };
     group(settings,{{"工种管理","TRADES"}});
-    auto *overviewAction=legacyBusiness->addAction("全部排程约束",this,[this,run]{run([this]{overview(this,doc);});});
+    auto *overviewAction=legacyBusiness->addAction("全部排程约束",this,[this,run]{
+        run([this]{
+            BusinessContext context;context.features=editingDepth.features();
+            overview(this,doc,context);
+        });
+    });
     overviewAction->setObjectName("CONSTRAINTS_OVERVIEW");
     recordActions.insert("CONSTRAINTS_OVERVIEW",overviewAction);
     group(legacyCatalog,{{"工序库","PROCESSES"},{"工序衔接","PROCESS_LINKS"},{"模板步骤","WORK_STEPS"},{"步骤关系","STEP_LINKS"},

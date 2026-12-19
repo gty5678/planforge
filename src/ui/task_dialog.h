@@ -115,7 +115,20 @@ private:
     QList<QWidget *> productionRows_;
     QList<QWidget *> durationOnlyRows_;
     QWidget *durationPanel_=nullptr;
-    int previousCalendar_=-1;
+    QString previousCalendarToken_;
+    QString priorPolicyToken_;
+    QString modeSelection_;
+    QString crewPolicySelection_;
+    int periodMultiplier_=1;
+    bool rebuildingMode_=false;
+    QLabel *typeSummary_=nullptr,*modeSummary_=nullptr,*modeDetails_=nullptr;
+    QWidget *modeSummaryPanel_=nullptr;
+    QPushButton *modeDetailsButton_=nullptr;
+    QLabel *requirementHint_=nullptr;
+    void rebuildProductionModeModel();
+    void rebuildCrewPolicyModel(const QString &select = QString());
+    void rebuildDurationUnitModel();
+    void rebuildTaskTypeVisibility();
     bool lastQuantityMode_=false;
     bool productionApplyFailed_=false;
     int savedDurationMinutes_=0;
@@ -133,7 +146,6 @@ private:
     QPushButton *spaceLink_=nullptr,*materialLink_=nullptr,*actualLink_=nullptr;
     void refreshSummaries();
     QLabel *quantityHint_=nullptr;
-    int priorPolicy_=-1;
     bool policyChosen_=false;
     QDateTimeEdit *earliest_;
     QDateTimeEdit *eventTime_;
@@ -159,6 +171,7 @@ private:
     void rebuildRequirementTable();
     bool validReleaseEvent(const QString &key) const;
     QStringList releaseEventKeys() const;
+    void refreshRequirementEventOptions();
     void syncRequirementColumns();
     bool locateRequirementRow(const QString &resourceKey,int column,const QString &fieldHint={});
     void captureRequirementFocus();

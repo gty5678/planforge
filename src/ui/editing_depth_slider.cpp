@@ -1,6 +1,7 @@
 #include "editing_depth_slider.h"
 #include "editing_depth.h"
 #include <QFocusEvent>
+#include <QHelpEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -146,6 +147,11 @@ void EditingDepthSlider::mouseMoveEvent(QMouseEvent *event){
     }
     event->accept();
 }
+QString EditingDepthSlider::tooltipTextFor(int value) const{
+    const auto &preset=editingDepthPreset(static_cast<EditingDepth>(std::clamp(value,minimum(),maximum())));
+    return QString("%1\n用途：%2\n新增：%3")
+        .arg(editingDepthDisplayName(preset.depth),preset.summary,preset.additions.join("、"));
+}
 void EditingDepthSlider::updateHover(int value,const QPoint &globalPos){
     value=std::clamp(value,minimum(),maximum());
     if(value!=hoverValue_){
@@ -154,9 +160,7 @@ void EditingDepthSlider::updateHover(int value,const QPoint &globalPos){
         update();
     }
     if(hoverValue_>=0){
-        const auto &preset=editingDepthPreset(static_cast<EditingDepth>(hoverValue_));
-        const QString text=QString("%1\n用途：%2\n新增：%3")
-            .arg(editingDepthDisplayName(preset.depth),preset.summary,preset.additions.join("、"));
+        const QString text=tooltipTextFor(hoverValue_);
         QToolTip::showText(globalPos,text,this);
         setAccessibleDescription(text);
     }
@@ -238,6 +242,24 @@ void EditingDepthSlider::focusOutEvent(QFocusEvent *event){
     QSlider::focusOutEvent(event);
 }
 bool EditingDepthSlider::event(QEvent *event){
+    if(event->type() == QEvent::ToolTip){
+        // Qt delivers a delayed ToolTip request after the cursor rests on the
+        // widget. Answer it with the same per-tick text as immediate hover;
+        // letting QWidget show the static toolTip() property would replace the
+        // tick hint after every pause and alternate between two tooltips.
+        auto *help = static_cast<QHelpEvent *>(event);
+        const int value = valueAt(help->pos());
+        if(!gesture_ && value != hoverValue_){
+            hoverValue_ = value;
+            emit hovered(value);
+            update();
+        }
+        const QString text = tooltipTextFor(value);
+        QToolTip::showText(help->globalPos(), text, this);
+        setAccessibleDescription(text);
+        help->accept();
+        return true;
+    }
     if(event->type() == QEvent::WindowDeactivate || event->type() == QEvent::Hide || event->type() == QEvent::UngrabMouse){
         if(gesture_) cancelGesture();
     }

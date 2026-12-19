@@ -62,9 +62,11 @@ public:
     SectionView(QWidget *host,text::ProjectDocument &doc,const QString &section,
                 const QStringList &headers,std::function<QStringList(const text::Record &,const text::ProjectDocument &)> cells,
                 std::function<void()> changed,std::function<void(const text::Record &)> locateSource,
-                std::function<std::function<bool(const text::Record &)>()> filterFactory={})
+                std::function<std::function<bool(const text::Record &)>()> filterFactory={},
+                std::function<Features()> featuresProvider={})
         :QWidget(host),doc_(doc),section_(section),headers_(headers),cells_(std::move(cells)),
-         changed_(std::move(changed)),locateSource_(std::move(locateSource)),filterFactory_(std::move(filterFactory)){
+         changed_(std::move(changed)),locateSource_(std::move(locateSource)),filterFactory_(std::move(filterFactory)),
+         featuresProvider_(std::move(featuresProvider)){
         setObjectName("sectionView_"+section);
         auto *layout=new QVBoxLayout(this);
         layout->setContentsMargins(0,0,0,0);
@@ -78,20 +80,22 @@ public:
             return b;
         };
         add_=button("新增",[this]{
-            if(!doc_.snapshot())return;
-            editBusiness(this,doc_,section_,std::nullopt);
+            if(!doc_.snapshot() || !moduleWritable())return;
+            editBusiness(this,doc_,section_,std::nullopt,nullptr,{},false,false,false,contextFor());
             notifyChanged();
         });
         add_->setObjectName("sectionAdd");
         edit_=button("编辑",[this]{
+            if(!moduleWritable())return;
             auto *r=currentRecord();
             if(!r)return;
-            editBusiness(this,doc_,section_,*r);
+            editBusiness(this,doc_,section_,*r,nullptr,{},false,false,false,contextFor());
             notifyChanged();
         });
         edit_->setObjectName("sectionEdit");
         manage_=button("管理与删除…",[this]{
-            QString target=manage(this,doc_,section_,{},0,locateSource_);
+            if(!moduleWritable())return;
+            QString target=manage(this,doc_,section_,{},0,locateSource_,{},contextFor());
             if(!target.isEmpty() && section_=="MATERIALS")return;
             notifyChanged();
         });
@@ -109,7 +113,10 @@ public:
         tree_->setHeaderLabels(headers);
         layout->addWidget(tree_,1);
         connect(tree_,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *,int){if(edit_)edit_->click();});
-        connect(tree_,&QTreeWidget::currentItemChanged,this,[this]{if(edit_)edit_->setEnabled(tree_->currentItem()!=nullptr);if(locate_)locate_->setEnabled(tree_->currentItem()!=nullptr);});
+        connect(tree_,&QTreeWidget::currentItemChanged,this,[this]{
+            if(edit_)edit_->setEnabled(moduleWritable() && tree_->currentItem()!=nullptr);
+            if(locate_)locate_->setEnabled(tree_->currentItem()!=nullptr);
+        });
         refresh();
     }
     QTreeWidget *tree() const{return tree_;}
@@ -130,6 +137,27 @@ public:
         int line=item->data(0,Qt::UserRole+1).toInt();
         for(const auto &r:entries_)if(r.at.line==line)return &r;
         return nullptr;
+    }
+    bool moduleWritable() const{
+        if(!featuresProvider_)return true;
+        const Features features=featuresProvider_();
+        if(!sectionOption(section_,features).visible())return false;
+        if(section_=="RESOURCES")
+            return !resourceBusinessContext(features,{}).allowedResourceTypes.isEmpty();
+        return true;
+    }
+    BusinessContext contextFor() const{
+        BusinessContext context;
+        if(!featuresProvider_)return context;
+        const Features features=featuresProvider_();
+        context.features=features;
+        if(section_=="RESOURCES"){
+            const auto resource=resourceBusinessContext(features,{});
+            context.allowedResourceTypes=resource.allowedResourceTypes;
+            context.defaultResourceType=resource.defaultResourceType;
+            context.createResourceType=resource.createResourceType;
+        }
+        return context;
     }
     QString currentKey() const{auto *r=currentRecord();return r?recordKey(*r):QString();}
     bool selectRecord(const QString &id,QString *reason=nullptr){
@@ -165,7 +193,10 @@ public:
         if(tree_->currentItem())tree_->scrollToItem(tree_->currentItem());
         tree_->verticalScrollBar()->setValue(scroll);
         if(tree_->topLevelItemCount() && !tree_->currentItem())tree_->setCurrentItem(tree_->topLevelItem(0));
-        if(edit_)edit_->setEnabled(tree_->currentItem()!=nullptr);
+        const bool writable=moduleWritable();
+        if(add_)add_->setEnabled(writable);
+        if(edit_)edit_->setEnabled(writable && tree_->currentItem()!=nullptr);
+        if(manage_)manage_->setEnabled(writable);
         if(locate_)locate_->setEnabled(tree_->currentItem()!=nullptr);
         shownRevision_=doc_.revision();
     }
@@ -182,6 +213,7 @@ private:
     std::function<void()> changed_;
     std::function<void(const text::Record &)> locateSource_;
     std::function<std::function<bool(const text::Record &)>()> filterFactory_;
+    std::function<Features()> featuresProvider_;
     std::function<bool(const text::Record &)> filter_;
     QTreeWidget *tree_=nullptr;
     QPushButton *add_=nullptr,*edit_=nullptr,*manage_=nullptr,*locate_=nullptr;
@@ -310,7 +342,7 @@ QWidget *PflWindow::buildResourcesWorkspace(){
             source->sync();
             if(source->locateRecord(r))navigate("source","editor");
             else statusBar()->showMessage("无法唯一定位源码",5000);
-        });
+        },{},[this]{return editingDepthAppliedFeatures();});
     materials->extraButton("材料需求…",[this](const SectionView *){
         if(auto *action=recordActions.value("MATERIAL_DEMANDS"))action->trigger();
     });
@@ -357,7 +389,8 @@ QWidget *PflWindow::buildCatalogWorkspace(){
     auto changed=[this]{refresh();};
     auto makeSection=[&](const QString &title,const QString &section,const QStringList &headers,
                          std::function<QStringList(const text::Record &,const text::ProjectDocument &)> cells){
-        auto *view=new SectionView(page,doc,section,headers,std::move(cells),changed,locateSource);
+        auto *view=new SectionView(page,doc,section,headers,std::move(cells),changed,locateSource,{},
+            [this]{return editingDepthAppliedFeatures();});
         catalogTabs->addTab(view,title);
         return view;
     };
@@ -420,7 +453,8 @@ QWidget *PflWindow::buildCatalogWorkspace(){
     connect(catalogInstanceView,&QTreeWidget::itemDoubleClicked,locateInstance,&QPushButton::click);
     connect(openFull,&QPushButton::clicked,this,[this]{
         auto showSource=[this](text::Record r){source->sync();if(source->locateRecord(r))navigate("source","editor");};
-        catalogWorkspace(this,doc,false,[this](int id,bool route){instantiateTemplate(id,route);},showSource);
+        BusinessContext context;context.features=editingDepth.features();
+        catalogWorkspace(this,doc,false,[this](int id,bool route){instantiateTemplate(id,route);},showSource,{},context);
     });
     connect(generate,&QPushButton::clicked,this,[this]{
         if(auto *a=findChild<QAction *>("generateFromTemplate"))a->trigger();
@@ -486,7 +520,8 @@ QWidget *PflWindow::buildSpaceWorkspace(){
             return std::function<bool(const text::Record &)>(
                 [filter,ids](const text::Record &r){return filter(r,ids);});
         };
-        auto *view=new SectionView(page,doc,section,headers,std::move(cells),changed,locateSource,std::move(filterFactory));
+        auto *view=new SectionView(page,doc,section,headers,std::move(cells),changed,locateSource,std::move(filterFactory),
+            [this]{return editingDepthAppliedFeatures();});
         spaceTabs->addTab(view,title);
         return view;
     };
@@ -508,7 +543,9 @@ QWidget *PflWindow::buildSpaceWorkspace(){
     });
     resources->extraButton("空间状态…",[this](const SectionView *v){
         auto *r=v->currentRecord();if(!r)return;
-        auto rev=doc.revision();manage(this,doc,"SPACE_STATE",{},0,{},recordKey(*r));
+        auto rev=doc.revision();
+        BusinessContext context;context.features=editingDepth.features();
+        manage(this,doc,"SPACE_STATE",{},0,{},recordKey(*r),context);
         if(doc.revision()!=rev)refresh();
     });
     resources->extraButton("关联任务…",[this](const SectionView *v){
@@ -541,7 +578,8 @@ QWidget *PflWindow::buildSpaceWorkspace(){
     spaceEffectView->setObjectName("spaceEffectView");
     connect(openFull,&QPushButton::clicked,this,[this]{
         auto showSource=[this](text::Record r){source->sync();if(source->locateRecord(r))navigate("source","editor");};
-        catalogWorkspace(this,doc,true,[this](int id,bool route){instantiateTemplate(id,route);},showSource);
+        BusinessContext context;context.features=editingDepth.features();
+        catalogWorkspace(this,doc,true,[this](int id,bool route){instantiateTemplate(id,route);},showSource,{},context);
     });
     const auto &subNames=spaceSubpages;
     for(int i=0;i<subNames.size();++i){
@@ -644,7 +682,8 @@ QWidget *PflWindow::buildSiteWorkspace(){
         if(!item)return;
         int line=item->data(0,Qt::UserRole+1).toInt();
         for(const auto &r:doc.records())if(r.at.section=="SPACE_STATE" && r.at.line==line){
-            editBusiness(this,doc,"SPACE_STATE",r);refresh();return;
+            BusinessContext context;context.features=editingDepth.features();
+            editBusiness(this,doc,"SPACE_STATE",r,nullptr,{},false,false,false,context);refresh();return;
         }
     });
     siteTabs->addTab(siteSpatialPage,"空间状态");
