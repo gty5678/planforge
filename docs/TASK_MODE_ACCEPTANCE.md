@@ -2,6 +2,17 @@
 
 2026-12-19 · Windows x64 · MSVC 19.44 · Qt 6.12.0 · Release
 
+## 二次收尾验收（P1-01 / P1-02）
+
+本轮在 `main@98b8b202b7c68f196b8e1af5bb1f90b252c820ff` 上实施，代码与回归测试提交为 `2dcc0e52b7917018bdc326db039eeb82126408c5`。仅在 macOS arm64（Qt 6.12.0 Release，offscreen）本机验证；Windows 与 Linux 本轮未运行，标为「未验证」。未推送、未触发远端 CI。工作区中 `README.md`、`examples/README.md` 与 `examples/levels/` 为并行产生的无关改动，未纳入本次提交。
+
+| 项目 | 验证命令与结果 |
+|---|---|
+| P1-01 / A12 | `methodConversionShortDuration` 在真实任务窗口确认转换并保存 1、2、4 分钟：取消转换及转换后取消表单均保持文档、磁盘字节、修订与撤销深度不变；确认后单次提交，关闭重开保留对应分钟数，`EXECUTION_MODES`/`MODE_REQUIREMENTS`/`MODE_SELECTION` 已移除，E3/E4 各物化一次，撤销与重做逐字节一致。真实 CLI 对同一文件转换前后 `forecast.remaining_minutes` 为 1/2/4，且 `occupancy` 完全一致。转换后手动改为 3 分钟仍按普通表单 5 分钟下限拒绝；新建普通任务 0 与 1 分钟均被 5 分钟下限拒绝。 |
+| P1-02 / A11 | `methodQuantityImpact` 在自定义仅「班组」、关闭「施工方式」配置下保存 80→160 m²：预览列出 XM1/XM2、工程量 80→160、有效工时估算 480→960 与 240→480，并注明不含设备、冲突与日历等待且不等同排程完工时间。显式产率覆盖与继承产率两种输入均通过。真实 CLI 锁定 XM1/XM2 的 `effective_minutes` 转换前为 480/240、保存后为 960/480。取消后文档、磁盘字节、修订与撤销深度不变且草稿可继续编辑；确认保存重开保留方式 ID、参数、资源与自定义档位，撤销逐字节还原。仅改单位 m²→m³ 时只展示 `单位 m2 → m3`，不换算输入工程量 80；仅改名不弹新增提示。 |
+| 定向回归 | `pfl_ui_tests` 定向运行 `methodOldCli`、`methodCli`、`methodInheritance`、`methodMaterialization`、`methodTransaction`、`methodDepth`、`methodConversionShortDuration`、`methodQuantityImpact`、`editingDepthCustomModulesAndColumnIsolation` 全部通过。Qt 6.12/macOS 的 `QMessageBox::windowTitle()` 恒为空，因此 `methodInheritance` 仅在 macOS 接受空标题，其余平台保留原标题断言。 |
+| 全量 CTest | `ninja -C build/gui-p21 -j 8` 后执行 `ctest --test-dir build/gui-p21 --output-on-failure --no-tests=error -j 3`：10/10 通过，其中 `pfl_ui_tests` 58.50 秒。`git diff --check` 通过。 |
+
 ## 合并后增量验收
 
 本轮在合并提交 `021aa6c` 上修复 F01–F05。任务书基准为 `e27ec009`，合并的两个父提交依次为 `1821ca9` 与 `3ed401c`。下方原报告只记录早期实现。合并版的 A9、A11、A12 原来覆盖不全，以下补测以代码提交 `6c0fed99bc1066a7d875c6440bf01fc4100d3f88` 为准。
