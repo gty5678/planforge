@@ -1,0 +1,28 @@
+# L2.2 时间计划：例外日期、时间窗口与特殊任务。
+# 12-08 停水停工，12-12 周六补班；T2 最早只能从补班日 08:00 开始。
+# T3 是连续 24 小时的自然时间物理等待，T4 是 1 小时验收任务。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L2.2 例外日期、时间窗口与特殊任务"
+start=2026-12-07T08:00
+
+[CALENDAR]
+workdays=Mon,Tue,Wed,Thu,Fri
+sessions=08:00-12:00,13:00-17:00
+
+[CALENDAR_EXCEPTIONS]
+2026-12-08 working=false name="停水停工"
+2026-12-12 working=true name="周六补班"
+
+[TASKS]
+T1 name="一层安装" duration=2wd crew_required=false
+T2 name="周六补班施工" duration=1wd crew_required=false earliest=2026-12-12T08:00
+T3 name="混凝土养护" type=wait mode=physical duration=24h calendar=elapsed
+T4 name="养护后检查" type=inspection duration=1h
+
+[DEPENDENCIES]
+T1 -> T2
+T2 -> T3
+T3 -> T4

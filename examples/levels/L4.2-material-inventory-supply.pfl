@@ -1,0 +1,26 @@
+# L4.2 现场计划：材料库存与供应。
+# 期初库存 6 t 恰好满足 T1；T2 需要 8 t，只能等待 EV3 预计到货的 8 t。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L4.2 材料库存与供应"
+start=2026-12-07T08:00
+objective=earliest
+
+[TASKS]
+T1 name="一层钢筋绑扎" duration=4h crew_required=false
+T2 name="二层钢筋绑扎" duration=4h crew_required=false
+
+[EVENTS]
+EV3 name="第二批钢筋到场" status=planned time=2026-12-08T08:00
+
+[MATERIALS]
+M1 name="钢筋" unit=t opening=6 opening_at=2026-12-07T08:00
+
+[DELIVERIES]
+M1 quantity=8 unit=t source=EV3 status=expected
+
+[MATERIAL_DEMANDS]
+T1 M1 quantity=6 unit=t
+T2 M1 quantity=8 unit=t

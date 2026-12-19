@@ -1,0 +1,38 @@
+# L5.3 动态计划：历史占用、基线比较与软稳定偏好。
+# T1 实际占用汽车吊 12-07 08:00-12:00，并保留实际占用记录；
+# PREVIOUS_PLAN 记录旧计划日期与班组供比较和稳定性偏好，不锁定未来。
+# objective=stable 时 T2 优先沿用旧基准的吊装三班 C3，而不是排在前面的吊装二班 C2。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L5.3 历史占用、基线比较与稳定偏好"
+start=2026-12-07T08:00
+data_date=2026-12-08
+required_finish=2026-12-11
+objective=stable
+resource_leveling=delay
+
+[RESOURCES]
+E1 type=equipment name="汽车吊" capacity=1
+C2 type=crew name="吊装二班" skills=吊装 capacity=1
+C3 type=crew name="吊装三班" skills=吊装 capacity=1
+
+[TASKS]
+T1 name="东区设备吊装" duration=4h trade=吊装 crew_required=true
+T2 name="西区设备吊装" duration=4h trade=吊装 crew_required=true
+
+[REQUIREMENTS]
+T1 E1 demand=1 occupancy=productive
+T2 E1 demand=1 occupancy=productive
+
+[ACTUALS]
+T1 status=completed start=2026-12-07T08:00 finish=2026-12-07T12:00
+T2 status=not_started
+
+[ACTUAL_OCCUPANCY]
+T1 E1 start=2026-12-07T08:00 finish=2026-12-07T12:00 demand=1
+
+[PREVIOUS_PLAN]
+T1 start=2026-12-07T13:00 finish=2026-12-07T17:00
+T2 start=2026-12-08T13:00 finish=2026-12-08T17:00 crew=C3 intervals=2026-12-08T13:00/2026-12-08T17:00

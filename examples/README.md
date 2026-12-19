@@ -43,3 +43,7 @@
 ## 07 施工方式
 
 运行 `planforge-cli solve examples/07-task-modes.pfl --json`。T1 选 XM2，用车运输 6 小时，T2 可以同时使用吊机，当日 17:00 完工。将选择行改成 `T1 policy=locked method=XM1`，T1 自身缩短至 2 小时，两任务合计使用吊机 10 小时，工程次工作日 10:00 完工。详见 [语言规范](../docs/LANGUAGE_SPEC.md)。
+
+## L0–L5 子档代表性案例
+
+[子档案例目录](levels/README.md)按产品认知表提供 L0.1、L0.2、L1.1、L1.2、L2.1、L2.2、L3.1、L3.2、L3.3、L3.4、L4.1、L4.2、L4.3、L5.1、L5.2、L5.3 共 16 个独立案例。每个文件只聚焦该子档新增能力，均通过 `validate` 且 `solve` 为 `feasible`，目录内附逐项求解观察点与批量核对命令。

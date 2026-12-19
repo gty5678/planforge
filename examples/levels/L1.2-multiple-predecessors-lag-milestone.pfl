@@ -1,0 +1,22 @@
+# L1.2 逻辑计划：多前置、FS 间隔与派生里程碑。
+# T2 于 17:00 完成后，EV4 在次一工作时刻 12-08 08:00 自动实现；
+# 开始浇筑前再隔 1 个自然日，T3 于 12-09 08:00 开始。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L1.2 多前置、间隔与里程碑"
+start=2026-12-07T08:00
+
+[TASKS]
+T1 name="钢筋验收" type=inspection duration=2h
+T2 name="模板安装" duration=1wd crew_required=false
+T3 name="混凝土浇筑" duration=4h crew_required=false
+
+[EVENTS]
+EV4 name="浇筑条件确认" status=derived
+
+[DEPENDENCIES]
+T1 -> EV4 category=inspection
+T2 -> EV4 category=inspection
+EV4 -> T3 lag_days=1 calendar=calendar_day category=process

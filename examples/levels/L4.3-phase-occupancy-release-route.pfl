@@ -1,0 +1,58 @@
+# L4.3 现场计划：阶段占用、释放事件与运输路径。
+# 运输路线由入口经堆场到首层作业面，生成两段物流子任务及通行需求。
+# 塔吊只占用 T4 开始的 20 分钟、T5 结束前的 20 分钟，并对 T6 保留到 EV8 释放；
+# T6 实际浇筑 2 小时，塔吊持续占用到 13:00，之后 T7 才能开始验收。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L4.3 阶段占用、释放与运输路径"
+start=2026-12-07T08:00
+objective=earliest
+resource_leveling=delay
+
+[RESOURCES]
+R4 type=access name="进场道路" capacity=1
+R5 type=access name="楼层通道" capacity=1
+E1 type=equipment name="塔吊" capacity=1
+
+[PATH_NODES]
+1 name="工地入口" type=entrance
+2 name="材料堆场" type=loading
+3 name="首层作业面" type=workface
+
+[PATH_SEGMENTS]
+1 name="入口至堆场" from=1 to=2 resource=R4 travel_minutes=10
+2 name="堆场至首层" from=2 to=3 resource=R5 travel_minutes=15
+
+[ROUTES]
+1 name="首层进场路线"
+
+[ROUTE_STEPS]
+1 route=1 segment=1 duration_minutes=10 demand=1 sort_order=1
+2 route=1 segment=2 duration_minutes=15 demand=1 sort_order=2
+
+[TASKS]
+T1 name="首层构件运输" route=1 duration=25min crew_required=false
+T2 parent=T1 name="入口至堆场" type=logistics route=1 duration=10min crew_required=false sort_order=1
+T3 parent=T1 name="堆场至首层" type=logistics route=1 duration=15min crew_required=false sort_order=2
+T4 name="钢筋吊装" duration=1h crew_required=false
+T5 name="模板吊装" duration=1h crew_required=false
+T6 name="混凝土浇筑" duration=2h crew_required=false
+T7 name="拆模验收" type=inspection duration=1h
+
+[EVENTS]
+EV8 name="拆模条件确认" status=planned time=2026-12-07T13:00
+
+[DEPENDENCIES]
+T2 -> T3 category=logistics source=route_template
+T4 -> T5 source=manual
+T5 -> T6 source=manual
+EV8 -> T7 category=inspection
+
+[REQUIREMENTS]
+T2 R4 demand=1 occupancy=full
+T3 R5 demand=1 occupancy=full
+T4 E1 demand=1 occupancy=start phase_minutes=20
+T5 E1 demand=1 occupancy=finish phase_minutes=20
+T6 E1 demand=1 occupancy=until_release release=EV8

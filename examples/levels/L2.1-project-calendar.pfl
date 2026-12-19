@@ -1,0 +1,19 @@
+# L2.1 时间计划：项目日历按每天工作，工作时段为 07:30-11:30 与 13:00-17:00。
+# 工程从周五早上开始，T1 跨越到周六上午，T2 随后在周六完成。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L2.1 项目日历与工作时间"
+start=2026-12-11T07:30
+
+[CALENDAR]
+workdays=Mon,Tue,Wed,Thu,Fri,Sat,Sun
+sessions=07:30-11:30,13:00-17:00
+
+[TASKS]
+T1 name="基础施工" duration=10h crew_required=false
+T2 name="基础验收" type=inspection duration=4h
+
+[DEPENDENCIES]
+T1 -> T2 source=manual

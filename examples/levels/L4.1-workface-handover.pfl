@@ -1,0 +1,37 @@
+# L4.1 现场计划：作业面状态与移交条件。
+# 机房作业面在工程起点尚未移交；EV4 于 12-08 08:00 移交后，
+# T2 才能满足空间前提并占满该作业面施工。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L4.1 作业面状态与移交条件"
+start=2026-12-07T08:00
+objective=earliest
+
+[RESOURCES]
+S1 type=workface name="设备机房作业面" capacity=1
+
+[TASKS]
+T1 name="预留预埋" duration=4h crew_required=false
+T2 name="设备安装" duration=4h crew_required=false
+T3 name="安装验收" type=inspection duration=1h
+
+[EVENTS]
+EV4 name="机房作业面移交" status=planned time=2026-12-08T08:00
+
+[DEPENDENCIES]
+T1 -> T2 source=manual
+T2 -> T3 category=inspection
+
+[REQUIREMENTS]
+T2 S1 demand=1 occupancy=full
+
+[SPACE_STATE]
+S1 handed_over=false at=2026-12-07T08:00
+
+[SPACE_EFFECTS]
+EV4 S1 handed_over=true
+
+[SPACE_CONDITIONS]
+T2 S1 handed_over=true

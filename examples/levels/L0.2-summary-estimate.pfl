@@ -1,0 +1,13 @@
+# L0.2 基础计划：任务分组、汇总与独立工程量估算。
+# T1 是汇总任务，T2/T3 是两个子项；估算任务无需共享班组即可按产量求工期。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L0.2 汇总与工程量估算"
+start=2026-12-07T08:00
+
+[TASKS]
+T1 name="一层砌筑" duration=1wd crew_required=false
+T2 parent=T1 name="墙体砌筑" mode=estimate quantity=24 unit=m3 productivity=3 efficiency=1 crew_required=false independent_crew=false
+T3 parent=T1 name="内墙抹灰" mode=estimate quantity=120 unit=m2 productivity=15 efficiency=1 crew_required=false independent_crew=false

@@ -1,0 +1,23 @@
+# L3.2 资源计划：资源容量与需求数量。
+# 发电机容量为 2：T1、T2 各需 1 台可并行；T3 同时需要 2 台，只能等它们释放后开始。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L3.2 资源容量与需求数量"
+start=2026-12-07T08:00
+objective=earliest
+resource_leveling=delay
+
+[RESOURCES]
+E1 type=equipment name="柴油发电机" capacity=2
+
+[TASKS]
+T1 name="一层设备调试" duration=4h crew_required=false
+T2 name="二层设备调试" duration=4h crew_required=false
+T3 name="全楼联合调试" duration=4h crew_required=false
+
+[REQUIREMENTS]
+T1 E1 demand=1 occupancy=productive
+T2 E1 demand=1 occupancy=productive
+T3 E1 demand=2 occupancy=productive

@@ -1,0 +1,26 @@
+# L5.2 动态计划：在施任务、剩余工作与动态重排。
+# T1 总量 60 m3，已完成 30 m3，剩余 30 m3 按每小时 1.5 m3 需 20 小时。
+# 数据日期 2026-12-09 起从当前时点推算剩余工作并重排后续 T2。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L5.2 在施任务、剩余工作与动态重排"
+start=2026-12-07T08:00
+data_date=2026-12-09
+objective=earliest
+resource_leveling=delay
+
+[RESOURCES]
+C1 type=crew name="砌筑班" skills=砌筑 capacity=1
+
+[TASKS]
+T1 name="一层砌筑" mode=quantity quantity=60 unit=m3 productivity=1.5 trade=砌筑 crew_required=true
+T2 name="二层砌筑" mode=quantity quantity=30 unit=m3 productivity=1.5 trade=砌筑 crew_required=true
+
+[DEPENDENCIES]
+T1 -> T2 category=process
+
+[ACTUALS]
+T1 status=in_progress start=2026-12-07T08:00 completed=30 crew=C1
+T2 status=not_started

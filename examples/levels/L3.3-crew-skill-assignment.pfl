@@ -1,0 +1,24 @@
+# L3.3 资源计划：班组技能匹配与自动分配。
+# 两个安装任务按工种“安装”自动分配安装一班、安装二班并行；
+# 焊接任务只能匹配具备“焊接”技能的焊接班。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L3.3 班组能力与自动分配"
+start=2026-12-07T08:00
+objective=earliest
+resource_leveling=delay
+
+[RESOURCES]
+C1 type=crew name="安装一班" skills=安装 capacity=1
+C2 type=crew name="安装二班" skills=安装 capacity=1
+C3 type=crew name="焊接班" skills=焊接 capacity=1
+
+[TASKS]
+T1 name="东区管道安装" duration=4h trade=安装 crew_required=true
+T2 name="西区管道安装" duration=4h trade=安装 crew_required=true
+T3 name="管道焊接" duration=2h trade=焊接 crew_required=true
+
+[DEPENDENCIES]
+T1 -> T3 source=manual

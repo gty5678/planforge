@@ -1,0 +1,21 @@
+# L3.1 资源计划：两项吊装任务没有显式前后置，由唯一一台汽车吊互斥。
+# 先安排 T1 上午施工，T2 在午休后继续使用同一设备。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L3.1 单一共享资源互斥"
+start=2026-12-07T08:00
+objective=earliest
+resource_leveling=delay
+
+[RESOURCES]
+E1 type=equipment name="汽车吊" capacity=1
+
+[TASKS]
+T1 name="钢柱吊装" duration=4h crew_required=false
+T2 name="钢梁吊装" duration=4h crew_required=false
+
+[REQUIREMENTS]
+T1 E1 demand=1 occupancy=productive
+T2 E1 demand=1 occupancy=productive

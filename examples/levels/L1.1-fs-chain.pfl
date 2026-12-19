@@ -1,0 +1,17 @@
+# L1.1 逻辑计划：手工完成到开始（FS）关系把三项任务串联。
+# T1 上午完成，T2 午休后继续，T3 顺延到次一工作日。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L1.1 基本 FS 串联"
+start=2026-12-07T08:00
+
+[TASKS]
+T1 name="基层处理" duration=4h crew_required=false
+T2 name="面层施工" duration=4h crew_required=false
+T3 name="质量检查" type=inspection duration=2h
+
+[DEPENDENCIES]
+T1 -> T2 source=manual
+T2 -> T3 source=manual

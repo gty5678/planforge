@@ -1,0 +1,13 @@
+# L0.1 基础计划：只声明任务名称与固定工期，不写逻辑关系或资源。
+# 三个任务都从工程起点 2026-12-07 08:00 开始，按项目默认工作日历并行排程。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L0.1 固定工期任务"
+start=2026-12-07T08:00
+
+[TASKS]
+T1 name="施工准备" duration=2h crew_required=false
+T2 name="土方开挖" duration=1wd crew_required=false
+T3 name="垫层浇筑" duration=4h crew_required=false

@@ -1,0 +1,22 @@
+# L5.1 动态计划：实际开始与实际完成。
+# T1 计划 8 小时，实际 12-07 08:00 开工、15:00 完工，实际起止直接成为完工事实。
+# 数据日期为 12-08，尚未开工的 T2 从基准日 08:00 起按自己的 4 小时工期排程。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L5.1 实际开始与实际完成"
+start=2026-12-07T08:00
+data_date=2026-12-08
+objective=earliest
+
+[TASKS]
+T1 name="基础开挖" duration=8h crew_required=false
+T2 name="垫层浇筑" duration=4h crew_required=false
+
+[DEPENDENCIES]
+T1 -> T2 category=process
+
+[ACTUALS]
+T1 status=completed start=2026-12-07T08:00 finish=2026-12-07T15:00
+T2 status=not_started

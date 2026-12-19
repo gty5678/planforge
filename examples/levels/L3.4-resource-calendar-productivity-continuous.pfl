@@ -1,0 +1,26 @@
+# L3.4 资源计划：资源日历、生产率与连续施工。
+# 混凝土班每日最多工作 6 小时，12-08 因设备检修不可用。
+# T1 共 24 m3、每小时 2 m3：12-07 完成 12 m3，12-09 完成剩余 12 m3。
+# T2 为按自然时间连续 24 小时的养护等待，不受工作日历中断。
+[FORMAT]
+version=1
+
+[PROJECT]
+name="L3.4 资源日历、生产率与连续施工"
+start=2026-12-07T08:00
+objective=earliest
+resource_leveling=delay
+crew_max_daily_hours=6
+
+[RESOURCES]
+C1 type=crew name="混凝土班" skills=混凝土 capacity=1
+
+[RESOURCE_AVAILABILITY]
+C1 2026-12-08 available=false name="设备检修"
+
+[TASKS]
+T1 name="一层混凝土浇筑" mode=quantity quantity=24 unit=m3 productivity=2 trade=混凝土 crew_required=true
+T2 name="混凝土养护" type=wait mode=physical duration=24h calendar=elapsed
+
+[DEPENDENCIES]
+T1 -> T2 source=manual
