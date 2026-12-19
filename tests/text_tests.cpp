@@ -4,6 +4,10 @@
 #include "planforge/text/project_document.h"
 #include <QtTest>
 #include <tuple>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <thread>
+#endif
 using namespace pf;
 using namespace pf::text;
 namespace {
@@ -1520,6 +1524,47 @@ T6 -> T3 lag_days=0 calendar=calendar_day category=process source=manual
         for(const auto &d:supplemented->model.dependencies)QVERIFY(d.predecessor!=newId && d.successor!=newId);
         QCOMPARE(supplemented->model.dependencies.size(),4);
     }
+#ifdef Q_OS_WIN
+    void transientWindowsSharingViolation(){
+        QTemporaryDir dir;
+        auto path=dir.filePath("sharing.pfl");
+        QVERIFY(ProjectDocument::writeNewFile(path,header).empty());
+        ProjectDocument doc;
+        QVERIFY(doc.open(path).empty());
+        QVERIFY(doc.addTask(1,"施工").empty());
+        const auto edited=doc.bytes();
+        // Allow readers, but prevent atomic replacement until the handle closes.
+        auto hold=[&]{
+            return CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()),GENERIC_READ,
+                               FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,0,nullptr);
+        };
+        auto handle=hold();
+        QVERIFY(handle!=INVALID_HANDLE_VALUE);
+        std::thread release([handle]{QThread::msleep(60);CloseHandle(handle);});
+        const auto errors=doc.save();
+        release.join();
+        QVERIFY2(errors.empty(),qPrintable(errors.empty()?QString():errors.first().message));
+        QVERIFY(doc.open(path).empty());
+        QCOMPARE(doc.bytes(),edited);
+        QVERIFY(doc.undoDepth()==0);
+        QVERIFY(doc.addTask(2,"检查").empty());
+        handle=hold();
+        QVERIFY(handle!=INVALID_HANDLE_VALUE);
+        const auto blocked=doc.save();
+        CloseHandle(handle);
+        QVERIFY(!blocked.empty());
+        QVERIFY(doc.dirty());
+        QCOMPARE(doc.savedBytes(),edited);
+        QVERIFY(!doc.changedOnDisk());
+        QFile external(path);
+        QVERIFY(external.open(QIODevice::Append));
+        QCOMPARE(external.write("# external\n"),11);
+        external.close();
+        QVERIFY(!doc.save().empty());
+        QVERIFY(doc.open(path).empty());
+        QCOMPARE(doc.bytes(),edited+"# external\n");
+    }
+#endif
     void partialCannotReplaceBaseline(){
         QTemporaryDir dir;
         auto file=dir.filePath("baseline.pfl");

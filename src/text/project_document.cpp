@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QLockFile>
+#include <QThread>
 #include <QTemporaryFile>
 #include <filesystem>
 
@@ -1320,20 +1321,39 @@ QVector<Diagnostic> ProjectDocument::save(){
     if(!input_)return fileError(path_,"无有效工程");
     QLockFile lock(path_+".lock");
     if(!lock.tryLock())return fileError(path_,"工程正在保存，请稍后重试");
-    QFile existing(path_);
-    if(!existing.open(QIODevice::ReadOnly))return fileError(path_,existing.errorString());
-    const auto disk=existing.read(maxBytes+1);
-    if(existing.error()!=QFile::NoError)return fileError(path_,existing.errorString());
-    if(disk!=saved_)return fileError(path_,"文件已被外部修改，请重新加载");
-    existing.close();
-    if(!dirty())return {};
-    QSaveFile file(path_);
-    file.setDirectWriteFallback(false);
-    if(!file.open(QIODevice::WriteOnly) || file.write(bytes_)!=bytes_.size())
-        return fileError(path_,file.errorString());
-    if(changedOnDisk())return fileError(path_,"写入期间磁盘文件已更改");
-    if(!file.commit())
-        return fileError(path_,file.errorString());
+    // Windows readers can briefly deny replacement. Keep the project lock,
+    // recheck the saved bytes on every attempt and never truncate in place.
+    auto retryAccess=[](int attempt){
+#ifdef Q_OS_WIN
+        if(attempt<6){
+            QThread::msleep(5u<<attempt);
+            return true;
+        }
+#else
+        Q_UNUSED(attempt);
+#endif
+        return false;
+    };
+    for(int attempt=0;;++attempt){
+        QFile existing(path_);
+        if(!existing.open(QIODevice::ReadOnly)){
+            if(retryAccess(attempt))continue;
+            return fileError(path_,"读取工程失败："+existing.errorString());
+        }
+        const auto disk=existing.read(maxBytes+1);
+        if(existing.error()!=QFile::NoError)return fileError(path_,existing.errorString());
+        if(disk!=saved_)return fileError(path_,"文件已被外部修改，请重新加载");
+        existing.close();
+        if(!dirty())return {};
+        QSaveFile file(path_);
+        file.setDirectWriteFallback(false);
+        if(!file.open(QIODevice::WriteOnly) || file.write(bytes_)!=bytes_.size())
+            return fileError(path_,"写入临时文件失败："+file.errorString());
+        if(changedOnDisk())return fileError(path_,"写入期间磁盘文件已更改");
+        if(file.commit())break;
+        if((file.error()!=QFileDevice::RenameError && file.error()!=QFileDevice::PermissionsError) ||
+           !retryAccess(attempt))return fileError(path_,"原子替换失败："+file.errorString());
+    }
     saved_=bytes_;
     return {};
 }
