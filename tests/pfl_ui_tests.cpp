@@ -164,6 +164,15 @@ struct ProgressiveWindow:ProgressiveSettings {
         return true;
     }
     void trigger(QString name){
+        // A synchronous transaction should not open a dialog in these fixtures.
+        // Fail with the actual diagnostic instead of waiting for QtTest's watchdog.
+        std::unique_ptr<ModalSteps> guard;
+        if(name=="保存" || name=="撤销" || name=="重做"){
+            guard=std::make_unique<ModalSteps>(name,[&](QDialog *dialog){
+                auto *box=qobject_cast<QMessageBox *>(dialog);
+                guard->fail("意外对话框 "+dialog->windowTitle()+" "+(box?box->text():dialog->objectName()));
+            });
+        }
         for(auto *action:window.findChildren<QAction *>())if(action->text()==name){action->trigger();return;}
         QFAIL(qPrintable(name));
     }
@@ -747,7 +756,7 @@ T1 E4
                     list->setCurrentIndex(row==1?1:0);
                     choice->accept();
                 }else if(auto *box=qobject_cast<QMessageBox *>(form)){
-                    QCOMPARE(box->windowTitle(),QString("实例预览"));
+                    QCOMPARE(box->text(),row==1?QString("确认创建 往返？"):QString("确认创建 双入口？"));
                     box->button(row<0?QMessageBox::Cancel:QMessageBox::Ok)->click();
                 }else{
                     QCOMPARE(form->windowTitle(),QString("实例参数"));
