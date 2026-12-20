@@ -17,6 +17,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <cstdio>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <psapi.h>
+#endif
+#include <QFile>
 
 using namespace pf;
 namespace {
@@ -54,6 +59,29 @@ ScheduleModel scenario(int size,bool dense=false,bool site=false){
     return m;
 }
 ScheduleModel generate(QString name,int n,int seed){
+    if(name=="floors"){
+        auto m=scenario(n);
+        m.dependencies.clear();
+        m.availableResources.emplace();
+        for(int i=1;i<=3;++i){
+            Resource crew;
+            crew.id=i;crew.type=ResourceType::Crew;crew.skills={QString::number(i)};
+            m.availableResources->append(crew);
+        }
+        Resource lift;
+        lift.id=4;lift.type=ResourceType::Equipment;lift.capacity=2;
+        lift.dailyCapacity[m.projectStart.date()]=1;
+        m.availableResources->append(lift);
+        for(auto &a:m.tasks){
+            int floor=(a.id-1)%3,stage=(a.id-1)/3;
+            a.crewRequired=true;
+            a.trade=QString::number(1+stage%3);
+            a.requirements={lift.requirement()};
+            a.durationMinutes=15*(1+(stage+floor)%4);
+            if(stage)m.dependencies.append({a.id-3,a.id});
+        }
+        return m;
+    }
     if(name.startsWith("chain"))return scenario(n);
     if(name=="dense_equipment")return scenario(n,true);
     if(name=="event_stock_space")return scenario(n,false,true);
@@ -142,6 +170,11 @@ ScheduleModel fixture(QString name,int n,int seed){
     return m;
 }
 qint64 peak(){
+#ifdef Q_OS_WIN
+    PROCESS_MEMORY_COUNTERS counters{};
+    if(GetProcessMemoryInfo(GetCurrentProcess(),&counters,sizeof counters))
+        return qint64(counters.PeakWorkingSetSize);
+#endif
 #ifdef Q_OS_UNIX
     struct rusage usage{};
     if(!getrusage(RUSAGE_SELF,&usage)){
@@ -157,8 +190,22 @@ qint64 peak(){
 template<class T> QJsonValue metric(std::optional<T> v){
     return v?QJsonValue(*v):QJsonValue(QJsonValue::Null);
 }
-bool measure(QString name,int n,int seed,const ScheduleOptions &o,int repeats){
-    auto m=fixture(name,n,seed);
+bool measure(QString name,int n,int seed,ScheduleOptions o,int repeats){
+    ScheduleModel m;
+    if(name=="input"){
+        QFile file;
+        if(!file.open(stdin,QIODevice::ReadOnly))return false;
+        auto parsed=text::parse(file.readAll());
+        if(!parsed.input)return false;
+        m=parsed.input->model;
+        auto settings=parsed.input->options;
+        settings.maxCandidates=o.maxCandidates;
+        settings.timeoutMs=o.timeoutMs;
+        settings.profile=o.profile;
+        if(o.optimizationGoal==OptimizationGoal::Earliest)settings.optimizationGoal=o.optimizationGoal;
+        o=settings;
+        n=int(m.tasks.size());
+    }else m=fixture(name,n,seed);
     const QStringList statuses{"feasible","partial","infeasible","diagnostic","invalid","cancelled"};
     const bool partial=name=="pending";
     const bool pure=name.startsWith("chain") || name=="wide" || name=="dag" || name=="layered";
@@ -184,12 +231,18 @@ bool measure(QString name,int n,int seed,const ScheduleOptions &o,int repeats){
         const auto &s=r.search;
         qint64 segments=0;
         for(const auto &resources:r.occupancy)for(const auto &parts:resources)segments+=parts.size();
+        qsizetype modeCount=0;
+        for(const auto &a:m.tasks)modeCount+=a.methods.size();
         QJsonArray pending;
+        QJsonObject priorities;
+        for(const auto &a:m.tasks)if(r.pendingTaskIds.contains(a.id))
+            priorities[QString::number(a.id)]=a.priority;
         auto ids=r.pendingTaskIds.values();std::sort(ids.begin(),ids.end());
         for(int id:ids)pending.append(id);
         const bool timeout=r.termination=="timeout";
         bool ok=(timeout && o.timeoutMs && !r.verified && r.status==ScheduleStatus::Invalid) ||
             (r.violations.isEmpty() && (partial?r.status==ScheduleStatus::Partial:r.isComplete()));
+        if(name=="input" && r.status==ScheduleStatus::Partial && r.violations.isEmpty())ok=true;
         if(!timeout && name=="reverse_chain" && p.passes<n+1)ok=false;
         // Hash all persisted semantics, including ordered blocking evidence.
         // Remove clock readings and canonicalize unordered sets independently.
@@ -208,7 +261,10 @@ bool measure(QString name,int n,int seed,const ScheduleOptions &o,int repeats){
             {"quality_digest",QString::fromLatin1(signature)},{"kind",pure?"synthetic":"engineering"},{"input_digest",QString::fromLatin1(digest)},
             {"fixture_version",2},{"build_id",PF_BENCH_BUILD},{"solve_ok",ok},
             {"roundtrip_ok",archiveError.isEmpty()},{"archive_error",archiveError},
-            {"algorithm","p0-sweep-heap-v2"},{"build",PF_BUILD},{"compiler",PF_COMPILER},{"qt",qVersion()},
+            {"algorithm",o.profile==SearchProfile::Portfolio?"p1-portfolio":"p0-sweep-heap-v2"},
+            {"route",s.route},{"ready_rule",s.readyRule},{"first_feasible_ms",s.firstFeasibleNs<0?-1:s.firstFeasibleNs/1e6},
+            {"process_bound",s.processLowerBound.toString(Qt::ISODate)},
+            {"config_digest",QString::fromLatin1(text::fingerprint(input).toHex())},{"build",PF_BUILD},{"compiler",PF_COMPILER},{"qt",qVersion()},
             {"platform",QSysInfo::prettyProductName()},{"cpu",QSysInfo::currentCpuArchitecture()},
             {"threads",1},{"goal",token(o.optimizationGoal)},{"budget",o.maxCandidates},{"timeout_ms",o.timeoutMs},
             {"elapsed_ms",ms},{"search_ms",s.searchNs/1e6},{"finalize_ms",s.finalizeNs/1e6},
@@ -216,12 +272,12 @@ bool measure(QString name,int n,int seed,const ScheduleOptions &o,int repeats){
             {"slot_search_ms",p.slot/1e6},{"validation_ms",p.validation/1e6},{"evaluation_ms",p.evaluation/1e6},
             {"analyze_ms",p.analyze/1e6},{"serialization_ms",serialization},{"serialized_bytes",payload.size()},
             {"peak_rss_bytes",peak()},{"edges",m.dependencies.size()},{"segments",segments},
-            {"resources",m.availableResources?m.availableResources->size():0},{"crews",name=="mixed_modes"?2:name.startsWith("crew")?name.mid(4).toInt():0},
+            {"resources",m.availableResources?m.availableResources->size():0},{"crews",m.availableResources?int(std::count_if(m.availableResources->cbegin(),m.availableResources->cend(),[](const Resource &r){return r.type==ResourceType::Crew;})):0},
             {"capacity_queries",p.queries},{"overlaps",p.overlaps},{"jumps",p.jumps},{"passes",p.passes},
-            {"modes",name.endsWith("modes")?3*n:0},{"combinations",r.combinations},{"iterations",s.iterations},
+            {"modes",modeCount},{"combinations",r.combinations},{"iterations",s.iterations},
             {"status",statuses.value(int(r.status))},{"termination",r.termination},{"verified",r.verified},
             {"candidates",r.candidates},{"valid",s.valid},{"unique",p.specs.size()},{"duplicates_skipped",s.duplicatesSkipped},
-            {"pending",v.pending},{"pending_ids",pending},{"scheduled",v.scheduled},{"finish",v.finish.toString(Qt::ISODate)},
+            {"pending",v.pending},{"pending_ids",pending},{"pending_priorities",priorities},{"scheduled",v.scheduled},{"finish",v.finish.toString(Qt::ISODate)},
             {"subset_finish",v.subsetFinish.toString(Qt::ISODate)},{"switches",v.switches},{"idle_ms",metric(v.crewIdleMs)},
             {"start_deviation_ms",metric(v.startDeviationMs)},{"finish_deviation_ms",metric(v.finishDeviationMs)},
             {"crew_changes",metric(v.crewChanges)},{"violations",r.violations.size()},{"dropped_conflicts",s.droppedConflicts}};
@@ -236,10 +292,13 @@ int main(int argc,char **argv){
     QCoreApplication app(argc,argv);
     QCommandLineParser cli;
     cli.addHelpOption();
+    cli.addOption({"portfolio","Enable deterministic portfolio"});
+    cli.addOption({"earliest","Use earliest finish objective"});
+    cli.addOption({"stdin","Read a PFL model from stdin (preserves project settings except explicit benchmark overrides)"});
     cli.addOption({"dump-input","Print the canonical PFL for one scenario"});
     const QStringList defaults{"chain_1k","chain_10k","dense_equipment","event_stock_space"};
     const QMap<QString,int> sizes{{"chain_1k",1000},{"chain_10k",10000},{"dense_equipment",200},{"event_stock_space",300},
-        {"wide",1000},{"dag",1000},{"layered",1000},{"crew1",100},{"crew4",100},{"crew16",100},{"calendar",50},{"reverse",100},
+        {"floors",30},{"wide",1000},{"dag",1000},{"layered",1000},{"crew1",100},{"crew4",100},{"crew16",100},{"calendar",50},{"reverse",100},
         {"reverse_chain",32},{"mixed_modes",20},{"pending",10},{"modes",10},{"overlap",200}};
     cli.addOption({"scenario",sizes.keys().join(", "),"name"});
     for(QString key:{"size","seed","candidates","timeout-ms","repeat"})cli.addOption({key,key,"integer"});
@@ -252,8 +311,11 @@ int main(int argc,char **argv){
         return value;
     };
     ScheduleOptions o;
+    if(cli.isSet("portfolio"))o.profile=SearchProfile::Portfolio;
+    if(cli.isSet("earliest"))o.optimizationGoal=OptimizationGoal::Earliest;
     o.maxCandidates=number("candidates",32);
     o.timeoutMs=number("timeout-ms",0,0);
+    if(cli.isSet("stdin"))return measure("input",0,0,o,number("repeat",1))?0:1;
     if(cli.isSet("dump-input")){
         const auto name=cli.value("scenario");
         if(!sizes.contains(name))cli.showHelp(2);

@@ -264,6 +264,10 @@ struct SearchInfo {
     bool historyKnown=true;
     qint64 droppedConflicts=0;
     // Runtime telemetry only.
+    QString route,readyRule;
+    QDateTime processLowerBound;
+    QMap<int,qint64> totalFloatMs;
+    qint64 firstFeasibleNs=-1;
     int valid=0,duplicatesSkipped=0;
     qint64 searchNs=0,finalizeNs=0,iterations=0;
 };
@@ -315,6 +319,7 @@ struct ScheduleResult {
     bool isComplete() const { return status==ScheduleStatus::Feasible && pendingTaskIds.isEmpty(); }
     bool publishable() const {return status==ScheduleStatus::Feasible || status==ScheduleStatus::Partial;}
 };
+enum class SearchProfile { Legacy, Portfolio };
 struct ScheduleOptions {
     OptimizationGoal optimizationGoal = OptimizationGoal::Stable;
     QDate statusDate;
@@ -330,6 +335,7 @@ struct ScheduleOptions {
     QDate requiredFinish{};
     std::function<void(const char *,int,int)> progress;
     qint64 historyEntries=8192,historyBytes=4*1024*1024;
+    SearchProfile profile=SearchProfile::Legacy;
 };
 // UTC is a storage-neutral civil clock here, not a conversion from local time.
 inline QDateTime civil(QDate date, QTime time) { return QDateTime(date, time, QTimeZone::UTC); }

@@ -177,6 +177,11 @@ QByteArray checkedSchedule(const ScheduleResult &result){
     auto expected=result;
     expected.producerBuild.clear();
     auto &s=expected.search;
+    s.route.clear();
+    s.readyRule.clear();
+    s.processLowerBound={};
+    s.totalFloatMs.clear();
+    s.firstFeasibleNs=-1;
     s.valid=s.duplicatesSkipped=0;
     s.searchNs=s.finalizeNs=s.iterations=0;
     if(restored!=expected)throw std::runtime_error("排程回读不一致，无法保存");

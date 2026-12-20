@@ -184,7 +184,7 @@ class SerialPass {
             const bool external=t.eventStatus==EventStatus::Occurred || t.eventStatus==EventStatus::Planned;
             const bool continues=activeGroup && t.needsSharedCrew() && location(t)==activeGroup;
             return std::tuple(!continues,!t.execution.actualStart.isValid(),!external,
-                              -repair.promote.lastIndexOf(id),-qint64(t.priority),t.sortOrder,id);
+                              -repair.promote.lastIndexOf(id),repair.rank.value(id),-qint64(t.priority),t.sortOrder,id);
         };
         const bool dynamic=options.optimizationGoal==OptimizationGoal::Continuity && groupContinuity;
         using Key=decltype(priority(0));
@@ -207,7 +207,7 @@ class SerialPass {
                 id=queue.takeAt(first);
                 if(byId[id].needsSharedCrew() && location(byId[id]))activeGroup=location(byId[id]);
             }else{
-                id=std::get<6>(ready.top());
+                id=std::get<7>(ready.top());
                 ready.pop();
             }
             order.append(id);
