@@ -3,6 +3,7 @@
 #include <QDataStream>
 #include "planforge/scheduler.h"
 #include "search_rules.h"
+#include "alns_internal.h"
 #include <algorithm>
 #include <QElapsedTimer>
 #include <functional>
@@ -47,6 +48,8 @@ struct SearchBudget {
     qint64 iterations=0,entries=0,bytes=0,dropped=0,searchNs=-1;
     QMap<int,CauseMap> history{};
     QSet<QByteArray> seen{};
+    QMap<QString,OperatorStats> operators{};
+    qint64 firstImprovement=-1;
     int duplicates=0;
     qint64 firstFeasible=-1;
     bool scoring=false;
@@ -107,13 +110,14 @@ struct CandidateEvaluator {
     const ScheduleModel *original;
     SearchBudget &budget;
     ScheduleResult replay(const CandidateSpec &spec){
-        const bool portfolio=budget.options.profile==SearchProfile::Portfolio;
+        const bool portfolio=budget.options.profile!=SearchProfile::Legacy;
         auto settings=budget.options;
         settings.optimizationGoal=spec.goal;
         QByteArray key;
         if(profile || portfolio){
             QDataStream stream(&key,QIODevice::WriteOnly);
             stream<<spec.methods<<int(spec.goal)<<spec.grouped<<spec.repair.promote<<spec.repair.avoidCrew<<int(spec.repair.rule);
+            if(spec.repair.rule==ReadyRule::Neighborhood)stream<<spec.repair.rank<<spec.repair.softAvoid;
             auto unresolved=spec.repair.unresolved.values();
             std::sort(unresolved.begin(),unresolved.end());
             stream<<unresolved;
@@ -154,8 +158,8 @@ struct CandidateEvaluator {
         }
         ++budget.verified;
         if(r.isComplete() && budget.firstFeasible<0)budget.firstFeasible=budget.timer.nsecsElapsed();
-        if(options.profile==SearchProfile::Portfolio){
-            static const QStringList names{"legacy","tail","slack","successors","scarcity","shortest","longest"};
+        if(options.profile!=SearchProfile::Legacy){
+            static const QStringList names{"legacy","tail","slack","successors","scarcity","shortest","longest","alns"};
             r.search.readyRule=names.at(int(spec.repair.rule));
         }
         if(r.publishable())++budget.valid;
@@ -178,6 +182,7 @@ struct Search {
     std::optional<SearchRules> analysis;
     std::optional<ScheduleResult> best;
     SearchBudget &budget;
+    Repair winningRepair;
     bool firstPass=false;
     const ScheduleModel *original=nullptr;
     QMap<int,int> combination;
@@ -207,7 +212,10 @@ struct Search {
             if(rollback)continue;
             evaluator.verify(spec,r);
             if(r.isComplete() && (!fastest.isValid() || r.objectives.finish<fastest))fastest=r.objectives.finish;
-            if(!best || better(r,*best))best=r;
+            if(!best || better(r,*best)){
+                best=r;
+                if(options.profile==SearchProfile::Alns)winningRepair=spec.repair;
+            }
             if(record)record(r);
             checkCancellation(options);
             if(!budget.deferred.isEmpty())throw Limit{budget.deferred};
@@ -436,6 +444,60 @@ void combinations(const QMap<int,QList<int>> &choices,const QSet<int> &bottlenec
         }
     }
 }
+// Strict improvement keeps current and global best identical, including partial scope ties.
+template<class Replay>
+void deepen(SearchBudget &budget,const Compiled &graph,const QMap<int,QVector<int>> &choices,
+            const std::optional<ScheduleResult> &best,const Assignment &winner,const Repair &repair,Replay replay){
+    const auto &o=budget.options;
+    if(o.profile!=SearchProfile::Alns || !best || !best->publishable())return;
+    Neighborhoods moves(graph,choices,o.searchSeed);
+    if(moves.movable.isEmpty())return;
+    auto &stats=budget.operators;
+    for(QString op:{"random","chain","capacity","mode","crew"}){
+        if(op==o.excludedOperator || (op=="mode" && moves.flexible.isEmpty()) ||
+           (op=="crew" && best->crewAssignments.isEmpty()))continue;
+        stats.insert(op,{});
+    }
+    QMap<QString,int> rewards,draws;
+    int stale=0;
+    for(qint64 i=1;!stats.isEmpty();++i){
+        budget.poll();
+        if(budget.candidates>=o.maxCandidates)throw Limit{"candidate_limit"};
+        if(stale>=o.stagnationLimit)throw Limit{"stagnation"};
+        int total=0;
+        for(const auto &s:std::as_const(stats))total+=s.weight;
+        int ticket=moves.pick(total);
+        auto it=stats.begin();
+        while((ticket-=it->weight)>=0)++it;
+        auto &s=it.value();
+        ++s.selected;
+        ++draws[it.key()];
+        auto ids=winner;
+        auto next=moves.propose(it.key(),stale,*best,repair,ids);
+        const int previous=best->search.selectedCandidate,verified=budget.verified,valid=budget.valid;
+        QString stopped;
+        try{replay(ids,next);}catch(const Duplicate &){}
+        catch(const Limit &limit){stopped=limit.reason;}
+        s.verified+=budget.verified-verified;
+        s.valid+=budget.valid-valid;
+        if(previous!=best->search.selectedCandidate){
+            if(budget.firstImprovement<0)budget.firstImprovement=budget.timer.nsecsElapsed();
+            ++s.improved;
+            rewards[it.key()]+=500;
+            stale=0;
+        }else{
+            rewards[it.key()]+=100*(budget.valid-valid);
+            ++stale;
+        }
+        if(!stopped.isEmpty())throw Limit{stopped};
+        if(o.adaptive && i%16==0){
+            for(auto [key,state]:stats.asKeyValueRange())if(draws.value(key))
+                state.weight=std::max(20,(4*state.weight+rewards.value(key)/draws.value(key))/5);
+            rewards.clear();
+            draws.clear();
+        }
+    }
+}
 ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &options,SearchBudget &budget){
     QMap<int,QList<int>> choices;
     QMap<int,Resource> pool;
@@ -450,7 +512,7 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
             if(a.selection.policy==ModePolicy::Prefer)ids.move(ids.indexOf(a.selection.method),0);
         }
     }
-    const bool portfolio=options.profile==SearchProfile::Portfolio;
+    const bool portfolio=options.profile!=SearchProfile::Legacy;
     // Only immutable mode views are shared. Allocations and crew history are
     // rebuilt on every replay. Method IDs are globally unique after normalize.
     QMap<int,Activity> views;
@@ -476,6 +538,7 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
     QDateTime fastest;
     QString stop;
     Assignment winner;
+    Repair winningRepair;
     QDateTime relaxedBound;
     std::optional<ScheduleResult> best;
     QSet<int> bottlenecks;
@@ -510,7 +573,7 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
             }
             if(r.isComplete() && (!fastest.isValid() || r.objectives.finish<fastest))fastest=r.objectives.finish;
             if(!best || search.better(r,*best)){
-                best=r;winner=ids;
+                best=r;winner=ids;winningRepair=search.winningRepair;
                 best->search.fallbackReason=search.fallbackReason;
             }
         };
@@ -519,7 +582,9 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
             for(int i=count;i<budget.candidates && i<evidenceLimit;++i)evidence[i+1]=ids;
         };
         try{
-            if(explore){
+            if(resume && !first){
+                search.attempt(model.dependencies,best->search.strategy,false,*resume);
+            }else if(explore){
                 ScheduleResult base;
                 if(space<=8){
                     auto seed=std::find_if(seeds.cbegin(),seeds.cend(),[&](const Seed &s){return s.ids==ids;});
@@ -623,6 +688,11 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
                     run(next,true);
                 }
             }else combinations(choices,bottlenecks,[&](const Assignment &ids){if(ids!=firstWinner)run(ids,false,true);});
+            if(options.profile==SearchProfile::Alns && best){
+                const Compiled graph(resolve(winner));
+                deepen(budget,graph,choices,best,winner,winningRepair,
+                       [&](const Assignment &ids,const Repair &next){run(ids,false,false,&next);});
+            }
         }
     }catch(const Limit &limit){stop=limit.reason;}
     budget.finalize();
@@ -677,7 +747,7 @@ ScheduleResult solve(const ScheduleModel &input,const ScheduleOptions &options,S
     Search search(model,options,budget);
     QString stop;
     try{
-        if(options.profile==SearchProfile::Portfolio){
+        if(options.profile!=SearchProfile::Legacy){
             auto goal=options.optimizationGoal;
             if(goal==OptimizationGoal::Stable && !search.hasBaseline()){
                 goal=OptimizationGoal::Earliest;
@@ -694,6 +764,11 @@ ScheduleResult solve(const ScheduleModel &input,const ScheduleOptions &options,S
         }else search.optimize(model.dependencies);
         const auto initial=*search.best;
         search.repairConflicts(initial,{},0);
+        if(search.analysis && search.analysis->route!="single_pass")
+            deepen(budget,search.graph,{},search.best,search.combination,search.winningRepair,
+                   [&](const Assignment &,const Repair &next){
+                       search.attempt(model.dependencies,search.best->search.strategy,false,next);
+                   });
     }catch(const Limit &limit){stop=limit.reason;}
     budget.finalize();
     ScheduleResult result;
@@ -756,6 +831,8 @@ ScheduleResult SchedulingEngine::calculate(const ScheduleModel &input,const Sche
         result.violations[0]<<"编译约束时已耗尽搜索预算";
     }
     auto &stats=result.search;
+    stats.operators=std::move(budget.operators);
+    stats.firstImprovementNs=budget.firstImprovement;
     stats.duplicatesSkipped=budget.duplicates;
     stats.firstFeasibleNs=budget.firstFeasible;
     stats.requested=options.optimizationGoal;

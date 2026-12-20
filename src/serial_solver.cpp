@@ -388,7 +388,8 @@ class SerialPass {
             qint64 deviation=0;
             if(preserve && task.previousDates)
                 deviation=qAbs(task.previousDates->start.msecsTo(dates.start))+qAbs(task.previousDates->finish.msecsTo(dates.finish));
-            return std::tuple(options.optimizationGoal==OptimizationGoal::Continuity && c.rank!=0,
+            return std::tuple(repair.softAvoid.contains(id) && repair.softAvoid.value(id)==c.crewId,
+                              options.optimizationGoal==OptimizationGoal::Continuity && c.rank!=0,
                               deviation,preserve && priorCrew.value(id,-1)!=c.crewId,
                               dates.start,dates.finish,c.rank,c.idle,c.crewId);
         };

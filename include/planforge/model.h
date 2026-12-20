@@ -250,6 +250,10 @@ struct ObjectiveValues {
     std::optional<qint64> startDeviationMs,finishDeviationMs,crewIdleMs,lateDays;
     std::optional<int> crewChanges;
 };
+struct OperatorStats {
+    bool operator==(const OperatorStats &) const = default;
+    int selected=0,verified=0,valid=0,improved=0,weight=100;
+};
 struct SearchInfo {
     bool operator==(const SearchInfo &) const = default;
     OptimizationGoal requested=OptimizationGoal::Stable,strategy=OptimizationGoal::Stable;
@@ -265,6 +269,8 @@ struct SearchInfo {
     qint64 droppedConflicts=0;
     // Runtime telemetry only.
     QString route,readyRule;
+    QMap<QString,OperatorStats> operators;
+    qint64 firstImprovementNs=-1;
     QDateTime processLowerBound;
     QMap<int,qint64> totalFloatMs;
     qint64 firstFeasibleNs=-1;
@@ -319,7 +325,7 @@ struct ScheduleResult {
     bool isComplete() const { return status==ScheduleStatus::Feasible && pendingTaskIds.isEmpty(); }
     bool publishable() const {return status==ScheduleStatus::Feasible || status==ScheduleStatus::Partial;}
 };
-enum class SearchProfile { Legacy, Portfolio };
+enum class SearchProfile { Legacy, Portfolio, Alns };
 struct ScheduleOptions {
     OptimizationGoal optimizationGoal = OptimizationGoal::Stable;
     QDate statusDate;
@@ -336,6 +342,9 @@ struct ScheduleOptions {
     std::function<void(const char *,int,int)> progress;
     qint64 historyEntries=8192,historyBytes=4*1024*1024;
     SearchProfile profile=SearchProfile::Legacy;
+    int searchSeed=42,stagnationLimit=128;
+    bool adaptive=true;
+    QString excludedOperator{};
 };
 // UTC is a storage-neutral civil clock here, not a conversion from local time.
 inline QDateTime civil(QDate date, QTime time) { return QDateTime(date, time, QTimeZone::UTC); }

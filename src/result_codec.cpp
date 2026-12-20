@@ -181,6 +181,8 @@ QByteArray checkedSchedule(const ScheduleResult &result){
     s.readyRule.clear();
     s.processLowerBound={};
     s.totalFloatMs.clear();
+    s.operators.clear();
+    s.firstImprovementNs=-1;
     s.firstFeasibleNs=-1;
     s.valid=s.duplicatesSkipped=0;
     s.searchNs=s.finalizeNs=s.iterations=0;

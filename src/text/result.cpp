@@ -68,6 +68,8 @@ QByteArray fingerprint(Input input){
     auto budget=QString("%1/%2/%3/%4/%5").arg(o.maxCandidates).arg(o.repairDepth)
         .arg(o.maxIterations).arg(o.horizonDays).arg(o.timeoutMs);
     if(o.profile==SearchProfile::Portfolio)budget+="/portfolio";
+    if(o.profile==SearchProfile::Alns)
+        budget+=QString("/alns/%1/%2/%3/%4").arg(o.searchSeed).arg(o.stagnationLimit).arg(o.adaptive).arg(o.excludedOperator);
     return QCryptographicHash::hash(encode(input)+budget.toLatin1(),QCryptographicHash::Sha256);
 }
 QByteArray resultFile(const ScheduleResult &result,const QString &source){

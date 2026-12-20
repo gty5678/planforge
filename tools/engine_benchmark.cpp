@@ -202,7 +202,11 @@ bool measure(QString name,int n,int seed,ScheduleOptions o,int repeats){
         settings.maxCandidates=o.maxCandidates;
         settings.timeoutMs=o.timeoutMs;
         settings.profile=o.profile;
-        if(o.optimizationGoal==OptimizationGoal::Earliest)settings.optimizationGoal=o.optimizationGoal;
+        settings.searchSeed=o.searchSeed;
+        settings.adaptive=o.adaptive;
+        settings.excludedOperator=o.excludedOperator;
+        settings.stagnationLimit=o.stagnationLimit;
+        if(o.optimizationGoal!=OptimizationGoal::Stable)settings.optimizationGoal=o.optimizationGoal;
         o=settings;
         n=int(m.tasks.size());
     }else m=fixture(name,n,seed);
@@ -271,7 +275,7 @@ bool measure(QString name,int n,int seed,ScheduleOptions o,int repeats){
             {"quality_digest",QString::fromLatin1(signature)},{"kind",pure?"synthetic":"engineering"},{"input_digest",QString::fromLatin1(digest)},
             {"fixture_version",2},{"build_id",PF_BENCH_BUILD},{"solve_ok",ok},
             {"roundtrip_ok",archiveError.isEmpty()},{"archive_error",archiveError},
-            {"algorithm",o.profile==SearchProfile::Portfolio?"p1-portfolio":"p0-sweep-heap-v2"},
+            {"algorithm",o.profile==SearchProfile::Alns?"p2-alns":o.profile==SearchProfile::Portfolio?"p1-portfolio":"p0-sweep-heap-v2"},
             {"route",s.route},{"ready_rule",s.readyRule},{"first_feasible_ms",s.firstFeasibleNs<0?-1:s.firstFeasibleNs/1e6},
             {"process_bound",s.processLowerBound.toString(Qt::ISODate)},
             {"config_digest",QString::fromLatin1(text::fingerprint(input).toHex())},{"build",PF_BUILD},{"compiler",PF_COMPILER},{"qt",qVersion()},
@@ -291,6 +295,18 @@ bool measure(QString name,int n,int seed,ScheduleOptions o,int repeats){
             {"subset_finish",v.subsetFinish.toString(Qt::ISODate)},{"switches",v.switches},{"idle_ms",metric(v.crewIdleMs)},
             {"start_deviation_ms",metric(v.startDeviationMs)},{"finish_deviation_ms",metric(v.finishDeviationMs)},
             {"crew_changes",metric(v.crewChanges)},{"violations",r.violations.size()},{"dropped_conflicts",s.droppedConflicts}};
+        if(o.profile==SearchProfile::Alns){
+            QJsonObject operators;
+            for(auto [key,state]:s.operators.asKeyValueRange())
+                operators[key]=QJsonObject{{"selected",state.selected},{"verified",state.verified},
+                    {"valid",state.valid},{"improved",state.improved},{"weight",state.weight}};
+            row["operators"]=operators;
+            row["adaptive"]=o.adaptive;
+            row["exclude"]=o.excludedOperator;
+            row["search_seed"]=o.searchSeed;
+            row["stagnation_limit"]=o.stagnationLimit;
+            row["first_alns_improvement_ms"]=s.firstImprovementNs<0?-1:s.firstImprovementNs/1e6;
+        }
         ok=ok && archiveError.isEmpty();
         if(i || !ok)puts(QJsonDocument(row).toJson(QJsonDocument::Compact).constData());
         if(!ok)return false;
@@ -302,6 +318,10 @@ int main(int argc,char **argv){
     QCoreApplication app(argc,argv);
     QCommandLineParser cli;
     cli.addHelpOption();
+    cli.addOption({"alns","Deepen portfolio with adaptive neighborhoods"});
+    cli.addOption({"fixed","Disable adaptive weights"});
+    cli.addOption({"exclude","Exclude one neighborhood","operator"});
+    cli.addOption({"continuity","Use continuity objective"});
     cli.addOption({"portfolio","Enable deterministic portfolio"});
     cli.addOption({"earliest","Use earliest finish objective"});
     cli.addOption({"stdin","Read a PFL model from stdin (preserves project settings except explicit benchmark overrides)"});
@@ -311,7 +331,7 @@ int main(int argc,char **argv){
         {"floors",30},{"wide",1000},{"dag",1000},{"layered",1000},{"crew1",100},{"crew4",100},{"crew16",100},{"calendar",50},{"reverse",100},
         {"reverse_chain",32},{"mixed_modes",20},{"pending",10},{"modes",10},{"overlap",200}};
     cli.addOption({"scenario",sizes.keys().join(", "),"name"});
-    for(QString key:{"size","seed","candidates","timeout-ms","repeat"})cli.addOption({key,key,"integer"});
+    for(QString key:{"size","seed","search-seed","stagnation","candidates","timeout-ms","repeat"})cli.addOption({key,key,"integer"});
     cli.process(app);
     auto number=[&](QString key,int fallback,int minimum=1){
         if(!cli.isSet(key))return fallback;
@@ -322,6 +342,13 @@ int main(int argc,char **argv){
     };
     ScheduleOptions o;
     if(cli.isSet("portfolio"))o.profile=SearchProfile::Portfolio;
+    if(cli.isSet("alns"))o.profile=SearchProfile::Alns;
+    o.searchSeed=number("search-seed",42,0);
+    o.stagnationLimit=number("stagnation",128);
+    o.adaptive=!cli.isSet("fixed");
+    o.excludedOperator=cli.value("exclude");
+    if(!QStringList{"","chain","capacity","mode","crew","random"}.contains(o.excludedOperator))cli.showHelp(2);
+    if(cli.isSet("continuity"))o.optimizationGoal=OptimizationGoal::Continuity;
     if(cli.isSet("earliest"))o.optimizationGoal=OptimizationGoal::Earliest;
     o.maxCandidates=number("candidates",32);
     o.timeoutMs=number("timeout-ms",0,0);

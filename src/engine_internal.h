@@ -3,13 +3,14 @@
 
 namespace pf::engine {
 using Edges=QMap<int,QVector<int>>;
-enum class ReadyRule { Legacy, Tail, Slack, Successors, Scarcity, Shortest, Longest };
+enum class ReadyRule { Legacy, Tail, Slack, Successors, Scarcity, Shortest, Longest, Neighborhood };
 struct Repair {
     QVector<int> promote;
     QMap<int,int> avoidCrew;
     QSet<int> unresolved;
     ReadyRule rule=ReadyRule::Legacy;
     QMap<int,double> rank{};
+    QMap<int,int> softAvoid{};
 };
 
 // Compiled once from normalized inputs. Heuristic ordering edges are private

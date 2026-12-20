@@ -33,7 +33,7 @@ private slots:
         ScheduleModel m{{a,b,c},{{1,2},{2,3}},start,{},QVector<Resource>{equipment}};
         ScheduleOptions o;
         o.optimizationGoal=OptimizationGoal::Earliest;
-        for(auto profile:{SearchProfile::Legacy,SearchProfile::Portfolio}){
+        for(auto profile:{SearchProfile::Legacy,SearchProfile::Portfolio,SearchProfile::Alns}){
             o.profile=profile;
             for(int limit:{1,2,3,32}){
                 o.maxCandidates=limit;
@@ -122,6 +122,8 @@ private slots:
         QCOMPARE(r.objectives.finish,start.addSecs(29*60));
         SchedulingEngine::validate(m,o,r);
         QVERIFY(r.violations.isEmpty());
+        o.profile=SearchProfile::Alns;
+        QCOMPARE(SchedulingEngine::calculate(m,o).objectives.finish,r.objectives.finish);
         m.tasks[0].selection={ModePolicy::Locked,10};
         QCOMPARE(SchedulingEngine::calculate(m,o).methods.value(1),10);
     }
@@ -270,6 +272,133 @@ private slots:
         QVERIFY(!r.occupancy[2][11].isEmpty());
         QCOMPARE(r.occupancy[2][11].last().finish,gate.eventTime);
         QCOMPARE(r.dates[1].finish,start.addSecs(240));
+    }
+    void alnsIntegerOracle(){
+        // Two continuous identical crews, no releases or precedence. For any
+        // assignment, packing each crew from zero is optimal by the load bound.
+        std::mt19937 rng(20261220);
+        ScheduleOptions o;
+        o.optimizationGoal=OptimizationGoal::Earliest;
+        o.maxCandidates=128;
+        int hits=0,improvements=0;
+        for(int sample=0;sample<100;++sample){
+            ScheduleModel m{{},{},start,{},QVector<Resource>{crew(1),crew(2)}};
+            for(int i=1;i<=5;++i){
+                auto a=task(i,1+int(rng()%9));
+                a.calendar=CalendarType::Elapsed;
+                a.crewRequired=true;
+                m.tasks.append(a);
+            }
+            auto &a=m.tasks.first();
+            a.methods[1].name="normal";
+            a.methods[2].name="alternate";
+            int alternate=1+int(rng()%9);
+            a.methods[2].duration=alternate;
+            if(sample%3==0)a.selection={ModePolicy::Locked,1};
+            int optimum=46;
+            for(int mode:{1,2})for(int mask=0;mask<32;++mask){
+                if(mode==2 && sample%3==0)continue;
+                int load[2]={};
+                for(int i=0;i<5;++i)
+                    load[(mask>>i)&1]+=(!i && mode==2)?alternate:m.tasks[i].durationMinutes;
+                optimum=std::min(optimum,std::max(load[0],load[1]));
+            }
+            o.profile=SearchProfile::Portfolio;
+            const auto baseline=SchedulingEngine::calculate(m,o);
+            o.profile=SearchProfile::Alns;
+            o.searchSeed=sample;
+            auto result=SchedulingEngine::calculate(m,o);
+            SchedulingEngine::validate(m,o,result);
+            QVERIFY(result.isComplete() && result.violations.isEmpty());
+            QVERIFY(!engine::better(baseline,result,o.optimizationGoal));
+            if(result.objectives.finish<baseline.objectives.finish)++improvements;
+            auto seconds=start.secsTo(result.objectives.finish);
+            QVERIFY(seconds>=60*optimum);
+            if(seconds==60*optimum)++hits;
+        }
+        qInfo()<<"ALNS integer oracle matches"<<hits<<"/ 100";
+        QCOMPARE(hits,100);
+        QVERIFY(improvements>0);
+    }
+    void alnsPhases(){
+        ScheduleOptions o;
+        o.profile=SearchProfile::Alns;
+        Resource crane;
+        crane.id=4;crane.type=ResourceType::Equipment;
+        auto a=task(1,120),b=task(2,120);
+        a.resources={crane};
+        crane.phaseMinutes=30;
+        for(auto phase:{OccupancyMode::StartPhase,OccupancyMode::FinishPhase}){
+            crane.occupancy=phase;
+            b.resources={crane};
+            ScheduleModel m{{a,b},{},start};
+            o.resourceLevelingMode=ResourceLevelingMode::Delay;
+            auto r=SchedulingEngine::calculate(m,o);
+            QVERIFY(r.isComplete());
+            const auto span=r.occupancy[2][4].first();
+            QCOMPARE(span.start.secsTo(span.finish),1800);
+            QVERIFY(span.finish<=r.dates[1].start || span.start>=r.dates[1].finish);
+            o.resourceLevelingMode=ResourceLevelingMode::AllowOverload;
+            auto diagnostic=SchedulingEngine::calculate(m,o);
+            QCOMPARE(diagnostic.status,ScheduleStatus::Diagnostic);
+            QVERIFY(diagnostic.search.operators.isEmpty());
+        }
+    }
+    void alnsReplay(){
+        ScheduleOptions o;
+        o.maxCandidates=128;
+        o.profile=SearchProfile::Portfolio;
+        ScheduleModel m{{},{},start,{},QVector<Resource>{crew(1),crew(2)}};
+        for(int i=1;i<=10;++i){
+            auto a=task(i,15*i);
+            a.crewRequired=true;
+            a.methods[2*i].name="normal";
+            a.methods[2*i+1].name="alternative";
+            a.methods[2*i+1].duration=10*(11-i);
+            if(i==1)a.selection={ModePolicy::Locked,2};
+            if(i>5)m.dependencies.append({i-5,i});
+            m.tasks.append(a);
+        }
+        const auto initial=SchedulingEngine::calculate(m,o);
+        QVERIFY(initial.isComplete());
+        o.profile=SearchProfile::Alns;
+        o.searchSeed=17;
+        auto result=SchedulingEngine::calculate(m,o);
+        QVERIFY(result.isComplete());
+        QCOMPARE(result.methods.value(1),2);
+        QVERIFY(!engine::better(initial,result,o.optimizationGoal));
+        QCOMPARE(result.search.operators.size(),5);
+        QVERIFY(!checkedSchedule(result).isEmpty());
+        QCOMPARE(result.candidates,128);
+        QCOMPARE(result.verified,result.candidates);
+        QCOMPARE(result.search.valid,result.verified);
+        SchedulingEngine::validate(m,o,result);
+        QVERIFY(result.violations.isEmpty());
+        std::atomic_bool cancel=false;
+        o.cancelRequested=&cancel;
+        o.progress=[&](const char *,int n,int){if(n>initial.candidates+2)cancel=true;};
+        QCOMPARE(SchedulingEngine::calculate(m,o).status,ScheduleStatus::Cancelled);
+        cancel=false;
+        o.progress={};
+        auto repeat=SchedulingEngine::calculate(m,o);
+        QCOMPARE(result.dates,repeat.dates);
+        QCOMPARE(result.methods,repeat.methods);
+        QCOMPARE(result.crewAssignments,repeat.crewAssignments);
+        QVERIFY(result.search.operators==repeat.search.operators);
+        o.stagnationLimit=0;
+        auto stopped=SchedulingEngine::calculate(m,o);
+        QCOMPARE(stopped.termination,"stagnation");
+        QCOMPARE(stopped.dates,initial.dates);
+        QCOMPARE(stopped.methods,initial.methods);
+        o.stagnationLimit=128;
+        o.timeoutMs=100;
+        o.progress=[&](const char *phase,int,int verified){
+            if(verified==initial.verified+1 && qstrcmp(phase,"verified")==0)QTest::qSleep(110);
+        };
+        const auto timed=SchedulingEngine::calculate(m,o);
+        QCOMPARE(timed.termination,"timeout");
+        QVERIFY(timed.isComplete());
+        QVERIFY(!engine::better(initial,timed,o.optimizationGoal));
     }
     void portfolioModes(){
         ScheduleOptions o;
@@ -583,6 +712,12 @@ private slots:
         QVERIFY(result.isComplete());
         QCOMPARE(result.dates[2].start,start);
         QCOMPARE(result.dates[3].start,fact.execution.actualFinish);
+        ScheduleOptions o;
+        o.profile=SearchProfile::Alns;
+        auto deep=SchedulingEngine::calculate(m,o);
+        QVERIFY(deep.isComplete());
+        QCOMPARE(deep.dates[1],result.dates[1]);
+        QCOMPARE(deep.occupancy[1],result.occupancy[1]);
         QVERIFY(std::any_of(result.causes[3].cbegin(),result.causes[3].cend(),[](const auto &cause){
             return cause.code=="CAPACITY" && cause.blockers==QVector<int>({1,2});
         }));
@@ -679,6 +814,10 @@ private slots:
         auto enhanced=SchedulingEngine::calculate(m,o);
         QCOMPARE(enhanced.actualMethods.value(1),1);
         QCOMPARE(enhanced.status,ScheduleStatus::Infeasible);
+        o.profile=SearchProfile::Alns;
+        auto deep=SchedulingEngine::calculate(m,o);
+        QCOMPARE(deep.status,ScheduleStatus::Infeasible);
+        QCOMPARE(deep.actualMethods.value(1),1);
     }
     void independentStages(){
         auto a=task(1),b=task(2);
