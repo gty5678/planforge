@@ -390,7 +390,6 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
     Assignment winner;
     std::optional<ScheduleResult> best;
     QSet<int> bottlenecks;
-    bool covered=false;
     auto run=[&](const Assignment &ids,bool first){
         const int count=budget.candidates;
         if(count>=options.maxCandidates)throw Limit{"candidate_limit"};
@@ -445,16 +444,14 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
     };
     try{
         combinations(choices,bottlenecks,[&](const Assignment &ids){run(ids,true);});
-        covered=true;
         combinations(choices,bottlenecks,[&](const Assignment &ids){run(ids,false);});
     }catch(const Limit &limit){stop=limit.reason;}
     budget.finalize();
     ScheduleResult r;
     if(best){
         r=std::move(*best);
-        if(!covered && r.status==ScheduleStatus::Infeasible){
-            r.impossible.clear();r.status=ScheduleStatus::Partial;
-        }
+        // validate already checked each proof against every allowed method.
+        // Coverage of unrelated assignments cannot invalidate that proof.
         auto effective=resolve(winner);
         effective.calendar.checkpoint=[&](QDate){checkCancellation(options);};
         analyze(Compiled(effective),options,r);

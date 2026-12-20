@@ -1,3 +1,4 @@
+#include "engine_profile.h"
 #include "planforge/scheduler.h"
 #include "planforge/resource_allocation.h"
 #include "planforge/site_conditions.h"
@@ -9,17 +10,27 @@ using Loads=QMap<int,QMap<QDateTime,double>>;
 // Sweep independent actual and forecast ledgers. A historical overload by
 // itself is never a forecast violation, including when there is no data date.
 void checkCapacities(Loads &planned,const Loads &actual,const QMap<int,Resource> &pool,
-                     const ScheduleOptions &options,ScheduleResult &result,QStringList &relaxed){
-    for(int id:actual.keys())planned[id];
+                     const ScheduleOptions &options,ScheduleResult &result,QStringList &relaxed,const WorkCalendar &calendar){
+    qsizetype steps=0;
+    auto checkpoint=[&]{
+        if(steps++%128)return;
+        if(engine::profile && engine::profile->capacityValidationCheckpoint)
+            engine::profile->capacityValidationCheckpoint();
+        calendar.poll();
+    };
+    for(auto it=actual.cbegin();it!=actual.cend();++it){checkpoint();planned[it.key()];}
     for(auto [id,changes]:planned.asKeyValueRange()){
         const auto resource=pool.value(id);
         const auto facts=actual.value(id);
-        for(auto time:facts.keys())changes[time]+=0;
-        for(auto day:resource.dailyCapacity.keys()){
+        for(auto it=facts.cbegin();it!=facts.cend();++it){checkpoint();changes[it.key()]+=0;}
+        for(auto it=resource.dailyCapacity.cbegin();it!=resource.dailyCapacity.cend();++it){
+            checkpoint();
+            auto day=it.key();
             changes[civil(day,QTime(0,0))]+=0;changes[civil(day.addDays(1),QTime(0,0))]+=0;
         }
         double used=0,recorded=0;bool past=false,future=false;
         for(auto [time,delta]:changes.asKeyValueRange()){
+            checkpoint();
             used+=delta;recorded+=facts.value(time);
             double limit=resource.dailyCapacity.contains(time.date())?resource.dailyCapacity[time.date()]:resource.capacity;
             auto message=time.toString(Qt::ISODate)+" 超出容量："+resource.name;
@@ -208,6 +219,7 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
         }
     }
     QMap<int,QSet<QDate>> actualDays,forecastDays;
+    qsizetype segments=0;
     for(const auto &task:model.tasks){
         calendar.poll();
         int id=task.id;if(parents.contains(id))continue;
@@ -218,6 +230,7 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
             const auto resource=pool.value(entry.key());
             if(!pool.contains(entry.key()))history(id,"ACTUAL_RESOURCE_MISSING","实际资源已不存在",entry.key());
             for(const auto &part:entry.value()){
+                if(segments++%128==0)calendar.poll();
                 auto &timeline=actualLoads[entry.key()];double amount=facts.actualDemand.value(entry.key(),1);
                 timeline[part.start]+=amount;timeline[part.finish]-=amount;
                 if(!inWindow(resource,part,result))
@@ -300,6 +313,7 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
             if(!result.occupancy.value(id).contains(resource.id) || result.occupancy.value(id).value(resource.id)!=occupied)
                 violation(id,"OCCUPANCY_MISMATCH","资源占用记录不一致",resource.id,span);
             for(const auto &part:occupied){
+                if(segments++%128==0)calendar.poll();
                 if(resource.demand>0 && unresolvedHolds.contains(resource.id))violation(id,"RELEASE_UNKNOWN","存在未确认释放的资源",resource.id,part);
                 if(!inWindow(resource,part,result))violation(id,"RESOURCE_WINDOW","资源有效期或事件冲突："+resource.name,resource.id,part);
                 timeline[part.start]+=resource.demand;timeline[part.finish]-=resource.demand;
@@ -307,11 +321,12 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
         }
     }
     QStringList relaxed;
-    checkCapacities(loads,actualLoads,pool,options,result,relaxed);
+    checkCapacities(loads,actualLoads,pool,options,result,relaxed,calendar);
     if(options.crewMaxConsecutiveDays>0)for(auto crew=forecastDays.cbegin();crew!=forecastDays.cend();++crew){
         auto days=(crew.value()|actualDays.value(crew.key())).values();std::sort(days.begin(),days.end());
         int streak=0;QDate previous;
         for(auto day:days){
+            if(segments++%128==0)calendar.poll();
             streak=previous.addDays(1)==day?streak+1:1;previous=day;
             if(streak>options.crewMaxConsecutiveDays && crew->contains(day)){violation(0,"CREW_STREAK","班组连续工作超限："+pool[crew.key()].name,crew.key());break;}
         }

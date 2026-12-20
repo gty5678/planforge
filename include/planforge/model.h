@@ -208,6 +208,7 @@ struct Dependency {
 };
 enum class ScheduleStatus { Feasible, Partial, Infeasible, Diagnostic, Invalid, Cancelled };
 struct ScheduleConflict {
+    bool operator==(const ScheduleConflict &) const = default;
     QString code;
     int resourceId=0;
     QVector<int> blockers;
@@ -224,6 +225,7 @@ struct ScheduleConflict {
 };
 using CauseMap=QMap<int,QVector<ScheduleConflict>>;
 struct TimelineEntry {
+    bool operator==(const TimelineEntry &) const = default;
     QString kind,source;
     int entityId=0,taskId=0;
     QDateTime time;
@@ -233,12 +235,14 @@ struct TimelineEntry {
     std::optional<bool> state{};
 };
 struct ResourceUsage {
+    bool operator==(const ResourceUsage &) const = default;
     Span window;
     double peak=0,loadHours=0,capacityHours=0;
     std::optional<double> utilization;
     int bindingCount=0;
 };
 struct ObjectiveValues {
+    bool operator==(const ObjectiveValues &) const = default;
     int scheduled=0,pending=0,switches=0;
     qint64 pendingPenalty=0;
     bool locationProxy=false;
@@ -247,6 +251,7 @@ struct ObjectiveValues {
     std::optional<int> crewChanges;
 };
 struct SearchInfo {
+    bool operator==(const SearchInfo &) const = default;
     OptimizationGoal requested=OptimizationGoal::Stable,strategy=OptimizationGoal::Stable;
     int selectedCandidate=0;
     QString fallbackReason;
@@ -255,9 +260,12 @@ struct SearchInfo {
     qint64 maxIterations=0,elapsedMs=0;
     std::optional<qint64> finishCostMs;
     QMap<int,CauseMap> attempts;
-    // Runtime telemetry only. Keep the persisted result envelope unchanged.
+    // Earlier archives did not record conflict history truncation.
+    bool historyKnown=true;
+    qint64 droppedConflicts=0;
+    // Runtime telemetry only.
     int valid=0,duplicatesSkipped=0;
-    qint64 droppedConflicts=0,searchNs=0,finalizeNs=0,iterations=0;
+    qint64 searchNs=0,finalizeNs=0,iterations=0;
 };
 struct MethodParameters {
     int minutes=0;
@@ -266,6 +274,7 @@ struct MethodParameters {
     bool operator==(const MethodParameters &) const = default;
 };
 struct ScheduleResult {
+    bool operator==(const ScheduleResult &) const = default;
     QMap<int,MethodParameters> effectiveMethods;
     QMap<int,QDateTime> candidateFinishes;
     QMap<int,int> candidatePending;

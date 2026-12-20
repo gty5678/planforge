@@ -1,3 +1,5 @@
+#include "planforge/text/protocol.h"
+#include "planforge/result_codec.h"
 #include "report_test.h"
 #include "planforge/text/project_document.h"
 #include "planforge/text/pfl.h"
@@ -414,6 +416,46 @@ S1 closed=true at=2026-12-07T08:00
         QCOMPARE(call({"compare",a,a})["finish_delta_ms"].toInt(),0);
         QCOMPARE(call({"compare",a,b})["finish_delta_ms"].toInt(),3600000);
         QCOMPARE(bytes(a),raw);QCOMPARE(bytes(b),QByteArray(raw).replace("2h","3h"));
+    }
+    void densePresentation(){
+        for(int n:{200,1000}){
+            QProcess fixture;
+            fixture.start(BENCH_PATH,{"--scenario","dense_equipment","--size",QString::number(n),"--dump-input"});
+            QVERIFY(fixture.waitForFinished());
+            QCOMPARE(fixture.exitCode(),0);
+            auto raw=fixture.readAllStandardOutput();
+            auto file=save(path(QString("dense%1.pfl").arg(n)),raw);
+            auto parsed=parse(raw);
+            QVERIFY2(parsed.input,qPrintable(parsed.diagnostics.value(0).message));
+            const auto &input=*parsed.input;
+            auto archive=file+".json";
+            QByteArray first;
+            for(QString command:{"solve","present"}){
+                QProcess child;
+                auto view=file+"."+command;
+                child.start(CLI_PATH,{command,file,"--json","--result",archive,"--view",view,"--view-refs"});
+                QVERIFY(child.waitForFinished(120000));
+                QCOMPARE(child.exitCode(),0);
+                auto output=child.readAllStandardOutput();
+                QVERIFY(output.size()<reportLimit);
+                if(first.isEmpty())first=output;
+                else QCOMPARE(output,first);
+                auto data=bytes(archive);
+                auto result=readResult(data,input,QFileInfo(file).canonicalFilePath());
+                QVERIFY(result.isComplete());
+                QCOMPARE(result.dates.size(),n);
+                QCOMPARE(result.occupancy.size(),n);
+                QVERIFY(result.pendingTaskIds.empty() && result.impossible.empty());
+                QVERIFY(result.causes.value(n).size()>=n-1);
+                QVERIFY(encodeSchedule(result).size()<=maxScheduleBytes);
+                if(command=="present"){
+                    auto restored=verifyPresentation(input,result,sha256(raw),data,output,bytes(view));
+                    if(n==200)QCOMPARE(restored.report,report(input,result));
+                    auto last=restored.report.value("tasks").toArray().last().toObject();
+                    QCOMPARE(last["constraints"].toArray().size(),result.causes.value(n).size());
+                }
+            }
+        }
     }
     void presentation(){
         QVERIFY(call({"--capabilities"})["engine_build"].toString().size()==64);

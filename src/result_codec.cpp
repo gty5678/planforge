@@ -9,7 +9,7 @@ namespace pf {
 namespace {
 // Each record declares its wire order once for both directions. Change the
 // envelope version before changing any field order or enum representation.
-constexpr quint32 version=1;
+constexpr quint32 version=3;
 struct Writer {
     QDataStream &stream;
     template<typename T> void field(const T &v){stream<<v;}
@@ -93,14 +93,41 @@ RECORD(ScheduleResult,v.status,v.violations,v.siteTimeline,v.reservations,v.impo
        v.inputDigest,v.legacy,v.stale)
 #undef RECORD
 
+// V3 stores each distinct winning constraint once. References preserve task
+// membership, order and multiplicity. The wire key includes every field.
 QByteArray encodeSchedule(const ScheduleResult &result){
     QByteArray payload;
     QDataStream out(&payload,QIODevice::WriteOnly);
     out.setVersion(QDataStream::Qt_6_0);
-    const bool extended=result.combinations || !result.actualMethods.isEmpty() || !result.methods.isEmpty();
-    out<<(extended?quint32(2):version)<<result;
-    if(extended)Writer{out}(result.methods,result.actualMethods,result.methodSources,result.attemptedMethods,result.combinations,result.preferences,
-        result.effectiveMethods,result.candidateFinishes,result.candidatePending);
+    auto base=result;
+    base.causes.clear();
+    out<<version<<base;
+    Writer{out}(result.methods,result.actualMethods,result.methodSources,result.attemptedMethods,result.combinations,result.preferences,
+        result.effectiveMethods,result.candidateFinishes,result.candidatePending,result.search.historyKnown,result.search.droppedConflicts);
+    QHash<QByteArray,int> index;
+    QVector<ScheduleConflict> dictionary;
+    QMap<int,QVector<int>> refs;
+    QByteArray key;
+    QDataStream record(&key,QIODevice::WriteOnly);
+    record.setVersion(out.version());
+    for(auto [task,list]:result.causes.asKeyValueRange()){
+        auto &ids=refs[task];
+        ids.reserve(list.size());
+        for(const auto &cause:list){
+            record.device()->seek(0);
+            record<<cause;
+            key.truncate(record.device()->pos());
+            if(record.status()!=QDataStream::Ok)throw std::runtime_error("约束编码失败");
+            auto it=index.constFind(key);
+            if(it==index.cend()){
+                int id=int(dictionary.size());
+                index.insert(key,id);
+                dictionary.append(cause);
+                ids.append(id);
+            }else ids.append(it.value());
+        }
+    }
+    out<<dictionary<<refs;
     if(out.status()!=QDataStream::Ok)throw std::runtime_error("排程版本编码失败");
     return QCryptographicHash::hash(payload,QCryptographicHash::Sha256)+payload;
 }
@@ -113,14 +140,46 @@ ScheduleResult decodeSchedule(const QByteArray &bytes){
     in.setVersion(QDataStream::Qt_6_0);
     quint32 format=0;
     in>>format;
-    if(format!=version && format!=2)throw std::runtime_error("不支持的排程版本");
+    if(format<1 || format>version)throw std::runtime_error("不支持的排程版本");
     ScheduleResult result;
     Reader reader{in};
     reader.field(result);
-    if(format==2)reader(result.methods,result.actualMethods,result.methodSources,result.attemptedMethods,result.combinations,result.preferences,
+    if(format>=2)reader(result.methods,result.actualMethods,result.methodSources,result.attemptedMethods,result.combinations,result.preferences,
         result.effectiveMethods,result.candidateFinishes,result.candidatePending);
+    if(format==3){
+        QVector<ScheduleConflict> dictionary;
+        QMap<int,QVector<int>> refs;
+        reader(result.search.historyKnown,result.search.droppedConflicts,dictionary,refs);
+        if(!result.causes.isEmpty() || result.search.droppedConflicts<0 ||
+           (!result.search.historyKnown && result.search.droppedConflicts))
+            throw std::invalid_argument("排程约束元数据无效");
+        for(auto [task,ids]:std::as_const(refs).asKeyValueRange()){
+            auto &list=result.causes[task];
+            list.reserve(ids.size());
+            for(int id:ids){
+                if(id<0 || id>=dictionary.size())throw std::invalid_argument("排程约束引用越界");
+                const auto &cause=dictionary.at(id);
+                if(cause.blockers.size()>reader.remaining)throw std::invalid_argument("排程阻塞集合超限");
+                reader.remaining-=quint32(cause.blockers.size());
+                list.append(cause);
+            }
+        }
+    }else result.search.historyKnown=false;
     if(in.status()!=QDataStream::Ok || !in.atEnd() || result.status<ScheduleStatus::Feasible || result.status>ScheduleStatus::Cancelled)
         throw std::runtime_error("排程版本数据损坏");
     return result;
+}
+
+QByteArray checkedSchedule(const ScheduleResult &result){
+    auto bytes=encodeSchedule(result);
+    auto restored=decodeSchedule(bytes);
+    // The envelope carries producerBuild. Search instrumentation is transient.
+    auto expected=result;
+    expected.producerBuild.clear();
+    auto &s=expected.search;
+    s.valid=s.duplicatesSkipped=0;
+    s.searchNs=s.finalizeNs=s.iterations=0;
+    if(restored!=expected)throw std::runtime_error("排程回读不一致，无法保存");
+    return bytes;
 }
 }

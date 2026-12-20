@@ -56,11 +56,11 @@ Stable 有基准时，历史顺序与原班组候选同最早窗口候选一起�
 
 ## P0 搜索预算与测量
 
-`SearchBudget` 从规范化开始共享检查点。候选在进入串行回放前计数，未解析释放导致的回滚也占一次。通过 `CandidateSpec` 传入的临时边、方式、策略和修复只在本次回放生效。`CandidateEvaluator` 在校验前补全实绩、有效工时和方式来源，按原模型校验。verified 统计校验完成数，valid 只计 Feasible 与 Partial。unique 是实测的不同候选规格数，当前保留重复回放，duplicates_skipped 恒为零。遍历完方式组合不代表穷举班组和顺序。
+`SearchBudget` 从规范化开始共享检查点。候选在进入串行回放前计数，未解析释放导致的回滚也占一次。通过 `CandidateSpec` 传入的临时边、方式、策略和修复只在本次回放生效。`CandidateEvaluator` 在校验前补全实绩、有效工时和方式来源，按原模型校验。verified 统计校验完成数，valid 只计 Feasible 与 Partial。unique 是实测的不同候选规格数，当前保留重复回放，duplicates_skipped 恒为零。遍历完方式组合不代表穷举班组和顺序。独立校验器按单任务允许方式检查固定设备需求。若所有允许方式都超量，即使其他任务尚有未尝试的组合，也保留 impossible 并禁止发布。termination 仅解释停止原因。
 
 超时、迭代或日期界限触发后保留已校验候选。若正在为已验收候选评分，先完成本次比较。无已验收候选时用 Invalid 和 termination 表达预算耗尽。报告阶段单独计时，仍响应显式取消，取消结果不携带中间排程。超时为协作式检查，评分、排序和最终报告可能使总用时超过设置。增加检查点后，相同的极小迭代上限可能更早触发。
 
-历史冲突默认最多 8,192 条、估算 4 MiB，按结构、文本、阻塞编号和容器开销计费。入选方案的 conflicts、causes 等独立保留。内存中的 SearchInfo 和 benchmark 提供丢弃数，CLI 直接求解时若有截断会附带 search.dropped_conflicts。为兼容旧载荷，新增遥测不写入二进制结果。方式历史另保留原有组合数上限。
+历史冲突默认最多 8,192 条、估算 4 MiB，按结构、文本、阻塞编号和容器开销计费。入选方案的 conflicts、causes 等独立保留。内存中的 SearchInfo 和 benchmark 提供丢弃数，CLI 直接求解时若有截断会附带 search.dropped_conflicts。二进制 v3 保存冲突截断计数及其是否已知，不写入运行时剖析。方式历史另保留原有组合数上限，两类截断分别判断。校验器每 128 个占用片段或容量聚合步骤检查一次预算及取消。
 
 ### 基准复现
 
@@ -68,6 +68,7 @@ Stable 有基准时，历史顺序与原班组候选同最早窗口候选一起�
 
 ```sh
 build/headless/planforge_engine_benchmark --scenario overlap --size 300 --seed 42 --candidates 32 --timeout-ms 0 --repeat 5
+build/headless/planforge_engine_benchmark --scenario mixed_modes --seed 73 --dump-input > build/mixed.pfl
 python3 tools/run_engine_bench.py --seed 42 73 > build/multiseed.jsonl
 
 # 在临时副本恢复两处旧算法，保留相同的预算、校验和计时逻辑
@@ -83,8 +84,8 @@ python3 tools/run_engine_bench.py --timeout-ms 10 --paired "$bin" build/before-t
 python3 tools/run_engine_bench.py --compare build/before-timed.jsonl build/after-timed.jsonl
 ```
 
-算例由版本化配方、规模和 seed 确定。input_digest 包括配方与生成的任务、依赖、资源和现场参数。修改配方常量时同步升级版本。chain、wide、dag 和 layered 为纯图，分别覆盖链、无边、随机稀疏图和每层 32 个节点的多前置图。其余算例覆盖互斥设备、分数需求重叠、不同合格班组数、长工期日历例外、事件库存空间、逆序等待、待定事件和每任务三种方式。pending 应为 Partial，其余无超时样本应完整。单独使用 --timeout-ms 时允许尚无候选的超时。
+算例由版本化配方、规模和 seed 确定。fixture_version=2 时 input_digest 是 --dump-input 对应的规范 PFL 字节的 SHA-256，包含 lag、日容量例外、实绩和方式。build_id 由引擎协议源文件摘要和基准程序源文件摘要生成。chain、wide、dag 和 layered 为纯图，分别覆盖链、无边、随机稀疏图和每层 32 个节点的多前置图。其余算例覆盖互斥设备、分数需求重叠、不同合格班组数、长工期日历例外、事件库存空间、逆序等待、待定事件和每任务三种方式。reverse 为单事件扇出。reverse_chain 由最后的到货事件开启首个作业面，任务 i+1 完工后任务 i 才能开工，32 项任务应需 33 轮。mixed_modes 同时含历史班组、基准日期、旧方式、偏好与锁定。pending 应为 Partial，其余无超时样本应完整。单独使用 --timeout-ms 时允许尚无候选的超时。
 
-仅 benchmark 在线程内启用 Profile。elapsed_ms 为 calculate 墙钟耗时，serialization_ms 单测 encodeSchedule。search_ms 与 finalize_ms 分开，compile、order 等是各阶段累计值，validation 包含独立规范化，最终方式分析会重新编译，不能将所有列相加。peak_rss_bytes 为进程高水位，无法测量时为 -1。质量对照检查状态、终止原因、待排集合、工期、转场、空闲、稳定性、违规以及方式、班组、日期、预留和占用的摘要。
+仅 benchmark 在线程内启用 Profile。elapsed_ms 为 calculate 墙钟耗时，serialization_ms 包括编码、解码和持久化字段比对，solve_ok 与 roundtrip_ok 独立记录。search_ms 与 finalize_ms 分开，compile、order 等是各阶段累计值，validation 包含独立规范化，最终方式分析会重新编译，不能将所有列相加。peak_rss_bytes 为进程高水位，无法测量时为 -1。质量签名对所有持久化字段编码，排除运行耗时并将无序集合排序，包含精确阻塞证据。--paired 自动比较。固定预算下输入或质量失配、组内不稳定、保存回读失败会导致非零退出。限时模式另列完整、部分、未知的迁移次数。可用 --scenario reverse_chain mixed_modes 选择子集。
 
-静态优先级使用最小堆，Continuity 动态分组仍扫描就绪队列。容量查询扫描 A 条占用后，按时刻合并 K 条重叠区间的起止变化，首个超载段按原分配顺序返回全部阻塞者。通常耗时 O(A + K log K)。接近 1e-9 判定边界时按原顺序复算以保留浮点行为，反复贴近边界时仍可能退化到二次。未改日历、库存索引和重试机制。见[实测与限制](benchmarks/README.md)。
+静态优先级使用最小堆，Continuity 动态分组仍扫描就绪队列。容量查询扫描 A 条占用后，按时刻合并 K 条重叠区间的起止变化，首个超载段按原分配顺序返回全部阻塞者。通常耗时 O(A + K log K)。过滤空占用，正整数总和小于 2^53 时直接判断。分数接近 1e-9 判定边界时仅按原顺序复算活跃项，活跃集合很大且反复贴近边界时仍可能退化到二次。未改日历、库存索引和重试机制。见[实测与限制](benchmarks/README.md)。

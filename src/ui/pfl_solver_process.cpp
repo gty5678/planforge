@@ -95,7 +95,7 @@ void SolverProcess::startChild(){
             return;
         }
         if(r.existing)writeSnapshot(*directory,"result.json",expectedResult);
-        cli.start({r.existing?"present":"solve",snapshot,"--progress","--json","--result",resultPath,"--view",viewPath});
+        cli.start({r.existing?"present":"solve",snapshot,"--progress","--json","--result",resultPath,"--view",viewPath,"--view-refs"});
     }catch(const std::exception &e){
         error=QString::fromUtf8(e.what());
         complete({},-1);
@@ -130,7 +130,7 @@ void SolverProcess::finish(CliReply reply){
     if(std::exchange(probingMethods,false)){
         if(discard==State::Idle && reply.code==0 && error.isEmpty() &&
            QJsonDocument::fromJson(reply.output).object()["features"].toArray().contains("task_execution_modes_v1")){
-            cli.start({"solve",snapshot,"--progress","--json","--result",resultPath,"--view",viewPath});
+            cli.start({"solve",snapshot,"--progress","--json","--result",resultPath,"--view",viewPath,"--view-refs"});
         }else{
             error="CLI 未声明施工方式支持，请使用配套的新版 planforge-cli";
             complete({},-1);

@@ -1,3 +1,5 @@
+#include <set>
+#include <cmath>
 #include <limits>
 #include "engine_profile.h"
 #include "planforge/resource_allocation.h"
@@ -74,7 +76,7 @@ QVector<Allocation> capacityBlockers(const QVector<Allocation> &allocations,cons
     for(qsizetype i=0;i<allocations.size();++i){
         if(control && i%128==0)control->poll();
         const auto &a=allocations[i];
-        if(a.start<span.finish && span.start<a.finish)overlaps.append(a);
+        if(a.start<span.finish && span.start<a.finish && a.start<a.finish)overlaps.append(a);
     }
     if(engine::profile)engine::profile->overlaps+=overlaps.size();
     if(overlaps.isEmpty())return {};
@@ -83,36 +85,40 @@ QVector<Allocation> capacityBlockers(const QVector<Allocation> &allocations,cons
     QVector<Endpoint> events;
     events.reserve(2*overlaps.size());
     double magnitude=demand;
+    bool integral=std::trunc(demand)==demand;
     for(qsizetype i=0;i<overlaps.size();++i){
         if(control && i%128==0)control->poll();
         const auto &a=overlaps[i];
-        if(a.finish<=a.start)continue;
+        integral=integral && std::trunc(a.demand)==a.demand;
         magnitude+=a.demand;
         events.append({std::max(a.start,span.start),i,true});
         events.append({std::min(a.finish,span.finish),i,false});
     }
-    std::sort(events.begin(),events.end(),[](const Endpoint &a,const Endpoint &b){return a.time<b.time;});
-    QVector<bool> active(overlaps.size());
-    double total=demand;
     const double threshold=capacity+1e-9;
+    // Demands are nonnegative. Summing all overlaps in allocation order
+    // bounds every active subset, including its sequential rounding.
+    if(magnitude<=threshold)return {};
+    std::sort(events.begin(),events.end(),[](const Endpoint &a,const Endpoint &b){return a.time<b.time;});
+    std::set<qsizetype> active;
+    double total=demand;
     // Only near the rounding boundary can delta order change the old decision.
-    const double error=8*std::numeric_limits<double>::epsilon()*magnitude*events.size();
+    // Positive integer sums below 2^53 are exact in any endpoint order.
+    const double error=integral && magnitude<0x1p53?0:8*std::numeric_limits<double>::epsilon()*magnitude*events.size();
     for(qsizetype i=0;i<events.size();){
         const auto time=events[i].time;
         do {
             if(control && i%128==0)control->poll();
             const auto &e=events[i++];
-            active[e.index]=e.begin;
+            if(e.begin)active.insert(e.index);else active.erase(e.index);
             const double amount=overlaps[e.index].demand;
             total+=e.begin?amount:-amount;
         }while(i<events.size() && events[i].time==time);
-        if(i==events.size() || total<threshold-error)continue;
+        if(i==events.size() || total<=threshold-error)continue;
         // Return every blocker in allocation order, including simultaneous starts.
         QVector<Allocation> blockers;
         double exact=demand;
-        for(qsizetype j=0;j<active.size();++j){
-            if(control && j%128==0)control->poll();
-            if(!active[j])continue;
+        for(auto j:active){
+            if(control && blockers.size()%128==0)control->poll();
             exact+=overlaps[j].demand;
             blockers.append(overlaps[j]);
         }

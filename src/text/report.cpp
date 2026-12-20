@@ -29,7 +29,7 @@ Status statusOf(ScheduleStatus status){
 }
 int exitCode(ScheduleStatus s){return statusOf(s).code;}
 
-Object report(const Input &input,const ScheduleResult &result,int only,CriticalPathResult *chainOut){
+Object report(const Input &input,const ScheduleResult &result,int only,CriticalPathResult *chainOut,bool viewRefs){
     auto m=input.model;
     QMap<int,Resource> pool;
     QMap<int,QString> names;
@@ -53,15 +53,7 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
         Array out;for(int id:values)out.append(ids.value(id));return out;
     };
     auto causeJson=[&](int id,const ScheduleConflict &c,QString severity){
-        return Object{{"task_id",id?Value(ids.value(id)):Value()},{"code",c.code},{"severity",severity},
-            {"resource_id",c.resourceId?Value(resources.value(c.resourceId)):Value()},
-            {"material_id",c.materialId?Value("M"+QString::number(c.materialId)):Value()},
-            {"space_id",c.spaceId?Value(resources.value(c.spaceId)):Value()},
-            {"flag",c.flag?Value(flags.value(int(*c.flag))):Value()},{"state",number(c.state)},
-            {"blocking_tasks",taskIds(c.blockers)},{"event_id",c.eventId?Value(ids.value(c.eventId)):Value()},
-            {"window",interval(c.window)},{"release_at",when(c.releaseAt)},{"ready_at",when(c.readyAt)},
-            {"required",number(c.required)},{"available",number(c.available)},{"delay_minutes",Value()},
-            {"source",c.source},{"binding",c.binding}};
+        return constraintJson(ids,resources,id,c,severity);
     };
     auto occupied=[&](const QMap<int,QVector<Span>> &map,const ActivityExecution *actual=nullptr){
         Array list;
@@ -227,7 +219,7 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
                 {"consumed",u.consumed},{"remaining",std::max(0.,u.demand-u.consumed)}});
         if(const auto *taskInput=definitions.value(id)){
             Array alternatives;
-            const bool truncated=result.search.droppedConflicts || result.attemptedMethods.size()<result.candidates;
+            const bool truncated=result.attemptedMethods.size()<result.candidates;
             for(auto [method,v]:taskInput->methods.asKeyValueRange()){
                 int attempts=0;
                 QDateTime earliest;
@@ -280,13 +272,17 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
         if(!event && !summary)row["duration_mode"]=modes.at(int(a.production.mode));
         Array conflicts,conditions,drivers;
         for(const auto &c:result.conflicts.value(id))conflicts.append(causeJson(id,c,"warning"));
-        for(const auto &c:result.causes.value(id)){
+        const auto causes=result.causes.value(id);
+        const bool reference=viewRefs && result.publishable() && causes.size()>64;
+        for(const auto &c:causes){
+            if(reference && !c.binding)continue;
             auto item=causeJson(id,c,"info");
             conditions.append(item);
             if(c.binding)drivers.append(item);
         }
         row["conflicts"]=conflicts;
-        row["constraints"]=conditions;
+        if(reference)row["result_constraint_count"]=causes.size();
+        else row["constraints"]=conditions;
         row["driving_constraints"]=drivers;
         row["pending_roots"]=taskIds(result.pendingRoots.value(id));
         row["downstream"]=taskIds(result.downstream.value(id));
@@ -373,7 +369,8 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
         {"max_candidates",info.maxCandidates},{"repair_depth",info.repairDepth},{"max_iterations",info.maxIterations},
         {"timeout_ms",info.timeoutMs},{"horizon_days",info.horizonDays},{"elapsed_ms",info.elapsedMs},
         {"finish_cost_ms",number(info.finishCostMs)},{"attempt_conflicts",attempts}};
-    if(info.droppedConflicts)search["dropped_conflicts"]=info.droppedConflicts;
+    if(!info.historyKnown)search["dropped_conflicts"]=Value(QJsonValue::Null);
+    else if(info.droppedConflicts)search["dropped_conflicts"]=info.droppedConflicts;
     if(result.combinations){
         search["combinations"]=result.combinations;
         Array evidence;

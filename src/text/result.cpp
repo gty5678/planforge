@@ -72,8 +72,7 @@ QByteArray fingerprint(Input input){
 QByteArray resultFile(const ScheduleResult &result,const QString &source){
     if(!result.publishable() || result.stale || result.legacy || result.inputDigest.size()!=32 || source.isEmpty())
         throw std::invalid_argument("排程结果不可发布");
-    auto payload=encodeSchedule(result);
-    if(payload.size()>maxScheduleBytes)throw std::invalid_argument("排程载荷超限");
+    auto payload=checkedSchedule(result);
     QJsonObject envelope{{"result_schema_version",1},{"engine",engine},{"source",source},
         {"input_sha256",QString::fromLatin1(result.inputDigest.toHex())},
         {"status",result.status==ScheduleStatus::Feasible?"feasible":"partial"},

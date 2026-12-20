@@ -1,6 +1,8 @@
 #pragma once
 #include "planforge/text/pfl.h"
 namespace pf::text {
+QJsonObject constraintJson(const QMap<int,QString> &ids,const QMap<int,QString> &resources,
+                           int id,const ScheduleConflict &cause,const QString &severity);
 struct FieldCondition {QString key;QStringList values;};
 FieldCondition fieldCondition(const QString &section,const QString &key);
 QString positional(QString section,QString key);

@@ -1,3 +1,4 @@
+#include "planforge/result_codec.h"
 #include "../src/text/common.h"
 #include "report_test.h"
 #include "planforge/text/pfl.h"
@@ -169,6 +170,35 @@ private slots:
             QCOMPARE(result.methods.value(1),1);QCOMPARE(result.remainingMinutes.value(1),10);
         }
     }
+    void independentModeProof(){
+        for(bool actual:{false,true}){
+            auto input=parse(sample("07-task-modes")).input.value();
+            auto &a=input.model.tasks[0];
+            a.methods[1].requirements[0].demand=2;
+            if(actual){
+                a.actualMethod=1;
+                a.execution.status=ExecutionStatus::InProgress;
+                a.execution.actualStart=input.model.projectStart;
+                a.execution.remainingDurationMinutes=30;
+                input.options.statusDate=input.model.projectStart.date().addDays(1);
+            }else a.selection={ModePolicy::Locked,1};
+            auto &other=input.model.tasks[1];
+            other.requirements.clear();
+            other.methods[3].name="A";other.methods[4].name="B";
+            for(int limit:{1,32}){
+                input.options.maxCandidates=limit;
+                auto r=solve(input);
+                QCOMPARE(r.status,ScheduleStatus::Infeasible);
+                QCOMPARE(r.termination,limit==1?"candidate_limit":"task_capacity_gap");
+                QVERIFY(r.impossible.contains(a.id));
+                QVERIFY(!r.conflicts.value(a.id).isEmpty());
+                QVERIFY(!r.publishable());
+                QVERIFY(r.verified>0);
+                QCOMPARE(r.search.valid,0);
+                QVERIFY_THROWS_EXCEPTION(std::invalid_argument,resultFile(r,"fixed"));
+            }
+        }
+    }
     void methodSearch(){
         auto raw=sample("07-task-modes");
         auto input=parse(raw).input.value();
@@ -279,6 +309,61 @@ T2 -> T3
         cancel=false;input.options.timeoutMs=1;
         input.options.progress=[](const char *,int,int){QThread::msleep(5);};
         QCOMPARE(solve(input).termination,QString("timeout"));
+    }
+    void canonicalFixtureSensitivity(){
+        auto input=parse(sample("07-task-modes")).input.value();
+        input.model.dependencies.append({1,2});
+        const auto original=encode(input);
+        input.model.dependencies.first().lagDays=1;
+        QVERIFY(encode(input)!=original);
+        input.model.dependencies.first().lagDays=0;
+        QCOMPARE(encode(input),original);
+        input.model.availableResources->first().dailyCapacity[input.model.projectStart.date()]=2;
+        QVERIFY(encode(input)!=original);
+    }
+    void truncationRoundTrip(){
+        for(bool modes:{false,true}){
+            auto raw=modes?sample("07-task-modes"):sample("levels/L4.2-material-inventory-supply");
+            if(modes)raw.replace("XM1 E1 demand=1","XM1 E1 demand=2");
+            else raw.replace("quantity=8 unit=t source=EV3","quantity=1 unit=t source=EV3");
+            auto input=parse(raw).input.value();
+            if(modes){
+                input.options.maxCandidates=1;
+                input.options.historyBytes=0;
+            }else input.options.historyEntries=0;
+            auto r=solve(input);
+            QCOMPARE(r.status,ScheduleStatus::Partial);
+            QVERIFY(r.search.droppedConflicts>0);
+            auto loaded=readResult(resultFile(r,"history"),input,"history");
+            QCOMPARE(loaded.search.droppedConflicts,r.search.droppedConflicts);
+            QCOMPARE(loaded.conflicts,r.conflicts);
+            QCOMPARE(loaded.dates,r.dates);
+            const auto doc=report(input,r);
+            QCOMPARE(report(input,loaded),doc);
+            QCOMPARE(doc["search"]["dropped_conflicts"].toInteger(),r.search.droppedConflicts);
+            if(modes){
+                QCOMPARE(doc["tasks"][0]["method_alternatives"][1]["state"].toString(),"untried");
+                r.attemptedMethods.clear();
+                auto missing=readResult(resultFile(r,"missing"),input,"missing");
+                QCOMPARE(report(input,missing)["tasks"][0]["method_alternatives"][1]["state"].toString(),"unrecorded");
+            }
+        }
+    }
+    void legacySchedules(){
+        for(QString name:{"minimal","07-task-modes"}){
+            QFile f(QString(EXAMPLES_DIR)+"../tests/fixtures/results/"+name+".b64");
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            auto old=decodeSchedule(QByteArray::fromBase64(f.readAll()));
+            QVERIFY(!old.search.historyKnown);
+            auto input=parse(sample(name)).input.value();
+            auto current=solve(input);
+            QCOMPARE(current.dates,old.dates);
+            QCOMPARE(current.methods,old.methods);
+            QCOMPARE(current.causes,old.causes);
+            auto restored=readResult(resultFile(old,"legacy"),input,"legacy");
+            QVERIFY(report(input,restored).value("search")["dropped_conflicts"].isNull());
+            QVERIFY(!report(input,current)["search"].toObject().contains("dropped_conflicts"));
+        }
     }
     void methodRoundTrip(){
         auto raw=sample("07-task-modes");

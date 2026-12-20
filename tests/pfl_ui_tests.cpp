@@ -1,3 +1,4 @@
+#include "planforge/result_codec.h"
 #include "ui/task_dialog.h"
 #include "ui/pfl_cli_process.h"
 #include "ui/pfl_compare_dialog.h"
@@ -389,6 +390,29 @@ static QJsonObject cliTaskReport(const QString &file,bool *ok=nullptr){
 class PflUiTests:public QObject {
     Q_OBJECT
 private slots:
+    void legacySchedulePresentation(){
+        for(QString name:{"minimal","07-task-modes"}){
+            auto data=readFileBytes(QString(EXAMPLES_DIR)+name+".pfl");
+            auto parsed=pf::text::parse(data);
+            QVERIFY(parsed.input);
+            const auto payload=readFileBytes(QString(EXAMPLES_DIR)+"../tests/fixtures/results/"+name+".b64");
+            auto old=pf::decodeSchedule(QByteArray::fromBase64(payload));
+            pf::ui::SolverProcess client(CLI_PATH);
+            bool done=false;
+            QString failure;
+            client.submit({name+".pfl",1,1,data,*parsed.input,old},[&](const auto &,const auto &r,const auto &view,QString error){
+                done=true;
+                failure=error;
+                if(!error.isEmpty())return;
+                QCOMPARE(r.dates,old.dates);
+                QCOMPARE(r.causes,old.causes);
+                QCOMPARE(r.methods,old.methods);
+                QVERIFY(view.report.value("search")["dropped_conflicts"].isNull());
+            });
+            QTRY_VERIFY_WITH_TIMEOUT(done,10000);
+            QVERIFY2(failure.isEmpty(),qPrintable(failure));
+        }
+    }
     void methodOldCli(){
         auto data=readFileBytes(QString(EXAMPLES_DIR)+"07-task-modes.pfl");
         auto parsed=pf::text::parse(data);

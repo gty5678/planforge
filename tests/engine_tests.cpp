@@ -1,3 +1,5 @@
+#include "../src/engine_profile.h"
+#include <QScopedValueRollback>
 #include <random>
 #include "../src/engine_internal.h"
 #include "planforge/resource_allocation.h"
@@ -121,6 +123,57 @@ private slots:
         stop=false;options.maxIterations=10000;
         QVERIFY(SchedulingEngine::calculate(m,options).isComplete());
     }
+    void invalidArchiveReferences(){
+        ScheduleResult r;
+        r.causes[1].append({"CAPACITY",1,{2},{start,start.addSecs(60)}});
+        auto wire=checkedSchedule(r);
+        auto payload=wire.mid(32);
+        // The final v3 field is the last dictionary index. Keep the outer
+        // checksum valid to exercise the independent reference bounds check.
+        payload[payload.size()-1]=1;
+        auto invalid=QCryptographicHash::hash(payload,QCryptographicHash::Sha256)+payload;
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,decodeSchedule(invalid));
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,decodeSchedule(QByteArray(maxScheduleBytes+1,Qt::Uninitialized)));
+    }
+    void validationInterruption(){
+        Resource resource;resource.id=1;resource.type=ResourceType::Equipment;resource.capacity=2;
+        auto a=task(1);a.resources={resource};
+        a.execution.status=ExecutionStatus::Completed;
+        a.execution.actualStart=start;
+        a.execution.actualFinish=start.addSecs(2048);
+        for(int i=0;i<2048;++i)a.execution.actualOccupancy[1].append({start.addSecs(i),start.addSecs(i+1)});
+        auto b=a;b.id=2;
+        ScheduleModel m{{a,b,task(3)},{},start};
+        ScheduleOptions options;options.optimizationGoal=OptimizationGoal::Earliest;
+        std::atomic_bool stop=false;
+        options.cancelRequested=&stop;
+        engine::Profile profile;
+        QScopedValueRollback guard(engine::profile,&profile);
+        int ticks=0;
+        profile.capacityValidationCheckpoint=[&]{if(++ticks==20)stop=true;};
+        auto r=SchedulingEngine::calculate(m,options);
+        QCOMPARE(r.status,ScheduleStatus::Cancelled);
+        QVERIFY(!r.publishable() && r.dates.isEmpty());
+        stop=false;
+        profile.capacityValidationCheckpoint={};
+        QVERIFY(SchedulingEngine::calculate(m,options).isComplete());
+        for(int target:{1,2}){
+            options.timeoutMs=200;
+            int candidate=0;
+            options.progress=[&](const char *phase,int count,int){
+                if(qstrcmp(phase,"candidate")==0){candidate=count;ticks=0;}
+            };
+            profile.capacityValidationCheckpoint=[&]{
+                if(candidate==target && ++ticks==20)QThread::msleep(210);
+            };
+            auto timed=SchedulingEngine::calculate(m,options);
+            QCOMPARE(timed.termination,"timeout");
+            QCOMPARE(timed.verified,target-1);
+            QCOMPARE(timed.publishable(),target==2);
+            if(target==2)QCOMPARE(timed.actuals.value(1),a.execution);
+            else QCOMPARE(timed.status,ScheduleStatus::Invalid);
+        }
+    }
     void capacityOracle(){
         std::mt19937 rng(20261220);
         auto time=[&](int i){return start.addSecs(i*900);};
@@ -129,7 +182,8 @@ private slots:
             QVector<Allocation> overlaps;
             if(window.finish<=window.start || demand<=0)return overlaps;
             QSet<QDateTime> points{window.start,window.finish};
-            for(const auto &a:rows)if(a.start<window.finish && window.start<a.finish){
+            // Empty intervals never consume capacity, even for one row.
+            for(const auto &a:rows)if(a.start<a.finish && a.start<window.finish && window.start<a.finish){
                 overlaps.append(a);
                 points.insert(std::max(a.start,window.start));
                 points.insert(std::min(a.finish,window.finish));
@@ -165,6 +219,31 @@ private slots:
                 QCOMPARE(actual[i].demand,expected[i].demand);
                 QCOMPARE(actual[i].finish,expected[i].finish);
             }
+        }
+    }
+    void capacityBoundaries(){
+        auto mid=start.addSecs(600),end=start.addSecs(1800);
+        Span query{start,end};
+        QVERIFY(capacityBlockers({{mid,mid,1,7}},query,1,1).isEmpty());
+        QVector<Allocation> parts{{mid,end,.4,9},{start,mid,.5,3},{mid,end,.1,1}};
+        QVERIFY(capacityBlockers(parts,query,.5+5e-10,1).isEmpty());
+        parts[1].demand=.1;
+        auto blockers=capacityBlockers(parts,query,.5+2e-9,1);
+        QCOMPARE(blockers.size(),2);
+        QCOMPARE(blockers[0].taskId,9);
+        QCOMPARE(blockers[1].taskId,1);
+        for(int k:{1024,2048,4096}){
+            QVector<Allocation> rows;
+            for(int i=0;i<k;++i)rows.append({start.addSecs(i),start.addSecs(i+1),1,i+1});
+            WorkCalendar calendar;
+            int polls=0;
+            calendar.checkpoint=[&](QDate){++polls;};
+            QVERIFY(capacityBlockers(rows,{start,start.addSecs(k)},1,2,&calendar).isEmpty());
+            QVERIFY(polls>0 && polls<=k/16);
+            for(auto &r:rows)r.demand=.75;
+            polls=0;
+            QVERIFY(capacityBlockers(rows,{start,start.addSecs(k)},.25,1,&calendar).isEmpty());
+            QVERIFY(polls<=2*k);
         }
     }
     void dailyCapacityJump(){

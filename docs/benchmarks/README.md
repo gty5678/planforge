@@ -1,6 +1,10 @@
 # P0 排程基准
 
-本机为 Apple M6，macOS 27.2.1 arm64，Qt 6.12.0，Apple Clang 21，Ninja Release。原始版本与测试耗时见 [baseline.json](baseline.json)。[复现说明](../ENGINE.md#基准复现)列出了命令。运行期间仓库从 bc8e5f2 更新至 548ea88，新增提交仅改动编辑深度滑条与布局。两组实测均使用本次工作区的预算和剖析代码。对照版在临时副本应用 [reference.patch](reference.patch) 恢复旧排序与容量查询。
+最新验证见[双路验收与收尾](closeout/README.md)，包含载荷 v3 回读、固定预算严格对照和限时迁移。下文保留 1f95857 的历史数据与当时限制。旧质量签名只覆盖列出的业务字段，未检查完整证据或归档回读。复现历史表格请在该提交使用当时的程序和补丁。
+
+## 首轮测量环境
+
+本机为 Apple M6，macOS 27.2.1 arm64，Qt 6.12.0，Apple Clang 21，Ninja Release。原始版本与测试耗时见 [baseline.json](baseline.json)。[复现说明](../ENGINE.md#基准复现)列出了命令。运行期间仓库从 bc8e5f2 更新至 548ea88，新增提交仅改动编辑深度滑条与布局。两组实测均使用本次工作区的预算和剖析代码。对照版在临时副本应用 [首轮 reference.patch](https://github.com/gty5678/planforge/blob/1f958572195b38f835e5e7713705de5c26811c70/docs/benchmarks/reference.patch) 恢复旧排序与容量查询。
 
 ## 固定候选预算
 

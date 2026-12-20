@@ -29,6 +29,8 @@ solve 只调用一次求解器。普通 solve 可省略 --view，传 --view 时�
 
 上限集中在 pfl.h 与 result_codec.h。PFL 16 MiB，结果 96 MiB，载荷 64 MiB，归档 120 MiB，view 32 MiB，stdout 128 MiB，stderr 总量 1 MiB。实测海润报告约 5.44 MB，旧结果约 0.90 MB。给长计划保留余量，归档另留 PFL 的 Base64 空间。结果和归档的字符串外结构标记上限 256，排程嵌套集合合计最多 200 万项。大小变化、不可读、非规范 Base64、摘要不符或超限均拒绝。私有文件禁止符号链接。限制针对单份数据，JSON 树和两个归档的比较会有额外内存开销。
 
+同包 GUI 还会在 --view 下传内部参数 --view-refs。可发布任务有超过 64 条约束时，传输报告用 result_constraint_count 引用结果中该任务完整的有序 causes，driving_constraints 照常发送。接收端先核验输出和结果摘要、任务身份与条数，再从已读结果重建 constraints。计数不参与内存分配。普通 CLI 不传该参数，仍输出全部约束。传输缩小后，展开大型报告仍需相应内存。
+
 solve 和 present 可加 --progress。每条事件在 stderr 上以 PF_PROGRESS 加一个空格开头，后接单行 UTF-8 JSON，例如 PF_PROGRESS {"v":1,"stage":"candidate","candidates":2,"verified":1}。阶段依次为 parse、solve（候选开始 candidate 和校验完成 verified）或 present、report、output。首候选后计数事件间隔至少 250 ms。计数是采样值，以报告为准。GUI 忽略未知阶段、未知版本、损坏或达到 4096 字节的事件行，普通诊断仅显示摘要。默认 CLI 不发事件，stdout、--output 与报告摘要复用同一次 JSON 编码。
 
 ## 数据绑定

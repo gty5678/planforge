@@ -69,10 +69,11 @@ int run(QStringList args,bool machine){
         if(args.isEmpty() || args.first().startsWith("--"))fail(2,"缺少第二个方案");
         alternative=args.takeFirst();
     }
-    bool jsonFlag=false,progress=false,identity=false;
+    bool jsonFlag=false,progress=false,identity=false,viewRefs=false;
     while(!args.isEmpty()){
         auto key=args.takeFirst();
         if(key=="--progress" && !progress && (command=="solve" || command=="present"))progress=true;
+        else if(key=="--view-refs" && !viewRefs)viewRefs=true;
         else if(key=="--identity" && command=="compare" && !identity)identity=true;
         else if(key=="--json" && !jsonFlag)jsonFlag=true;
         else if(key=="--output" && output.isNull() && !args.isEmpty() && !args.first().startsWith("--"))output=args.takeFirst();
@@ -91,6 +92,7 @@ int run(QStringList args,bool machine){
         !QStringList{"validate","present","solve","explain","format","compare"}.contains(command))fail(2,"命令或选项不匹配");
     checkTarget(path,output);
     if(!resultPath.isEmpty())checkTarget(resultPath,output);
+    if(viewRefs && viewPath.isEmpty())fail(2,"--view-refs 需要 --view");
     if(command=="present" && viewPath.isEmpty())fail(2,"present 需要 --view");
     if(!viewPath.isEmpty()){
         if(!jsonFlag || resultPath.isEmpty())fail(2,"--view 需要 --result 和 --json");
@@ -183,7 +185,7 @@ int run(QStringList args,bool machine){
         auto result=command=="present"?readResult(bytes,input,source):solve(input);
         notify("report");
         CriticalPathResult chain;
-        doc=report(input,result,selected,&chain);
+        doc=report(input,result,selected,&chain,viewRefs);
         notify("output");
         code=exitCode(result.status);
         if(!resultPath.isEmpty() && result.publishable()){
