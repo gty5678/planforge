@@ -1,0 +1,115 @@
+--- a/src/serial_solver.cpp
++++ b/src/serial_solver.cpp
+@@ -186,32 +186,20 @@
+             return std::tuple(!continues,!t.execution.actualStart.isValid(),!external,
+                               -repair.promote.lastIndexOf(id),-qint64(t.priority),t.sortOrder,id);
+         };
+-        const bool dynamic=options.optimizationGoal==OptimizationGoal::Continuity && groupContinuity;
+-        using Key=decltype(priority(0));
+-        std::priority_queue<Key,std::vector<Key>,std::greater<>> ready;
+-        auto push=[&](int id){
+-            if(dynamic)queue.append(id);
+-            else ready.push(priority(id));
+-        };
+-        for(auto it=indegree.cbegin();it!=indegree.cend();++it)if(!it.value())push(it.key());
+-        while(dynamic?!queue.isEmpty():!ready.empty()){
++        for(auto it=indegree.cbegin();it!=indegree.cend();++it)if(!it.value())queue.append(it.key());
++        while(!queue.isEmpty()){
+             calendar.poll();
+-            int id;
+-            if(dynamic){
+-                // activeGroup changes after a crew task, so re-rank all ready tasks.
+-                qsizetype first=0;
+-                for(qsizetype i=1;i<queue.size();++i){
+-                    if(i%128==0)calendar.poll();
+-                    if(priority(queue[i])<priority(queue[first]))first=i;
+-                }
+-                id=queue.takeAt(first);
+-                if(byId[id].needsSharedCrew() && location(byId[id]))activeGroup=location(byId[id]);
+-            }else{
+-                id=std::get<6>(ready.top());
+-                ready.pop();
+-            }
+-            order.append(id);
+-            for(int succ:outgoing[id])if(--indegree[succ]==0)push(succ);
++            // One deterministic scan per ready set, independent of std::sort's
++            // implementation and comparator count.
++            qsizetype first=0;
++            for(qsizetype i=1;i<queue.size();++i){
++                if(i%128==0)calendar.poll();
++                if(priority(queue[i])<priority(queue[first]))first=i;
++            }
++            const int id=queue.takeAt(first);order.append(id);
++            if(options.optimizationGoal==OptimizationGoal::Continuity && groupContinuity && byId[id].needsSharedCrew() && location(byId[id]))
++                activeGroup=location(byId[id]);
++            for(int succ:outgoing[id])if(--indegree[succ]==0)queue.append(succ);
+         }
+         if (order.size()!=leaves.size()) throw std::invalid_argument("任务关系中存在循环");
+         return order;
+--- a/src/resource_allocation.cpp
++++ b/src/resource_allocation.cpp
+@@ -79,44 +79,15 @@
+     if(engine::profile)engine::profile->overlaps+=overlaps.size();
+     if(overlaps.isEmpty())return {};
+     if(overlaps.size()==1)return overlaps.first().demand+demand>capacity+1e-9?overlaps:QVector<Allocation>{};
+-    struct Endpoint {QDateTime time;qsizetype index;bool begin;};
+-    QVector<Endpoint> events;
+-    events.reserve(2*overlaps.size());
+-    double magnitude=demand;
+-    for(qsizetype i=0;i<overlaps.size();++i){
+-        if(control && i%128==0)control->poll();
+-        const auto &a=overlaps[i];
+-        if(a.finish<=a.start)continue;
+-        magnitude+=a.demand;
+-        events.append({std::max(a.start,span.start),i,true});
+-        events.append({std::min(a.finish,span.finish),i,false});
+-    }
+-    std::sort(events.begin(),events.end(),[](const Endpoint &a,const Endpoint &b){return a.time<b.time;});
+-    QVector<bool> active(overlaps.size());
+-    double total=demand;
+-    const double threshold=capacity+1e-9;
+-    // Only near the rounding boundary can delta order change the old decision.
+-    const double error=8*std::numeric_limits<double>::epsilon()*magnitude*events.size();
+-    for(qsizetype i=0;i<events.size();){
+-        const auto time=events[i].time;
+-        do {
+-            if(control && i%128==0)control->poll();
+-            const auto &e=events[i++];
+-            active[e.index]=e.begin;
+-            const double amount=overlaps[e.index].demand;
+-            total+=e.begin?amount:-amount;
+-        }while(i<events.size() && events[i].time==time);
+-        if(i==events.size() || total<threshold-error)continue;
+-        // Return every blocker in allocation order, including simultaneous starts.
+-        QVector<Allocation> blockers;
+-        double exact=demand;
+-        for(qsizetype j=0;j<active.size();++j){
+-            if(control && j%128==0)control->poll();
+-            if(!active[j])continue;
+-            exact+=overlaps[j].demand;
+-            blockers.append(overlaps[j]);
+-        }
+-        if(exact>threshold)return blockers;
++    QSet<QDateTime> points{span.start,span.finish};
++    for(const auto &part:overlaps){points.insert(std::max(span.start,part.start));points.insert(std::min(span.finish,part.finish));}
++    auto sorted=points.values(); std::sort(sorted.begin(),sorted.end());
++    for (qsizetype i=1;i<sorted.size();++i) {
++        if(control)control->poll();
++        if (sorted[i]<=sorted[i-1]) continue;
++        QVector<Allocation> active; double total=demand;
++        for (const auto &a:overlaps) if (a.start<sorted[i] && sorted[i-1]<a.finish) {active.append(a);total+=a.demand;}
++        if (total>capacity+1e-9) return active;
+     }
+     return {};
+ }
+--- a/tools/engine_benchmark.cpp
++++ b/tools/engine_benchmark.cpp
+@@ -172,7 +172,7 @@
+         auto signature=QCryptographicHash::hash(quality,QCryptographicHash::Sha256).toHex();
+         QJsonObject row{{"scenario",name},{"size",n},{"seed",seed},{"sample",i},{"tasks",m.tasks.size()},
+             {"quality_digest",QString::fromLatin1(signature)},{"kind",pure?"synthetic":"engineering"},{"input_digest",QString::fromLatin1(digest)},
+-            {"algorithm","p0-sweep-heap-v1"},{"build",PF_BUILD},{"compiler",PF_COMPILER},{"qt",qVersion()},
++            {"algorithm","p0-scan-v1"},{"build",PF_BUILD},{"compiler",PF_COMPILER},{"qt",qVersion()},
+             {"platform",QSysInfo::prettyProductName()},{"cpu",QSysInfo::currentCpuArchitecture()},
+             {"threads",1},{"goal",token(o.optimizationGoal)},{"budget",o.maxCandidates},{"timeout_ms",o.timeoutMs},
+             {"elapsed_ms",ms},{"search_ms",s.searchNs/1e6},{"finalize_ms",s.finalizeNs/1e6},

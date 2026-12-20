@@ -1,3 +1,4 @@
+#include <random>
 #include "../src/engine_internal.h"
 #include "planforge/resource_allocation.h"
 #include "planforge/paths.h"
@@ -119,6 +120,171 @@ private slots:
         QVERIFY(cancelled.reservations.isEmpty());
         stop=false;options.maxIterations=10000;
         QVERIFY(SchedulingEngine::calculate(m,options).isComplete());
+    }
+    void capacityOracle(){
+        std::mt19937 rng(20261220);
+        auto time=[&](int i){return start.addSecs(i*900);};
+        // Frozen endpoint scan. Actual and forecast rows share Allocation.
+        auto reference=[](const QVector<Allocation> &rows,Span window,double demand,double cap){
+            QVector<Allocation> overlaps;
+            if(window.finish<=window.start || demand<=0)return overlaps;
+            QSet<QDateTime> points{window.start,window.finish};
+            for(const auto &a:rows)if(a.start<window.finish && window.start<a.finish){
+                overlaps.append(a);
+                points.insert(std::max(a.start,window.start));
+                points.insert(std::min(a.finish,window.finish));
+            }
+            if(overlaps.size()==1)return overlaps.first().demand+demand>cap+1e-9?overlaps:QVector<Allocation>{};
+            auto sorted=points.values();
+            std::sort(sorted.begin(),sorted.end());
+            for(int i=1;i<sorted.size();++i){
+                QVector<Allocation> active;
+                double total=demand;
+                for(const auto &a:overlaps)if(a.start<sorted[i] && sorted[i-1]<a.finish){
+                    total+=a.demand;active.append(a);
+                }
+                if(total>cap+1e-9)return active;
+            }
+            return QVector<Allocation>{};
+        };
+        for(int trial=0;trial<10000;++trial){
+            QVector<Allocation> rows;
+            int count=int(rng()%24);
+            for(int id=1;id<=count;++id){
+                int from=int(rng()%12);
+                rows.append({time(from),time(from+int(rng()%9)),(1+rng()%10)/10.,id});
+            }
+            int from=int(rng()%8);
+            Span window{time(from),time(from+int(rng()%12))};
+            double demand=(rng()%10)/10.,cap=1+int(rng()%5)-(trial%3==0?1e-9:0);
+            auto expected=reference(rows,window,demand,cap);
+            auto actual=capacityBlockers(rows,window,demand,cap);
+            QCOMPARE(actual.size(),expected.size());
+            for(int i=0;i<actual.size();++i){
+                QCOMPARE(actual[i].taskId,expected[i].taskId);
+                QCOMPARE(actual[i].demand,expected[i].demand);
+                QCOMPARE(actual[i].finish,expected[i].finish);
+            }
+        }
+    }
+    void dailyCapacityJump(){
+        auto a=task(3,60);
+        Resource r;r.id=1;r.capacity=4;r.dailyCapacity[start.date()]=2;
+        const auto half=start.addSecs(1800),end=start.addSecs(3600);
+        Allocations loads{{1,{{start,half,0.75,1},{start,end,0.75,2},{half,end,0.25,4}}}};
+        auto slot=earliestResourceSlot({},a,start,{r},loads,{});
+        QVERIFY(!slot.conflicts.isEmpty());
+        QCOMPARE(slot.conflicts.first().blockers,QVector<int>({1,2}));
+        QCOMPARE(slot.conflicts.first().releaseAt,half);
+        QCOMPARE(slot.dates.start,half);
+        r.dailyCapacity.clear();
+        QCOMPARE(earliestResourceSlot({},a,start,{r},loads,{}).dates.start,start);
+    }
+    void mixedActualForecast(){
+        Resource machine;machine.id=4;machine.type=ResourceType::Equipment;machine.capacity=2;
+        auto fact=task(1),first=task(2),next=task(3);
+        fact.resources=first.resources=next.resources={machine};
+        fact.execution.status=ExecutionStatus::Completed;
+        fact.execution.actualStart=start;
+        fact.execution.actualFinish=start.addSecs(1800);
+        fact.execution.actualOccupancy[4]={{start,fact.execution.actualFinish}};
+        ScheduleModel m{{fact,first,next},{},start};
+        auto result=SchedulingEngine::calculate(m);
+        QVERIFY(result.isComplete());
+        QCOMPARE(result.dates[2].start,start);
+        QCOMPARE(result.dates[3].start,fact.execution.actualFinish);
+        QVERIFY(std::any_of(result.causes[3].cbegin(),result.causes[3].cend(),[](const auto &cause){
+            return cause.code=="CAPACITY" && cause.blockers==QVector<int>({1,2});
+        }));
+    }
+    void groupedReadyOrder(){
+        auto a=task(1),b=task(2),c=task(3);
+        a.parentId=c.parentId=10;b.parentId=11;
+        a.crewRequired=b.crewRequired=c.crewRequired=true;
+        ScheduleModel model{{a,b,c,task(10),task(11)},{},start,{},QVector<Resource>{crew(1)}};
+        ScheduleOptions options;options.maxCandidates=1;
+        options.optimizationGoal=OptimizationGoal::Continuity;
+        auto dynamic=SchedulingEngine::calculate(model,options);
+        QVERIFY(dynamic.isComplete());
+        QCOMPARE(dynamic.dates[3].start,dynamic.dates[1].finish);
+        options.optimizationGoal=OptimizationGoal::Earliest;
+        auto fixed=SchedulingEngine::calculate(model,options);
+        QVERIFY(fixed.isComplete());
+        QCOMPARE(fixed.dates[2].start,fixed.dates[1].finish);
+        model.tasks[2].previousDates=Span{start,start.addSecs(3600)};
+        options.optimizationGoal=OptimizationGoal::Stable;
+        auto stable=SchedulingEngine::calculate(model,options);
+        QVERIFY(stable.isComplete());
+        QCOMPARE(stable.search.strategy,OptimizationGoal::Stable);
+    }
+    void releaseRollback(){
+        auto owner=task(1),consumer=task(2),gate=task(3,0);
+        Resource r;r.id=4;r.type=ResourceType::Equipment;
+        consumer.resources={r};
+        r.occupancy=OccupancyMode::UntilReleaseEvent;r.releaseEventId=3;
+        owner.resources={r};
+        owner.methods[1].name="a";owner.methods[2].name="b";
+        gate.type=ActivityType::Milestone;
+        ScheduleModel m{{owner,consumer,gate},{{1,2},{2,3}},start};
+        ScheduleOptions o;o.maxCandidates=1;
+        auto first=SchedulingEngine::calculate(m,o);
+        QCOMPARE(first.termination,"candidate_limit");
+        QCOMPARE(first.verified,0);
+        QVERIFY(!first.publishable());
+        auto full=SchedulingEngine::calculate(m);
+        QCOMPARE(full.status,ScheduleStatus::Partial);
+        QVERIFY(full.candidates>full.verified);
+        QVERIFY(full.occupancy.isEmpty());
+        QCOMPARE(SchedulingEngine::calculate(m).pendingTaskIds,full.pendingTaskIds);
+    }
+    void sharedBudget(){
+        auto a=task(1);
+        a.methods[1].name="first";a.methods[2].name="second";
+        ScheduleModel m{{a},{},start};
+        ScheduleOptions o;
+        o.maxCandidates=1;
+        const auto one=SchedulingEngine::calculate(m,o);
+        QVERIFY(one.isComplete());
+        QCOMPARE(one.search.valid,1);
+        QCOMPARE(one.termination,"candidate_limit");
+        o.maxCandidates=32;o.maxIterations=one.search.iterations;
+        auto limited=SchedulingEngine::calculate(m,o);
+        QCOMPARE(limited.termination,"iteration_limit");
+        QCOMPARE(limited.methods,one.methods);
+        QVERIFY(limited.isComplete());
+        o.maxIterations=100000;
+        for(auto stage:{"candidate","verified"}){
+            o.timeoutMs=50;
+            o.progress=[stage](const char *at,int,int){if(qstrcmp(stage,at)==0)QThread::msleep(60);};
+            auto timed=SchedulingEngine::calculate(m,o);
+            QCOMPARE(timed.termination,"timeout");
+            QCOMPARE(timed.isComplete(),qstrcmp(stage,"verified")==0);
+            if(timed.isComplete())QCOMPARE(timed.methods,one.methods);
+            else QCOMPARE(timed.status,ScheduleStatus::Invalid);
+        }
+        std::atomic_bool stop=false;
+        o.timeoutMs=0;o.cancelRequested=&stop;
+        o.progress=[&](const char *at,int,int){if(qstrcmp(at,"verified")==0)stop=true;};
+        auto cancelled=SchedulingEngine::calculate(m,o);
+        QCOMPARE(cancelled.status,ScheduleStatus::Cancelled);
+        QVERIFY(cancelled.dates.isEmpty());
+        QVERIFY(SchedulingEngine::calculate(m).isComplete());
+    }
+    void actualModeCapacityProof(){
+        Resource r;r.id=1;r.type=ResourceType::Equipment;r.demand=2;
+        auto a=task(1);
+        a.methods[1].name="fixed";a.methods[1].requirements={r.requirement()};
+        a.methods[2].name="free";
+        a.actualMethod=1;a.execution.status=ExecutionStatus::InProgress;
+        a.execution.actualStart=start;a.execution.remainingDurationMinutes=30;
+        ScheduleOptions o;o.statusDate=start.date().addDays(1);o.historyBytes=0;
+        ScheduleModel m{{a},{},start,{},QVector<Resource>{r}};
+        auto result=SchedulingEngine::calculate(m,o);
+        QCOMPARE(result.status,ScheduleStatus::Infeasible);
+        QVERIFY(result.search.droppedConflicts>0);
+        QVERIFY(result.search.attempts.isEmpty());
+        QVERIFY(!result.conflicts.isEmpty());
+        QCOMPARE(result.actualMethods.value(1),1);
     }
     void independentStages(){
         auto a=task(1),b=task(2);

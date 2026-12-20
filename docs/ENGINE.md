@@ -53,3 +53,38 @@ Stable 有基准时，历史顺序与原班组候选同最早窗口候选一起�
 无方式工程保留既有搜索。含方式时先校验原模型，再按任务编号和 XM 编号建立允许集合。实绩和锁定约束先缩小集合，偏好和可用基准决定首选顺序。生成器依次尝试首选、单任务替换和更大范围替换。双任务替换优先覆盖首轮冲突涉及的任务和最晚完成的任务。没有计算或预存组合总数。
 
 每次按选择合并工期、生产率、工种和设备后编译图，串行排程从原始事实重放。每次串行调用计一次候选，组合共享迭代、超时、取消和候选预算。首轮之后再尝试调序和冲突修复。评价沿用原目标和待排范围，只有可比且同分时才按已排任务满足偏好的数量决胜。校验器以原模型重建已选方式，核对工时、技能、占用和实绩，检查容量证明是否有其他允许方式可以避开。分析取入选组合。搜索受限时只能报告预算内最佳已验证方案，不保证全局最优。
+
+## P0 搜索预算与测量
+
+`SearchBudget` 从规范化开始共享检查点。候选在进入串行回放前计数，未解析释放导致的回滚也占一次。通过 `CandidateSpec` 传入的临时边、方式、策略和修复只在本次回放生效。`CandidateEvaluator` 在校验前补全实绩、有效工时和方式来源，按原模型校验。verified 统计校验完成数，valid 只计 Feasible 与 Partial。unique 是实测的不同候选规格数，当前保留重复回放，duplicates_skipped 恒为零。遍历完方式组合不代表穷举班组和顺序。
+
+超时、迭代或日期界限触发后保留已校验候选。若正在为已验收候选评分，先完成本次比较。无已验收候选时用 Invalid 和 termination 表达预算耗尽。报告阶段单独计时，仍响应显式取消，取消结果不携带中间排程。超时为协作式检查，评分、排序和最终报告可能使总用时超过设置。增加检查点后，相同的极小迭代上限可能更早触发。
+
+历史冲突默认最多 8,192 条、估算 4 MiB，按结构、文本、阻塞编号和容器开销计费。入选方案的 conflicts、causes 等独立保留。内存中的 SearchInfo 和 benchmark 提供丢弃数，CLI 直接求解时若有截断会附带 search.dropped_conflicts。为兼容旧载荷，新增遥测不写入二进制结果。方式历史另保留原有组合数上限。
+
+### 基准复现
+
+无参仍输出四行。单次运行可用以下命令，repeat 大于 1 时额外预热一次。完整对照请在仓库根目录运行，Qt 路径按平台设置。
+
+```sh
+build/headless/planforge_engine_benchmark --scenario overlap --size 300 --seed 42 --candidates 32 --timeout-ms 0 --repeat 5
+python3 tools/run_engine_bench.py --seed 42 73 > build/multiseed.jsonl
+
+# 在临时副本恢复两处旧算法，保留相同的预算、校验和计时逻辑
+ref=$(mktemp -d)
+cp -R CMakeLists.txt include src tools cmake "$ref/"
+(cd "$ref" && patch -p1 < "$OLDPWD/docs/benchmarks/reference.patch")
+cmake -S "$ref" -B "$ref/out" -G Ninja -DCMAKE_BUILD_TYPE=Release -DPLANFORGE_BUILD_GUI=OFF -DBUILD_TESTING=OFF
+cmake --build "$ref/out" --target planforge_engine_benchmark
+bin="$ref/out/planforge_engine_benchmark"
+python3 tools/run_engine_bench.py --paired "$bin" build/before.jsonl build/after.jsonl
+python3 tools/run_engine_bench.py --compare build/before.jsonl build/after.jsonl
+python3 tools/run_engine_bench.py --timeout-ms 10 --paired "$bin" build/before-timed.jsonl build/after-timed.jsonl
+python3 tools/run_engine_bench.py --compare build/before-timed.jsonl build/after-timed.jsonl
+```
+
+算例由版本化配方、规模和 seed 确定。input_digest 包括配方与生成的任务、依赖、资源和现场参数。修改配方常量时同步升级版本。chain、wide、dag 和 layered 为纯图，分别覆盖链、无边、随机稀疏图和每层 32 个节点的多前置图。其余算例覆盖互斥设备、分数需求重叠、不同合格班组数、长工期日历例外、事件库存空间、逆序等待、待定事件和每任务三种方式。pending 应为 Partial，其余无超时样本应完整。单独使用 --timeout-ms 时允许尚无候选的超时。
+
+仅 benchmark 在线程内启用 Profile。elapsed_ms 为 calculate 墙钟耗时，serialization_ms 单测 encodeSchedule。search_ms 与 finalize_ms 分开，compile、order 等是各阶段累计值，validation 包含独立规范化，最终方式分析会重新编译，不能将所有列相加。peak_rss_bytes 为进程高水位，无法测量时为 -1。质量对照检查状态、终止原因、待排集合、工期、转场、空闲、稳定性、违规以及方式、班组、日期、预留和占用的摘要。
+
+静态优先级使用最小堆，Continuity 动态分组仍扫描就绪队列。容量查询扫描 A 条占用后，按时刻合并 K 条重叠区间的起止变化，首个超载段按原分配顺序返回全部阻塞者。通常耗时 O(A + K log K)。接近 1e-9 判定边界时按原顺序复算以保留浮点行为，反复贴近边界时仍可能退化到二次。未改日历、库存索引和重试机制。见[实测与限制](benchmarks/README.md)。

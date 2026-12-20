@@ -35,6 +35,8 @@ add_library(planforge_core src/resource_allocation.cpp src/scheduler.cpp src/ser
 target_link_libraries(planforge_core PUBLIC planforge_model)
 add_executable(planforge_engine_benchmark tools/engine_benchmark.cpp)
 target_link_libraries(planforge_engine_benchmark PRIVATE planforge_core)
+target_compile_definitions(planforge_engine_benchmark PRIVATE
+  PF_BUILD="$<CONFIG>" PF_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
 if(PLANFORGE_BUILD_GUI)
   find_package(ZLIB QUIET)
   if(ZLIB_FOUND)
@@ -57,6 +59,8 @@ if(PLANFORGE_BUILD_GUI)
     src/ui/pfl_calendar.cpp src/ui/pfl_history.cpp src/ui/pfl_forms.cpp src/ui/pfl_managers.cpp src/ui/pfl_catalog.cpp src/ui/pfl_relations.cpp
     src/ui/pfl_display.cpp src/ui/pfl_workspaces.cpp src/ui/pfl_navigation.cpp
     src/ui/pfl_editing_depth.cpp src/ui/editing_depth_slider.cpp src/ui/editing_depth.h src/ui/editing_depth_slider.h)
+  file(GLOB level_examples CONFIGURE_DEPENDS "examples/levels/*.pfl")
+  qt_add_resources(planforge_pfl_ui pfl_levels PREFIX "/pfl/levels" BASE examples/levels FILES ${level_examples})
   qt_add_resources(planforge_pfl_ui pfl_help PREFIX "/pfl" FILES docs/LANGUAGE_SPEC.md)
   target_include_directories(planforge_pfl_ui PUBLIC src)
   target_link_libraries(planforge_pfl_ui PUBLIC planforge_charts planforge_document PRIVATE planforge_task_form)

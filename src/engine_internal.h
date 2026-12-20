@@ -24,7 +24,7 @@ struct Compiled {
     QMap<int,QMap<int,double>> materialNeeds;
     explicit Compiled(const ScheduleModel &normalized);
 };
-bool reachable(const Edges &,int start,int target);
+bool reachable(const Edges &,int start,int target,const WorkCalendar *control=nullptr);
 ScheduleResult serial(const Compiled &,const QVector<Dependency> &,const ScheduleOptions &,bool grouped,const Repair &);
 ObjectiveValues evaluate(const Compiled &,const ScheduleOptions &,const ScheduleResult &);
 bool better(const ScheduleResult &,const ScheduleResult &,OptimizationGoal);

@@ -255,6 +255,9 @@ struct SearchInfo {
     qint64 maxIterations=0,elapsedMs=0;
     std::optional<qint64> finishCostMs;
     QMap<int,CauseMap> attempts;
+    // Runtime telemetry only. Keep the persisted result envelope unchanged.
+    int valid=0,duplicatesSkipped=0;
+    qint64 droppedConflicts=0,searchNs=0,finalizeNs=0,iterations=0;
 };
 struct MethodParameters {
     int minutes=0;
@@ -317,6 +320,7 @@ struct ScheduleOptions {
     int timeoutMs=0;
     QDate requiredFinish{};
     std::function<void(const char *,int,int)> progress;
+    qint64 historyEntries=8192,historyBytes=4*1024*1024;
 };
 // UTC is a storage-neutral civil clock here, not a conversion from local time.
 inline QDateTime civil(QDate date, QTime time) { return QDateTime(date, time, QTimeZone::UTC); }

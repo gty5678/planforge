@@ -1,3 +1,5 @@
+#include <limits>
+#include "engine_profile.h"
 #include "planforge/resource_allocation.h"
 #include <algorithm>
 #include <stdexcept>
@@ -66,6 +68,7 @@ WorkCalendar resourceCalendar(const WorkCalendar &calendar,const QVector<Resourc
     return result;
 }
 QVector<Allocation> capacityBlockers(const QVector<Allocation> &allocations,const Span &span,double demand,double capacity,const WorkCalendar *control) {
+    if(engine::profile)++engine::profile->queries;
     if(allocations.isEmpty() || span.finish<=span.start || demand<=0)return {};
     QVector<Allocation> overlaps;
     for(qsizetype i=0;i<allocations.size();++i){
@@ -73,17 +76,47 @@ QVector<Allocation> capacityBlockers(const QVector<Allocation> &allocations,cons
         const auto &a=allocations[i];
         if(a.start<span.finish && span.start<a.finish)overlaps.append(a);
     }
+    if(engine::profile)engine::profile->overlaps+=overlaps.size();
     if(overlaps.isEmpty())return {};
     if(overlaps.size()==1)return overlaps.first().demand+demand>capacity+1e-9?overlaps:QVector<Allocation>{};
-    QSet<QDateTime> points{span.start,span.finish};
-    for(const auto &part:overlaps){points.insert(std::max(span.start,part.start));points.insert(std::min(span.finish,part.finish));}
-    auto sorted=points.values(); std::sort(sorted.begin(),sorted.end());
-    for (qsizetype i=1;i<sorted.size();++i) {
-        if(control)control->poll();
-        if (sorted[i]<=sorted[i-1]) continue;
-        QVector<Allocation> active; double total=demand;
-        for (const auto &a:overlaps) if (a.start<sorted[i] && sorted[i-1]<a.finish) {active.append(a);total+=a.demand;}
-        if (total>capacity+1e-9) return active;
+    struct Endpoint {QDateTime time;qsizetype index;bool begin;};
+    QVector<Endpoint> events;
+    events.reserve(2*overlaps.size());
+    double magnitude=demand;
+    for(qsizetype i=0;i<overlaps.size();++i){
+        if(control && i%128==0)control->poll();
+        const auto &a=overlaps[i];
+        if(a.finish<=a.start)continue;
+        magnitude+=a.demand;
+        events.append({std::max(a.start,span.start),i,true});
+        events.append({std::min(a.finish,span.finish),i,false});
+    }
+    std::sort(events.begin(),events.end(),[](const Endpoint &a,const Endpoint &b){return a.time<b.time;});
+    QVector<bool> active(overlaps.size());
+    double total=demand;
+    const double threshold=capacity+1e-9;
+    // Only near the rounding boundary can delta order change the old decision.
+    const double error=8*std::numeric_limits<double>::epsilon()*magnitude*events.size();
+    for(qsizetype i=0;i<events.size();){
+        const auto time=events[i].time;
+        do {
+            if(control && i%128==0)control->poll();
+            const auto &e=events[i++];
+            active[e.index]=e.begin;
+            const double amount=overlaps[e.index].demand;
+            total+=e.begin?amount:-amount;
+        }while(i<events.size() && events[i].time==time);
+        if(i==events.size() || total<threshold-error)continue;
+        // Return every blocker in allocation order, including simultaneous starts.
+        QVector<Allocation> blockers;
+        double exact=demand;
+        for(qsizetype j=0;j<active.size();++j){
+            if(control && j%128==0)control->poll();
+            if(!active[j])continue;
+            exact+=overlaps[j].demand;
+            blockers.append(overlaps[j]);
+        }
+        if(exact>threshold)return blockers;
     }
     return {};
 }
@@ -149,6 +182,7 @@ QDateTime advance(const Activity &task,const Resource &r,QDateTime retry,const W
 
 ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &task,QDateTime logicalStart,
     const QVector<Resource> &resources,const Allocations &allocations,const ScheduleOptions &options) {
+    engine::Phase phase(&engine::Profile::slot);
     ResourceSlot result;
     if (task.durationMinutes>0) for (const auto &r:resources) {
         if(task.execution.actualStart.isValid() && r.occupancy==OccupancyMode::StartPhase)continue;
@@ -337,6 +371,7 @@ ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &t
             result.overloaded.unite(overloads);result.productiveIntervals=std::move(work);
             return result;
         }
+        if(engine::profile)++engine::profile->jumps;
         start=*std::min_element(finishes.begin(),finishes.end());
         if (usesWorkCalendar(task,activityCalendar)) start=activityCalendar.nextWorkTime(start);
     }

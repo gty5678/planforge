@@ -80,6 +80,7 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
     if(model.availableResources)for(const auto &r:*model.availableResources)equipment.insert(r.id,r);
     QMap<int,int> expectedMethods,factsByTask;
     for(auto &a:model.tasks){
+        model.calendar.poll();
         if(a.methods.isEmpty())continue;
         if(a.actualMethod)factsByTask[a.id]=a.actualMethod;
         int id=a.actualMethod;
@@ -176,6 +177,7 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
     }
     QSet<int> hasPredecessor;
     for(const auto &link:model.dependencies){
+        calendar.poll();
         hasPredecessor.insert(link.successor);
         const auto &task=tasks[link.successor];
         const auto actual=task.eventStatus==EventStatus::Occurred?task.eventTime:task.execution.actualStart;

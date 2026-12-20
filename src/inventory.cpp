@@ -45,6 +45,7 @@ QDateTime materialOpening(const SiteConditions &site,const ScheduleResult &resul
         auto changes=ledger(site,material,result,boundary,control);double balance=material.openingStock;
         const double demand=needs[material.id];QDateTime safe;double openingBalance=0;
         for(auto it=changes.cbegin();it!=changes.cend();++it){
+            if(control)control->poll();
             balance+=it->received+it->expected-it->consumed-it->reserved;
             if(balance+1e-9<demand)safe={};else if(!safe.isValid()){safe=it.key();openingBalance=balance;}
         }
@@ -54,6 +55,7 @@ QDateTime materialOpening(const SiteConditions &site,const ScheduleResult &resul
             c.required=demand;c.available=safe.isValid()?openingBalance:balance;
             c.source=safe.isValid()?"fact":"unknown";
             for(const auto &e:site.stock){
+                if(control)control->poll();
                 if(e.materialId!=material.id || e.kind!=StockKind::Expected)continue;
                 auto at=e.taskId?result.dates.value(e.taskId).finish:e.time;
                 if(at.isValid() && at>=boundary && at>=material.openingAt && at<=safe)c.source="forecast";

@@ -1,3 +1,4 @@
+#include "engine_profile.h"
 #include "engine_internal.h"
 #include "planforge/resource_allocation.h"
 #include <algorithm>
@@ -12,6 +13,7 @@ void timeline(const Compiled &g,ScheduleResult &r){
     }
     const QStringList kinds{"pending","expected","received","consumed","demand"};
     for(const auto &e:g.site.stock){
+        g.model.calendar.poll();
         const bool fact=e.kind==StockKind::Received || e.kind==StockKind::Consumed;
         auto time=e.kind==StockKind::Expected && e.taskId?r.dates.value(e.taskId).finish:e.time;
         r.timeline.append({kinds[int(e.kind)],fact?"fact":time.isValid()?"forecast":"unknown",
@@ -35,6 +37,7 @@ void usage(const Compiled &g,ScheduleResult &r){
     // intervals. Daily overrides split the sweep even when no load changes.
     QMap<int,QMap<QDateTime,double>> loads;
     for(auto [id,resources]:std::as_const(r.occupancy).asKeyValueRange()){
+        g.model.calendar.poll();
         QMap<int,double> demands;
         for(const auto &res:taskResources(g.byId[id]))demands[res.id]=res.demand;
         if(r.crewAssignments.contains(id)){
@@ -59,6 +62,7 @@ void usage(const Compiled &g,ScheduleResult &r){
         }
         double active=0;
         for(auto it=events.cbegin();std::next(it)!=events.cend();++it){
+            g.model.calendar.poll();
             active+=it.value();
             stats.peak=std::max(stats.peak,active);
             double hours=it.key().msecsTo(std::next(it).key())/3600000.;
@@ -92,12 +96,12 @@ void pending(const Compiled &g,const ScheduleOptions &options,ScheduleResult &r)
 }
 }
 void analyze(const Compiled &g,const ScheduleOptions &options,ScheduleResult &r){
+    Phase phase(&Profile::analyze);
     timeline(g,r);
     usage(g,r);
     pending(g,options,r);
     auto calendar=g.model.calendar;
     // A verified plan remains reportable after exhausting the search budget.
-    calendar.checkpoint={};
     for(auto [id,span]:std::as_const(r.forecast).asKeyValueRange()){
         if(options.cancelRequested && options.cancelRequested->load())return;
         const auto &task=g.byId[id];

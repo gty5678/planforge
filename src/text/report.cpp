@@ -227,7 +227,7 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
                 {"consumed",u.consumed},{"remaining",std::max(0.,u.demand-u.consumed)}});
         if(const auto *taskInput=definitions.value(id)){
             Array alternatives;
-            const bool truncated=result.attemptedMethods.size()<result.candidates;
+            const bool truncated=result.search.droppedConflicts || result.attemptedMethods.size()<result.candidates;
             for(auto [method,v]:taskInput->methods.asKeyValueRange()){
                 int attempts=0;
                 QDateTime earliest;
@@ -373,6 +373,7 @@ Object report(const Input &input,const ScheduleResult &result,int only,CriticalP
         {"max_candidates",info.maxCandidates},{"repair_depth",info.repairDepth},{"max_iterations",info.maxIterations},
         {"timeout_ms",info.timeoutMs},{"horizon_days",info.horizonDays},{"elapsed_ms",info.elapsedMs},
         {"finish_cost_ms",number(info.finishCostMs)},{"attempt_conflicts",attempts}};
+    if(info.droppedConflicts)search["dropped_conflicts"]=info.droppedConflicts;
     if(result.combinations){
         search["combinations"]=result.combinations;
         Array evidence;

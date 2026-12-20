@@ -1,3 +1,5 @@
+#include <queue>
+#include "engine_profile.h"
 #include "planforge/scheduler.h"
 #include "planforge/resource_allocation.h"
 #include "planforge/site_conditions.h"
@@ -10,7 +12,9 @@
 
 namespace pf::engine {
 Compiled::Compiled(const ScheduleModel &normalized):model(normalized),site(compiledSite(model)){
+    Phase phase(&Profile::compile);
     for(const auto &task:model.tasks){
+        model.calendar.poll();
         byId[task.id]=task;
         if(task.parentId)children[*task.parentId].append(task.id);
         if(!model.availableResources)for(const auto &r:task.resources)resources.insert(r.id,r);
@@ -52,9 +56,10 @@ void summarizeWbs(const Compiled &graph,ScheduleResult &result){
         if (leaves.contains(task.id)) result.pendingTaskIds.insert(task.id);
     }
 }
-bool reachable(const Edges &edges,int start,int target) {
+bool reachable(const Edges &edges,int start,int target,const WorkCalendar *control) {
     QVector<int> pending{start}; QSet<int> visited;
     while (!pending.isEmpty()) {
+        if(control)control->poll();
         int id=pending.takeLast(); if (id==target) return true;
         if (visited.contains(id)) continue;
         visited.insert(id); pending+=edges.value(id);
@@ -91,6 +96,7 @@ class SerialPass {
     QMap<int,QVector<Hold>> holds;
 
     QVector<int> buildOrder(const QVector<Dependency> &dependencies,bool groupContinuity){
+        Phase phase(&Profile::order);
         auto outgoing=graph.outgoing;
         const auto &leaves=graph.leaves;
         QMap<int,int> indegree;
@@ -107,7 +113,7 @@ class SerialPass {
         // Information ordering only. Never copy these hints into the FS constraints.
         auto hint=[&](int first,int second){
             calendar.poll();
-            if(outgoing[first].contains(second) || reachable(outgoing,second,first))return;
+            if(outgoing[first].contains(second) || reachable(outgoing,second,first,&calendar))return;
             outgoing[first].append(second);++indegree[second];
         };
         // Learn independent closing events before testing a space window. Opening
@@ -143,7 +149,7 @@ class SerialPass {
         for(const auto &need:site.spaceRequirements)for(const auto &change:site.spaceChanges){
             calendar.poll();
             if(change.taskId && change.spaceId==need.spaceId && change.flag==need.flag && change.value==need.value &&
-                reachable(outgoing,need.taskId,change.taskId))locked.insert(need.taskId);
+                reachable(outgoing,need.taskId,change.taskId,&calendar))locked.insert(need.taskId);
         }
         QMap<int,QVector<std::tuple<QDateTime,QDateTime,int>>> priorResourceTasks;
         for (int id:leafOrder) {
@@ -165,7 +171,7 @@ class SerialPass {
             std::sort(list.begin(),list.end());
             for (qsizetype i=1;i<list.size();++i) {
                 int pred=std::get<2>(list[i-1]),succ=std::get<2>(list[i]); auto pair=qMakePair(pred,succ);
-                if (pred==succ || relationPairs.contains(pair) || stablePairs.contains(pair) || reachable(outgoing,succ,pred)) continue;
+                if (pred==succ || relationPairs.contains(pair) || stablePairs.contains(pair) || reachable(outgoing,succ,pred,&calendar)) continue;
                 stablePairs.insert(pair); stableIncoming[succ].append(pred); outgoing[pred].append(succ); ++indegree[succ];
             }
         }
@@ -180,20 +186,32 @@ class SerialPass {
             return std::tuple(!continues,!t.execution.actualStart.isValid(),!external,
                               -repair.promote.lastIndexOf(id),-qint64(t.priority),t.sortOrder,id);
         };
-        for(auto it=indegree.cbegin();it!=indegree.cend();++it)if(!it.value())queue.append(it.key());
-        while(!queue.isEmpty()){
+        const bool dynamic=options.optimizationGoal==OptimizationGoal::Continuity && groupContinuity;
+        using Key=decltype(priority(0));
+        std::priority_queue<Key,std::vector<Key>,std::greater<>> ready;
+        auto push=[&](int id){
+            if(dynamic)queue.append(id);
+            else ready.push(priority(id));
+        };
+        for(auto it=indegree.cbegin();it!=indegree.cend();++it)if(!it.value())push(it.key());
+        while(dynamic?!queue.isEmpty():!ready.empty()){
             calendar.poll();
-            // One deterministic scan per ready set, independent of std::sort's
-            // implementation and comparator count.
-            qsizetype first=0;
-            for(qsizetype i=1;i<queue.size();++i){
-                if(i%128==0)calendar.poll();
-                if(priority(queue[i])<priority(queue[first]))first=i;
+            int id;
+            if(dynamic){
+                // activeGroup changes after a crew task, so re-rank all ready tasks.
+                qsizetype first=0;
+                for(qsizetype i=1;i<queue.size();++i){
+                    if(i%128==0)calendar.poll();
+                    if(priority(queue[i])<priority(queue[first]))first=i;
+                }
+                id=queue.takeAt(first);
+                if(byId[id].needsSharedCrew() && location(byId[id]))activeGroup=location(byId[id]);
+            }else{
+                id=std::get<6>(ready.top());
+                ready.pop();
             }
-            const int id=queue.takeAt(first);order.append(id);
-            if(options.optimizationGoal==OptimizationGoal::Continuity && groupContinuity && byId[id].needsSharedCrew() && location(byId[id]))
-                activeGroup=location(byId[id]);
-            for(int succ:outgoing[id])if(--indegree[succ]==0)queue.append(succ);
+            order.append(id);
+            for(int succ:outgoing[id])if(--indegree[succ]==0)push(succ);
         }
         if (order.size()!=leaves.size()) throw std::invalid_argument("任务关系中存在循环");
         return order;
@@ -530,6 +548,7 @@ public:
         // Retry only undated tasks, and only while at least one new date was committed.
         qsizetype before;
         do {
+          if(profile)++profile->passes;
           before=result.dates.size();
           for (int id:order) {
             calendar.poll();

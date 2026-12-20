@@ -1996,6 +1996,14 @@ T1 E4
         QVERIFY(spec.open(QIODevice::ReadOnly));
         QVERIFY(spec.size()>0);
         QVERIFY(!QDir(":/pfl/examples").exists());
+        QDir levels(":/pfl/levels");
+        const auto files=levels.entryList({"*.pfl"});
+        QVERIFY(!files.empty());
+        for(const auto &name:files){
+            QFile file(levels.filePath(name));
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QVERIFY(file.readAll().contains("[TASKS]"));
+        }
     }
     void initTestCase(){
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -4533,7 +4541,15 @@ T1 E4
             window->resize(1320,820);
             window->show();
             auto trigger=[&](QString name){
-                for(auto *a:window->findChildren<QAction *>())if(a->text()==name){a->trigger();return;}
+                for(auto *a:window->findChildren<QAction *>())if(a->text()==name){
+                    a->trigger();
+                    if(name=="项目日历"){
+                        auto *edit=window->findChild<QPushButton *>("editProjectCalendar");
+                        QVERIFY(edit && edit->isVisible());
+                        edit->click();
+                    }
+                    return;
+                }
                 QFAIL("action missing");
             };
             auto *tree=window->findChild<QTreeWidget *>("taskTree");
