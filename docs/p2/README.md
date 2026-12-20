@@ -1,5 +1,7 @@
 # P2 排程搜索评审
 
+本页记录 aa326e8 首轮结果。[双路验收收尾](closeout.md) 包含邻域修订、历史清单复核和 1/5 秒对照。
+
 保留 Legacy 默认路径。可用 ScheduleOptions::profile = SearchProfile::Alns 或基准程序 --alns 显式启用。适合愿意增加求解时间以尝试缩短工期的场景。没有改动生产 CLI、GUI 的选择方式或 PFL 语义。未引入 OR-Tools，未运行可选 CP-SAT 对照，也不提供新的最优性证明。
 
 ## 128 候选上限的质量对照
@@ -56,12 +58,12 @@ Windows 11 x64，Ryzen 9 9950X，MSVC 19.44，Qt 6.12.0 Release。CTest 10 组�
 
 ## 复现
 
-沿用 P1 构建及测试命令，DATA 使用同一批 [PSPLIB SM](https://www.om-db.wi.tum.de/psplib/getdata.php?mode=sm) ZIP 和 OPT/HRS 文件。各行保留压缩包、实例及参考表 SHA256。命令在仓库根目录执行，重新运行会覆盖相应数据。
+沿用 P1 构建及测试命令，DATA 使用同一批 [PSPLIB SM](https://www.om-db.wi.tum.de/psplib/getdata.php?mode=sm) ZIP 和 OPT/HRS 文件。各行保留压缩包、实例及参考表 SHA256。命令在仓库根目录执行，当前脚本默认输出至 build/alns.jsonl.gz。以下命令为两批数据指定独立输出路径。
 
 ~~~powershell
 $env:PLANFORGE_BENCH="build/p1-close/planforge_engine_benchmark.exe"
-python tools/alns_bench.py $env:PLANFORGE_BENCH DATA
-python tools/alns_bench.py $env:PLANFORGE_BENCH DATA --quality --samples 20 --output docs/p2/quality.jsonl.gz
-python tools/alns_summary.py
+python tools/alns_bench.py $env:PLANFORGE_BENCH DATA --output build/raw.jsonl.gz
+python tools/alns_bench.py $env:PLANFORGE_BENCH DATA --quality --samples 20 --output build/quality.jsonl.gz
+python tools/alns_summary.py build/quality.jsonl.gz --manifest build/quality.manifest.jsonl.gz
 & $env:PLANFORGE_BENCH --scenario mixed_modes --size 12 --alns --continuity --candidates 128 --search-seed 1 --exclude mode
 ~~~

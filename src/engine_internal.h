@@ -11,6 +11,7 @@ struct Repair {
     ReadyRule rule=ReadyRule::Legacy;
     QMap<int,double> rank{};
     QMap<int,int> softAvoid{};
+    QVector<int> moved{};
 };
 
 // Compiled once from normalized inputs. Heuristic ordering edges are private
@@ -29,7 +30,7 @@ struct Compiled {
     explicit Compiled(const ScheduleModel &normalized);
 };
 bool reachable(const Edges &,int start,int target,const WorkCalendar *control=nullptr);
-ScheduleResult serial(const Compiled &,const QVector<Dependency> &,const ScheduleOptions &,bool grouped,const Repair &);
+ScheduleResult serial(const Compiled &,const QVector<Dependency> &,const ScheduleOptions &,bool grouped,const Repair &,QVector<int> *decoded=nullptr);
 ObjectiveValues evaluate(const Compiled &,const ScheduleOptions &,const ScheduleResult &);
 bool better(const ScheduleResult &,const ScheduleResult &,OptimizationGoal);
 int location(const Activity &);

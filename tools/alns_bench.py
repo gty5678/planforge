@@ -1,6 +1,5 @@
 """Offline ALNS comparison. Run from the repository root with PSPLIB SM archives."""
 import argparse
-import datetime
 import gzip
 import hashlib
 import json
@@ -10,6 +9,7 @@ import zipfile
 from pathlib import Path
 
 from paired_sm import convert, require
+from alns_summary import ALNS, P1, makespan, summarize
 
 
 def digest(data):
@@ -25,6 +25,9 @@ def cases(folder, samples):
                    re.findall(rb"^[ \t]*(\d+)\s+(\d+)\s+(\d+)\s", refs, re.M)}
         with zipfile.ZipFile(archive) as z:
             files = sorted(k for k in z.namelist() if k.lower().endswith(".sm"))
+            expected = 600 if n == 120 else 480
+            require(len(files) == len(answers) == expected and 0 < samples <= expected,
+                    "incomplete PSPLIB archive or invalid sample count")
             for i in range(samples):
                 name = files[i * len(files)//samples]
                 a, b = map(int, re.search(fr"j{n}(\d+)_(\d+)", name, re.I).groups())
@@ -41,42 +44,95 @@ def cases(folder, samples):
         yield path.as_posix(), ["--stdin"], path.read_bytes(), {}
 
 
-def run(args, out):
+def matrix(args):
     for name, flags, data, meta in cases(args.folder, args.samples):
         if args.quality and not meta:
             continue
-        print(name, flags, flush=True)
-        matrix = [(32, 0), (128, 0), (512, 0), (100000, args.ms)]
-        if name.startswith("examples/") or name in ("pending", "event_stock_space"):
-            matrix = [(128, 0)]
-        if args.quality:
-            matrix = [(128, 0)]
-        for budget, ms in matrix:
-            profiles = [[], ["--portfolio"], ["--alns", "--fixed"], ["--alns"]]
-            if args.quality:
-                profiles = [["--portfolio"], ["--alns", "--fixed"], ["--alns"]]
-            elif budget == 128 and (meta or name == "mixed_modes"):
-                ops = ["random", "chain", "capacity"] + ([] if meta else ["mode", "crew"])
-                profiles.extend(["--alns", "--exclude", op] for op in ops)
-            baseline = None
+        if args.wall and not meta and name != "mixed_modes":
+            continue
+        goal = "earliest" if "--earliest" in flags else "continuity" if "--continuity" in flags else "stable"
+        if name.startswith("examples/"):
+            goal = re.search(rb"^objective=(\w+)", data, re.M)[1].decode()
+            meta = dict(source_sha256=digest(data))
+        budgets = [(32, 0), (128, 0), (512, 0), (100000, args.ms)]
+        if args.wall:
+            budgets = [(100000, 1000), (100000, 5000)]
+        elif args.quality or name.startswith("examples/") or name in ("pending", "event_stock_space"):
+            budgets = [(128, 0)]
+        for budget, ms in budgets:
+            profiles = [["--portfolio"], ["--alns", "--fixed"], ["--alns"]]
+            if args.wall:
+                profiles.append(["--alns", "--exclude", "capacity" if meta else "mode"])
+            elif not args.quality:
+                profiles.insert(0, [])
+                if budget == 128 and ("family" in meta or name == "mixed_modes"):
+                    ops = ["random", "chain", "capacity"] + ([] if meta else ["mode", "crew"])
+                    profiles.extend(["--alns", "--exclude", op] for op in ops)
             for profile in profiles:
                 for seed in (range(1, 6) if "--alns" in profile else [0]):
+                    algorithm = ALNS if seed else P1 if profile else "p0-sweep-heap-v2"
+                    plan = dict(meta, instance=name, goal=goal, budget=budget, timeout_ms=ms,
+                                algorithm=algorithm)
+                    if seed:
+                        plan.update(search_seed=seed, adaptive="--fixed" not in profile,
+                                    exclude=profile[-1] if "--exclude" in profile else "")
                     cmd = [args.exe, *flags, *profile, "--search-seed", str(seed),
                            "--candidates", str(budget), "--timeout-ms", str(ms)]
-                    row = json.loads(subprocess.check_output(cmd, input=data))
-                    require(row["solve_ok"] and row["roundtrip_ok"] and not row["violations"], name)
-                    require(row["candidates"] <= budget and row["valid"] == row["verified"], name)
-                    key = (row["input_digest"], row["goal"], row["status"], row["pending_ids"])
-                    baseline = baseline or key
-                    require(key == baseline, f"unmatched {name} {key}")
-                    row.update(meta, instance=name)
-                    if meta:
-                        require(row["finish"] == row["activity_finish"] and row["status"] == "feasible", name)
-                        finish = datetime.datetime.fromisoformat(row["finish"].replace("Z", "+00:00"))
-                        span = (finish.replace(tzinfo=None)-datetime.datetime(2026, 11, 2, 8)).total_seconds()/60
-                        require(span.is_integer() and (meta["reference"] != "opt" or span >= meta["target"]), name)
-                        row.update(makespan=int(span), gap=span/meta["target"]-1)
-                    print(json.dumps(row, separators=(",", ":")), file=out, flush=True)
+                    if seed and args.wall:
+                        plan["stagnation_limit"] = args.stagnation
+                        cmd.extend(["--stagnation", str(args.stagnation)])
+                    yield plan, cmd, data
+
+
+def execute(plan, cmd, data, watchdog):
+    try:
+        child = subprocess.run(cmd, input=data, capture_output=True, timeout=watchdog)
+    except subprocess.TimeoutExpired as exc:
+        return dict(plan, process_error="watchdog", stdout=(exc.stdout or b"").decode(errors="replace"))
+    except OSError as exc:
+        return dict(plan, process_error=str(exc))
+    try:
+        row = json.loads(child.stdout)
+        if not isinstance(row, dict):
+            raise ValueError("expected object")
+    except ValueError:
+        return dict(plan, process_error="invalid JSON", exit_code=child.returncode,
+                    stdout=child.stdout.decode(errors="replace"), stderr=child.stderr.decode(errors="replace"))
+    row["exit_code"] = child.returncode
+    if child.returncode:
+        row.update(process_error="nonzero exit", stderr=child.stderr.decode(errors="replace"))
+    for field in ("goal", "timeout_ms", "budget", "algorithm", "search_seed", "adaptive", "exclude"):
+        if plan.get(field) != row.get(field):
+            row.update(process_error="configuration mismatch", observed=dict(row))
+            break
+    if "stagnation_limit" in plan and row.get("stagnation_limit") != plan["stagnation_limit"]:
+        row.update(process_error="stagnation mismatch", observed=dict(row))
+    row.update(plan)
+    if "family" in plan and row.get("status") == "feasible":
+        try:
+            span = makespan(row)
+            row.update(makespan=span, gap=span/plan["target"]-1)
+        except (ValueError, TypeError, KeyError):
+            row["process_error"] = "missing or invalid finish"
+    return row
+
+
+def run(args):
+    jobs = list(matrix(args))
+    require(bool(jobs), "empty matrix")
+    manifest = args.output.removesuffix(".jsonl.gz")+".manifest.jsonl.gz"
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(manifest, "wt", encoding="utf8") as out:
+        for plan, _, _ in jobs:
+            print(json.dumps(plan, separators=(",", ":")), file=out)
+    if args.manifest_only:
+        return
+    with gzip.open(args.output, "wt", encoding="utf8") as out:
+        for plan, cmd, data in jobs:
+            watchdog = plan["timeout_ms"]/1000+10 if plan["timeout_ms"] else 300
+            row = execute(plan, cmd, data, watchdog)
+            print(json.dumps(row, separators=(",", ":")), file=out, flush=True)
+    summarize(args.output, manifest)
 
 
 if __name__ == "__main__":
@@ -84,9 +140,11 @@ if __name__ == "__main__":
     parser.add_argument("exe")
     parser.add_argument("folder", type=Path)
     parser.add_argument("--samples", type=int, default=1)
-    parser.add_argument("--quality", action="store_true", help="PSPLIB only at 128 candidates")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--quality", action="store_true", help="PSPLIB only at 128 candidates")
+    mode.add_argument("--wall", action="store_true", help="1/5 s PSPLIB and mixed_modes comparisons")
+    parser.add_argument("--manifest-only", action="store_true", help="declare jobs without running the solver")
+    parser.add_argument("--stagnation", type=int, default=128, help="ALNS stop threshold in wall runs")
     parser.add_argument("--ms", type=int, default=100)
-    parser.add_argument("--output", default="docs/p2/raw.jsonl.gz")
-    options = parser.parse_args()
-    with gzip.open(options.output, "wt", encoding="utf8") as stream:
-        run(options, stream)
+    parser.add_argument("--output", default="build/alns.jsonl.gz")
+    run(parser.parse_args())

@@ -244,8 +244,10 @@ bool measure(QString name,int n,int seed,ScheduleOptions o,int repeats){
         auto ids=r.pendingTaskIds.values();std::sort(ids.begin(),ids.end());
         for(int id:ids)pending.append(id);
         const bool timeout=r.termination=="timeout";
-        bool ok=(timeout && o.timeoutMs && !r.verified && r.status==ScheduleStatus::Invalid) ||
-            (r.violations.isEmpty() && (partial?r.status==ScheduleStatus::Partial:r.isComplete()));
+        const bool unknown=timeout && o.timeoutMs && !r.verified && r.status==ScheduleStatus::Invalid;
+        const bool validated=r.verified>0 && r.violations.isEmpty() && r.publishable();
+        const bool expected=name=="input" || (partial?r.status==ScheduleStatus::Partial:r.isComplete());
+        bool ok=unknown || (validated && expected);
         QDateTime realFinish;
         QJsonObject actuals;
         for(const auto &task:m.tasks){
@@ -273,7 +275,7 @@ bool measure(QString name,int n,int seed,ScheduleOptions o,int repeats){
         auto signature=QCryptographicHash::hash(quality,QCryptographicHash::Sha256).toHex();
         QJsonObject row{{"scenario",name},{"activity_finish",realFinish.toString(Qt::ISODate)},{"actuals",actuals},{"size",n},{"seed",seed},{"sample",i},{"tasks",m.tasks.size()},
             {"quality_digest",QString::fromLatin1(signature)},{"kind",pure?"synthetic":"engineering"},{"input_digest",QString::fromLatin1(digest)},
-            {"fixture_version",2},{"build_id",PF_BENCH_BUILD},{"solve_ok",ok},
+            {"fixture_version",2},{"build_id",PF_BENCH_BUILD},{"solve_ok",validated},{"expectation_ok",expected && (timeout || name!="reverse_chain" || p.passes>=n+1)},
             {"roundtrip_ok",archiveError.isEmpty()},{"archive_error",archiveError},
             {"algorithm",o.profile==SearchProfile::Alns?"p2-alns":o.profile==SearchProfile::Portfolio?"p1-portfolio":"p0-sweep-heap-v2"},
             {"route",s.route},{"ready_rule",s.readyRule},{"first_feasible_ms",s.firstFeasibleNs<0?-1:s.firstFeasibleNs/1e6},

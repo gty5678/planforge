@@ -109,7 +109,7 @@ struct CandidateEvaluator {
     const Compiled &graph;
     const ScheduleModel *original;
     SearchBudget &budget;
-    ScheduleResult replay(const CandidateSpec &spec){
+    ScheduleResult replay(const CandidateSpec &spec,QVector<int> *decoded){
         const bool portfolio=budget.options.profile!=SearchProfile::Legacy;
         auto settings=budget.options;
         settings.optimizationGoal=spec.goal;
@@ -117,7 +117,7 @@ struct CandidateEvaluator {
         if(profile || portfolio){
             QDataStream stream(&key,QIODevice::WriteOnly);
             stream<<spec.methods<<int(spec.goal)<<spec.grouped<<spec.repair.promote<<spec.repair.avoidCrew<<int(spec.repair.rule);
-            if(spec.repair.rule==ReadyRule::Neighborhood)stream<<spec.repair.rank<<spec.repair.softAvoid;
+            if(spec.repair.rule==ReadyRule::Neighborhood)stream<<spec.repair.rank<<spec.repair.softAvoid<<spec.repair.moved;
             auto unresolved=spec.repair.unresolved.values();
             std::sort(unresolved.begin(),unresolved.end());
             stream<<unresolved;
@@ -134,7 +134,7 @@ struct CandidateEvaluator {
         }
         budget.begin();
         if(profile)profile->specs.insert(key);
-        return serial(graph,spec.links,settings,spec.grouped,spec.repair);
+        return serial(graph,spec.links,settings,spec.grouped,spec.repair,decoded);
     }
     void verify(const CandidateSpec &spec,ScheduleResult &r){
         const auto &options=budget.options;
@@ -182,7 +182,7 @@ struct Search {
     std::optional<SearchRules> analysis;
     std::optional<ScheduleResult> best;
     SearchBudget &budget;
-    Repair winningRepair;
+    ReplaySeed winningSeed;
     bool firstPass=false;
     const ScheduleModel *original=nullptr;
     QMap<int,int> combination;
@@ -200,7 +200,8 @@ struct Search {
         CandidateSpec spec{combination,links,goal,grouped,std::move(repair)};
         CandidateEvaluator evaluator{graph,original,budget};
         for(;;){
-            auto r=evaluator.replay(spec);
+            QVector<int> decoded;
+            auto r=evaluator.replay(spec,options.profile==SearchProfile::Alns?&decoded:nullptr);
             bool rollback=false;
             for(auto [id,list]:std::as_const(r.conflicts).asKeyValueRange())for(const auto &conflict:list){
                 if(conflict.code=="UNRESOLVED_RELEASE" && r.forecast.contains(id)){
@@ -214,7 +215,7 @@ struct Search {
             if(r.isComplete() && (!fastest.isValid() || r.objectives.finish<fastest))fastest=r.objectives.finish;
             if(!best || better(r,*best)){
                 best=r;
-                if(options.profile==SearchProfile::Alns)winningRepair=spec.repair;
+                if(options.profile==SearchProfile::Alns)winningSeed={spec.repair,std::move(decoded),spec.grouped,spec.links};
             }
             if(record)record(r);
             checkCancellation(options);
@@ -447,7 +448,7 @@ void combinations(const QMap<int,QList<int>> &choices,const QSet<int> &bottlenec
 // Strict improvement keeps current and global best identical, including partial scope ties.
 template<class Replay>
 void deepen(SearchBudget &budget,const Compiled &graph,const QMap<int,QVector<int>> &choices,
-            const std::optional<ScheduleResult> &best,const Assignment &winner,const Repair &repair,Replay replay){
+            const std::optional<ScheduleResult> &best,const Assignment &winner,const ReplaySeed &seed,Replay replay){
     const auto &o=budget.options;
     if(o.profile!=SearchProfile::Alns || !best || !best->publishable())return;
     Neighborhoods moves(graph,choices,o.searchSeed);
@@ -473,7 +474,7 @@ void deepen(SearchBudget &budget,const Compiled &graph,const QMap<int,QVector<in
         ++s.selected;
         ++draws[it.key()];
         auto ids=winner;
-        auto next=moves.propose(it.key(),stale,*best,repair,ids);
+        auto next=moves.propose(it.key(),stale,*best,seed,ids);
         const int previous=best->search.selectedCandidate,verified=budget.verified,valid=budget.valid;
         QString stopped;
         try{replay(ids,next);}catch(const Duplicate &){}
@@ -538,7 +539,7 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
     QDateTime fastest;
     QString stop;
     Assignment winner;
-    Repair winningRepair;
+    ReplaySeed winningSeed;
     QDateTime relaxedBound;
     std::optional<ScheduleResult> best;
     QSet<int> bottlenecks;
@@ -573,7 +574,7 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
             }
             if(r.isComplete() && (!fastest.isValid() || r.objectives.finish<fastest))fastest=r.objectives.finish;
             if(!best || search.better(r,*best)){
-                best=r;winner=ids;winningRepair=search.winningRepair;
+                best=r;winner=ids;winningSeed=search.winningSeed;
                 best->search.fallbackReason=search.fallbackReason;
             }
         };
@@ -583,7 +584,7 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
         };
         try{
             if(resume && !first){
-                search.attempt(model.dependencies,best->search.strategy,false,*resume);
+                search.attempt(winningSeed.links,best->search.strategy,winningSeed.grouped,*resume);
             }else if(explore){
                 ScheduleResult base;
                 if(space<=8){
@@ -690,7 +691,7 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
             }else combinations(choices,bottlenecks,[&](const Assignment &ids){if(ids!=firstWinner)run(ids,false,true);});
             if(options.profile==SearchProfile::Alns && best){
                 const Compiled graph(resolve(winner));
-                deepen(budget,graph,choices,best,winner,winningRepair,
+                deepen(budget,graph,choices,best,winner,winningSeed,
                        [&](const Assignment &ids,const Repair &next){run(ids,false,false,&next);});
             }
         }
@@ -765,9 +766,9 @@ ScheduleResult solve(const ScheduleModel &input,const ScheduleOptions &options,S
         const auto initial=*search.best;
         search.repairConflicts(initial,{},0);
         if(search.analysis && search.analysis->route!="single_pass")
-            deepen(budget,search.graph,{},search.best,search.combination,search.winningRepair,
+            deepen(budget,search.graph,{},search.best,search.combination,search.winningSeed,
                    [&](const Assignment &,const Repair &next){
-                       search.attempt(model.dependencies,search.best->search.strategy,false,next);
+                       search.attempt(search.winningSeed.links,search.best->search.strategy,search.winningSeed.grouped,next);
                    });
     }catch(const Limit &limit){stop=limit.reason;}
     budget.finalize();

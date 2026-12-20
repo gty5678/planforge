@@ -184,7 +184,7 @@ class SerialPass {
             const bool external=t.eventStatus==EventStatus::Occurred || t.eventStatus==EventStatus::Planned;
             const bool continues=activeGroup && t.needsSharedCrew() && location(t)==activeGroup;
             return std::tuple(!continues,!t.execution.actualStart.isValid(),!external,
-                              -repair.promote.lastIndexOf(id),repair.rank.value(id),-qint64(t.priority),t.sortOrder,id);
+                              repair.rule==ReadyRule::Neighborhood?0:-repair.promote.lastIndexOf(id),repair.rank.value(id),-qint64(t.priority),t.sortOrder,id);
         };
         const bool dynamic=options.optimizationGoal==OptimizationGoal::Continuity && groupContinuity;
         using Key=decltype(priority(0));
@@ -199,11 +199,16 @@ class SerialPass {
             int id;
             if(dynamic){
                 // activeGroup changes after a crew task, so re-rank all ready tasks.
-                qsizetype first=0;
-                for(qsizetype i=1;i<queue.size();++i){
-                    if(i%128==0)calendar.poll();
-                    if(priority(queue[i])<priority(queue[first]))first=i;
+                // A moved task may continue a group, but it must not cause
+                // two untouched ready tasks to swap their incumbent ranks.
+                qsizetype first=-1,kept=-1;
+                for(qsizetype i=0;i<queue.size();++i){
+                    if(i && i%128==0)calendar.poll();
+                    if(repair.rule==ReadyRule::Neighborhood && !repair.moved.contains(queue[i])){
+                        if(kept<0 || repair.rank.value(queue[i])<repair.rank.value(queue[kept]))kept=i;
+                    }else if(first<0 || priority(queue[i])<priority(queue[first]))first=i;
                 }
+                if(first<0 || (kept>=0 && priority(queue[kept])<priority(queue[first])))first=kept;
                 id=queue.takeAt(first);
                 if(byId[id].needsSharedCrew() && location(byId[id]))activeGroup=location(byId[id]);
             }else{
@@ -541,9 +546,10 @@ class SerialPass {
     }
 public:
     SerialPass(const Compiled &g,const ScheduleOptions &o,const Repair &r):graph(g),options(o),repair(r){}
-    ScheduleResult run(const QVector<Dependency> &links,bool grouped){
+    ScheduleResult run(const QVector<Dependency> &links,bool grouped,QVector<int> *decoded){
         if(byId.isEmpty())return {};
         const auto order=buildOrder(links,grouped);
+        if(decoded)*decoded=order;
         initialize();
         // A ledger entry or a space effect may become known later in the pass.
         // Retry only undated tasks, and only while at least one new date was committed.
@@ -576,7 +582,7 @@ public:
     }
 };
 }
-ScheduleResult serial(const Compiled &graph,const QVector<Dependency> &links,const ScheduleOptions &o,bool grouped,const Repair &repair){
-    return SerialPass(graph,o,repair).run(links,grouped);
+ScheduleResult serial(const Compiled &graph,const QVector<Dependency> &links,const ScheduleOptions &o,bool grouped,const Repair &repair,QVector<int> *decoded){
+    return SerialPass(graph,o,repair).run(links,grouped,decoded);
 }
 }

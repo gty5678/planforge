@@ -152,6 +152,7 @@ jobs:
       - run: cmake --build build/headless --parallel 3
       - run: ctest --test-dir build/headless --output-on-failure
       - run: python3 tests/paired_tests.py
+      - run: python3 tests/alns_tests.py
       - run: build/headless/planforge_engine_benchmark
       - uses: actions/upload-artifact@v4
         if: always()

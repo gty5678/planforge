@@ -22,7 +22,10 @@ def read(path):
             key = (row['scenario'], row['size'], row['seed'], row['input_digest'],
                    row['goal'], row['budget'], row.get('fixture_version', 1), row['timeout_ms'])
             if row.get('fixture_version', 1) >= 2:
-                if not row['solve_ok'] or not row['roundtrip_ok'] or not row['build_id']:
+                unknown = (row['timeout_ms'] and row['termination'] == 'timeout' and
+                           row['status'] == 'invalid' and not row['verified'])
+                if not row['roundtrip_ok'] or not row['build_id'] or (
+                        not unknown and (not row['solve_ok'] or not row.get('expectation_ok', True))):
                     raise ValueError(f"failed solve/archive check {key}")
             rows[key].append(row)
     for key, samples in rows.items():
