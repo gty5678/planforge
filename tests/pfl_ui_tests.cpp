@@ -8627,7 +8627,7 @@ T1 E4
             QTest::mouseMove(slider,at(level));
             QApplication::processEvents();
             QVERIFY(tabs->isTabVisible(3)==false); // UI still L0 during preview
-            QCOMPARE(w.findChild<QLabel *>("editingDepthCurrent")->text().contains("预览"),true);
+            QVERIFY(w.findChild<QLabel *>("editingDepthCurrent")->text().contains("L0"));
         }
         QVERIFY(previews.count()>=5);
         QCOMPARE(commits.count(),0);
@@ -10676,12 +10676,7 @@ T1 E4
         QTest::mousePress(slider,Qt::LeftButton,Qt::NoModifier,at(1));
         QTest::mouseMove(slider,at(2));QCoreApplication::processEvents();
         QTest::mouseMove(slider,at(4));QCoreApplication::processEvents();
-        QVERIFY2(current->text().contains("预览 L4 现场计划"),qPrintable(current->text()));
-        QVERIFY2(current->text().contains("新增") && current->text().contains("时间") &&
-                 current->text().contains("资源") && current->text().contains("现场"),qPrintable(current->text()));
-        QVERIFY2(!current->text().contains("收起"),qPrintable(current->text()));
-        QVERIFY2(current->toolTip().contains("时间") && current->toolTip().contains("资源") &&
-                 current->toolTip().contains("现场"),qPrintable(current->toolTip()));
+        QVERIFY(current->text().startsWith("L1"));
         QVERIFY(slider->accessibleDescription().contains("新增"));
         // Preview never applies, persists or solves.
         QCOMPARE(w.currentEditingDepth(),EditingDepth::L1);
@@ -10705,11 +10700,7 @@ T1 E4
         commits.clear();
         QTest::mousePress(slider,Qt::LeftButton,Qt::NoModifier,at(5));
         QTest::mouseMove(slider,at(1));QCoreApplication::processEvents();
-        QVERIFY2(current->text().contains("预览 L1 逻辑计划"),qPrintable(current->text()));
-        QVERIFY2(current->text().contains("收起") && current->text().contains("实绩"),qPrintable(current->text()));
-        QVERIFY(current->text().contains("时间") && current->text().contains("资源") && current->text().contains("现场"));
-        QVERIFY2(current->toolTip().contains("已设置的条件仍继续参与排程"),qPrintable(current->toolTip()));
-        QVERIFY(current->toolTip().contains("实际进度"));
+        QVERIFY(current->text().startsWith("L5"));
         QVERIFY(slider->accessibleDescription().contains("收起"));
         QTest::keyClick(slider,Qt::Key_Escape);
         QCOMPARE(w.currentEditingDepth(),EditingDepth::L5);
@@ -10762,11 +10753,7 @@ T1 E4
         QTest::mousePress(cslider,Qt::LeftButton,Qt::NoModifier,cat(1));
         QTest::mouseMove(cslider,cat(3));QCoreApplication::processEvents();
         const QString ctext=ccurrent->text();
-        QVERIFY2(ctext.contains("预览 L3"),qPrintable(ctext));
-        QVERIFY2(ctext.contains("新增") && ctext.contains("逻辑") && ctext.contains("时间") && ctext.contains("资源"),
-                 qPrintable(ctext));
-        QVERIFY2(ctext.contains("收起") && ctext.contains("实绩"),qPrintable(ctext));
-        QVERIFY(ccurrent->toolTip().contains("实际进度"));
+        QVERIFY(ctext.startsWith("自定义"));
         QVERIFY(cw.editingDepthIsCustom());
         QCOMPARE(cw.runtimeCounters().depthApplies,cwApplies);
         QCOMPARE(cw.runtimeCounters().depthPreferenceWrites,cwWrites);
@@ -10795,9 +10782,7 @@ T1 E4
             QTest::mousePress(cs,Qt::LeftButton,Qt::NoModifier,from);
             QTest::mouseMove(cs,to);QCoreApplication::processEvents();
             const QString ptext=clabel->text();
-            previewOk=ptext.contains("预览 L4") && ptext.contains("新增") &&
-                ptext.contains("时间") && ptext.contains("资源") && ptext.contains("现场") &&
-                ptext.contains("收起") && ptext.contains("实绩");
+            previewOk=ptext==ctext;
             solvedOk=cs->gestureActive() && cw.editingDepthIsCustom();
             QTest::mouseRelease(cs,Qt::LeftButton,Qt::NoModifier,to);
         });
@@ -10839,16 +10824,14 @@ T1 E4
         QCOMPARE(hovered.count(),6);
         QCOMPARE(commits.count(),0);
         QCOMPARE(previews.count(),0);
-        // Delayed Qt ToolTip events must keep the per-tick hint instead of
-        // alternating with the static widget tooltip (the two-tip flicker).
+        // Neither movement nor delayed tooltip events should show text.
         const QPoint hoverPos=at(2);
         QTest::mouseMove(slider,hoverPos);QCoreApplication::processEvents();
-        const QString tickTip=QToolTip::text();
-        QVERIFY2(tickTip.contains("用途") && tickTip.contains("新增"),qPrintable(tickTip));
+        QVERIFY(!QToolTip::isVisible());
         QHelpEvent help(QEvent::ToolTip,hoverPos,slider->mapToGlobal(hoverPos));
         QCoreApplication::sendEvent(slider,&help);
         QVERIFY(help.isAccepted());
-        QCOMPARE(QToolTip::text(),tickTip);
+        QVERIFY(!QToolTip::isVisible());
         QCOMPARE(slider->hoveredValue(),2);
         QCOMPARE(w.runtimeCounters().depthPreferenceWrites,quint64(0));
         // S05: window deactivation cancels and ignores late release.

@@ -41,7 +41,6 @@ EditingDepthSlider::EditingDepthSlider(QWidget *parent) : QSlider(Qt::Horizontal
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     setAccessibleName("编辑深度");
     setAccessibleDescription("六档编辑深度滑条，左右键切换档位，拖动仅预览，松开后应用。");
-    setToolTip("切换只改变界面显示，已设置的条件仍参与排程。");
     setValue(applied_);
 }
 void EditingDepthSlider::setAppliedValue(int value){
@@ -124,9 +123,7 @@ void EditingDepthSlider::mousePressEvent(QMouseEvent *event){
 }
 void EditingDepthSlider::mouseMoveEvent(QMouseEvent *event){
     if(!gesture_){
-        // Hovering explains each tick without touching applied/preview state.
-        const int value=valueAt(event->pos());
-        updateHover(value,event->globalPosition().toPoint());
+        updateHover(valueAt(event->pos()));
         event->accept();
         return;
     }
@@ -139,25 +136,12 @@ void EditingDepthSlider::mouseMoveEvent(QMouseEvent *event){
     }
     event->accept();
 }
-QString EditingDepthSlider::tooltipTextFor(int value) const{
-    const auto &preset=editingDepthPreset(static_cast<EditingDepth>(std::clamp(value,minimum(),maximum())));
-    return QString("%1\n用途：%2\n新增：%3")
-        .arg(editingDepthDisplayName(preset.depth),preset.summary,preset.additions.join("、"));
-}
-void EditingDepthSlider::updateHover(int value,const QPoint &globalPos){
+void EditingDepthSlider::updateHover(int value){
     value=std::clamp(value,minimum(),maximum());
     if(value!=hoverValue_){
         hoverValue_=value;
         emit hovered(value);
         update();
-    }
-    if(hoverValue_>=0){
-        const QString text=tooltipTextFor(hoverValue_);
-        // Re-showing the same tip on every mouse move makes Qt recreate the
-        // tooltip window continuously, which reads as constant flicker.
-        if(!QToolTip::isVisible() || QToolTip::text() != text)
-            QToolTip::showText(globalPos,text,this,QRect(),60000);
-        setAccessibleDescription(text);
     }
 }
 void EditingDepthSlider::leaveEvent(QEvent *event){
@@ -238,22 +222,7 @@ void EditingDepthSlider::focusOutEvent(QFocusEvent *event){
 }
 bool EditingDepthSlider::event(QEvent *event){
     if(event->type() == QEvent::ToolTip){
-        // Qt delivers a delayed ToolTip request after the cursor rests on the
-        // widget. Answer it with the same per-tick text as immediate hover;
-        // letting QWidget show the static toolTip() property would replace the
-        // tick hint after every pause and alternate between two tooltips.
-        auto *help = static_cast<QHelpEvent *>(event);
-        const int value = valueAt(help->pos());
-        if(!gesture_ && value != hoverValue_){
-            hoverValue_ = value;
-            emit hovered(value);
-            update();
-        }
-        const QString text = tooltipTextFor(value);
-        if(!QToolTip::isVisible() || QToolTip::text() != text)
-            QToolTip::showText(help->globalPos(), text, this, QRect(), 60000);
-        setAccessibleDescription(text);
-        help->accept();
+        event->accept();
         return true;
     }
     if(event->type() == QEvent::WindowDeactivate || event->type() == QEvent::Hide || event->type() == QEvent::UngrabMouse){

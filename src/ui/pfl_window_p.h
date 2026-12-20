@@ -313,7 +313,6 @@ private:
     void openEditingDepthCompactPopup();
     void openMissingModulesDialog(Feature context=Feature::None);
     QString editingDepthCurrentText() const;
-    QString editingDepthPreviewSummary(EditingDepth target) const;
     QString editingDepthPreviewDetails(EditingDepth target) const;
     Features activeFeatures() const {return editingDepth.features();}
     void updateActions();

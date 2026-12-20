@@ -45,15 +45,6 @@ QStringList checkedModuleKeys(const QVector<QCheckBox *> &boxes){
 }
 }
 
-QString PflWindow::editingDepthPreviewSummary(EditingDepth target) const{
-    const auto &preset=editingDepthPreset(target);
-    const auto changes=editingDepthChanges(editingDepthAppliedFeatures(),preset.features);
-    QStringList parts;
-    if(!changes.addedGroups.isEmpty())parts<<"新增 "+changes.addedGroups.join("、");
-    if(!changes.removedGroups.isEmpty())parts<<"收起 "+changes.removedGroups.join("、");
-    if(parts.isEmpty())parts<<"无变化";
-    return QString("预览 %1 · %2").arg(editingDepthDisplayName(target),parts.join("；"));
-}
 QString PflWindow::editingDepthPreviewDetails(EditingDepth target) const{
     const auto &preset=editingDepthPreset(target);
     const auto changes=editingDepthChanges(editingDepthAppliedFeatures(),preset.features);
@@ -68,8 +59,6 @@ QString PflWindow::editingDepthPreviewDetails(EditingDepth target) const{
     return lines.join('\n');
 }
 QString PflWindow::editingDepthCurrentText() const{
-    if(editingDepth.preview)
-        return editingDepthPreviewSummary(*editingDepth.preview);
     if(editingDepth.custom)
         return QString("自定义 · 已选 %1 项").arg(moduleKeysForFeatures(editingDepth.customSet).size());
     return editingDepthDisplayName(editingDepth.applied);
@@ -133,7 +122,6 @@ void PflWindow::updateEditingDepthWidgets(){
         if(!editingDepthSlider->gestureActive())
             editingDepthSlider->setAppliedValue(int(editingDepth.sliderValue()));
         editingDepthSlider->setCustomMode(editingDepth.custom);
-        editingDepthSlider->setToolTip("切换只改变界面显示，已设置的条件仍参与排程。");
         if(editingDepth.preview){
             editingDepthSlider->setAccessibleDescription(
                 editingDepthPreviewDetails(*editingDepth.preview).replace('\n',"；")+" 松开应用，Esc 取消。");
@@ -144,11 +132,7 @@ void PflWindow::updateEditingDepthWidgets(){
     if(editingDepthCurrent){
         editingDepthCurrent->setText(text);
         editingDepthCurrent->setAccessibleName("当前编辑深度：" + text);
-        if(editingDepth.preview){
-            editingDepthCurrent->setToolTip(editingDepthPreviewDetails(*editingDepth.preview)+"\n松开应用，Esc 取消。");
-        }else{
-            editingDepthCurrent->setToolTip("切换只改变界面显示，已设置的条件仍参与排程。");
-        }
+        editingDepthCurrent->setToolTip("切换只改变界面显示，已设置的条件仍参与排程。");
     }
     if(editingDepthCustomButton){
         editingDepthCustomButton->setText("自定义…");
@@ -974,8 +958,6 @@ void PflWindow::openEditingDepthCompactPopup(){
     auto *current = new QLabel(editingDepthCurrentText(), popup);
     current->setObjectName("editingDepthCompactCurrent");
     current->setTextFormat(Qt::PlainText);
-    // Long preview summaries must not resize the popup mid-drag; otherwise the
-    // release coordinate would map to a different tick than the one previewed.
     current->setWordWrap(true);
     current->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     current->setMinimumWidth(0);
@@ -991,11 +973,9 @@ void PflWindow::openEditingDepthCompactPopup(){
     layout->addLayout(row);
     layout->addWidget(hint);
     // Hint: preview updates the shared controller; it never applies until release.
-    QObject::connect(slider, &EditingDepthSlider::previewRequested, popup, [this, current, slider](int value){
+    QObject::connect(slider, &EditingDepthSlider::previewRequested, popup, [this, slider](int value){
         previewEditingDepth(value);
         const auto target=static_cast<EditingDepth>(value);
-        current->setText(editingDepthPreviewSummary(target));
-        current->setToolTip(editingDepthPreviewDetails(target)+"\n松开应用，Esc 取消。");
         slider->setAccessibleDescription(
             editingDepthPreviewDetails(target).replace('\n',"；")+" 松开应用，Esc 取消。");
     });
