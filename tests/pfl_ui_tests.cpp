@@ -2063,6 +2063,19 @@ T1 E4
     void initTestCase(){
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     }
+    void openProjectStartsInExamples(){
+        ProgressiveWindow p;
+        QVERIFY(p.open());
+        QString initialDirectory;
+        QTimer::singleShot(0,&p.window,[&]{
+            auto *picker=qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+            QVERIFY(picker);
+            initialDirectory=picker->directory().canonicalPath();
+            picker->reject();
+        });
+        p.trigger("打开");
+        QCOMPARE(initialDirectory,QDir(EXAMPLES_DIR).canonicalPath());
+    }
     void p01HistoryCommands(){
         QTemporaryDir dir;
         ProjectDocument original;
@@ -8523,7 +8536,7 @@ T1 E4
             QCOMPARE(visiblePage(4),level>=3);
             QCOMPARE(visiblePage(5),level>=4);
             QCOMPARE(visiblePage(6),level>=4);
-            QCOMPARE(visiblePage(8),false); // source stays on-demand
+            QVERIFY(visiblePage(8));
             auto *chartTabs=w.findChild<QTabWidget *>("chartTabs");
             QCOMPARE(chartTabs->isTabVisible(0),true);
             QCOMPARE(chartTabs->isTabVisible(1),level>=1);
@@ -8654,6 +8667,15 @@ T1 E4
         previews.clear();commits.clear();cancels.clear();
         QTest::mousePress(slider,Qt::LeftButton,Qt::NoModifier,at(0));
         QVERIFY(slider->gestureActive());
+        // Motion within one preset must move the painted thumb without changing the preview.
+        const int spacing=at(1).x()-at(0).x();
+        const auto start=slider->grab().toImage();
+        const auto previewCount=previews.count();
+        QTest::mouseMove(slider,at(0)+QPoint(spacing/3,0));
+        const auto between=slider->grab().toImage();
+        QVERIFY(between!=start);
+        QCOMPARE(previews.count(),previewCount);
+        QCOMPARE(commits.count(),0);
         for(int level=1;level<=5;++level){
             QTest::mouseMove(slider,at(level));
             QApplication::processEvents();
@@ -8800,6 +8822,7 @@ T1 E4
         QVERIFY(!w.editingDepthFeatures().testFlag(Feature::Crew));
         QVERIFY(!w.editingDepthFeatures().testFlag(Feature::MaterialSupply));
         QVERIFY(w.findChild<QLabel *>("editingDepthCurrent")->text().contains("自定义 · 已选 2 项"));
+        QVERIFY(tabs->isTabVisible(8));
         QVERIFY(!tabs->isTabVisible(2));
         QCOMPARE(tabs->isTabVisible(3),true);  // resources (equipment)
         QCOMPARE(tabs->isTabVisible(6),true);  // site (actuals)
@@ -11140,7 +11163,7 @@ T1 E4
             QVERIFY(!w.editingDepthTemporaryActive());
         }
     }
-    void editingDepthTaskPagesAndSourcePin(){
+    void editingDepthTaskPagesAndSourceVisibility(){
         using namespace pf::ui;
         ProgressiveSettings settings;
         auto path=settings.dir.filePath("depth-pages.pfl");
@@ -11213,7 +11236,9 @@ T1 E4
             QCOMPARE(w.documentRevision(),2);
             w.findChild<QAction *>("saveProject")->trigger();QTest::qWait(20);
             ProjectDocument doc;QVERIFY(doc.open(path).empty());
-            const auto &saved=doc.snapshot()->model.tasks.first();
+            const auto snapshot=doc.snapshot();
+            QVERIFY(snapshot && !snapshot->model.tasks.empty());
+            const auto &saved=snapshot->model.tasks.first();
             QCOMPARE(saved.production.mode,pf::DurationMode::Estimate);
             QCOMPARE(saved.production.quantity,200.0);
             QCOMPARE(saved.production.unitsPerCrewHour,5.0);
@@ -11223,20 +11248,18 @@ T1 E4
             w.findChild<QAction *>("menuUndo")->trigger();
             QTest::qWait(10);
         }
-        // Source page is on-demand at every depth and pinning is independent.
-        w.applyEditingDepthPreset(EditingDepth::L0);QTest::qWait(5);
         auto *tabs=w.findChild<QTabWidget *>("contentTabs");
-        auto *pin=w.findChild<QAction *>("editingDepthSourcePin");
-        QVERIFY(tabs && pin && pin->isCheckable());
-        QCOMPARE(tabs->isTabVisible(8),false);
-        pin->trigger();QTest::qWait(10);
-        QVERIFY(pin->isChecked());
-        QCOMPARE(tabs->isTabVisible(8),true);
-        w.findChild<QAction *>("view_tasks")->trigger();QTest::qWait(10);
-        QCOMPARE(tabs->isTabVisible(8),true); // pinned stays available
-        pin->trigger();QTest::qWait(10);
-        QCOMPARE(tabs->isTabVisible(8),false);
-        QCOMPARE(w.currentEditingDepth(),EditingDepth::L0);
+        QVERIFY(tabs);
+        for(auto depth:{EditingDepth::L0,EditingDepth::L1,EditingDepth::L2,
+                        EditingDepth::L3,EditingDepth::L4,EditingDepth::L5}){
+            w.applyEditingDepthPreset(depth);
+            QVERIFY(tabs->isTabVisible(8));
+            tabs->setCurrentIndex(8);
+            QCOMPARE(w.currentPageId(),QString("source"));
+            tabs->setCurrentIndex(0);
+            QCOMPARE(w.currentPageId(),QString("tasks"));
+            QVERIFY(tabs->isTabVisible(8));
+        }
     }
 
     void editingDepthSummaryNavigation(){

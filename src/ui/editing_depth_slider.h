@@ -35,12 +35,15 @@ protected:
     void paintEvent(QPaintEvent *event) override;
     bool event(QEvent *event) override;
 private:
-    int valueAt(const QPoint &pos) const;
-    void beginGesture(int value);
+    int valueAt(qreal x) const;
+    qreal dragPosition(qreal x) const;
+    void beginGesture(const QPointF &pos);
     void updateHover(int value);
     int applied_ = 1;
     int preview_ = -1;
     int hoverValue_ = -1;
+    qreal dragX_ = 0;
+    qreal grabOffset_ = 0;
     bool gesture_ = false;
     bool cancelled_ = false;
     bool custom_ = false;

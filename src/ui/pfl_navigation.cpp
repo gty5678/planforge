@@ -262,7 +262,6 @@ PflWindow::NavigationSnapshot PflWindow::captureNavigationState() const{
     snap.temporaryView=temporaryView;
     snap.activePage=activePage;
     snap.activeSubpage=activeSubpage;
-    snap.sourcePinnedByUser=sourcePinnedByUser;
     snap.pageSubpageMemory=pageSubpageMemory;
     snap.pageSubpageHistory=pageSubpageHistory;
     if(auto *category=findChild<QComboBox *>("resourceCategory"))snap.resourceCategoryIndex=category->currentIndex();
@@ -282,7 +281,6 @@ void PflWindow::restoreNavigationState(const NavigationSnapshot &snap){
     temporaryView=snap.temporaryView;
     pageSubpageMemory=snap.pageSubpageMemory;
     pageSubpageHistory=snap.pageSubpageHistory;
-    sourcePinnedByUser=snap.sourcePinnedByUser;
     if(auto *category=findChild<QComboBox *>("resourceCategory")){
         QSignalBlocker block(category);
         category->setCurrentIndex(snap.resourceCategoryIndex);

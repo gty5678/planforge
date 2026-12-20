@@ -31,7 +31,6 @@ namespace {
 constexpr const char *kPresetKey = "editingDepth/v1/preset";
 constexpr const char *kLastPresetKey = "editingDepth/v1/lastPreset";
 constexpr const char *kCustomKey = "editingDepth/v1/customFeatures";
-constexpr const char *kSourcePinnedKey = "editingDepth/v1/sourcePinned";
 
 QStringList initialCustomModuleKeys(const EditingDepthState &state){
     if(state.customDefined) return moduleKeysForFeatures(state.customSet);
@@ -91,7 +90,6 @@ void PflWindow::loadEditingDepthPreferences(const QString &key, bool useCurrentW
         Q_UNUSED(useCurrentWhenEmpty);
     }
     next.preview.reset();
-    sourcePinnedByUser = settings.value(key + kSourcePinnedKey, false).toBool();
     editingDepth = next;
 }
 
@@ -106,7 +104,6 @@ void PflWindow::saveEditingDepthTo(const QString &key){
         settings.setValue(key + kCustomKey, moduleKeysForFeatures(editingDepth.customSet));
     else
         settings.remove(key + kCustomKey);
-    settings.setValue(key + kSourcePinnedKey, sourcePinnedByUser);
 }
 
 void PflWindow::saveEditingDepthPreferences(){
@@ -671,8 +668,6 @@ void PflWindow::applyEditingDepthUi(bool persist){
             const int index = tabs->indexOf(it.value());
             if(index < 0) continue;
             bool visible = workspaceVisible(it.key(), features);
-            if(it.key() == "source")
-                visible = sourcePinnedByUser || activePage == "source";
             if(temporaryView.active && it.key()==temporaryView.targetPage) visible = true;
             tabs->setTabVisible(index, visible);
         }
@@ -731,9 +726,7 @@ void PflWindow::applyEditingDepthUi(bool persist){
     QString page = activePage;
     QString sub = activeSubpage;
     const bool temporaryPage = temporaryView.active && page==temporaryView.targetPage;
-    if(page == "source"){
-        // Source is on-demand at every depth and stays visible while viewed.
-    }else if(page.isEmpty() || (!workspaceVisible(page, features) && !temporaryPage)){
+    if(page.isEmpty() || (!workspaceVisible(page, features) && !temporaryPage)){
         page = "tasks";
         sub = "tree";
     }else{
@@ -797,7 +790,6 @@ bool PflWindow::beginTemporaryView(const QString &page,const QString &subpage,Fe
         temporaryView.returnFocus=fw?fw->objectName():QString();
         temporaryView.added=required & ~editingDepth.features();
         editingDepth.temporary |= temporaryView.added;
-        temporaryView.sourcePinnedBefore=sourcePinnedByUser;
     }else{
         editingDepth.temporary |= (required & ~editingDepth.features());
     }
@@ -813,11 +805,10 @@ void PflWindow::endTemporaryView(){
     const auto saved=temporaryView;
     temporaryView=TemporaryView{};
     editingDepth.temporary=Feature::None;
-    sourcePinnedByUser=saved.sourcePinnedBefore;
     applyEditingDepthUi(false);
     const Features features=editingDepth.features();
     QString page=saved.returnPage,sub=saved.returnSubpage;
-    if(page.isEmpty() || (!workspaceVisible(page,features) && page!="source")){
+    if(page.isEmpty() || !workspaceVisible(page,features)){
         page="tasks";sub="tree";
     }else{
         const auto allowed=visibleSubpages(page,features);

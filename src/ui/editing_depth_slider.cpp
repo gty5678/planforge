@@ -75,15 +75,19 @@ int EditingDepthSlider::tickX(int value) const{
     const int clamped = std::clamp(value, minimum(), maximum());
     return left + int(std::lround(double(span * (clamped - minimum())) / double(count)));
 }
-int EditingDepthSlider::valueAt(const QPoint &pos) const{
-    const int left = SideMargin;
-    const int right = std::max(left + 1, width() - SideMargin);
-    const int span = std::max(1, right - left);
-    const int x = std::clamp(pos.x(), left, right);
-    return QStyle::sliderValueFromPosition(minimum(), maximum(), x - left, span, false);
+int EditingDepthSlider::valueAt(qreal x) const{
+    const int left = tickX(minimum());
+    const int span = tickX(maximum()) - left;
+    return QStyle::sliderValueFromPosition(minimum(), maximum(), qRound(x) - left, span, false);
 }
-void EditingDepthSlider::beginGesture(int value){
-    value = std::clamp(value, minimum(), maximum());
+qreal EditingDepthSlider::dragPosition(qreal x) const{
+    return std::clamp<qreal>(x - grabOffset_, tickX(minimum()), tickX(maximum()));
+}
+void EditingDepthSlider::beginGesture(const QPointF &pos){
+    const QPointF offset = pos - QPointF(tickX(applied_), sliderArea().height() / 2.0);
+    grabOffset_ = std::hypot(offset.x(), offset.y()) <= ThumbRadius ? offset.x() : 0;
+    dragX_ = dragPosition(pos.x());
+    const int value = valueAt(dragX_);
     setFocus(Qt::MouseFocusReason);
     QToolTip::hideText();
     hoverValue_ = -1;
@@ -117,23 +121,23 @@ void EditingDepthSlider::mousePressEvent(QMouseEvent *event){
         event->ignore();
         return;
     }
-    // Track, ticks and labels all snap to the nearest tick immediately.
-    beginGesture(valueAt(event->pos()));
+    beginGesture(event->position());
     event->accept();
 }
 void EditingDepthSlider::mouseMoveEvent(QMouseEvent *event){
     if(!gesture_){
-        updateHover(valueAt(event->pos()));
+        updateHover(valueAt(event->position().x()));
         event->accept();
         return;
     }
-    const int value = valueAt(event->pos());
+    dragX_ = dragPosition(event->position().x());
+    const int value = valueAt(dragX_);
     if(value != preview_){
         preview_ = value;
         setSliderPosition(value);
         emit previewRequested(value);
-        update();
     }
+    update();
     event->accept();
 }
 void EditingDepthSlider::updateHover(int value){
@@ -163,7 +167,7 @@ void EditingDepthSlider::mouseReleaseEvent(QMouseEvent *event){
         event->accept();
         return;
     }
-    const int value = valueAt(event->pos());
+    const int value = valueAt(dragPosition(event->position().x()));
     gesture_ = false;
     cancelled_ = false;
     preview_ = -1;
@@ -265,14 +269,14 @@ void EditingDepthSlider::paintEvent(QPaintEvent *){
     const qreal centerY = area.top() + area.height() / 2.0;
     const qreal firstX = tickX(minimum());
     const qreal lastX = tickX(maximum());
-    const qreal shownX = tickX(clampedShown);
+    const qreal shownX = gesture_ ? dragX_ : tickX(clampedShown);
 
     const QRectF track(firstX, centerY - TrackHeight / 2.0, lastX - firstX, TrackHeight);
     painter.setPen(Qt::NoPen);
     painter.setBrush(trackOff);
     painter.drawRoundedRect(track, TrackHeight / 2.0, TrackHeight / 2.0);
 
-    // Filled portion up to the shown tick, like a model-strength meter.
+    // The fill follows the thumb even between preset ticks.
     if(shownX > firstX){
         const QRectF fill(firstX, track.top(), shownX - firstX, track.height());
         painter.setBrush(accent);
@@ -290,7 +294,7 @@ void EditingDepthSlider::paintEvent(QPaintEvent *){
     // Discrete tick dots; ticks already covered by the fill become light.
     for(int value = minimum(); value <= maximum(); ++value){
         const qreal x = tickX(value);
-        const bool onFilled = value <= clampedShown;
+        const bool onFilled = x <= shownX;
         QColor dot = onFilled ? QColor(255, 255, 255, customLook ? 190 : 235) : tickOff;
         if(!gesture_ && value == hoverValue_ && value != clampedShown) dot = accent;
         painter.setPen(Qt::NoPen);

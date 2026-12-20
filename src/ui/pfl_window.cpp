@@ -421,10 +421,21 @@ void PflWindow::watch(){
     recent.prepend(path);
     settings.setValue("recentPfl",recent.mid(0,10));
 }
+static QString projectExamplesDirectory(){
+    const auto data=qApp->property("portableData").toString();
+    QDir base(QCoreApplication::applicationDirPath());
+#ifdef Q_OS_MACOS
+    base.cd("../../.."); // Leave the application bundle.
+#endif
+    // Presets build in build/<preset>. Portable packages put examples next to data.
+    const auto examples=data.isEmpty()?base.filePath("../../examples"):QDir(data).filePath("../examples");
+    if(QFileInfo(examples).isDir())return QDir(examples).absolutePath();
+    return QDir("examples").exists()?QDir("examples").absolutePath():QString{};
+}
 void PflWindow::choose(bool create){
     const QString filter="PFL 工程 (*.pfl)";
     auto selected=create?QFileDialog::getSaveFileName(this,"新建工程","工程.pfl",filter):
-                         QFileDialog::getOpenFileName(this,"打开工程",{},filter);
+                         QFileDialog::getOpenFileName(this,"打开工程",projectExamplesDirectory(),filter);
     if(create && !selected.isEmpty() && QFileInfo(selected).suffix().isEmpty())selected+=".pfl";
     if(!selected.isEmpty() && leave())load(selected,create);
 }

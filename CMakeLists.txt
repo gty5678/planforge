@@ -65,6 +65,15 @@ if(PLANFORGE_BUILD_GUI)
   target_include_directories(planforge_pfl_ui PUBLIC src)
   target_link_libraries(planforge_pfl_ui PUBLIC planforge_charts planforge_document PRIVATE planforge_task_form)
   qt_add_executable(planforge WIN32 MACOSX_BUNDLE src/pfl_main.cpp)
+  if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
+    # Keep all users of the private window layout in sync even when an
+    # existing Ninja build has incomplete localized /showIncludes records.
+    set_property(SOURCE src/pfl_main.cpp tests/pfl_ui_tests.cpp
+      src/ui/pfl_actions.cpp src/ui/pfl_editing_depth.cpp src/ui/pfl_layout.cpp
+      src/ui/pfl_merge_dialog.cpp src/ui/pfl_navigation.cpp src/ui/pfl_results.cpp
+      src/ui/pfl_window.cpp src/ui/pfl_workspaces.cpp
+      APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/pfl_window_p.h")
+  endif()
   target_link_libraries(planforge PRIVATE planforge_pfl_ui)
   set_target_properties(planforge PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME Planforge MACOSX_BUNDLE_GUI_IDENTIFIER org.planforge.desktop)
   if(APPLE)

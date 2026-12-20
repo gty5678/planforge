@@ -228,7 +228,6 @@ private:
         QString returnPage,returnSubpage,returnFocus;
         int returnTaskId=0;
         Features added=Feature::None;
-        bool sourcePinnedBefore=false;
         QString targetPage,targetSubpage;
         QString returnTreeName,returnTreeKey;
     };
@@ -241,7 +240,6 @@ private:
         QPointer<QWidget> focusWidget;
         int resourceCategoryIndex=0;
         QString resourceSearchText;
-        bool sourcePinnedByUser=false;
         QHash<QString,QString> pageSubpageMemory;
         QHash<QString,QStringList> pageSubpageHistory;
     };
@@ -285,7 +283,6 @@ private:
     // Editing depth subsystem
     EditingDepthState editingDepth;
     bool applyingEditingDepth=false;
-    bool sourcePinnedByUser=false;
     bool editingDepthCustomDefined=false;
     QString projectUsageSummary;
     QString scheduleEvidenceNote;
@@ -295,7 +292,6 @@ private:
     QToolButton *editingDepthCustomButton=nullptr,*editingDepthCompactButton=nullptr;
     QMenu *editingDepthMenu=nullptr;
     QHash<int,QAction *> editingDepthMenuActions;
-    QAction *editingDepthSourcePin=nullptr;
     void loadEditingDepthPreferences(const QString &key,bool useCurrentWhenEmpty=false);
     void saveEditingDepthPreferences();
     void saveEditingDepthTo(const QString &key);

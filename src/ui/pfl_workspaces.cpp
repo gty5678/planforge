@@ -956,7 +956,6 @@ void PflWindow::syncOuterTabVisibility(){
         const int index=tabs->indexOf(it.value());
         if(index<0)continue;
         bool visible=workspaceVisible(it.key(),features);
-        if(it.key()=="source")visible=sourcePinnedByUser || activePage=="source";
         if(temporaryView.active && it.key()==temporaryView.targetPage)visible=true;
         tabs->setTabVisible(index,visible);
     }
@@ -994,7 +993,6 @@ void PflWindow::navigate(const QString &page,const QString &subpage,bool explici
             const int index=tabs->indexOf(it.value());
             if(index<0)continue;
             bool visible=workspaceVisible(it.key(),features);
-            if(it.key()=="source")visible=sourcePinnedByUser || targetPage=="source";
             if(it.key()==targetPage)visible=true;
             if(temporaryView.active && it.key()==temporaryView.targetPage)visible=true;
             tabs->setTabVisible(index,visible);
