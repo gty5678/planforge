@@ -457,6 +457,26 @@ S1 closed=true at=2026-12-07T08:00
             }
         }
     }
+    void elapsedEvent(){
+        const auto file=save(path("elapsed.pfl"),R"([FORMAT]
+version=1
+[PROJECT]
+start=2026-11-02T08:00
+objective=earliest
+[EVENTS]
+EV42 name="gate" status=derived calendar=elapsed
+)");
+        const auto result=file+".json";
+        auto doc=call({"solve",file,"--result",result,"--view",file+".view"});
+        QCOMPARE(call({"present",file,"--result",result,"--view",file+".second"}),doc);
+        auto input=parse(bytes(file));
+        QVERIFY(input.input);
+        const auto r=readResult(bytes(result),*input.input,file);
+        QVERIFY(r.isComplete());
+        QCOMPARE(r.dates.value(42).start,input.input->model.projectStart);
+        QCOMPARE(r.dates.value(42).finish,input.input->model.projectStart);
+        QVERIFY(r.productiveIntervals.value(42).isEmpty());
+    }
     void presentation(){
         QVERIFY(call({"--capabilities"})["engine_build"].toString().size()==64);
         for(auto name:{"minimal","coverage","blocked"}){

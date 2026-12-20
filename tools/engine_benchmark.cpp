@@ -242,7 +242,17 @@ bool measure(QString name,int n,int seed,ScheduleOptions o,int repeats){
         const bool timeout=r.termination=="timeout";
         bool ok=(timeout && o.timeoutMs && !r.verified && r.status==ScheduleStatus::Invalid) ||
             (r.violations.isEmpty() && (partial?r.status==ScheduleStatus::Partial:r.isComplete()));
-        if(name=="input" && r.status==ScheduleStatus::Partial && r.violations.isEmpty())ok=true;
+        QDateTime realFinish;
+        QJsonObject actuals;
+        for(const auto &task:m.tasks){
+            if(task.type!=ActivityType::Milestone)
+                realFinish=std::max(realFinish,r.dates.value(task.id).finish);
+            if(r.actuals.contains(task.id)){
+                const auto facts=r.actuals.value(task.id);
+                actuals[QString::number(task.id)]=QJsonArray{facts.actualStart.toString(Qt::ISODate),
+                                                           facts.actualFinish.toString(Qt::ISODate)};
+            }
+        }
         if(!timeout && name=="reverse_chain" && p.passes<n+1)ok=false;
         // Hash all persisted semantics, including ordered blocking evidence.
         // Remove clock readings and canonicalize unordered sets independently.
@@ -257,7 +267,7 @@ bool measure(QString name,int n,int seed,ScheduleOptions o,int repeats){
         results.setVersion(QDataStream::Qt_6_0);
         results<<ids<<impossible<<encodeSchedule(stable);
         auto signature=QCryptographicHash::hash(quality,QCryptographicHash::Sha256).toHex();
-        QJsonObject row{{"scenario",name},{"size",n},{"seed",seed},{"sample",i},{"tasks",m.tasks.size()},
+        QJsonObject row{{"scenario",name},{"activity_finish",realFinish.toString(Qt::ISODate)},{"actuals",actuals},{"size",n},{"seed",seed},{"sample",i},{"tasks",m.tasks.size()},
             {"quality_digest",QString::fromLatin1(signature)},{"kind",pure?"synthetic":"engineering"},{"input_digest",QString::fromLatin1(digest)},
             {"fixture_version",2},{"build_id",PF_BENCH_BUILD},{"solve_ok",ok},
             {"roundtrip_ok",archiveError.isEmpty()},{"archive_error",archiveError},

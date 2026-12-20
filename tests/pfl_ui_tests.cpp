@@ -424,6 +424,37 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(failure.contains("施工方式"),10000);
         QVERIFY(!started);
     }
+    void elapsedSaveReopenSolve(){
+        ProgressiveWindow p;
+        QVERIFY(p.open(R"([FORMAT]
+version=1
+[PROJECT]
+start=2026-11-06T16:00
+objective=earliest
+[TASKS]
+T1 name="work" duration=119min calendar=elapsed crew_required=false
+[EVENTS]
+EV2 name="gate" status=derived calendar=elapsed
+[DEPENDENCIES]
+T1 -> EV2
+)"));
+        auto *editor=p.window.findChild<QPlainTextEdit *>("pflSource");
+        QVERIFY(editor->find("119min"));
+        editor->insertPlainText("120min");
+        auto *apply=p.window.findChild<QPushButton *>("sourceApply");
+        QTRY_VERIFY(apply->isEnabled());
+        apply->click();
+        p.trigger("保存");
+        QVERIFY(readFileBytes(p.path).contains("120min"));
+        pf::ui::PflWindow reopened(CLI_PATH);
+        QVERIFY(reopened.load(p.path,false));
+        QSignalSpy done(&reopened,SIGNAL(scheduleFinished()));
+        for(auto *a:reopened.findChildren<QAction *>())if(a->text()=="计算排程")a->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
+        auto result=reopened.currentResultSignature();
+        QVERIFY(result["valid"].toBool() && result["complete"].toBool());
+        QVERIFY(result["dates"].toObject()["2"].toString().contains("18:00"));
+    }
     void methodCli(){
         ProgressiveWindow p;
         QVERIFY(p.open(readFileBytes(QString(EXAMPLES_DIR)+"07-task-modes.pfl")));

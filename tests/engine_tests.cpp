@@ -19,6 +19,141 @@ class EngineTests:public QObject {
         Resource r;r.id=id;r.type=ResourceType::Crew;r.skills={"杂工"};return r;
     }
 private slots:
+    void modeReleaseFairness(){
+        auto a=task(1),b=task(2),c=task(3,0);
+        a.calendar=b.calendar=CalendarType::Elapsed;
+        c.type=ActivityType::Milestone;
+        Resource equipment;
+        equipment.id=4;equipment.type=ResourceType::Equipment;
+        auto hold=equipment;
+        hold.occupancy=OccupancyMode::UntilReleaseEvent;hold.releaseEventId=3;
+        a.resources={hold};
+        b.methods[1].name="blocked";b.methods[1].requirements={equipment.requirement()};
+        b.methods[2].name="free";
+        ScheduleModel m{{a,b,c},{{1,2},{2,3}},start,{},QVector<Resource>{equipment}};
+        ScheduleOptions o;
+        o.optimizationGoal=OptimizationGoal::Earliest;
+        for(auto profile:{SearchProfile::Legacy,SearchProfile::Portfolio}){
+            o.profile=profile;
+            for(int limit:{1,2,3,32}){
+                o.maxCandidates=limit;
+                auto r=SchedulingEngine::calculate(m,o);
+                QVERIFY(r.candidates<=limit);
+                if(limit==1){QVERIFY(!r.publishable());continue;}
+                if(limit==2){QCOMPARE(r.candidates,2);QCOMPARE(r.verified,1);}
+                QVERIFY(r.isComplete());
+                QCOMPARE(r.methods.value(2),2);
+                QVERIFY(!r.occupancy[1][4].isEmpty());
+                QCOMPARE(r.occupancy[1][4].last().finish,r.dates[3].start);
+                QVERIFY(!r.occupancy[2].contains(4));
+                SchedulingEngine::validate(m,o,r);
+                QVERIFY(r.violations.isEmpty());
+            }
+        }
+        std::atomic_bool stop=false;
+        o.cancelRequested=&stop;
+        o.progress=[&](const char *,int count,int){if(count==1)stop=true;};
+        QCOMPARE(SchedulingEngine::calculate(m,o).status,ScheduleStatus::Cancelled);
+        stop=false;o.progress={};o.maxCandidates=2;
+        QVERIFY(SchedulingEngine::calculate(m,o).isComplete());
+        m.tasks[1].selection={ModePolicy::Locked,1};
+        auto locked=SchedulingEngine::calculate(m,o);
+        QCOMPARE(locked.status,ScheduleStatus::Partial);
+        QCOMPARE(locked.verified,1);
+        QCOMPARE(locked.combinations,1);
+    }
+    void milestoneFloat(){
+        auto a=task(1,120),b=task(2,0),c=task(3,300);
+        a.calendar=c.calendar=CalendarType::Elapsed;
+        b.type=ActivityType::Milestone;
+        auto friday=civil(QDate(2026,11,6),QTime(16,0));
+        auto monday=start.addDays(7);
+        ScheduleModel m{{a,b,c},{{1,2}},friday};
+        ScheduleOptions o;
+        o.optimizationGoal=OptimizationGoal::Earliest;o.profile=SearchProfile::Portfolio;
+        for(int delay:{0,24}){
+            if(delay)m.tasks[2].earliestStart=friday.addDays(1);
+            auto r=SchedulingEngine::calculate(m,o);
+            QCOMPARE(r.dates[1].finish,friday.addSecs(7200));
+            QCOMPARE(r.dates[2].start,monday);
+            QCOMPARE(r.dates[3].finish,friday.addSecs((5+delay)*3600));
+            QCOMPARE(r.objectives.finish,monday);
+            QVERIFY(r.search.totalFloatMs.isEmpty());
+            QCOMPARE(r.candidates,1);
+        }
+        m.calendar.exceptions[monday.date()]=false;
+        auto r=SchedulingEngine::calculate(m,o);
+        QCOMPARE(r.dates[2].start,monday.addDays(1));
+        QVERIFY(r.search.totalFloatMs.isEmpty());
+        m.tasks[1].calendar=CalendarType::Elapsed;
+        m.tasks[2].earliestStart={};
+        m.dependencies.append({2,3});
+        for(auto profile:{SearchProfile::Portfolio,SearchProfile::Legacy}){
+            o.profile=profile;
+            r=SchedulingEngine::calculate(m,o);
+            QVERIFY(r.isComplete());
+            QCOMPARE(r.dates[2].start,friday.addSecs(7200));
+            QCOMPARE(r.dates[2].finish,r.dates[3].start);
+            QVERIFY(r.productiveIntervals.value(2).isEmpty());
+            QVERIFY(!r.productiveIntervals.value(3).isEmpty());
+            if(profile==SearchProfile::Portfolio)QCOMPARE(r.search.totalFloatMs.size(),3);
+        }
+    }
+    void modeCrewSeed(){
+        auto x=crew(1),y=crew(2),z=crew(3);
+        x.skills={"A","B"};y.skills={"X"};z.skills={"A"};
+        Resource e;e.id=4;e.type=ResourceType::Equipment;
+        auto a=task(1,4),b=task(2,4),c=task(3,4);
+        a.earliestStart=start.addSecs(180);
+        a.crewRequired=c.crewRequired=true;
+        a.trade="A";c.trade="B";c.resources={e};
+        a.methods[10].name="X";a.methods[10].duration=2;a.methods[10].trade="X";
+        a.methods[10].requirements={e.requirement()};
+        a.methods[11].name="A";a.selection={ModePolicy::Prefer,11};
+        ScheduleModel m{{a,b,c,task(4,4),task(5,1)},{{1,4},{2,3},{3,5,20./480,LagCalendar::Workday}},
+                        start,{},QVector<Resource>{x,y,z,e}};
+        for(auto &t:m.tasks)t.calendar=CalendarType::Elapsed;
+        ScheduleOptions o;
+        o.profile=SearchProfile::Portfolio;o.optimizationGoal=OptimizationGoal::Earliest;o.maxCandidates=512;
+        auto r=SchedulingEngine::calculate(m,o);
+        QVERIFY(r.isComplete() && r.candidates<=512);
+        QCOMPARE(r.methods.value(1),11);
+        QCOMPARE(r.crewAssignments.value(1),3);
+        QCOMPARE(r.objectives.finish,start.addSecs(29*60));
+        SchedulingEngine::validate(m,o,r);
+        QVERIFY(r.violations.isEmpty());
+        m.tasks[0].selection={ModePolicy::Locked,10};
+        QCOMPARE(SchedulingEngine::calculate(m,o).methods.value(1),10);
+    }
+    void jointOracle(){
+        auto one=crew(1),two=crew(2);
+        one.skills={"A","B"};two.skills={"A"};
+        auto a=task(1,3),b=task(2,2);
+        a.crewRequired=b.crewRequired=true;
+        a.trade="A";b.trade="B";
+        a.methods[1].name="fast";a.methods[1].trade="B";a.methods[1].duration=2;
+        a.methods[2].name="slow";
+        ScheduleModel m{{a,b,task(3,1),task(4,1),task(5,1)},{{1,3},{2,4},{3,5},{4,5}},start,{},QVector<Resource>{one,two}};
+        // Serial fast on crew 1 finishes by 6. All integer start tuples
+        // through that bound cover both task orders and simultaneous starts.
+        int optimum=6;
+        for(int mode:{1,2})for(int team:{1,2}){
+            if(team==2 && mode==1)continue;
+            int length=mode==1?2:3;
+            for(int i=0;i+length<=6;++i)for(int j=0;j+2<=6;++j){
+                if(team==1 && i<j+2 && j<i+length)continue;
+                for(int k=i+length;k<6;++k)for(int l=j+2;l<6;++l)
+                    for(int t=std::max(k,l)+1;t<6;++t)optimum=std::min(optimum,t+1);
+            }
+        }
+        ScheduleOptions o;
+        o.profile=SearchProfile::Portfolio;o.optimizationGoal=OptimizationGoal::Earliest;
+        const auto r=SchedulingEngine::calculate(m,o);
+        QCOMPARE(optimum,5);
+        QCOMPARE(r.objectives.finish,start.addSecs(60*optimum));
+        QCOMPARE(r.methods.value(1),2);
+        QCOMPARE(r.crewAssignments.value(1),2);
+    }
     void portfolioCpm(){
         ScheduleOptions o;
         o.optimizationGoal=OptimizationGoal::Earliest;
@@ -132,6 +267,8 @@ private slots:
         r=SchedulingEngine::calculate(m,o);
         QVERIFY(r.isComplete());
         QCOMPARE(r.dates[2].finish,gate.eventTime);
+        QVERIFY(!r.occupancy[2][11].isEmpty());
+        QCOMPARE(r.occupancy[2][11].last().finish,gate.eventTime);
         QCOMPARE(r.dates[1].finish,start.addSecs(240));
     }
     void portfolioModes(){

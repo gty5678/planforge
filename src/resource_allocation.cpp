@@ -294,7 +294,9 @@ ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &t
         }
         QVector<QDateTime> finishes;
         QSet<QString> overloads;
-        auto work=usesWorkCalendar(task,activityCalendar)?activityCalendar.intervals(result.dates.start,result.dates.finish):QVector<Span>{result.dates};
+        QVector<Span> work;
+        if(task.type!=ActivityType::Milestone)
+            work=usesWorkCalendar(task,activityCalendar)?activityCalendar.intervals(result.dates.start,result.dates.finish):QVector<Span>{result.dates};
         for(const auto &resource:resources){
             calendar.poll();
             const auto retainedFrom=task.execution.actualStart.isValid()?civil(options.statusDate,calendar.sessions.first().first):QDateTime();

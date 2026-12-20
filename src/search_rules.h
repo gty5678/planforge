@@ -42,7 +42,7 @@ struct SearchRules {
             const auto &a=g.byId[id];
             if(a.execution!=ActivityExecution{} || a.eventStatus!=EventStatus::Derived)route="facts_or_event";
             else if(a.production.mode!=DurationMode::Fixed || a.noisy)route="duration_or_noise";
-            if(a.type!=ActivityType::Milestone && usesWorkCalendar(a,cal))continuous=false;
+            if(usesWorkCalendar(a,cal))continuous=false;
             const double minutes=forecastMinutes(a).value_or(0);
             ranks[ReadyRule::Shortest][id]=minutes;
             ranks[ReadyRule::Longest][id]=-minutes;

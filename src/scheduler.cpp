@@ -15,7 +15,7 @@ using namespace pf;
 using namespace pf::engine;
 struct CancelledCalculation {};
 struct Limit {QString reason;};
-struct DeferredRepair {};
+struct DeferredRepair {Repair repair;};
 struct Duplicate {};
 void checkCancellation(const ScheduleOptions &options){
     if(options.cancelRequested && options.cancelRequested->load())throw CancelledCalculation{};
@@ -203,7 +203,7 @@ struct Search {
                 }
             }
             budget.remember(r.conflicts,evidenceLimit);
-            if(rollback && firstPass)throw DeferredRepair{};
+            if(rollback && firstPass)throw DeferredRepair{std::move(spec.repair)};
             if(rollback)continue;
             evaluator.verify(spec,r);
             if(r.isComplete() && (!fastest.isValid() || r.objectives.finish<fastest))fastest=r.objectives.finish;
@@ -479,17 +479,25 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
     QDateTime relaxedBound;
     std::optional<ScheduleResult> best;
     QSet<int> bottlenecks;
-    auto run=[&](Assignment ids,bool first,bool explore=false){
+    int space=1;
+    bool deferPrimary=true;
+    QVector<QPair<Assignment,Repair>> deferred;
+    // Small portfolios keep only the facts used to generate neighbours.
+    struct Seed {Assignment ids; QMap<int,int> crews; CauseMap conflicts;};
+    QVector<Seed> seeds;
+    auto run=[&](Assignment ids,bool first,bool explore=false,const Repair *resume=nullptr){
         const int count=budget.candidates;
         if(count>=options.maxCandidates)throw Limit{"candidate_limit"};
         model.calendar.poll();
         auto effective=resolve(ids);
         Search search(effective,options,budget);
-        search.firstPass=first && !portfolio;
+        search.firstPass=first && deferPrimary && !resume;
         search.original=&model;search.combination=ids;
         search.evidenceLimit=evidenceLimit;
         search.record=[&](const ScheduleResult &r){
             if(first){
+                if(portfolio && space<=8 && r.publishable())
+                    seeds.append(Seed{ids,r.crewAssignments,r.conflicts});
                 for(auto [id,list]:r.conflicts.asKeyValueRange()){
                     bottlenecks.insert(id);
                     for(const auto &c:list)for(int other:c.blockers)bottlenecks.insert(other);
@@ -507,12 +515,19 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
             }
         };
         auto collect=[&]{
-            if(first && budget.candidates>count)++tried;
+            if(first && !resume && budget.candidates>count)++tried;
             for(int i=count;i<budget.candidates && i<evidenceLimit;++i)evidence[i+1]=ids;
         };
         try{
-            if(explore && best){
-                const auto base=*best;
+            if(explore){
+                ScheduleResult base;
+                if(space<=8){
+                    auto seed=std::find_if(seeds.cbegin(),seeds.cend(),[&](const Seed &s){return s.ids==ids;});
+                    if(seed==seeds.cend())return;
+                    base.crewAssignments=seed->crews;
+                    base.conflicts=seed->conflicts;
+                }else if(best && ids==winner)base=*best;
+                else return;
                 search.explore(base);
                 if(search.best && options.optimizationGoal==OptimizationGoal::Continuity)
                     search.optimize(model.dependencies);
@@ -526,7 +541,7 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
                     goal=OptimizationGoal::Earliest;
                     search.fallbackReason="no_baseline";
                 }
-                search.attempt(model.dependencies,goal);
+                search.attempt(model.dependencies,goal,true,resume?*resume:Repair{});
             }else{
                 if(options.optimizationGoal==OptimizationGoal::Earliest){
                     search.attempt(model.dependencies,OptimizationGoal::Continuity);
@@ -535,8 +550,10 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
                 const auto initial=*search.best;
                 search.repairConflicts(initial,{},0);
             }
-        }catch(const Duplicate &){collect();return;}catch(const DeferredRepair &){
-            // Replay with the original repair loop after all primary attempts.
+        }catch(const Duplicate &){collect();return;}catch(const DeferredRepair &pending){
+            // Legacy keeps its original second sweep. Resume Portfolio at the
+            // next decision, whose fingerprint includes the unresolved set.
+            if(portfolio)deferred.append(qMakePair(ids,pending.repair));
         }catch(const Limit &){collect();throw;}
         collect();
     };
@@ -546,7 +563,6 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
             combinations(choices,bottlenecks,[&](const Assignment &ids){run(ids,false);});
         }else{
             Assignment initial,shortest,light,history;
-            int space=1;
             QVector<int> free;
             for(const auto &a:model.tasks)if(choices.contains(a.id)){
                 const auto ids=choices.value(a.id);
@@ -589,13 +605,16 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
                     next[id]=ids[(ids.indexOf(next.value(id))+1)%ids.size()];
                 };
                 for(qsizetype i=0;i<std::min<qsizetype>(3,free.size());++i){
-                    auto next=winner;
+                    auto next=best?winner:initial;
                     change(next,free[i]);
                     run(next,true);
                     if(i+1<free.size()){change(next,free[i+1]);run(next,true);}
                 }
             }
-            run(winner,false,true);
+            deferPrimary=false;
+            for(const auto &[ids,repair]:std::as_const(deferred))run(ids,true,false,&repair);
+            const auto firstWinner=winner;
+            if(best)run(firstWinner,false,true);
             if(space>8){
                 for(int id:free)for(int value:choices.value(id)){
                     if(value==winner.value(id))continue;
@@ -603,7 +622,7 @@ ScheduleResult solveMethods(const ScheduleModel &model,const ScheduleOptions &op
                     next[id]=value;
                     run(next,true);
                 }
-            }else combinations(choices,bottlenecks,[&](const Assignment &ids){if(ids!=winner)run(ids,false,true);});
+            }else combinations(choices,bottlenecks,[&](const Assignment &ids){if(ids!=firstWinner)run(ids,false,true);});
         }
     }catch(const Limit &limit){stop=limit.reason;}
     budget.finalize();
