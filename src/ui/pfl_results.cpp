@@ -76,7 +76,7 @@ void PflWindow::publish(const text::Input &input,const ScheduleResult &result,co
             item->setText(7,v.trade);
         }
         item->setText(2,formatTaskDuration(effective,&result,summary,&detail));
-        item->setToolTip(1,detail);item->setToolTip(2,detail);
+        item->setToolTip(1,item->text(1)+"\n"+detail);item->setToolTip(2,detail);
         item->setText(16,summary?QStringLiteral("—"):formatActualDuration(a,&actualDetail));
         item->setToolTip(16,summary?QStringLiteral("汇总任务不单独显示实际历时"):actualDetail);
         item->setText(17,summary?QStringLiteral("—"):formatRemainingDuration(effective,&result,&remainingDetail));

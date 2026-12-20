@@ -1,0 +1,398 @@
+# PFL v1 scheduling snapshot only
+[FORMAT]
+version=1
+
+[PROJECT]
+name="海润装修单套流程（201室）"
+start=2026-08-13T08:00
+objective=earliest
+resource_leveling=delay
+crew_max_daily_hours=8
+crew_max_consecutive_days=0
+pool=explicit
+
+[CALENDAR]
+workdays=Mon,Tue,Wed,Thu,Fri,Sat,Sun sessions=08:00-12:00,13:00-17:00 ignore_noise=false
+
+[CALENDAR_EXCEPTIONS]
+2026-08-28 working=false
+2026-09-25 working=false
+2026-09-28 working=true
+2026-10-01 working=false
+2026-10-02 working=false
+2026-10-03 working=false
+2026-10-04 working=true
+2026-10-05 working=true
+2026-10-06 working=true
+2026-10-07 working=true
+
+[RESOURCES]
+C1 name="杂工班" type=crew capacity=1 enabled=true skills="杂工" is_workface=false notes="" crew_demand=1
+C2 name="泥瓦工班" type=crew capacity=1 enabled=true skills="泥瓦工" is_workface=false notes="" crew_demand=1
+C3 name="水电工班" type=crew capacity=1 enabled=true skills="水电工" is_workface=false notes="" crew_demand=1
+C4 name="安装工班" type=crew capacity=1 enabled=true skills="安装工" is_workface=false notes="" crew_demand=1
+C5 name="油漆工班" type=crew capacity=1 enabled=true skills="油漆工" is_workface=false notes="" crew_demand=1
+C6 name="木工班" type=crew capacity=1 enabled=true skills="木工" is_workface=false notes="" crew_demand=1
+C7 name="项目管理班" type=crew capacity=1 enabled=true skills="项目管理" is_workface=false notes="" crew_demand=1
+C8 name="防水工班" type=crew capacity=1 enabled=true skills="防水工" is_workface=false notes="" crew_demand=1
+C9 name="定制加工班" type=crew capacity=1 enabled=true skills="定制加工" is_workface=false notes="" crew_demand=1
+S14 name="201室" type=workface capacity=1 enabled=true skills=[] is_workface=false notes=""
+
+[TASKS]
+T100 name="海润装修 · 201室" priority=50 sort_order=1000 manual_order=true notes="单套样板，工时及供货周期为估算。按现场许可、材料说明及验收记录调整，等待时间不能代替验收。" type=work duration=480min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T1 name="进场与拆改" parent=T100 priority=50 sort_order=10 manual_order=true notes="" type=work duration=480min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T11 name="现场勘查、图纸交底与装修手续确认" parent=T1 priority=50 sort_order=110 manual_order=true notes="核实拆改范围、物业许可、施工时段和管线位置" type=work duration=120min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T12 name="水电隔离及临时用电检查" parent=T1 priority=50 sort_order=120 manual_order=true notes="" type=work duration=60min mode=fixed calendar=working noisy=false trade="水电工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T13 name="公区及室内成品保护" parent=T1 priority=50 sort_order=130 manual_order=true notes="" type=work duration=120min mode=fixed calendar=working noisy=false trade="杂工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T14 name="非承重隔墙拆除" parent=T1 priority=50 sort_order=140 manual_order=true notes="仅限已核准部位" type=work duration=480min mode=fixed calendar=working noisy=true trade="杂工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T15 name="分类清运与基层清理" parent=T1 priority=50 sort_order=150 manual_order=true notes="" type=work duration=180min mode=fixed calendar=working noisy=false trade="杂工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T16 name="墙体放线、标高及设备点位确认" parent=T1 priority=50 sort_order=160 manual_order=true notes="" type=work duration=120min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T2 name="砌筑与隐蔽工程" parent=T100 priority=50 sort_order=20 manual_order=true notes="" type=work duration=480min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T21 name="卫生间混凝土反坎施工" parent=T2 priority=50 sort_order=210 manual_order=true notes="" type=work duration=180min mode=fixed calendar=working noisy=false trade="泥瓦工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T22 name="砌筑隔墙及门洞" parent=T2 priority=50 sort_order=220 manual_order=true notes="强度满足后施工" type=work duration=360min mode=fixed calendar=working noisy=false trade="泥瓦工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T23 name="按图开槽打孔" parent=T2 priority=50 sort_order=230 manual_order=true notes="避开结构受力构件及既有管线" type=work duration=120min mode=fixed calendar=working noisy=true trade="杂工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T24 name="给排水、强弱电及吊顶内管线预埋" parent=T2 priority=50 sort_order=240 manual_order=true notes="" type=work duration=660min mode=fixed calendar=working noisy=false trade="水电工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T25 name="给水试压、排水通水与电气检测" parent=T2 priority=50 sort_order=250 manual_order=true notes="" type=work duration=180min mode=fixed calendar=working noisy=false trade="水电工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T26 name="隐蔽工程验收及拍照归档" parent=T2 priority=50 sort_order=260 manual_order=true notes="记录试验结果及管线定位，未通过不得封闭" type=work duration=60min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T27 name="线槽封补、抹灰与洞口修整" parent=T2 priority=50 sort_order=270 manual_order=true notes="" type=work duration=480min mode=fixed calendar=working noisy=false trade="泥瓦工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T3 name="防水与铺贴" parent=T100 priority=50 sort_order=30 manual_order=true notes="" type=work duration=480min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T31 name="卫生间及阳台基层找坡、管根处理" parent=T3 priority=50 sort_order=310 manual_order=true notes="" type=work duration=180min mode=fixed calendar=working noisy=false trade="泥瓦工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T32 name="节点附加层与首遍防水" parent=T3 priority=50 sort_order=320 manual_order=true notes="" type=work duration=180min mode=fixed calendar=working noisy=false trade="防水工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T33 name="后续涂膜施工与厚度检查" parent=T3 priority=50 sort_order=330 manual_order=true notes="遍数、间隔及固化条件按产品要求" type=work duration=120min mode=fixed calendar=working noisy=false trade="防水工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T34 name="防水层蓄水启动及墙面淋水检查" parent=T3 priority=50 sort_order=340 manual_order=true notes="记录水位和起始时间，按当地要求检查" type=work duration=90min mode=fixed calendar=working noisy=false trade="防水工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T35 name="首次蓄水验收、排水与记录" parent=T3 priority=50 sort_order=350 manual_order=true notes="核实实际蓄水不少于24小时并检查下层，渗漏须修复复试" type=work duration=60min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T36 name="防水保护与卫生间墙砖铺贴" parent=T3 priority=50 sort_order=360 manual_order=true notes="" type=work duration=480min mode=fixed calendar=working noisy=true trade="泥瓦工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T37 name="门槛石铺装及止水收口" parent=T3 priority=50 sort_order=370 manual_order=true notes="" type=work duration=120min mode=fixed calendar=working noisy=false trade="泥瓦工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T38 name="卫生间及阳台地砖铺贴" parent=T3 priority=50 sort_order=380 manual_order=true notes="" type=work duration=600min mode=fixed calendar=working noisy=true trade="泥瓦工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T39 name="填缝、坡向和地漏排水检查" parent=T3 priority=50 sort_order=390 manual_order=true notes="" type=work duration=150min mode=fixed calendar=working noisy=false trade="泥瓦工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T40 name="卫生间饰面层二次蓄水启动" parent=T3 priority=50 sort_order=400 manual_order=true notes="" type=work duration=60min mode=fixed calendar=working noisy=false trade="防水工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T41 name="二次蓄水验收及排水" parent=T3 priority=50 sort_order=410 manual_order=true notes="核实实际蓄水不少于24小时，检查下层并留档" type=work duration=60min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T4 name="找平与定制备料" parent=T100 priority=50 sort_order=40 manual_order=true notes="" type=work duration=480min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T42 name="窗台板安装" parent=T4 priority=50 sort_order=420 manual_order=true notes="" type=work duration=90min mode=fixed calendar=working noisy=false trade="泥瓦工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T43 name="干区地面找平及养护交底" parent=T4 priority=50 sort_order=430 manual_order=true notes="" type=work duration=360min mode=fixed calendar=working noisy=false trade="泥瓦工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T44 name="门洞与衣柜复尺、图纸确认下单" parent=T4 priority=50 sort_order=440 manual_order=true notes="" type=work duration=120min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T45 name="衣柜场外制作及出厂检查" parent=T4 priority=50 sort_order=450 manual_order=true notes="" type=work duration=960min mode=fixed calendar=working noisy=false trade="定制加工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T46 name="玻璃隔断复尺下单" parent=T4 priority=50 sort_order=460 manual_order=true notes="" type=work duration=60min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T47 name="木门到货验收" parent=T4 priority=50 sort_order=470 manual_order=true notes="暂按下单后14个日历日" type=work duration=60min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T48 name="玻璃隔断到货验收" parent=T4 priority=50 sort_order=480 manual_order=true notes="" type=work duration=60min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T49 name="地板、踢脚线、灯具、开关、门锁及洁具到货清点" parent=T4 priority=50 sort_order=490 manual_order=true notes="" type=work duration=120min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T5 name="吊顶与涂饰" parent=T100 priority=50 sort_order=50 manual_order=true notes="" type=work duration=480min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T51 name="石膏板吊顶龙骨及窗帘盒" parent=T5 priority=50 sort_order=510 manual_order=true notes="" type=work duration=180min mode=fixed calendar=working noisy=true trade="木工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T52 name="吊顶封板前隐蔽验收" parent=T5 priority=50 sort_order=520 manual_order=true notes="检查吊挂、管线及检修口" type=work duration=60min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T53 name="石膏板封板及接缝处理" parent=T5 priority=50 sort_order=530 manual_order=true notes="" type=work duration=120min mode=fixed calendar=working noisy=false trade="木工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T54 name="天棚腻子" parent=T5 priority=50 sort_order=540 manual_order=true notes="" type=work duration=240min mode=fixed calendar=working noisy=false trade="油漆工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T55 name="墙面腻子" parent=T5 priority=50 sort_order=550 manual_order=true notes="" type=work duration=360min mode=fixed calendar=working noisy=false trade="油漆工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T56 name="打磨除尘及基层验收" parent=T5 priority=50 sort_order=560 manual_order=true notes="确认基层干燥、平整" type=work duration=180min mode=fixed calendar=working noisy=true trade="油漆工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T57 name="墙顶底漆" parent=T5 priority=50 sort_order=570 manual_order=true notes="" type=work duration=180min mode=fixed calendar=working noisy=false trade="油漆工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T58 name="天棚面漆" parent=T5 priority=50 sort_order=580 manual_order=true notes="" type=work duration=240min mode=fixed calendar=working noisy=false trade="油漆工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T59 name="墙面面漆" parent=T5 priority=50 sort_order=590 manual_order=true notes="按产品要求分遍涂刷并确认干燥" type=work duration=300min mode=fixed calendar=working noisy=false trade="油漆工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T6 name="安装与收口" parent=T100 priority=50 sort_order=60 manual_order=true notes="" type=work duration=480min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T61 name="墙面木饰面板" parent=T6 priority=50 sort_order=610 manual_order=true notes="" type=work duration=90min mode=fixed calendar=working noisy=false trade="木工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T62 name="衣柜进场组装及固定" parent=T6 priority=50 sort_order=620 manual_order=true notes="" type=work duration=240min mode=fixed calendar=working noisy=false trade="木工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T63 name="室内门及门套安装" parent=T6 priority=50 sort_order=630 manual_order=true notes="核对地板完成面与门底预留" type=work duration=120min mode=fixed calendar=working noisy=true trade="木工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T64 name="地板基层含水率及平整度复核" parent=T6 priority=50 sort_order=640 manual_order=true notes="达到地板厂家铺装条件后放行" type=work duration=60min mode=fixed calendar=working noisy=false trade="安装工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T65 name="石塑地板铺装与保护" parent=T6 priority=50 sort_order=650 manual_order=true notes="" type=work duration=300min mode=fixed calendar=working noisy=false trade="安装工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T66 name="踢脚线及门套收口" parent=T6 priority=50 sort_order=660 manual_order=true notes="" type=work duration=180min mode=fixed calendar=working noisy=false trade="安装工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T67 name="浴霸与热水器安装及接口检查" parent=T6 priority=50 sort_order=670 manual_order=true notes="" type=work duration=180min mode=fixed calendar=working noisy=false trade="水电工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T68 name="铝扣板吊顶及检修口安装" parent=T6 priority=50 sort_order=680 manual_order=true notes="" type=work duration=120min mode=fixed calendar=working noisy=true trade="安装工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T69 name="卫生间玻璃隔断安装" parent=T6 priority=50 sort_order=690 manual_order=true notes="" type=work duration=180min mode=fixed calendar=working noisy=false trade="安装工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T70 name="水表安装与管路复核" parent=T6 priority=50 sort_order=700 manual_order=true notes="" type=work duration=120min mode=fixed calendar=working noisy=false trade="水电工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T71 name="电表及智能化设备安装" parent=T6 priority=50 sort_order=710 manual_order=true notes="按项目授权范围实施" type=work duration=180min mode=fixed calendar=working noisy=false trade="水电工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T72 name="开关插座安装" parent=T6 priority=50 sort_order=720 manual_order=true notes="" type=work duration=120min mode=fixed calendar=working noisy=false trade="水电工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T73 name="灯具安装" parent=T6 priority=50 sort_order=730 manual_order=true notes="" type=work duration=120min mode=fixed calendar=working noisy=false trade="水电工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T74 name="洁具五金安装及密封" parent=T6 priority=50 sort_order=740 manual_order=true notes="" type=work duration=240min mode=fixed calendar=working noisy=false trade="安装工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T75 name="智能门锁更换" parent=T6 priority=50 sort_order=750 manual_order=true notes="" type=work duration=60min mode=fixed calendar=working noisy=false trade="安装工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T7 name="调试与交付" parent=T100 priority=50 sort_order=70 manual_order=true notes="" type=work duration=480min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T81 name="水电、排水及智能设备联调" parent=T7 priority=50 sort_order=810 manual_order=true notes="检查渗漏、排水、回路保护与设备功能" type=work duration=180min mode=fixed calendar=working noisy=false trade="水电工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T82 name="全屋预验收及问题登记" parent=T7 priority=50 sort_order=820 manual_order=true notes="" type=work duration=120min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T83 name="收口修补与整改预留" parent=T7 priority=50 sort_order=830 manual_order=true notes="按实际缺陷调整责任班组及工时" type=work duration=180min mode=fixed calendar=working noisy=false trade="安装工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T84 name="开荒保洁与成品检查" parent=T7 priority=50 sort_order=840 manual_order=true notes="" type=work duration=240min mode=fixed calendar=working noisy=false trade="杂工" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+T85 name="竣工复验、资料及钥匙移交" parent=T7 priority=50 sort_order=850 manual_order=true notes="核对整改闭环、隐蔽记录、保修资料及适用的环境验收要求" type=work duration=120min mode=fixed calendar=working noisy=false trade="项目管理" crew_required=true independent_crew=false crew_occupancy=full spatial=normal traffic_reduction=1
+
+[EVENTS]
+
+
+[DEPENDENCIES]
+T11 -> T12 lag_days=0 calendar=calendar_day category=process source=manual
+T12 -> T13 lag_days=0 calendar=calendar_day category=process source=manual
+T13 -> T14 lag_days=0 calendar=calendar_day category=process source=manual
+T14 -> T15 lag_days=0 calendar=calendar_day category=process source=manual
+T15 -> T16 lag_days=0 calendar=calendar_day category=process source=manual
+T16 -> T21 lag_days=0 calendar=calendar_day category=process source=manual
+T21 -> T22 lag_days=2 calendar=calendar_day category=process source=manual
+T22 -> T23 lag_days=2 calendar=calendar_day category=process source=manual
+T23 -> T24 lag_days=0 calendar=calendar_day category=process source=manual
+T24 -> T25 lag_days=0 calendar=calendar_day category=process source=manual
+T25 -> T26 lag_days=0 calendar=calendar_day category=process source=manual
+T26 -> T27 lag_days=0 calendar=calendar_day category=process source=manual
+T27 -> T31 lag_days=3 calendar=calendar_day category=process source=manual
+T31 -> T32 lag_days=2 calendar=calendar_day category=process source=manual
+T32 -> T33 lag_days=1 calendar=calendar_day category=process source=manual
+T33 -> T34 lag_days=2 calendar=calendar_day category=process source=manual
+T34 -> T35 lag_days=2 calendar=calendar_day category=process source=manual
+T35 -> T36 lag_days=0 calendar=calendar_day category=process source=manual
+T36 -> T37 lag_days=0 calendar=calendar_day category=process source=manual
+T37 -> T38 lag_days=0 calendar=calendar_day category=process source=manual
+T38 -> T39 lag_days=2 calendar=calendar_day category=process source=manual
+T39 -> T40 lag_days=2 calendar=calendar_day category=process source=manual
+T40 -> T41 lag_days=2 calendar=calendar_day category=process source=manual
+T27 -> T42 lag_days=5 calendar=calendar_day category=process source=manual
+T27 -> T43 lag_days=7 calendar=calendar_day category=process source=manual
+T42 -> T43 lag_days=0 calendar=calendar_day category=process source=manual
+T41 -> T43 lag_days=0 calendar=calendar_day category=process source=manual
+T43 -> T44 lag_days=7 calendar=calendar_day category=process source=manual
+T37 -> T44 lag_days=0 calendar=calendar_day category=process source=manual
+T44 -> T45 lag_days=0 calendar=calendar_day category=process source=manual
+T41 -> T46 lag_days=0 calendar=calendar_day category=process source=manual
+T44 -> T47 lag_days=14 calendar=calendar_day category=process source=manual
+T46 -> T48 lag_days=7 calendar=calendar_day category=process source=manual
+T44 -> T49 lag_days=7 calendar=calendar_day category=process source=manual
+T43 -> T51 lag_days=7 calendar=calendar_day category=process source=manual
+T26 -> T51 lag_days=0 calendar=calendar_day category=process source=manual
+T51 -> T52 lag_days=0 calendar=calendar_day category=process source=manual
+T52 -> T53 lag_days=0 calendar=calendar_day category=process source=manual
+T53 -> T54 lag_days=1 calendar=calendar_day category=process source=manual
+T42 -> T54 lag_days=0 calendar=calendar_day category=process source=manual
+T54 -> T55 lag_days=0 calendar=calendar_day category=process source=manual
+T55 -> T56 lag_days=2 calendar=calendar_day category=process source=manual
+T56 -> T57 lag_days=0 calendar=calendar_day category=process source=manual
+T57 -> T58 lag_days=1 calendar=calendar_day category=process source=manual
+T58 -> T59 lag_days=0 calendar=calendar_day category=process source=manual
+T59 -> T61 lag_days=2 calendar=calendar_day category=process source=manual
+T45 -> T62 lag_days=0 calendar=calendar_day category=process source=manual
+T59 -> T62 lag_days=7 calendar=calendar_day category=process source=manual
+T47 -> T63 lag_days=0 calendar=calendar_day category=process source=manual
+T59 -> T63 lag_days=2 calendar=calendar_day category=process source=manual
+T37 -> T63 lag_days=0 calendar=calendar_day category=process source=manual
+T43 -> T64 lag_days=7 calendar=calendar_day category=process source=manual
+T62 -> T64 lag_days=0 calendar=calendar_day category=process source=manual
+T63 -> T64 lag_days=0 calendar=calendar_day category=process source=manual
+T49 -> T64 lag_days=0 calendar=calendar_day category=process source=manual
+T41 -> T64 lag_days=0 calendar=calendar_day category=process source=manual
+T64 -> T65 lag_days=0 calendar=calendar_day category=process source=manual
+T65 -> T66 lag_days=0 calendar=calendar_day category=process source=manual
+T61 -> T66 lag_days=0 calendar=calendar_day category=process source=manual
+T41 -> T67 lag_days=0 calendar=calendar_day category=process source=manual
+T52 -> T67 lag_days=0 calendar=calendar_day category=process source=manual
+T67 -> T68 lag_days=0 calendar=calendar_day category=process source=manual
+T48 -> T69 lag_days=0 calendar=calendar_day category=process source=manual
+T68 -> T69 lag_days=0 calendar=calendar_day category=process source=manual
+T59 -> T70 lag_days=7 calendar=calendar_day category=process source=manual
+T59 -> T71 lag_days=2 calendar=calendar_day category=process source=manual
+T61 -> T72 lag_days=0 calendar=calendar_day category=process source=manual
+T49 -> T72 lag_days=0 calendar=calendar_day category=process source=manual
+T58 -> T73 lag_days=7 calendar=calendar_day category=process source=manual
+T49 -> T73 lag_days=0 calendar=calendar_day category=process source=manual
+T68 -> T73 lag_days=0 calendar=calendar_day category=process source=manual
+T69 -> T74 lag_days=0 calendar=calendar_day category=process source=manual
+T49 -> T74 lag_days=0 calendar=calendar_day category=process source=manual
+T70 -> T74 lag_days=0 calendar=calendar_day category=process source=manual
+T63 -> T75 lag_days=0 calendar=calendar_day category=process source=manual
+T49 -> T75 lag_days=0 calendar=calendar_day category=process source=manual
+T66 -> T75 lag_days=0 calendar=calendar_day category=process source=manual
+T71 -> T81 lag_days=0 calendar=calendar_day category=process source=manual
+T72 -> T81 lag_days=0 calendar=calendar_day category=process source=manual
+T73 -> T81 lag_days=0 calendar=calendar_day category=process source=manual
+T74 -> T81 lag_days=1 calendar=calendar_day category=process source=manual
+T75 -> T81 lag_days=0 calendar=calendar_day category=process source=manual
+T81 -> T82 lag_days=0 calendar=calendar_day category=process source=manual
+T66 -> T82 lag_days=0 calendar=calendar_day category=process source=manual
+T82 -> T83 lag_days=0 calendar=calendar_day category=process source=manual
+T83 -> T84 lag_days=0 calendar=calendar_day category=process source=manual
+T84 -> T85 lag_days=0 calendar=calendar_day category=process source=manual
+
+[REQUIREMENTS]
+T11 S14 demand=1 occupancy=full
+T12 S14 demand=1 occupancy=full
+T13 S14 demand=1 occupancy=full
+T14 S14 demand=1 occupancy=full
+T15 S14 demand=1 occupancy=full
+T16 S14 demand=1 occupancy=full
+T21 S14 demand=1 occupancy=full
+T22 S14 demand=1 occupancy=full
+T23 S14 demand=1 occupancy=full
+T24 S14 demand=1 occupancy=full
+T25 S14 demand=1 occupancy=full
+T26 S14 demand=1 occupancy=full
+T27 S14 demand=1 occupancy=full
+T31 S14 demand=1 occupancy=full
+T32 S14 demand=1 occupancy=full
+T33 S14 demand=1 occupancy=full
+T34 S14 demand=1 occupancy=full
+T35 S14 demand=1 occupancy=full
+T36 S14 demand=1 occupancy=full
+T37 S14 demand=1 occupancy=full
+T38 S14 demand=1 occupancy=full
+T39 S14 demand=1 occupancy=full
+T40 S14 demand=1 occupancy=full
+T41 S14 demand=1 occupancy=full
+T42 S14 demand=1 occupancy=full
+T43 S14 demand=1 occupancy=full
+T44 S14 demand=1 occupancy=full
+T46 S14 demand=1 occupancy=full
+T47 S14 demand=1 occupancy=full
+T48 S14 demand=1 occupancy=full
+T49 S14 demand=1 occupancy=full
+T51 S14 demand=1 occupancy=full
+T52 S14 demand=1 occupancy=full
+T53 S14 demand=1 occupancy=full
+T54 S14 demand=1 occupancy=full
+T55 S14 demand=1 occupancy=full
+T56 S14 demand=1 occupancy=full
+T57 S14 demand=1 occupancy=full
+T58 S14 demand=1 occupancy=full
+T59 S14 demand=1 occupancy=full
+T61 S14 demand=1 occupancy=full
+T62 S14 demand=1 occupancy=full
+T63 S14 demand=1 occupancy=full
+T64 S14 demand=1 occupancy=full
+T65 S14 demand=1 occupancy=full
+T66 S14 demand=1 occupancy=full
+T67 S14 demand=1 occupancy=full
+T68 S14 demand=1 occupancy=full
+T69 S14 demand=1 occupancy=full
+T70 S14 demand=1 occupancy=full
+T71 S14 demand=1 occupancy=full
+T72 S14 demand=1 occupancy=full
+T73 S14 demand=1 occupancy=full
+T74 S14 demand=1 occupancy=full
+T75 S14 demand=1 occupancy=full
+T81 S14 demand=1 occupancy=full
+T82 S14 demand=1 occupancy=full
+T83 S14 demand=1 occupancy=full
+T84 S14 demand=1 occupancy=full
+T85 S14 demand=1 occupancy=full
+
+[ACTUALS]
+T11 status=unknown
+T12 status=unknown
+T13 status=unknown
+T14 status=unknown
+T15 status=unknown
+T16 status=unknown
+T21 status=unknown
+T22 status=unknown
+T23 status=unknown
+T24 status=unknown
+T25 status=unknown
+T26 status=unknown
+T27 status=unknown
+T31 status=unknown
+T32 status=unknown
+T33 status=unknown
+T34 status=unknown
+T35 status=unknown
+T36 status=unknown
+T37 status=unknown
+T38 status=unknown
+T39 status=unknown
+T40 status=unknown
+T41 status=unknown
+T42 status=unknown
+T43 status=unknown
+T44 status=unknown
+T45 status=unknown
+T46 status=unknown
+T47 status=unknown
+T48 status=unknown
+T49 status=unknown
+T51 status=unknown
+T52 status=unknown
+T53 status=unknown
+T54 status=unknown
+T55 status=unknown
+T56 status=unknown
+T57 status=unknown
+T58 status=unknown
+T59 status=unknown
+T61 status=unknown
+T62 status=unknown
+T63 status=unknown
+T64 status=unknown
+T65 status=unknown
+T66 status=unknown
+T67 status=unknown
+T68 status=unknown
+T69 status=unknown
+T70 status=unknown
+T71 status=unknown
+T72 status=unknown
+T73 status=unknown
+T74 status=unknown
+T75 status=unknown
+T81 status=unknown
+T82 status=unknown
+T83 status=unknown
+T84 status=unknown
+T85 status=unknown
+
+[PREVIOUS_PLAN]
+T1 start=2026-08-13T08:00 finish=2026-08-15T10:00
+T2 start=2026-08-15T10:00 finish=2026-08-23T12:00
+T3 start=2026-08-26T13:00 finish=2026-09-12T17:00
+T4 start=2026-08-29T11:00 finish=2026-10-05T09:00
+T5 start=2026-09-21T09:00 finish=2026-09-29T11:00
+T6 start=2026-09-21T16:00 finish=2026-10-08T16:00
+T7 start=2026-10-08T16:00 finish=2026-10-10T14:00
+T11 start=2026-08-13T08:00 finish=2026-08-13T10:00 crew=C7 intervals=2026-08-13T08:00/2026-08-13T10:00
+T12 start=2026-08-13T10:00 finish=2026-08-13T11:00 crew=C3 intervals=2026-08-13T10:00/2026-08-13T11:00
+T13 start=2026-08-13T11:00 finish=2026-08-13T14:00 crew=C1 intervals=2026-08-13T11:00/2026-08-13T12:00,2026-08-13T13:00/2026-08-13T14:00
+T14 start=2026-08-13T14:00 finish=2026-08-14T14:00 crew=C1 intervals=2026-08-13T14:00/2026-08-13T17:00,2026-08-14T08:00/2026-08-14T12:00,2026-08-14T13:00/2026-08-14T14:00
+T15 start=2026-08-14T14:00 finish=2026-08-14T17:00 crew=C1 intervals=2026-08-14T14:00/2026-08-14T17:00
+T16 start=2026-08-15T08:00 finish=2026-08-15T10:00 crew=C7 intervals=2026-08-15T08:00/2026-08-15T10:00
+T21 start=2026-08-15T10:00 finish=2026-08-15T14:00 crew=C2 intervals=2026-08-15T10:00/2026-08-15T12:00,2026-08-15T13:00/2026-08-15T14:00
+T22 start=2026-08-17T14:00 finish=2026-08-18T11:00 crew=C2 intervals=2026-08-17T14:00/2026-08-17T17:00,2026-08-18T08:00/2026-08-18T11:00
+T23 start=2026-08-20T11:00 finish=2026-08-20T14:00 crew=C1 intervals=2026-08-20T11:00/2026-08-20T12:00,2026-08-20T13:00/2026-08-20T14:00
+T24 start=2026-08-20T14:00 finish=2026-08-21T17:00 crew=C3 intervals=2026-08-20T14:00/2026-08-20T17:00,2026-08-21T08:00/2026-08-21T12:00,2026-08-21T13:00/2026-08-21T17:00
+T25 start=2026-08-22T08:00 finish=2026-08-22T11:00 crew=C3 intervals=2026-08-22T08:00/2026-08-22T11:00
+T26 start=2026-08-22T11:00 finish=2026-08-22T12:00 crew=C7 intervals=2026-08-22T11:00/2026-08-22T12:00
+T27 start=2026-08-22T13:00 finish=2026-08-23T12:00 crew=C2 intervals=2026-08-22T13:00/2026-08-22T17:00,2026-08-23T08:00/2026-08-23T12:00
+T31 start=2026-08-26T13:00 finish=2026-08-26T16:00 crew=C2 intervals=2026-08-26T13:00/2026-08-26T16:00
+T32 start=2026-08-29T08:00 finish=2026-08-29T11:00 crew=C8 intervals=2026-08-29T08:00/2026-08-29T11:00
+T33 start=2026-08-30T11:00 finish=2026-08-30T14:00 crew=C8 intervals=2026-08-30T11:00/2026-08-30T12:00,2026-08-30T13:00/2026-08-30T14:00
+T34 start=2026-09-01T14:00 finish=2026-09-01T15:30 crew=C8 intervals=2026-09-01T14:00/2026-09-01T15:30
+T35 start=2026-09-03T15:30 finish=2026-09-03T16:30 crew=C7 intervals=2026-09-03T15:30/2026-09-03T16:30
+T36 start=2026-09-03T16:30 finish=2026-09-04T16:30 crew=C2 intervals=2026-09-03T16:30/2026-09-03T17:00,2026-09-04T08:00/2026-09-04T12:00,2026-09-04T13:00/2026-09-04T16:30
+T37 start=2026-09-04T16:30 finish=2026-09-05T09:30 crew=C2 intervals=2026-09-04T16:30/2026-09-04T17:00,2026-09-05T08:00/2026-09-05T09:30
+T38 start=2026-09-05T09:30 finish=2026-09-06T11:30 crew=C2 intervals=2026-09-05T09:30/2026-09-05T12:00,2026-09-05T13:00/2026-09-05T17:00,2026-09-06T08:00/2026-09-06T11:30
+T39 start=2026-09-08T11:30 finish=2026-09-08T15:00 crew=C2 intervals=2026-09-08T11:30/2026-09-08T12:00,2026-09-08T13:00/2026-09-08T15:00
+T40 start=2026-09-10T15:00 finish=2026-09-10T16:00 crew=C8 intervals=2026-09-10T15:00/2026-09-10T16:00
+T41 start=2026-09-12T16:00 finish=2026-09-12T17:00 crew=C7 intervals=2026-09-12T16:00/2026-09-12T17:00
+T42 start=2026-08-29T11:00 finish=2026-08-29T13:30 crew=C2 intervals=2026-08-29T11:00/2026-08-29T12:00,2026-08-29T13:00/2026-08-29T13:30
+T43 start=2026-09-13T08:00 finish=2026-09-13T15:00 crew=C2 intervals=2026-09-13T08:00/2026-09-13T12:00,2026-09-13T13:00/2026-09-13T15:00
+T44 start=2026-09-20T15:00 finish=2026-09-20T17:00 crew=C7 intervals=2026-09-20T15:00/2026-09-20T17:00
+T45 start=2026-09-21T08:00 finish=2026-09-22T17:00 crew=C9 intervals=2026-09-21T08:00/2026-09-21T12:00,2026-09-21T13:00/2026-09-21T17:00,2026-09-22T08:00/2026-09-22T12:00,2026-09-22T13:00/2026-09-22T17:00
+T46 start=2026-09-13T15:00 finish=2026-09-13T16:00 crew=C7 intervals=2026-09-13T15:00/2026-09-13T16:00
+T47 start=2026-10-05T08:00 finish=2026-10-05T09:00 crew=C7 intervals=2026-10-05T08:00/2026-10-05T09:00
+T48 start=2026-09-21T08:00 finish=2026-09-21T09:00 crew=C7 intervals=2026-09-21T08:00/2026-09-21T09:00
+T49 start=2026-09-28T08:00 finish=2026-09-28T10:00 crew=C7 intervals=2026-09-28T08:00/2026-09-28T10:00
+T51 start=2026-09-21T09:00 finish=2026-09-21T12:00 crew=C6 intervals=2026-09-21T09:00/2026-09-21T12:00
+T52 start=2026-09-21T13:00 finish=2026-09-21T14:00 crew=C7 intervals=2026-09-21T13:00/2026-09-21T14:00
+T53 start=2026-09-21T14:00 finish=2026-09-21T16:00 crew=C6 intervals=2026-09-21T14:00/2026-09-21T16:00
+T54 start=2026-09-22T16:00 finish=2026-09-23T11:00 crew=C5 intervals=2026-09-22T16:00/2026-09-22T17:00,2026-09-23T08:00/2026-09-23T11:00
+T55 start=2026-09-23T11:00 finish=2026-09-24T09:00 crew=C5 intervals=2026-09-23T11:00/2026-09-23T12:00,2026-09-23T13:00/2026-09-23T17:00,2026-09-24T08:00/2026-09-24T09:00
+T56 start=2026-09-26T09:00 finish=2026-09-26T12:00 crew=C5 intervals=2026-09-26T09:00/2026-09-26T12:00
+T57 start=2026-09-26T13:00 finish=2026-09-26T16:00 crew=C5 intervals=2026-09-26T13:00/2026-09-26T16:00
+T58 start=2026-09-28T10:00 finish=2026-09-28T15:00 crew=C5 intervals=2026-09-28T10:00/2026-09-28T12:00,2026-09-28T13:00/2026-09-28T15:00
+T59 start=2026-09-28T15:00 finish=2026-09-29T11:00 crew=C5 intervals=2026-09-28T15:00/2026-09-28T17:00,2026-09-29T08:00/2026-09-29T11:00
+T61 start=2026-10-04T08:00 finish=2026-10-04T09:30 crew=C6 intervals=2026-10-04T08:00/2026-10-04T09:30
+T62 start=2026-10-07T09:00 finish=2026-10-07T14:00 crew=C6 intervals=2026-10-07T09:00/2026-10-07T12:00,2026-10-07T13:00/2026-10-07T14:00
+T63 start=2026-10-05T09:00 finish=2026-10-05T11:00 crew=C6 intervals=2026-10-05T09:00/2026-10-05T11:00
+T64 start=2026-10-07T14:00 finish=2026-10-07T15:00 crew=C4 intervals=2026-10-07T14:00/2026-10-07T15:00
+T65 start=2026-10-07T15:00 finish=2026-10-08T11:00 crew=C4 intervals=2026-10-07T15:00/2026-10-07T17:00,2026-10-08T08:00/2026-10-08T11:00
+T66 start=2026-10-08T11:00 finish=2026-10-08T15:00 crew=C4 intervals=2026-10-08T11:00/2026-10-08T12:00,2026-10-08T13:00/2026-10-08T15:00
+T67 start=2026-09-21T16:00 finish=2026-09-22T10:00 crew=C3 intervals=2026-09-21T16:00/2026-09-21T17:00,2026-09-22T08:00/2026-09-22T10:00
+T68 start=2026-09-22T10:00 finish=2026-09-22T12:00 crew=C4 intervals=2026-09-22T10:00/2026-09-22T12:00
+T69 start=2026-09-22T13:00 finish=2026-09-22T16:00 crew=C4 intervals=2026-09-22T13:00/2026-09-22T16:00
+T70 start=2026-10-06T11:00 finish=2026-10-06T14:00 crew=C3 intervals=2026-10-06T11:00/2026-10-06T12:00,2026-10-06T13:00/2026-10-06T14:00
+T71 start=2026-10-04T09:30 finish=2026-10-04T13:30 crew=C3 intervals=2026-10-04T09:30/2026-10-04T12:00,2026-10-04T13:00/2026-10-04T13:30
+T72 start=2026-10-04T13:30 finish=2026-10-04T15:30 crew=C3 intervals=2026-10-04T13:30/2026-10-04T15:30
+T73 start=2026-10-05T15:00 finish=2026-10-05T17:00 crew=C3 intervals=2026-10-05T15:00/2026-10-05T17:00
+T74 start=2026-10-06T14:00 finish=2026-10-07T09:00 crew=C4 intervals=2026-10-06T14:00/2026-10-06T17:00,2026-10-07T08:00/2026-10-07T09:00
+T75 start=2026-10-08T15:00 finish=2026-10-08T16:00 crew=C4 intervals=2026-10-08T15:00/2026-10-08T16:00
+T81 start=2026-10-08T16:00 finish=2026-10-09T10:00 crew=C3 intervals=2026-10-08T16:00/2026-10-08T17:00,2026-10-09T08:00/2026-10-09T10:00
+T82 start=2026-10-09T10:00 finish=2026-10-09T12:00 crew=C7 intervals=2026-10-09T10:00/2026-10-09T12:00
+T83 start=2026-10-09T13:00 finish=2026-10-09T16:00 crew=C4 intervals=2026-10-09T13:00/2026-10-09T16:00
+T84 start=2026-10-09T16:00 finish=2026-10-10T11:00 crew=C1 intervals=2026-10-09T16:00/2026-10-09T17:00,2026-10-10T08:00/2026-10-10T11:00
+T85 start=2026-10-10T11:00 finish=2026-10-10T14:00 crew=C7 intervals=2026-10-10T11:00/2026-10-10T12:00,2026-10-10T13:00/2026-10-10T14:00
+T100 start=2026-08-13T08:00 finish=2026-10-10T14:00

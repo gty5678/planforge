@@ -49,7 +49,7 @@ void GanttWidget::paintBody(QPainter &p,QRectF clip) const {
     int firstDay=std::max(0,int(std::floor((clip.left()-LabelWidth)/dayWidth()))),lastDay=std::min(int(dates_.first.daysTo(dates_.second)),int(std::ceil((clip.right()-LabelWidth)/dayWidth())));
     for(int day=firstDay;day<=lastDay;++day){auto date=dates_.first.addDays(day);double x=LabelWidth+day*dayWidth();if(!data_.calendar.isWorkingDay(date))p.fillRect(QRectF(x,HeaderHeight,dayWidth(),size.height()-HeaderHeight),QColor("#F1F4F6"));if(dayWidth()>=30 || date.dayOfWeek()==1){p.setPen(QColor("#D4DDE3"));p.drawLine(QPointF(x,HeaderHeight),QPointF(x,size.height()));}}
     for(int row=firstRow;row<lastRow;++row){double y=HeaderHeight+row*RowHeight;p.setPen(QColor("#E0E6EA"));p.drawLine(QPointF(LabelWidth,y+RowHeight),QPointF(size.width(),y+RowHeight));const auto &item=rows_[row];auto bars=bars_.value(item.id);p.setPen(Qt::NoPen);p.setBrush(data_.project.schedule.actuals.value(item.id).status==pf::ExecutionStatus::Completed?QBrush(QColor("#236858"),Qt::Dense4Pattern):QBrush(taskColor(item.id)));for(const auto &bar:bars)if(bar.intersects(clip))p.drawRoundedRect(bar,3,3);
-        if(!bars.isEmpty()){auto largest=*std::max_element(bars.begin(),bars.end(),[](const auto &a,const auto &b){return a.width()<b.width();});if(largest.width()>=18){p.setPen(Qt::white);auto f=font();f.setPointSize(8);f.setBold(item.summary);p.setFont(f);auto text=largest.adjusted(4,0,-4,0);p.drawText(text,Qt::AlignVCenter|Qt::AlignLeft,p.fontMetrics().elidedText(data_.tasks[item.id].displayName(item.summary),Qt::ElideRight,int(text.width())));}}
+        if(!bars.isEmpty()){auto largest=*std::max_element(bars.begin(),bars.end(),[](const auto &a,const auto &b){return a.width()<b.width();});if(largest.width()>=18){p.setPen(Qt::white);auto f=font();f.setPointSize(8);f.setBold(item.summary);p.setFont(f);auto text=largest.adjusted(4,0,-4,0);p.drawText(text,Qt::AlignVCenter|Qt::AlignLeft,p.fontMetrics().elidedText(data_.tasks[item.id].displayName(item.summary,data_.project.resourcePool),Qt::ElideRight,int(text.width())));}}
     }
     p.setBrush(Qt::NoBrush);
     for(const auto &relation:data_.project.dependencies){auto before=bars_.value(relation.predecessor),after=bars_.value(relation.successor);if(before.isEmpty() || after.isEmpty())continue;auto a=before.last(),b=after.first();QPointF start(a.right(),a.center().y()),end(b.left(),b.center().y());double middle=(start.x()+end.x())/2;QRectF bounds(start,end);if(!bounds.normalized().adjusted(-8,-22,90,8).intersects(clip))continue;
@@ -62,7 +62,7 @@ void GanttWidget::paintLabels(QPainter &p,QRectF clip) const {
     int first=std::clamp(int((clip.top()-HeaderHeight)/RowHeight),0,int(rows_.size())),last=std::clamp(int((clip.bottom()-HeaderHeight)/RowHeight)+1,0,int(rows_.size()));
     for(int index=first;index<last;++index){const auto &row=rows_[index];double y=HeaderHeight+index*RowHeight;p.fillRect(QRectF(0,y,LabelWidth,RowHeight),index%2?QColor("#FAFBFC"):QColor(Qt::white));p.setPen(QColor("#E0E6EA"));p.drawLine(QPointF(0,y+RowHeight),QPointF(LabelWidth,y+RowHeight));double x=12+row.depth*20;auto f=font();f.setPointSize(9);f.setBold(row.summary || (showCritical_ && data_.critical.taskIds.contains(row.id)));p.setFont(f);
         if(row.summary){double cy=y+RowHeight/2;p.setPen(Qt::NoPen);p.setBrush(QColor("#526975"));p.drawPolygon(collapsed(row)?QPolygonF{QPointF(x,cy-5),QPointF(x,cy+5),QPointF(x+7,cy)}:QPolygonF{QPointF(x,cy-3),QPointF(x+10,cy-3),QPointF(x+5,cy+5)});x+=14;}
-        p.setPen(showCritical_ && data_.critical.taskIds.contains(row.id)?criticalColor:QColor("#263238"));auto name=data_.tasks[row.id].displayName(row.summary);p.drawText(QRectF(x,y,LabelWidth-x-5,RowHeight),Qt::AlignVCenter|Qt::AlignLeft,p.fontMetrics().elidedText(name,Qt::ElideRight,std::max(1,LabelWidth-int(x)-5)));
+        p.setPen(showCritical_ && data_.critical.taskIds.contains(row.id)?criticalColor:QColor("#263238"));auto name=data_.tasks[row.id].displayName(row.summary,data_.project.resourcePool);p.drawText(QRectF(x,y,LabelWidth-x-5,RowHeight),Qt::AlignVCenter|Qt::AlignLeft,p.fontMetrics().elidedText(name,Qt::ElideRight,std::max(1,LabelWidth-int(x)-5)));
     }
 }
 void GanttWidget::paintHeader(QPainter &p,QRectF clip) const {
@@ -88,7 +88,7 @@ void GanttWidget::mouseMoveEvent(QMouseEvent *event){
     const int id=hitTaskAt(event->position().toPoint());
     if(id){
         auto span=data_.project.schedule.dates.value(id);
-        setToolTip(data_.tasks[id].displayName(rows_[rowIndex(id)].summary)+"\n开始："+span.start.toString("yyyy-MM-dd HH:mm")+"\n完成："+span.finish.toString("yyyy-MM-dd HH:mm")+"\n"+data_.project.schedule.reasons.value(id));
+        setToolTip(data_.tasks[id].displayName(rows_[rowIndex(id)].summary,data_.project.resourcePool)+"\n开始："+span.start.toString("yyyy-MM-dd HH:mm")+"\n完成："+span.finish.toString("yyyy-MM-dd HH:mm")+"\n"+data_.project.schedule.reasons.value(id));
     }else setToolTip({});
     ChartView::mouseMoveEvent(event);
 }

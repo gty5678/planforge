@@ -19,6 +19,7 @@
 #include "ui/pfl_history.h"
 #include "ui/pfl_analysis.h"
 #include "ui/pfl_display.h"
+#include "ui/pfl_charts.h"
 #include <QSettings>
 #include <QJsonDocument>
 #include "ui/pfl_form_p.h"
@@ -8469,6 +8470,28 @@ T1 E4
         }
     }
     // ---- Editing depth slider, presets, custom modules and persistence ----
+    void leafWorkfaceLabels(){
+        using namespace pf::ui;
+        ProgressiveSettings settings;
+        auto path=settings.dir.filePath("workface-labels.pfl");
+        QVERIFY(QFile::copy(QString(EXAMPLES_DIR)+"04-site-constraints.pfl",path));
+        PflWindow w{CLI_PATH};
+        QVERIFY(w.load(path,false));
+        auto *tree=w.findChild<QTreeWidget *>("taskTree");
+        QVERIFY(tree);
+        const QString label="预制基础吊装 · 设备基础作业面";
+        QCOMPARE(tree->topLevelItem(0)->text(1),label);
+        QCOMPARE(tree->topLevelItem(1)->text(1),QString("安装质量验收"));
+        ProjectDocument doc;
+        QVERIFY(doc.open(path).empty());
+        auto input=doc.snapshot();
+        QVERIFY(input);
+        auto data=prepareCharts(*input,{},{});
+        const auto task=data.tasks.value(1);
+        QCOMPARE(task.displayName(false,data.project.resourcePool),label);
+        QCOMPARE(task.displayName(true,data.project.resourcePool),QString("预制基础吊装"));
+        QCOMPARE(task.name,QString("预制基础吊装"));
+    }
     void editingDepthPolicyMatrix(){
         using namespace pf::ui;
         const auto &presets=editingDepthPresets();

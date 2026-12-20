@@ -12,6 +12,7 @@ struct ChartProject {
     QMap<QString,QString> tradeColors;
     std::optional<pf::WorkCalendar> effectiveCalendar;
     std::optional<double> dailyLimit;
+    QMap<int,pf::Resource> resourcePool;
 };
 struct ChartRow {int id;int depth;bool summary;QColor color;int descendants;};
 class ChartData {

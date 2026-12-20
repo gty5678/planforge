@@ -1,4 +1,5 @@
 #pragma once
+#include "pfl_display.h"
 #include "charts/gantt_widget.h"
 #include "charts/network_widget.h"
 #include "planforge/text/pfl.h"
@@ -13,6 +14,7 @@ inline ChartData prepareCharts(const text::Input &input,const ScheduleResult &re
     project.schedule=result;
     for(const auto &trade:input.catalog.trades)project.tradeColors[trade.name]=trade.color;
     project.tasks=input.model.tasks;
+    project.resourcePool=displayResourcePool(input);
     project.dependencies=input.model.dependencies;
     project.effectiveCalendar=input.model.calendar;
     project.dailyLimit=input.options.crewMaxDailyHours;

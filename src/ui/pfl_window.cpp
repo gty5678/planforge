@@ -302,12 +302,12 @@ void PflWindow::refresh(){
         item->chartOrder=taskRows.size()+1;
         item->setText(TaskItem::PlanColumn,QString::number(item->chartOrder));
         item->setText(0,text::activityId(a));
-        item->setText(1,a.name);
+        item->setText(1,a.displayName(summary,pool));
         item->setData(0,Qt::UserRole,a.id);
         item->setData(0,Qt::UserRole+1,a.type==ActivityType::Milestone?0:1);
         QString detail;
         item->setText(2,formatTaskDuration(a,nullptr,summary,&detail));
-        item->setToolTip(1,detail);item->setToolTip(2,detail);
+        item->setToolTip(1,item->text(1)+"\n"+detail);item->setToolTip(2,detail);
         static const QMap<QString,QString> types{{"work","施工"},{"logistics","物流"},{"inspection","验收"},{"milestone","事件"},{"wait","等待"}};
         item->setText(6,types.value(token(a.type),token(a.type)));
         item->setText(7,a.trade);

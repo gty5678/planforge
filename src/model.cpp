@@ -100,11 +100,18 @@ void ActivityExecution::validate(QDateTime boundary) const {
     }
     validateWorkIntervals(actualWorkIntervals,actualStart,actualFinish,boundary);
 }
-QString Activity::displayName(bool summary) const {
+QString Activity::displayName(bool summary, const QMap<int,Resource> &pool) const {
+    if(summary)return name;
     QStringList workfaces;
-    if (!summary)
-        for (const auto &resource:resources)
-            if (resource.servesAsWorkface()) workfaces.append(resource.name);
+    auto add=[&](const Resource &resource){
+        if(resource.servesAsWorkface() && !resource.name.isEmpty() && !workfaces.contains(resource.name))
+            workfaces.append(resource.name);
+    };
+    for(const auto &resource:resources)add(resource);
+    for(const auto &requirement:requirements){
+        auto it=pool.constFind(requirement.resourceId);
+        if(it!=pool.cend())add(it.value());
+    }
     return workfaces.isEmpty()?name:name+QStringLiteral(" · ")+workfaces.join(QStringLiteral("、"));
 }
 

@@ -181,7 +181,7 @@ struct Activity {
     QMap<int,ExecutionMode> methods;
     ModeSelection selection;
     int actualMethod=0,previousMethod=0;
-    QString displayName(bool summary = false) const;
+    QString displayName(bool summary = false, const QMap<int,Resource> &pool = {}) const;
     enum class CrewPolicy { None, Independent, Shared };
     CrewPolicy crewPolicy() const {
         return independentCrew?CrewPolicy::Independent:crewRequired?CrewPolicy::Shared:CrewPolicy::None;

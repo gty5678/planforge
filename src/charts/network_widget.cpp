@@ -186,7 +186,7 @@ void NetworkWidget::paintBody(QPainter &p,QRectF clip) const {
         }else{circle(node.start,eventNumbers_[task.id].first);if(node.finish!=node.start)circle(node.finish,eventNumbers_[task.id].second);}
         f.setPointSize(9);f.setBold(critical);p.setFont(f);p.setPen(activityColor);double width=std::clamp(span,110.0,260.0),center=(node.start.x()+node.finish.x())/2;
         const bool summary=!data_.childIds(task.id).isEmpty();
-        p.drawText(QRectF(center-width/2,node.start.y()-33,width,22),Qt::AlignCenter,p.fontMetrics().elidedText(task.displayName(summary),Qt::ElideRight,int(width)));
+        p.drawText(QRectF(center-width/2,node.start.y()-33,width,22),Qt::AlignCenter,p.fontMetrics().elidedText(task.displayName(summary,data_.project.resourcePool),Qt::ElideRight,int(width)));
         f.setBold(false);f.setPointSize(8);p.setFont(f);
         QString duration;
         if (summary) {
@@ -207,7 +207,7 @@ void NetworkWidget::paintEvent(QPaintEvent *) {
     QPainter p(viewport());p.fillRect(viewport()->rect(),Qt::white);int x=horizontalScrollBar()->value(),y=verticalScrollBar()->value();p.save();p.setClipRect(QRect(0,HeaderHeight,viewport()->width(),std::max(0,viewport()->height()-HeaderHeight)));p.translate(-x,-y);paintBody(p,QRectF(x,y+HeaderHeight,viewport()->width(),viewport()->height()-HeaderHeight));p.restore();p.save();p.setClipRect(QRect(0,20,viewport()->width(),HeaderHeight-20));p.translate(-x,0);paintHeader(p,QRectF(x,20,viewport()->width(),HeaderHeight-20));p.restore();paintTitle(p,viewport()->width());p.setPen(QColor("#AAB8C0"));p.drawLine(0,HeaderHeight,viewport()->width(),HeaderHeight);
 }
 void NetworkWidget::exportFullImage(const QString &path) const {if(!layoutError_.isEmpty())throw std::invalid_argument(layoutError_.toStdString());if(network_.tasks.isEmpty())throw std::invalid_argument("当前没有可导出的活动");auto size=fullContentSize();if(size.width()>30000 || size.height()>30000 || qint64(size.width())*size.height()>180000000)throw std::invalid_argument("时标网络图尺寸过大，请先缩小横向比例");exportChartPng(path,size,[this](QPainter &p,QRect clip){paintFull(p,clip);});}
-void NetworkWidget::mouseMoveEvent(QMouseEvent *event){auto point=event->position()+QPointF(horizontalScrollBar()->value(),verticalScrollBar()->value());for(auto it=nodes_.cbegin();it!=nodes_.cend();++it)if(it->body.adjusted(-5,-6,5,6).contains(point)){auto span=data_.project.schedule.dates.value(it.key());setToolTip(data_.tasks[it.key()].displayName(!data_.childIds(it.key()).isEmpty())+"\n开始："+span.start.toString("yyyy-MM-dd HH:mm")+"\n完成："+span.finish.toString("yyyy-MM-dd HH:mm")+"\n关键活动："+(criticalIds_.contains(it.key())?QStringLiteral("是"):QStringLiteral("否")));break;}ChartView::mouseMoveEvent(event);}
+void NetworkWidget::mouseMoveEvent(QMouseEvent *event){auto point=event->position()+QPointF(horizontalScrollBar()->value(),verticalScrollBar()->value());for(auto it=nodes_.cbegin();it!=nodes_.cend();++it)if(it->body.adjusted(-5,-6,5,6).contains(point)){auto span=data_.project.schedule.dates.value(it.key());setToolTip(data_.tasks[it.key()].displayName(!data_.childIds(it.key()).isEmpty(),data_.project.resourcePool)+"\n开始："+span.start.toString("yyyy-MM-dd HH:mm")+"\n完成："+span.finish.toString("yyyy-MM-dd HH:mm")+"\n关键活动："+(criticalIds_.contains(it.key())?QStringLiteral("是"):QStringLiteral("否")));break;}ChartView::mouseMoveEvent(event);}
 
 
 int NetworkWidget::hitTaskAt(const QPoint &viewportPosition,bool *ambiguous) const{
