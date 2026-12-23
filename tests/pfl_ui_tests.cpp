@@ -2064,6 +2064,19 @@ T1 E4
     void initTestCase(){
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     }
+    void projectExamplesLayouts(){
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QDir dir(root.path());
+        for(const auto *path:{"examples","build/macos/Planforge.app/Contents/MacOS","portable/data","portable/examples"})
+            QVERIFY(dir.mkpath(path));
+        const auto unbundled=dir.filePath("build/macos");
+        const auto bundled=dir.filePath("build/macos/Planforge.app/Contents/MacOS");
+        for(const auto &exeDir:{unbundled,bundled}){
+            QCOMPARE(pf::ui::projectExamplesDirectory(exeDir,{}),dir.filePath("examples"));
+            QCOMPARE(pf::ui::projectExamplesDirectory(exeDir,dir.filePath("portable/data")),dir.filePath("portable/examples"));
+        }
+    }
     void openProjectStartsInExamples(){
         ProgressiveWindow p;
         QVERIFY(p.open());
@@ -10747,8 +10760,15 @@ T1 E4
         w.applyEditingDepthPreset(EditingDepth::L1);QTest::qWait(10);
         const auto beforeApplies=w.runtimeCounters().depthApplies;
         const auto beforeWrites=w.runtimeCounters().depthPreferenceWrites;
-        auto visiblePages=[&]{int n=0;for(int i=0;i<tabs->count();++i)if(tabs->isTabVisible(i))++n;return n;};
-        QCOMPARE(visiblePages(),3);
+        auto visiblePages=[&]{
+            QSet<QString> pages;
+            for(int i=0;i<tabs->count();++i)
+                if(tabs->isTabVisible(i))pages.insert(tabs->tabText(i));
+            return pages;
+        };
+        const QSet<QString> l1Pages{"任务","进度图","分析","PFL 源码"};
+        const auto l4Pages=l1Pages | QSet<QString>{"日历","资源","工序库","空间与路径","现场"};
+        QCOMPARE(visiblePages(),l1Pages);
         commits.clear();solves.clear();
         QTest::mousePress(slider,Qt::LeftButton,Qt::NoModifier,at(1));
         QTest::mouseMove(slider,at(2));QCoreApplication::processEvents();
@@ -10757,7 +10777,7 @@ T1 E4
         QVERIFY(slider->accessibleDescription().contains("新增"));
         // Preview never applies, persists or solves.
         QCOMPARE(w.currentEditingDepth(),EditingDepth::L1);
-        QCOMPARE(visiblePages(),3);
+        QCOMPARE(visiblePages(),l1Pages);
         QCOMPARE(commits.count(),0);
         QCOMPARE(w.runtimeCounters().depthApplies,beforeApplies);
         QCOMPARE(w.runtimeCounters().depthPreferenceWrites,beforeWrites);
@@ -10768,7 +10788,7 @@ T1 E4
         QCOMPARE(w.currentEditingDepth(),EditingDepth::L4);
         QCOMPARE(w.runtimeCounters().depthApplies,beforeApplies+1);
         QCOMPARE(w.runtimeCounters().depthPreferenceWrites,beforeWrites+1);
-        QCOMPARE(visiblePages(),8);
+        QCOMPARE(visiblePages(),l4Pages);
         QCOMPARE(solves.count(),0);
         // ---- L5 -> L1: explains that 实绩 etc. will collapse; conditions stay active ----
         w.applyEditingDepthPreset(EditingDepth::L5);QTest::qWait(10);
