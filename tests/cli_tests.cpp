@@ -471,7 +471,7 @@ EV42 name="gate" status=derived calendar=elapsed
         QCOMPARE(call({"present",file,"--result",result,"--view",file+".second"}),doc);
         auto input=parse(bytes(file));
         QVERIFY(input.input);
-        const auto r=readResult(bytes(result),*input.input,file);
+        const auto r=readResult(bytes(result),*input.input,QFileInfo(file).canonicalFilePath());
         QVERIFY(r.isComplete());
         QCOMPARE(r.dates.value(42).start,input.input->model.projectStart);
         QCOMPARE(r.dates.value(42).finish,input.input->model.projectStart);
@@ -622,6 +622,55 @@ EV42 name="gate" status=derived calendar=elapsed
     void rejectRemovedCommands(){
         for(auto verb:{"import-db","export-db","migrate-db"})
             QVERIFY(call({verb,"unknown"},2)["diagnostics"].toArray().first().toObject()["message"].toString().contains("命令或选项不匹配"));
+    }
+
+    void presentRevalidatesArchives(){
+        const QString inputPath=save(path("check.pfl"),QByteArray("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"甲\" duration=4h crew_required=false\n"));
+        const auto source=QFileInfo(inputPath).canonicalFilePath();
+        auto parsed=parse(bytes(inputPath));
+        QVERIFY(parsed.input);
+        auto result=solve(*parsed.input);
+        QVERIFY(result.isComplete());
+        const auto good=path("good.result.json");
+        const auto solved=call({"solve",inputPath,"--result",good});
+        const auto presented=call({"present",inputPath,"--result",good,"--view",path("good.view.json")});
+        QCOMPARE(presented,solved);
+        // A consistent envelope whose payload violates hard constraints must not pass as valid.
+        auto bad=result;
+        bad.dates[1].finish=bad.dates[1].start.addSecs(3600);
+        bad.forecast[1]=bad.dates[1];
+        bad.productiveIntervals[1]={bad.dates[1]};
+        const auto archive=path("bad.result.json");
+        QVERIFY(!save(archive,resultFile(bad,source)).isEmpty());
+        const auto original=bytes(archive);
+        const auto view=path("bad.view.json");
+        const auto rejected=call({"present",inputPath,"--result",archive,"--view",view},12);
+        QCOMPARE(rejected["status"].toString(),QString("invalid"));
+        QVERIFY(!rejected["violations"].toArray().isEmpty());
+        QVERIFY(rejected["diagnostics"].toArray().size()>0);
+        QVERIFY(!QFileInfo::exists(view));
+        QCOMPARE(bytes(archive),original);
+        // Legacy v1 archives without producer metadata still present normally.
+        auto legacy=result;
+        legacy.producerBuild.clear();
+        const auto legacyPath=path("legacy.result.json");
+        QVERIFY(!save(legacyPath,resultFile(legacy,source)).isEmpty());
+        const auto legacyDoc=call({"present",inputPath,"--result",legacyPath,"--view",path("legacy.view.json")});
+        QCOMPARE(legacyDoc["status"].toString(),QString("feasible"));
+        QCOMPARE(legacyDoc["tasks"].toArray().first().toObject()["forecast"].toObject()["finish"].toString(),
+                 QString("2026-12-07T12:00"));
+    }
+    void decimalDurationAndCrewLimitCli(){
+        const QString file=save(path("decimal.pfl"),QByteArray("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n"
+            "[TASKS]\nT1 name=\"甲\" duration=2.05h crew_required=false\n"));
+        const auto doc=call({"solve",file});
+        QCOMPARE(doc["tasks"].toArray().first().toObject()["forecast"].toObject()["finish"].toString(),
+                 QString("2026-12-07T10:03"));
+        const QString tiny=save(path("tiny.pfl"),QByteArray("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n"
+            "crew_max_daily_hours=0.0001\n[TASKS]\nT1 name=\"甲\" duration=1min crew_required=true\n"));
+        const auto error=call({"validate",tiny},4);
+        QVERIFY(error["diagnostics"].toArray().first().toObject()["message"].toString().contains("可表示精度"));
     }
 };
 QTEST_GUILESS_MAIN(CliTests)

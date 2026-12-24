@@ -233,19 +233,25 @@ class SerialPass {
         }
         if (crewId>=0) {result.crewAssignments[id]=crewId;history[crewId].append({dates,workfaces,byId[id].parentId});}
     }
+    void openHold(int owner,int resource,double demand,QDateTime from){
+        auto &provisional=allocations[resource];
+        provisional.removeIf([&](const Allocation &a){return a.taskId==owner && a.start==from;});
+        provisional.append({from,openHoldEnd(),demand,owner,{},true});
+    }
     void resolve(int event){
             const auto release=result.dates.value(event).finish;
             for(const auto &hold:holds.take(event)){
                 const auto from=hold.from;
-                if(release<=from)continue;
-                result.occupancy[hold.owner][hold.resource]={{from,release}};
                 auto &provisional=allocations[hold.resource];
-                provisional.removeIf([&](const Allocation &a){return a.taskId==hold.owner && a.start==from;});
+                provisional.removeIf([&](const Allocation &a){return a.taskId==hold.owner && a.start==from && a.open;});
+                if(!release.isValid() || release<=from)continue;
+                result.occupancy[hold.owner][hold.resource]={{from,release}};
                 allocations[hold.resource].append({from,release,hold.demand,hold.owner,{}});
             }
     }
     void initialize(){
-        baseline=calendar.nextWorkTime(graph.model.projectStart);
+        // Keep the raw project origin for elapsed work; working-calendar tasks are aligned later.
+        baseline=graph.model.projectStart;
         if (options.statusDate.isValid()) {statusFloor=civil(options.statusDate,calendar.sessions.first().first);baseline=std::max(baseline,statusFloor);}
         for(int id:leafOrder){
             const auto &facts=byId[id].execution;
@@ -412,7 +418,9 @@ class SerialPass {
                 const auto release=result.dates.value(resource.releaseEventId.value_or(-1)).finish;
                 auto from=statusFloor.isValid()?statusFloor:facts.actualFinish;
                 if(!release.isValid()){
-                    holds[*resource.releaseEventId].append({id,resource.id,facts.actualDemand.value(resource.id,resource.demand),from});
+                    const auto amount=facts.actualDemand.value(resource.id,resource.demand);
+                    holds[*resource.releaseEventId].append({id,resource.id,amount,from});
+                    openHold(id,resource.id,amount,from);
                     continue;
                 }
                 if(release>from){
@@ -482,7 +490,10 @@ class SerialPass {
             for(const auto &list:std::as_const(holds))for(auto h:list)if(h.resource==resource.id){
                 open+=h.demand;owners.append(h.owner);
             }
-            if(!owners.isEmpty() && open>resource.capacity+1e-9){
+            double maximumCapacity=resource.capacity;
+            for(int overrideCapacity:resource.dailyCapacity)
+                maximumCapacity=std::max(maximumCapacity,double(overrideCapacity));
+            if(!owners.isEmpty() && open>maximumCapacity+1e-9){
                 result.conflicts[id].append({"OPEN_HOLD",resource.id,owners,{}});
                 waitingRelease=true;
             }
@@ -519,6 +530,7 @@ class SerialPass {
         for(const auto &r:taskResources(task))if(r.occupancy==OccupancyMode::UntilReleaseEvent && !result.dates.contains(*r.releaseEventId)){
             auto from=facts.actualStart.isValid()?statusFloor:choice.slot.dates.start;
             holds[*r.releaseEventId].append({id,r.id,r.demand,from});
+            openHold(id,r.id,r.demand,from);
         }
         resolve(id);
         QStringList reasons;

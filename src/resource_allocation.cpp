@@ -159,6 +159,9 @@ std::optional<CapacityConflict> dailyCapacityConflict(const Resource &resource,
         if (!blockers.isEmpty()) {
             auto retry=boundary;
             for (const auto &blocker:blockers) {
+                // An unresolved release holds the resource until an unknown time.
+                // Only a known future capacity boundary can make it usable again.
+                if (blocker.open) continue;
                 if (!retry.isValid() || blocker.finish<retry) retry=blocker.finish;
             }
             CapacityConflict conflict{retry,{},{start,std::min(retry,finish)},capacity};

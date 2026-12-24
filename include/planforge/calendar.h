@@ -21,6 +21,8 @@ public:
     QDateTime addMilliseconds(QDateTime value, qint64 milliseconds) const;
     QDateTime subtractMilliseconds(QDateTime value, qint64 milliseconds) const;
     QVector<Span> intervals(QDateTime start, QDateTime finish) const;
+    // Whole seconds, rounded down so the effective limit never exceeds the request.
+    static qint64 dailyLimitSeconds(double maximumHours);
     WorkCalendar limitedDailyHours(double maximumHours) const;
     static QVector<QPair<QTime,QTime>> parseSessions(QString value);
     QDate nextWorkingDay(QDate date,bool include = true) const;

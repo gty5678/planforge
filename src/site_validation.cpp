@@ -58,6 +58,8 @@ void validateStock(const ScheduleModel &model,const ScheduleOptions &options){
             throw std::invalid_argument("材料编号、名称、单位、期初数量或基准时间无效");
         units.insert(material.id,material.unit);
     }
+    QMap<int,double> totals;
+    for(const auto &material:model.site.materials)totals[material.id]=std::fabs(material.openingStock);
     for(const auto &entry:model.site.stock){
         if(!units.contains(entry.materialId) || units[entry.materialId]!=entry.unit || !std::isfinite(entry.quantity) || entry.quantity<=0 ||
            entry.kind<StockKind::Pending || entry.kind>StockKind::Demand)throw std::invalid_argument("材料不存在、单位不一致、类型或数量无效");
@@ -67,6 +69,14 @@ void validateStock(const ScheduleModel &model,const ScheduleOptions &options){
         if(fact && (!entry.time.isValid() || (boundary.isValid() && entry.time>boundary)))throw std::invalid_argument("实际出入库时间缺失或晚于基准时刻");
         if(entry.kind==StockKind::Expected && entry.time.isValid()==bool(entry.taskId))throw std::invalid_argument("预计到货请指定时间或来源事件，二选一");
         if((entry.kind==StockKind::Pending || entry.kind==StockKind::Demand) && entry.time.isValid())throw std::invalid_argument("待到货或开始需求不能填写时间");
+        if(entry.kind!=StockKind::Pending){
+            double &total=totals[entry.materialId];
+            if(!std::isfinite(total) || !std::isfinite(total+entry.quantity))
+                throw std::invalid_argument("材料库存累计数量超出可表示范围：M"+std::to_string(entry.materialId));
+            total+=entry.quantity;
+        }
     }
+    for(const auto &material:model.site.materials)
+        if(!std::isfinite(totals.value(material.id)))throw std::invalid_argument(("材料库存累计数量超出可表示范围："+material.name).toStdString());
 }
 }

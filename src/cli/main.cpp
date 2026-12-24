@@ -182,7 +182,16 @@ int run(QStringList args,bool machine){
         notify(command=="present"?"present":"solve");
         if(progress && command=="solve")input.options.progress=notify;
         if(command=="present")bytes=read(resultPath,resultLimit);
-        auto result=command=="present"?readResult(bytes,input,source):solve(input);
+        ScheduleResult result;
+        if(command=="present"){
+            auto archived=readResult(bytes,input,source);
+            ScheduleResult checked=archived;
+            // Recheck archived hard constraints without running a search. Old
+            // archives stay untouched on disk; invalid ones are reported only.
+            SchedulingEngine::validate(input.model,input.options,checked);
+            if(!checked.violations.isEmpty())result=std::move(checked);
+            else result=std::move(archived);
+        }else result=solve(input);
         notify("report");
         CriticalPathResult chain;
         doc=report(input,result,selected,&chain,viewRefs);

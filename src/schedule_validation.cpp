@@ -267,8 +267,11 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
         if((facts.status==ExecutionStatus::Suspended && !facts.resumeAt.isValid()) ||
            (facts.actualStart.isValid() && !boundary.isValid()))violation(id,"REMAINING_BOUNDARY_UNKNOWN","剩余工作缺少基准或复工时刻");
         if(!result.forecast.contains(id) || result.forecast[id]!=span || result.pendingTaskIds.contains(id))violation(id,"FORECAST_MISMATCH","预测投影不一致");
-        if(!hasPredecessor.contains(id) && !task.earliestStart.isValid() && task.eventStatus==EventStatus::Derived &&
-           span.start<calendar.nextWorkTime(model.projectStart))violation(id,"BEFORE_PROJECT","早于计划起点",0,span);
+        if(!hasPredecessor.contains(id) && !task.earliestStart.isValid() && task.eventStatus==EventStatus::Derived){
+            const auto origin=usesWorkCalendar(task,calendar) && task.type!=ActivityType::Milestone?
+                calendar.nextWorkTime(model.projectStart):model.projectStart;
+            if(span.start<origin)violation(id,"BEFORE_PROJECT","早于计划起点",0,span);
+        }
         if(task.earliestStart.isValid() && span.start<task.earliestStart)violation(id,"BEFORE_EARLIEST","早于最早开始限制",0,span);
         if(!span.start.isValid() || span.finish<span.start || span.start<boundary || span.start<facts.resumeAt || facts.status==ExecutionStatus::Cancelled)
             violation(id,"FACT_BOUNDARY","预测越过事实边界",0,span);

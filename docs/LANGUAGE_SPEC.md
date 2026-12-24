@@ -6,7 +6,7 @@ PFL v1 与直接 API 共用 SchedulingEngine::normalize 的领域校验。GUI �
 
 UTF-8，可有首 BOM，LF 或 CRLF。最多 16 MiB、每行 65536 个 UTF-16 码元、100000 条记录。拒绝 NUL。规范输出无 BOM、LF、末尾换行。format 将注释按出现顺序移至开头，统一排版，不覆盖输入。原生编辑保留 BOM、换行和未修改记录，字段表编辑会规范化当前行。空行忽略，双引号外 # 至行尾为注释。首分区 [FORMAT] 必有 version=1，不兼容版本直接拒绝。分区可重复和前向引用，单例键全局唯一。大小写敏感。每行先写位置参数，后接任意顺序 key=value，用空格或制表符分隔。字符串用双引号，支持 \\"、\\\\、\\n、\\t（分别为引号、反斜线、换行和制表符）。声明的 name 和 notes 须加引号。工种、单位等标签也可用无空白裸词。列表以逗号分隔，空列表 []，skills 可整体加引号，元素中不能含逗号。空字符串 ""、0、false、缺省分别处理。无宏或执行能力。
 
-日期 YYYY-MM-DD，时刻 YYYY-MM-DDTHH:mm[:ss[.zzz]]，工程民用时钟，UTC 容器，不接受时区。布尔 true/false。数值为有限十进制，可带十进制指数，整数为 int32。ID 正整数，拒绝前导零。T 与 EV 共享空间，C 班组、E 设备、S 作业面、R 通道/检查员/一般资源共享空间，M 材料独立。引用前缀必须匹配。工期 min/h/wd/d 分别乘 1/60/480/1440，要求整分钟，d 限自然时间；工作日 lag 乘当日日历标准分钟，自然日乘 86400000 毫秒，均由引擎 qRound64 到毫秒。
+日期 YYYY-MM-DD，时刻 YYYY-MM-DDTHH:mm[:ss[.zzz]]，工程民用时钟，UTC 容器，不接受时区。布尔 true/false。数值为有限十进制，可带十进制指数，整数为 int32。ID 正整数，拒绝前导零。T 与 EV 共享空间，C 班组、E 设备、S 作业面、R 通道/检查员/一般资源共享空间，M 材料独立。引用前缀必须匹配。工期 min/h/wd/d 分别乘 1/60/480/1440，按十进制字符串精确换算并要求整分钟（如 2.05h 为 123 分钟），拒绝溢出或不可表示的值，d 限自然时间；工作日 lag 乘当日日历标准分钟，自然日乘 86400000 毫秒，均由引擎 qRound64 到毫秒。
 
 ## 字段映射和测试矩阵
 
@@ -15,7 +15,7 @@ UTF-8，可有首 BOM，LF 或 CRLF。最多 16 MiB、每行 65536 个 UTF-16 �
 |分区及位置|字段、类型和语义|
 |---|---|
 |FORMAT|version=1 必填|
-|PROJECT|name=""*，start! 时刻，data_date? 日期，required_finish? 日期，objective=stable/earliest/continuity，resource_leveling=delay/allow_overload，crew_max_daily_hours=8 (0,24] 或 none 对应 nullopt，crew_max_consecutive_days=0 非负整数，pool=explicit 或 inferred（空池与 nullopt）|
+|PROJECT|name=""*，start! 时刻，data_date? 日期，required_finish? 日期，objective=stable/earliest/continuity，resource_leveling=delay/allow_overload，crew_max_daily_hours=8 (0,24] 或 none（按整秒向下取整，至少 1 秒） 对应 nullopt，crew_max_consecutive_days=0 非负整数，pool=explicit 或 inferred（空池与 nullopt）|
 |CALENDAR|workdays=Mon,Tue,Wed,Thu,Fri 或追加 ,Sat,Sun，sessions=08:00-12:00,13:00-17:00 有序不重叠，ignore_noise=false。当前周历不能单开每周六，示例用指定日期补班|
 |CALENDAR_EXCEPTIONS 日期|working! 布尔|
 |RESOURCES ID|name! 字符串，type! crew/equipment/workface/access/inspector/resource，capacity=1 非负，班组 crew_demand=1 正数，enabled=true，skills=[]，available_from? available_until? 日期，activation? deactivation? EV，is_workface=false，notes=""*|
@@ -44,7 +44,7 @@ assignedCrew 是历史显示投影，releaseAt 是求解中间值，取消指针
 
 - [最小示例](../examples/minimal.pfl) 对照直接构造的固定工期模型。[阻断示例](../examples/blocked.pfl) 包含前向引用，[错误示例](../examples/invalid.pfl) 用于诊断。住宅示例中补班为 12 月 19 日。12 月 14 日 08:00 实盘前的 30 m³ 消耗只抵扣需求，T101 预留 30 m³，按单班组每小时 1.5 m³ 预测剩余 1200 分钟。
 - [综合样本](../examples/coverage.pfl) 覆盖暂停、完工、取消、手工剩余、区间、资源开放与关闭、阶段和释放、保护、到货、历史区间及连续工作上限。阶段分钟必须为正，能否装入实际排得的跨度由引擎检查。选择“无需共享班组”或“独立施工”的任务不使用共享池。固定需求不指定班组。inferred 要求声明的每项资源均被任务绑定，explicit 可为空。工种按集合排序。空间允许作业面或通道。开工实绩、材料出入库、盘点及空间确认受数据日期首班时刻约束。晚于基准时刻的已发生事件依引擎保留并报告历史冲突。
-- 时间和数量边界详见 [现场语义](SITE_SCHEDULING.md)。project 的工时默认值取 GUI 排程设置 8 小时，none 对应直接调用 ScheduleOptions 的空值。生产率、数量须为正，效率 (0,1]，剩余分钟向上取整。期初可为负，保留历史异常。日历时段限整分钟。实绩工作和占用必须落在实际跨度内。阶段、日历及模板来源以外的作者信息不参与求解。
+- 时间和数量边界详见 [现场语义](SITE_SCHEDULING.md)。project 的工时默认值取 GUI 排程设置 8 小时，none 对应直接调用 ScheduleOptions 的空值；每日工时上限按整秒向下取整且不得低于 1 秒，低于精度的值明确拒绝。生产率、数量须为正，效率 (0,1]，剩余分钟向上取整。期初可为负，保留历史异常。日历时段限整分钟。实绩工作和占用必须落在实际跨度内。阶段、日历及模板来源以外的作者信息不参与求解。
 - 规范输出按整数 ID、FS 端点排序；保留 sort_order 和有业务顺序的账本，允许重复分区。编码后超过同样的行长、记录或文件限制会拒绝输出。每次最多收集约 100 个错误。validate 的 PFL501（待发生）、PFL502（暂停待复工）为 warning。文件格式新增不兼容含义须提升版本。
 - 命令行流程见 [AI 操作步骤](AI_WORKFLOW.md)，输出与退出码见 [结果契约](RESULT_SCHEMA.md)。
 
@@ -52,6 +52,7 @@ assignedCrew 是历史显示投影，releaseAt 是求解中间值，取消指针
 
 - 显式池由 RESOURCES 唯一定义容量、技能、启停事件、有效日期和日历。活动按资源 ID 绑定数量和占用参数。同一活动重复引用、缺失 ID、非正或非有限需求、无效释放引用均为输入错误。历史实际数量由 ACTUAL_OCCUPANCY 的 demand 指定，和预测需求分别计量。旧版不支持新字段时，非单位数量不可无损降级。
 - C++ 调用可用 Activity.requirements 和 ResourceRequirement 引用 availableResources。ResourceDefinition 保存全局属性，Resource 仍可用于显示及旧的 Activity.resources 联合行。旧调用使用显式池时联合行的全局属性须与池一致，使用推导池时同 ID 的各行必须一致。修改定义时推荐只修改池，用 ID 需求避免维护副本。使用旧 Resource 位置聚合初始化的调用方应改为按字段赋值。normalize 返回解析后的副本，调用者原模型保持不变。
+- 项目起点是原始民用时刻；无前置的自然连续活动从原始项目起点开始，不因周末或非工作时段顺延，受工作日历或共享班组约束的活动仍按对应日历对齐。校验器对两者分别检查。
 - 通行资源的施工折减只改变本任务的占用量。正常通行、折减和封闭分别使用 0、traffic_reduction 和资源容量。物流按声明需求。共享班组按工种自动选择，固定需求不能直接指定班组。选择“无需共享班组”或“独立施工”的任务不使用共享池。要求班组的连续自然任务须能装入不中断的可用班次，否则待排。
 - 工序和运输实例的最早开始约束所有末级步骤。取实例与步骤中较晚的时间。计划事件早于下界时保持待排，已发生事件保留实绩。部分结果不得整体替换已批准基线。
 - 工序实例按内部 FS 图的全部出口到全部入口交接，包括显式里程碑。显示顺序不决定入口或出口。同一作业面存在多个候选时须解除歧义或改用显式依赖。v1 不支持 SS、FF、SF。

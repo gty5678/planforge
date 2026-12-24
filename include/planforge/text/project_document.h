@@ -61,6 +61,8 @@ public:
     QVector<Diagnostic> addEquipment(int id,const QString &name);
     QVector<Diagnostic> open(const QString &path);
     QVector<Diagnostic> save();
+    // Test synchronization point immediately before the atomic replace.
+    inline static std::function<void()> saveRaceHook;
     ProjectDocument validationSnapshot() const;
     static QVector<Diagnostic> writeNewFile(const QString &path,const QByteArray &bytes);
     QVector<Diagnostic> saveAs(const QString &path);

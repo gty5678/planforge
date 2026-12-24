@@ -2,7 +2,8 @@
 #include "calendar.h"
 
 namespace pf {
-struct Allocation { QDateTime start; QDateTime finish; double demand; int taskId; QVector<Span> productiveIntervals{}; };
+struct Allocation { QDateTime start; QDateTime finish; double demand; int taskId; QVector<Span> productiveIntervals{}; bool open=false; };
+inline QDateTime openHoldEnd(){return QDateTime(QDate(9999,12,31),QTime(23,59,59,999));}
 using Allocations = QMap<int, QVector<Allocation>>;
 QVector<Span> occupancyIntervals(const Resource &resource,Span span,const QVector<Span> &work,QDateTime retainedFrom={});
 struct ResourceSlot {

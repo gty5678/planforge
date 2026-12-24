@@ -75,12 +75,66 @@ struct Reader {
     double number(QString key,double fallback=0){return has(key)?decimal(get(key)):fallback;}
     int duration(bool natural){
         auto s=get("duration","480min");
+        // Exact decimal scaling avoids binary rounding rejecting legal values
+        // such as 2.05h (123 minutes). Factors are small integers.
+        auto exact=[&](QString body,int factor)->int{
+            static const QRegularExpression form(R"(^[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$)");
+            if(!form.match(body).hasMatch())fail("无效数值 "+body);
+            qsizetype expPos=body.indexOf('e');
+            if(expPos<0)expPos=body.indexOf('E');
+            QString mantissa=expPos<0?body:body.left(expPos);
+            qint64 explicitExp=0;
+            if(expPos>=0){
+                auto tail=body.mid(expPos+1);
+                bool negative=tail.startsWith('-');
+                if(tail.startsWith('+') || tail.startsWith('-'))tail.remove(0,1);
+                if(tail.size()>6)fail("工期指数超出范围");
+                explicitExp=tail.toLongLong();
+                if(negative)explicitExp=-explicitExp;
+                if(explicitExp>100000 || explicitExp<-100000)fail("工期指数超出范围");
+            }
+            auto dot=mantissa.indexOf('.');
+            auto integer=dot<0?mantissa:mantissa.left(dot);
+            auto fraction=dot<0?QString():mantissa.mid(dot+1);
+            QString digits=integer+fraction;
+            qsizetype firstNonZero=0;
+            while(firstNonZero<digits.size() && digits.at(firstNonZero)=='0')++firstNonZero;
+            if(firstNonZero==digits.size())return 0;
+            digits=digits.mid(firstNonZero);
+            qint64 scale=qint64(fraction.size())-explicitExp;
+            // Strip trailing zeros that are part of the decimal expansion.
+            while(scale>0 && digits.endsWith('0')){digits.chop(1);--scale;}
+            QByteArray reversed;
+            reversed.reserve(digits.size()+8);
+            int carry=0;
+            for(qsizetype i=digits.size();i-->0;){
+                int value=(digits.at(i).unicode()-'0')*factor+carry;
+                reversed.append(char('0'+value%10));
+                carry=value/10;
+            }
+            while(carry){reversed.append(char('0'+carry%10));carry/=10;}
+            std::reverse(reversed.begin(),reversed.end());
+            auto product=QString::fromLatin1(reversed);
+            if(scale>0){
+                if(scale>=product.size())fail("须为范围内的整分钟");
+                for(qsizetype i=product.size()-scale;i<product.size();++i)
+                    if(product.at(i)!='0')fail("须为范围内的整分钟");
+                product.chop(scale);
+            }else if(scale<0){
+                qint64 zeros=-scale;
+                if(zeros>10 || qsizetype(product.size())+zeros>10)fail("须为范围内的整分钟");
+                product+=QString(qsizetype(zeros),'0');
+            }
+            while(product.size()>1 && product.startsWith('0'))product.remove(0,1);
+            if(product.size()>10)fail("须为范围内的整分钟");
+            bool ok=false;qint64 n=product.toLongLong(&ok);
+            if(!ok || n>INT_MAX)fail("须为范围内的整分钟");
+            return int(n);
+        };
         for(auto [unit,factor]:std::initializer_list<std::pair<QString,int>>{{"min",1},{"wd",480},{"h",60},{"d",1440}}){
             if(!s.endsWith(unit))continue;
             if(unit=="d" && !natural)fail("d 仅用于自然时长");
-            double n=decimal(s.chopped(unit.size()))*factor;
-            if(n>INT_MAX || n!=std::floor(n))fail("须为范围内的整分钟");
-            return int(n);
+            return exact(s.chopped(unit.size()),factor);
         }
         fail("未知工期单位");
     }
@@ -125,7 +179,9 @@ void project(Reader &r,Input &input){
     if(r.has("crew_max_consecutive_days"))o.crewMaxConsecutiveDays=r.integer("crew_max_consecutive_days",0);
     auto hours=r.get("crew_max_daily_hours","8");
     if(hours!="none"){
-        auto h=r.decimal(hours);require(h>0 && h<=24,"每日工时范围 (0,24]");o.crewMaxDailyHours=h;
+        auto h=r.decimal(hours);require(h>0 && h<=24,"每日工时范围 (0,24]");
+        try{WorkCalendar::dailyLimitSeconds(h);}catch(const std::invalid_argument &){r.fail("每日工时低于可表示精度");}
+        o.crewMaxDailyHours=h;
     }
     if(!r.choice("pool",{"explicit","inferred"},0))m.availableResources.emplace();
 }

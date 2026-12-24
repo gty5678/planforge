@@ -2380,6 +2380,120 @@ T2 status=completed start=2026-10-01T08:00 finish=2026-10-01T09:00
         i.options.cancelRequested=&cancel;
         QCOMPARE(exitCode(SchedulingEngine::calculate(i.model,i.options).status),14);
     }
+
+    void exactDecimalDurations(){
+        auto duration=[&](QByteArray spec,bool natural=false){
+            QByteArray raw=header+"[TASKS]\nT1 name=\"工期\" duration="+spec+(natural?" calendar=elapsed":"")+" crew_required=false\n";
+            auto parsed=parse(raw);
+            if(!parsed.input)return -1;
+            return parsed.input->model.tasks.first().durationMinutes;
+        };
+        QCOMPARE(duration("2.05h"),123);
+        QCOMPARE(duration("4.10h"),246);
+        QCOMPARE(duration("4.15h"),249);
+        QCOMPARE(duration("8.05h"),483);
+        QCOMPARE(duration("2.05e0h"),123);
+        QCOMPARE(duration("2.05E+0h"),123);
+        QCOMPARE(duration("123min"),123);
+        QCOMPARE(duration("2147483647min"),2147483647);
+        QCOMPARE(duration("1d",true),1440);
+        for(auto spec:{"0.01h","2147483648min","1d","0min","1x","1e999999h","1e-999999h",
+                       "0.000000000000000000000000001h","99999999999999999999999999min","-1min"}){
+            QCOMPARE(duration(spec),-1);
+        }
+        // Canonical output keeps the business duration after round-tripping.
+        for(auto spec:{"2.05h","4.10h","8.05h"}){
+            auto parsed=parse(header+"[TASKS]\nT1 name=\"工期\" duration="+QByteArray(spec)+" crew_required=false\n");
+            QVERIFY(parsed.input);
+            auto again=parse(encode(*parsed.input));
+            QVERIFY(again.input);
+            QCOMPARE(again.input->model.tasks.first().durationMinutes,parsed.input->model.tasks.first().durationMinutes);
+        }
+        // Construction method durations share the exact parser.
+        QByteArray raw=header+"[TASKS]\nT1 name=\"浇筑\" crew_required=false independent_crew=false duration=8h\n"
+            "[EXECUTION_MODES]\nXM1 task=T1 name=\"泵送\" duration=2.05h\nXM2 task=T1 name=\"塔吊\" duration=4.10h\n";
+        auto modes=parse(raw);
+        QVERIFY2(modes.input,!modes.diagnostics.isEmpty()?qPrintable(modes.diagnostics.first().message):"");
+        const auto &methods=modes.input->model.tasks.first().methods;
+        QCOMPARE(methods.value(1).duration.value(),123);
+        QCOMPARE(methods.value(2).duration.value(),246);
+        auto again=parse(encode(*modes.input));
+        QVERIFY(again.input);
+        QCOMPARE(again.input->model.tasks.first().methods.value(1).duration.value(),123);
+        QCOMPARE(again.input->model.tasks.first().methods.value(2).duration.value(),246);
+        auto bad=parse(raw.replace("4.10h","0.01h"));
+        QVERIFY(!bad.input);
+    }
+    void inventoryOverflowRejectedAtParse(){
+        QByteArray raw=header+
+            "[TASKS]\nT1 name=\"甲\" duration=1h crew_required=false\nT2 name=\"乙\" duration=1h crew_required=false\n"
+            "[MATERIALS]\nM1 name=\"砂\" unit=t opening=0 opening_at=2026-10-01T08:00\n"
+            "[MATERIAL_DEMANDS]\nT1 M1 quantity=1e308 unit=t\nT2 M1 quantity=1e308 unit=t\n";
+        auto p=parse(raw);
+        QVERIFY(!p.input);
+        QVERIFY(!p.diagnostics.isEmpty());
+        QVERIFY(p.diagnostics.first().message.contains("累计"));
+        QByteArray deliveries=header+
+            "[TASKS]\nT1 name=\"甲\" duration=1h crew_required=false\n"
+            "[MATERIALS]\nM1 name=\"砂\" unit=t opening=0 opening_at=2026-10-01T08:00\n"
+            "[DELIVERIES]\nM1 quantity=1e308 unit=t status=received time=2026-10-01T08:00\n"
+            "M1 quantity=1e308 unit=t status=received time=2026-10-01T08:00\n";
+        auto d=parse(deliveries);
+        QVERIFY(!d.input);
+        QVERIFY(d.diagnostics.first().message.contains("累计"));
+        // Individually large but safely aggregating quantities still parse.
+        auto ok=parse(QByteArray(raw).replace("quantity=1e308","quantity=1e299"));
+        QVERIFY(ok.input);
+    }
+    void saveRacePreservesExternalVersion(){
+        QTemporaryDir dir;
+        const QString path=dir.filePath("race.pfl");
+        QByteArray original=header+"[TASKS]\nT1 name=\"甲\" duration=1h crew_required=false\n";
+        QVERIFY(ProjectDocument::writeNewFile(path,original).empty());
+        ProjectDocument first, second;
+        QVERIFY(first.open(path).empty());
+        QVERIFY(second.open(path).empty());
+        QVERIFY(first.addTask(2,"甲改").empty());
+        QVERIFY(second.addTask(3,"乙改").empty());
+        QVERIFY(second.save().empty());
+        const auto secondBytes=second.bytes();
+        const auto firstLocal=first.bytes();
+        auto conflict=first.save();
+        QVERIFY(!conflict.empty());
+        QVERIFY(conflict.first().message.contains("外部修改"));
+        QCOMPARE(QFileInfo(path).size(),qint64(secondBytes.size()));
+        QCOMPARE(first.bytes(),firstLocal);
+        QVERIFY(first.dirty());
+#ifndef Q_OS_WIN
+        // Simulate a non-cooperating editor writing in place after the final disk check.
+        ProjectDocument racing;
+        QVERIFY(racing.open(path).empty());
+        QVERIFY(racing.addTask(4,"本地修改").empty());
+        const auto local=racing.bytes();
+        const QByteArray external=header+"[TASKS]\nT1 name=\"外部版本\" duration=1h crew_required=false\n";
+        bool ran=false,written=false;
+        ProjectDocument::saveRaceHook=[&]{
+            ran=true;
+            QFile file(path);
+            if(file.open(QIODevice::WriteOnly|QIODevice::Truncate) && file.write(external)==external.size() && file.flush())
+                written=true;
+            file.close();
+        };
+        auto errors=racing.save();
+        ProjectDocument::saveRaceHook={};
+        QVERIFY(ran && written);
+        QVERIFY(!errors.empty());
+        QVERIFY(errors.first().message.contains("外部修改"));
+        QFile disk(path);QVERIFY(disk.open(QIODevice::ReadOnly));
+        QCOMPARE(disk.readAll(),external);
+        disk.close();
+        QCOMPARE(racing.bytes(),local);
+        QVERIFY(racing.dirty());
+        const QString other=dir.filePath("local-copy.pfl");
+        QVERIFY(racing.saveAs(other).empty());
+        QFile saved(other);QVERIFY(saved.open(QIODevice::ReadOnly));QCOMPARE(saved.readAll(),local);
+#endif
+    }
 };
 QTEST_GUILESS_MAIN(TextTests)
 #include "text_tests.moc"

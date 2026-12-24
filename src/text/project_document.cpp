@@ -1356,7 +1356,31 @@ QVector<Diagnostic> ProjectDocument::save(){
         if(!file.open(QIODevice::WriteOnly) || file.write(bytes_)!=bytes_.size())
             return fileError(path_,"写入临时文件失败："+file.errorString());
         if(changedOnDisk())return fileError(path_,"写入期间磁盘文件已更改");
-        if(file.commit())break;
+#ifndef Q_OS_WIN
+        // Keep the old inode readable across the replace so an in-place external
+        // write during the final window can be detected and restored.
+        QFile guard(path_);
+        const bool guarded=guard.open(QIODevice::ReadOnly);
+#endif
+        if(saveRaceHook)saveRaceHook();
+        if(file.commit()){
+#ifndef Q_OS_WIN
+            if(guarded){
+                const auto external=guard.readAll();
+                guard.close();
+                if(guard.error()==QFileDevice::NoError && external!=saved_){
+                    QSaveFile restore(path_);
+                    restore.setDirectWriteFallback(false);
+                    const bool restored=restore.open(QIODevice::WriteOnly) &&
+                        restore.write(external)==external.size() && restore.commit();
+                    if(!restored)
+                        return fileError(path_,"保存期间检测到外部修改，且无法恢复外部版本；本地修改仍在窗口中");
+                    return fileError(path_,"保存期间检测到外部修改，已保留磁盘外部版本，本地修改可另存");
+                }
+            }
+#endif
+            break;
+        }
         if((file.error()!=QFileDevice::RenameError && file.error()!=QFileDevice::PermissionsError) ||
            !retryAccess(attempt))return fileError(path_,"原子替换失败："+file.errorString());
     }

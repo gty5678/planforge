@@ -6,29 +6,52 @@
 namespace pf {
 QDate WorkCalendar::nextWorkingDay(QDate date,bool include) const {
     if(!date.isValid())throw std::invalid_argument("工作日期无效");
-    if(!include)date=date.addDays(1);
-    while(!isWorkingDay(date))date=date.addDays(1);
+    if(!include){
+        date=date.addDays(1);
+        if(!date.isValid())throw std::runtime_error("工作日历超出可表示日期范围");
+    }
+    while(!isWorkingDay(date)){
+        poll(date);
+        date=date.addDays(1);
+        if(!date.isValid())throw std::runtime_error("工作日历超出可表示日期范围");
+    }
     return date;
 }
 QDate WorkCalendar::previousWorkingDay(QDate date,bool include) const {
     if(!date.isValid())throw std::invalid_argument("工作日期无效");
-    if(!include)date=date.addDays(-1);
-    while(!isWorkingDay(date))date=date.addDays(-1);
+    if(!include){
+        date=date.addDays(-1);
+        if(!date.isValid())throw std::runtime_error("工作日历超出可表示日期范围");
+    }
+    while(!isWorkingDay(date)){
+        poll(date);
+        date=date.addDays(-1);
+        if(!date.isValid())throw std::runtime_error("工作日历超出可表示日期范围");
+    }
     return date;
 }
 QPair<QDate,QDate> WorkCalendar::finishFromStart(QDate start,int durationDays) const {
+    if(durationDays<=0)throw std::invalid_argument("持续工作日须为正");
     auto actual=nextWorkingDay(start),finish=actual;
-    for(int i=1;i<durationDays;++i)finish=nextWorkingDay(finish,false);
+    for(int i=1;i<durationDays;++i){poll(finish);finish=nextWorkingDay(finish,false);}
     return {actual,finish};
 }
 QDate WorkCalendar::startForFinish(QDate finish,int durationDays) const {
+    if(durationDays<=0)throw std::invalid_argument("持续工作日须为正");
     auto start=previousWorkingDay(finish);
-    for(int i=1;i<durationDays;++i)start=previousWorkingDay(start,false);
+    for(int i=1;i<durationDays;++i){poll(start);start=previousWorkingDay(start,false);}
     return start;
 }
 int WorkCalendar::workingDaysBetween(QDate start,QDate finish) const {
     if(!start.isValid() || !finish.isValid())throw std::invalid_argument("工作日期范围无效");
-    int count=0;for(auto day=start;day<=finish;day=day.addDays(1))count+=int(isWorkingDay(day));return count;
+    int count=0;
+    for(auto day=start;day.isValid() && day<=finish;){
+        poll(day);
+        count+=int(isWorkingDay(day));
+        if(day==finish)break;
+        day=day.addDays(1);
+    }
+    return count;
 }
 int WorkCalendar::naturalDaysBetween(QDate start,QDate finish) {
     if(!start.isValid() || !finish.isValid())throw std::invalid_argument("自然日期范围无效");
@@ -37,16 +60,29 @@ int WorkCalendar::naturalDaysBetween(QDate start,QDate finish) {
 double WorkCalendar::workHoursBetween(QDateTime start,QDateTime finish) const {
     qint64 milliseconds=0;for(const auto &span:intervals(start,finish))milliseconds+=span.start.msecsTo(span.finish);return milliseconds/3600000.0;
 }
+qint64 WorkCalendar::dailyLimitSeconds(double maximumHours) {
+    if (!std::isfinite(maximumHours) || maximumHours<=0 || maximumHours>24)
+        throw std::invalid_argument("每日最大工时无效");
+    long double seconds=static_cast<long double>(maximumHours)*3600.0L;
+    long double nearest=std::round(seconds);
+    // Decimal inputs such as 4.5 are binary approximations; only snap values
+    // within floating-point noise, never across a real fractional second.
+    if (std::fabs(seconds-nearest)<=1e-9L) seconds=nearest;
+    auto whole=static_cast<qint64>(std::floor(seconds));
+    if (whole<1) throw std::invalid_argument("每日最大工时低于 1 秒的可表示精度");
+    return whole;
+}
 WorkCalendar WorkCalendar::limitedDailyHours(double maximumHours) const {
     validate();
-    if (!std::isfinite(maximumHours)) throw std::invalid_argument("每日最大工时无效");
+    auto remaining=dailyLimitSeconds(maximumHours);
     WorkCalendar result=*this; result.sessions.clear();
-    qint64 remaining=std::max(qint64(1),qRound64(std::max(0.01,maximumHours)*3600));
     for (const auto &[start,finish]:sessions) {
         if (remaining<=0) break;
-        auto used=std::min(remaining,qint64(start.secsTo(finish)));
+        auto used=std::min(remaining,qint64(start.msecsTo(finish)/1000));
+        if(used<=0)continue;
         result.sessions.append({start,start.addSecs(int(used))}); remaining-=used;
     }
+    if(result.sessions.isEmpty())throw std::invalid_argument("每日工作时段不足以形成有效工时");
     return result;
 }
 void WorkCalendar::validate() const {
@@ -80,7 +116,9 @@ QDateTime WorkCalendar::nextWorkTime(QDateTime value) const {
                 if (value < end) return value;
             }
         }
-        value = civil(value.date().addDays(1), QTime(0,0));
+        const auto next=value.date().addDays(1);
+        if(!next.isValid()) throw std::runtime_error("工作日历超出搜索范围");
+        value = civil(next, QTime(0,0));
     }
     throw std::runtime_error("工作日历超出搜索范围");
 }
@@ -129,22 +167,29 @@ QDateTime WorkCalendar::subtractMilliseconds(QDateTime current, qint64 milliseco
                 }
             }
         }
-        if (remaining > 0 && (!usedSession || current.time() <= sessions.first().first))
-            current = civil(current.date().addDays(-1), sessions.last().second);
+        if (remaining > 0 && (!usedSession || current.time() <= sessions.first().first)){
+            const auto previous=current.date().addDays(-1);
+            if(!previous.isValid()) throw std::runtime_error("工作日历超出可表示日期范围");
+            current = civil(previous, sessions.last().second);
+        }
     }
     return current;
 }
 QVector<Span> WorkCalendar::intervals(QDateTime start, QDateTime finish) const {
     validate();
+    if(!start.isValid() || !finish.isValid() || finish<start)throw std::invalid_argument("无效时间范围");
     QVector<Span> result;
-    for (auto date = start.date(); date <= finish.date(); date = date.addDays(1)) {
-        poll();
-        if (!isWorkingDay(date)) continue;
-        for (const auto &[a,b] : sessions) {
-            auto left = std::max(start, civil(date,a));
-            auto right = std::min(finish, civil(date,b));
-            if (left < right) result.append({left,right});
+    for (auto date = start.date(); date.isValid() && date <= finish.date(); ) {
+        poll(date);
+        if (isWorkingDay(date)) {
+            for (const auto &[a,b] : sessions) {
+                auto left = std::max(start, civil(date,a));
+                auto right = std::min(finish, civil(date,b));
+                if (left < right) result.append({left,right});
+            }
         }
+        if(date==finish.date())break;
+        date=date.addDays(1);
     }
     return result;
 }

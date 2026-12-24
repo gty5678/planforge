@@ -116,7 +116,8 @@ void analyze(const Compiled &g,const ScheduleOptions &options,ScheduleResult &r)
         };
         if(task.earliestStart.isValid())bound("EARLIEST_START",task.earliestStart);
         else if(!g.incoming.contains(id) && task.eventStatus!=EventStatus::Planned)
-            bound("PROJECT_START",calendar.nextWorkTime(g.model.projectStart));
+            bound("PROJECT_START",usesWorkCalendar(task,calendar) && task.type!=ActivityType::Milestone?
+                  calendar.nextWorkTime(g.model.projectStart):g.model.projectStart);
         if(options.statusDate.isValid())bound("DATA_DATE",civil(options.statusDate,calendar.sessions.first().first));
         bound("RESUME",task.execution.resumeAt);
         if(task.eventStatus==EventStatus::Planned)bound("PLANNED_EVENT",task.eventTime);

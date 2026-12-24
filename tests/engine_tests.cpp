@@ -7,7 +7,9 @@
 #include "planforge/paths.h"
 #include "planforge/templates.h"
 #include "planforge/result_codec.h"
+#include "planforge/site_conditions.h"
 #include <QtTest>
+#include <limits>
 
 using namespace pf;
 class EngineTests:public QObject {
@@ -1227,6 +1229,139 @@ private slots:
         QVERIFY(!grouped.objectives.locationProxy);
         QVERIFY(engine::better(grouped,serial,o.optimizationGoal));
         QVERIFY(m.dependencies.isEmpty());
+    }
+
+    void inventoryOverflowDiagnostics(){
+        auto a=task(1),b=task(2);
+        ScheduleModel model{{a,b},{},start};
+        Material material;material.id=1;material.name="砂";material.unit="t";material.openingAt=start;material.openingStock=0;
+        model.site.materials={material};
+        auto demand=[&](int taskId,double quantity){
+            StockEntry e;e.materialId=1;e.kind=StockKind::Demand;e.quantity=quantity;e.unit="t";e.taskId=taskId;return e;
+        };
+        model.site.stock={demand(1,1e308),demand(2,1e308)};
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,SchedulingEngine::normalize(model,{}));
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,validateStock(model,{}));
+        // Two receipts or a negative opening combined with large deliveries are rejected too.
+        model.site.stock={demand(1,10),demand(2,10)};
+        StockEntry received;received.materialId=1;received.kind=StockKind::Received;received.quantity=1e308;received.unit="t";received.time=start;
+        model.site.stock.append(received);model.site.stock.append(received);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,validateStock(model,{}));
+        model.site.stock={demand(1,1),demand(2,1)};
+        model.site.materials[0].openingStock=-1e308;
+        model.site.stock.append(received);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,validateStock(model,{}));
+        // Large but safely representable quantities remain valid.
+        model.site.materials[0].openingStock=1e300;
+        model.site.stock={demand(1,1e299),demand(2,1e299)};
+        auto large=SchedulingEngine::calculate(model);
+        QVERIFY(large.isComplete());
+        QVERIFY(large.reservations[1][1]>0);
+        // Runtime accumulated overflow in a result must not be published.
+        model.site.materials[0].openingStock=10;
+        model.site.stock={demand(1,1),demand(2,1)};
+        auto result=SchedulingEngine::calculate(model);
+        QVERIFY(result.isComplete());
+        result.reservations[1][1]=1e308;
+        result.reservations[2][1]=1e308;
+        SchedulingEngine::validate(model,{},result);
+        QCOMPARE(result.status,ScheduleStatus::Invalid);
+        QVERIFY(!result.publishable());
+        QVERIFY(std::any_of(result.hardIssues[0].cbegin(),result.hardIssues[0].cend(),
+            [](const ScheduleConflict &c){return c.code=="NUMERIC_OVERFLOW" && c.materialId==1;}));
+        auto nonfinite=SchedulingEngine::calculate(model);
+        nonfinite.reservations[1][1]=std::numeric_limits<double>::quiet_NaN();
+        SchedulingEngine::validate(model,{},nonfinite);
+        QCOMPARE(nonfinite.status,ScheduleStatus::Invalid);
+        QVERIFY(!nonfinite.publishable());
+        QVERIFY(std::any_of(nonfinite.hardIssues[1].cbegin(),nonfinite.hardIssues[1].cend(),
+            [](const ScheduleConflict &c){return c.code=="NUMERIC_OVERFLOW";}));
+    }
+    void openHoldHonorsTemporaryDailyCapacity(){
+        Resource equipment;equipment.id=7;equipment.name="汽车吊";equipment.type=ResourceType::Equipment;equipment.capacity=1;
+        equipment.dailyCapacity[start.date()]=2;
+        auto held=equipment;held.occupancy=OccupancyMode::UntilReleaseEvent;held.releaseEventId=3;
+        Activity a=task(1,60);a.resources={held};
+        Activity b=task(2,360);b.resources={equipment};
+        Activity release=task(3,0);release.type=ActivityType::Milestone;
+        ScheduleModel m{{a,b,release},{{1,2},{2,3}},start,{},QVector<Resource>{equipment}};
+        auto result=SchedulingEngine::calculate(m);
+        QVERIFY2(result.isComplete(),qPrintable(result.reasons.value(2)));
+        QCOMPARE(result.dates[1].start,start);
+        QCOMPARE(result.dates[2].start,start.addSecs(3600));
+        QCOMPARE(result.dates[2].finish,civil(start.date(),QTime(16,0)));
+        QCOMPARE(result.dates[3].finish,result.dates[2].finish);
+        QCOMPARE(result.occupancy[1][7].size(),1);
+        QCOMPARE(result.occupancy[1][7].first().finish,result.dates[3].finish);
+        SchedulingEngine::validate(m,{},result);
+        QVERIFY2(result.violations.isEmpty(),qPrintable(result.violations.value(0).join(";")));
+        // Without the temporary capacity increase the unresolved hold stays conservative.
+        Resource plain=equipment;plain.dailyCapacity.clear();
+        auto heldPlain=plain;heldPlain.occupancy=OccupancyMode::UntilReleaseEvent;heldPlain.releaseEventId=3;
+        Activity tightA=task(1,60);tightA.resources={heldPlain};
+        Activity tightB=task(2,360);tightB.resources={plain};
+        ScheduleModel tight{{tightA,tightB,release},{{1,2},{2,3}},start,{},QVector<Resource>{plain}};
+        auto partial=SchedulingEngine::calculate(tight);
+        QCOMPARE(partial.status,ScheduleStatus::Partial);
+        QVERIFY(partial.pendingTaskIds.contains(2));
+        QVERIFY(partial.pendingTaskIds.contains(1));
+        QVERIFY(partial.reasons.value(1).contains("释放事件未解析"));
+        QVERIFY(partial.dates.isEmpty());
+        // A bounded hold still blocks work across the day capacity drops back to 1.
+        WorkCalendar calendar;
+        Resource crane;crane.id=8;crane.type=ResourceType::Equipment;crane.capacity=1;crane.dailyCapacity[start.date()]=2;
+        Allocations allocations;
+        allocations[8].append({start,civil(start.date().addDays(1),QTime(10,0)),1,90});
+        Activity next=task(4,600);next.resources={crane};
+        auto slot=earliestResourceSlot(calendar,next,start,{crane},allocations,{});
+        QCOMPARE(slot.dates.start,civil(start.date().addDays(1),QTime(10,0)));
+        QCOMPARE(slot.dates.finish,civil(start.date().addDays(2),QTime(12,0)));
+        // An open hold can use a capacity-2 day, but not a following normal day.
+        Allocations open;open[8].append({start,openHoldEnd(),1,91,{},true});
+        Activity oneDay=task(5,480);oneDay.resources={crane};
+        auto fits=earliestResourceSlot(calendar,oneDay,start,{crane},open,{});
+        QVERIFY(!fits.unavailable);
+        QCOMPARE(fits.dates.start,start);
+        QCOMPARE(fits.dates.finish,civil(start.date(),QTime(17,0)));
+        Activity twoDays=task(6,960);twoDays.resources={crane};
+        auto blocked=earliestResourceSlot(calendar,twoDays,start,{crane},open,{});
+        QVERIFY(!blocked.capacityExceeded.isEmpty());
+    }
+    void sameInstantSpaceFactConflicts(){
+        Resource face;face.id=2;face.name="作业面";face.type=ResourceType::Workface;
+        Activity a=task(1,60);
+        ScheduleModel m{{a},{},start,{},QVector<Resource>{face}};
+        SpaceRule closedTrue{2,SpaceFlag::Closed,true,0,start};
+        SpaceRule closedFalse{2,SpaceFlag::Closed,false,0,start};
+        m.site.spaceChanges={closedTrue,closedFalse};
+        auto result=SchedulingEngine::calculate(m);
+        QVERIFY(result.isComplete());
+        QVERIFY(std::any_of(result.factIssues[0].cbegin(),result.factIssues[0].cend(),[](const ScheduleConflict &c){
+            return c.code=="SPACE_FACT_CONFLICT" && c.spaceId==2 && c.flag==SpaceFlag::Closed && c.source=="fact";
+        }));
+        QVERIFY(std::any_of(result.historicalConflicts[0].cbegin(),result.historicalConflicts[0].cend(),
+            [](const QString &s){return s.contains("同刻矛盾事实");}));
+        // Duplicate identical facts are not a conflict.
+        m.site.spaceChanges={closedTrue,closedTrue};
+        auto same=SchedulingEngine::calculate(m);
+        QVERIFY(!std::any_of(same.factIssues[0].cbegin(),same.factIssues[0].cend(),
+            [](const ScheduleConflict &c){return c.code=="SPACE_FACT_CONFLICT";}));
+        QVERIFY(same.historicalConflicts.value(0).isEmpty());
+        // A task gated by that state is blocked at the conflict and can start after a later confirmation.
+        Activity gated=task(2,60);
+        gated.requirements={face.requirement()};
+        m.tasks={a,gated};
+        m.site.spaceChanges={closedTrue,closedFalse};
+        m.site.spaceRequirements={SpaceRule{2,SpaceFlag::Closed,false,2,{}}};
+        auto blocked=SchedulingEngine::calculate(m);
+        QCOMPARE(blocked.status,ScheduleStatus::Partial);
+        QVERIFY(blocked.pendingTaskIds.contains(2));
+        SpaceRule later{2,SpaceFlag::Closed,false,0,start.addSecs(3600)};
+        m.site.spaceChanges={closedTrue,closedFalse,later};
+        auto resolved=SchedulingEngine::calculate(m);
+        QVERIFY(resolved.isComplete());
+        QCOMPARE(resolved.dates[2].start,start.addSecs(3600));
+        QVERIFY(resolved.violations.isEmpty());
     }
 };
 QTEST_GUILESS_MAIN(EngineTests)
