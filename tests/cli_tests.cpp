@@ -672,6 +672,54 @@ EV42 name="gate" status=derived calendar=elapsed
         const auto error=call({"validate",tiny},4);
         QVERIFY(error["diagnostics"].toArray().first().toObject()["message"].toString().contains("可表示精度"));
     }
+    void zeroQuantityAndLagCli(){
+        const QString demand=save(path("tiny-stock.pfl"),QByteArray(
+            "[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-28T08:00\n[TASKS]\n"
+            "T1 name=\"需求\" duration=1h crew_required=false\n[MATERIALS]\n"
+            "M1 name=\"砂\" unit=t opening=0 opening_at=2026-12-28T08:00\n"
+            "[MATERIAL_DEMANDS]\nT1 M1 quantity=1e-10 unit=t\n"));
+        const auto partial=call({"solve",demand},10);
+        QCOMPARE(partial["status"].toString(),QString("partial"));
+        QCOMPARE(partial["pending_task_ids"].toArray(),QJsonArray{"T1"});
+        QVERIFY(partial["tasks"].toArray().first().toObject()["forecast"].isNull());
+        const QString zeroCapacity=save(path("tiny-capacity.pfl"),QByteArray(
+            "[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-29T08:00\n"
+            "[RESOURCES]\nE1 name=\"设备\" type=equipment capacity=0\n[TASKS]\n"
+            "T1 name=\"任务\" duration=1h crew_required=false\n[REQUIREMENTS]\nT1 E1 demand=1e-10\n"));
+        const auto impossible=call({"solve",zeroCapacity},11);
+        QCOMPARE(impossible["status"].toString(),QString("infeasible"));
+        QVERIFY(!impossible["publishable"].toBool());
+        QCOMPARE(impossible["pending_task_ids"].toArray(),QJsonArray{"T1"});
+        const QString daily=save(path("daily-capacity.pfl"),QByteArray(
+            "[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-28T08:00\n"
+            "[RESOURCES]\nE1 name=\"设备\" type=equipment capacity=0\n"
+            "[RESOURCE_CAPACITY]\nE1 2026-12-29 capacity=1\n[TASKS]\n"
+            "T1 name=\"任务\" duration=1h crew_required=false\n[REQUIREMENTS]\nT1 E1 demand=1e-10\n"));
+        const auto opened=call({"solve",daily});
+        QCOMPARE(opened["tasks"].toArray().first().toObject()["forecast"].toObject()["start"].toString(),
+                 QString("2026-12-29T08:00"));
+        const QString lag=save(path("zero-lag.pfl"),QByteArray(
+            "[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-28T08:00\n[TASKS]\n"
+            "T1 name=\"前置\" duration=4h crew_required=false\n"
+            "T2 name=\"自然等待\" type=wait duration=2h calendar=elapsed crew_required=false\n"
+            "T4 name=\"工作日任务\" duration=1h crew_required=false\n[EVENTS]\n"
+            "EV3 name=\"派生自然\" status=derived calendar=elapsed\n[DEPENDENCIES]\n"
+            "T1 -> EV3 lag_days=0 calendar=workday\nT1 -> T2 lag_days=0 calendar=workday\n"
+            "T1 -> T4 lag_days=0 calendar=workday\n"));
+        const auto solved=call({"solve",lag});
+        const auto task=[&](QString id){
+            for(const auto &entry:solved["tasks"].toArray())
+                if(entry.toObject()["id"].toString()==id)return entry.toObject();
+            return QJsonObject{};
+        };
+        QCOMPARE(task("T1")["forecast"].toObject()["finish"].toString(),QString("2026-12-28T12:00"));
+        QCOMPARE(task("T2")["forecast"].toObject()["start"].toString(),QString("2026-12-28T12:00"));
+        QCOMPARE(task("T2")["forecast"].toObject()["finish"].toString(),QString("2026-12-28T14:00"));
+        QCOMPARE(task("EV3")["forecast"].toObject()["start"].toString(),QString("2026-12-28T12:00"));
+        QCOMPARE(task("T4")["forecast"].toObject()["start"].toString(),QString("2026-12-28T13:00"));
+        QVERIFY(solved["violations"].toArray().isEmpty());
+    }
 };
+
 QTEST_GUILESS_MAIN(CliTests)
 #include "cli_tests.moc"

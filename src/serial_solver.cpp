@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <tuple>
 #include "engine_internal.h"
+#include "constraint_math.h"
 
 namespace pf::engine {
 Compiled::Compiled(const ScheduleModel &normalized):model(normalized),site(compiledSite(model)){
@@ -467,7 +468,7 @@ class SerialPass {
         else if (incoming[id].isEmpty()) constraints.append(baseline);
         for (const auto &d:incoming[id]) {
             auto event=result.dates[d.predecessor].finish;
-            event=d.calendar==LagCalendar::Workday?calendar.addMilliseconds(event,qRound64(d.lagDays*calendar.dailyMinutes()*60000)):event.addMSecs(qRound64(d.lagDays*86400000));
+            event=constraint::applyLag(d,event,calendar);
             constraints.append(usesWorkCalendar(task,calendar) && task.type!=ActivityType::Milestone?calendar.nextWorkTime(event):event);
         }
         auto selectedResources=taskResources(task);
@@ -493,7 +494,7 @@ class SerialPass {
             double maximumCapacity=resource.capacity;
             for(int overrideCapacity:resource.dailyCapacity)
                 maximumCapacity=std::max(maximumCapacity,double(overrideCapacity));
-            if(!owners.isEmpty() && open>maximumCapacity+1e-9){
+            if(!owners.isEmpty() && constraint::above(open,maximumCapacity)){
                 result.conflicts[id].append({"OPEN_HOLD",resource.id,owners,{}});
                 waitingRelease=true;
             }

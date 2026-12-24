@@ -88,4 +88,4 @@ python3 tools/run_engine_bench.py --compare build/before-timed.jsonl build/after
 
 仅 benchmark 在线程内启用 Profile。elapsed_ms 为 calculate 墙钟耗时，serialization_ms 包括编码、解码和持久化字段比对，solve_ok 与 roundtrip_ok 独立记录。search_ms 与 finalize_ms 分开，compile、order 等是各阶段累计值，validation 包含独立规范化，最终方式分析会重新编译，不能将所有列相加。peak_rss_bytes 为进程高水位，无法测量时为 -1。质量签名对所有持久化字段编码，排除运行耗时并将无序集合排序，包含精确阻塞证据。--paired 自动比较。固定预算下输入或质量失配、组内不稳定、保存回读失败会导致非零退出。限时模式另列完整、部分、未知的迁移次数。可用 --scenario reverse_chain mixed_modes 选择子集。
 
-静态优先级使用最小堆，Continuity 动态分组仍扫描就绪队列。容量查询扫描 A 条占用后，按时刻合并 K 条重叠区间的起止变化，首个超载段按原分配顺序返回全部阻塞者。通常耗时 O(A + K log K)。过滤空占用，正整数总和小于 2^53 时直接判断。分数接近 1e-9 判定边界时仅按原顺序复算活跃项，活跃集合很大且反复贴近边界时仍可能退化到二次。未改日历、库存索引和重试机制。见[实测与限制](benchmarks/README.md)。
+静态优先级使用最小堆，Continuity 动态分组仍扫描就绪队列。容量查询扫描 A 条占用后，按时刻合并 K 条重叠区间的起止变化，首个超载段按原分配顺序返回全部阻塞者。通常耗时 O(A + K log K)。过滤空占用，正整数总和小于 2^53 时直接判断。容差以参与比较的负载与容量规模为尺度（相对规模 1e-9），零容量不设绝对容差；接近阈值时仅按原顺序复算活跃项，活跃集合很大且反复贴近边界时仍可能退化到二次。未改日历、库存索引和重试机制。见[实测与限制](benchmarks/README.md)。

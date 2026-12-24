@@ -2494,6 +2494,69 @@ T2 status=completed start=2026-10-01T08:00 finish=2026-10-01T09:00
         QFile saved(other);QVERIFY(saved.open(QIODevice::ReadOnly));QCOMPARE(saved.readAll(),local);
 #endif
     }
+    void summarySplitRejectsMethodOverrides(){
+        QTemporaryDir dir;
+        const QByteArray base=
+            "[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"汇总\" duration=8h crew_required=false\n"
+            "T2 name=\"子一\" parent=T1 duration=8h crew_required=false\n"
+            "T3 name=\"子二\" parent=T1 duration=8h crew_required=false\n"
+            "[EXECUTION_MODES]\nXM1 task=T2 name=\"泵送\" duration=6h\nXM2 task=T2 name=\"塔吊\"\n";
+        QVector<QByteArray> variants{"", "[MODE_SELECTION]\nT2 policy=prefer method=XM2\n",
+                                     "[MODE_SELECTION]\nT2 policy=locked method=XM1\n",
+                                     "[PREVIOUS_PLAN]\nT2 method=XM1\n"};
+        for(int i=0;i<variants.size();++i){
+            ProjectDocument doc;
+            const auto path=dir.filePath(QString("summary-methods-%1.pfl").arg(i));
+            QVERIFY(ProjectDocument::writeNewFile(path,base+variants[i]).empty());
+            QVERIFY(doc.open(path).empty());
+            const auto info=doc.summaryInfo(1);
+            QVERIFY(info.leaves.contains(2) && info.leaves.contains(3));
+            QCOMPARE(info.minutes,960);
+            QVERIFY(!info.canDistribute);
+            const auto revision=doc.revision();const auto bytes=doc.bytes();
+            const int depth=doc.undoDepth();
+            auto summary=doc.snapshot()->model.tasks.first();
+            summary.durationMinutes=360;
+            const auto errors=doc.editTask(summary,{},false,true);
+            QVERIFY(!errors.isEmpty());
+            QVERIFY(errors.first().message.contains("施工方式"));
+            QCOMPARE(doc.revision(),revision);QCOMPARE(doc.bytes(),bytes);QCOMPARE(doc.undoDepth(),depth);
+            const auto tasks=doc.snapshot()->model.tasks;
+            QCOMPARE(tasks[0].durationMinutes,480);
+            QCOMPARE(tasks[1].durationMinutes,480);QCOMPARE(tasks[2].durationMinutes,480);
+            QCOMPARE(tasks[1].methods.value(1).duration.value(),360);
+            const auto result=solve(*doc.snapshot());
+            QVERIFY(result.isComplete());
+            const int method=result.methods.value(2);
+            QVERIFY(method==1 || method==2);
+            QCOMPARE(result.effectiveMethods.value(2).minutes,method==1?360:480);
+            if(i==2){QCOMPARE(method,1);QCOMPARE(result.effectiveMethods.value(2).minutes,360);}
+        }
+        // Ordinary fixed-duration summaries still split with remainder and undo.
+        {
+            ProjectDocument doc;
+            const auto path=dir.filePath("summary-plain.pfl");
+            const QByteArray plain=
+                "[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+                "T1 name=\"汇总\" duration=8h crew_required=false\n"
+                "T2 name=\"子一\" parent=T1 duration=8h crew_required=false\n"
+                "T3 name=\"子二\" parent=T1 duration=8h crew_required=false\n";
+            QVERIFY(ProjectDocument::writeNewFile(path,plain).empty());
+            QVERIFY(doc.open(path).empty());
+            QVERIFY(doc.summaryInfo(1).canDistribute);
+            auto summary=doc.snapshot()->model.tasks.first();
+            summary.durationMinutes=601;
+            const auto errors=doc.editTask(summary,{},false,true);
+            QVERIFY2(errors.isEmpty(),errors.isEmpty()?QByteArray():errors.first().message.toUtf8());
+            auto tasks=doc.snapshot()->model.tasks;
+            QCOMPARE(tasks[1].durationMinutes,301);QCOMPARE(tasks[2].durationMinutes,300);
+            QVERIFY(doc.undo());
+            QCOMPARE(doc.snapshot()->model.tasks[1].durationMinutes,480);
+            QVERIFY(doc.redo());
+            QCOMPARE(doc.snapshot()->model.tasks[1].durationMinutes,301);
+        }
+    }
 };
 QTEST_GUILESS_MAIN(TextTests)
 #include "text_tests.moc"

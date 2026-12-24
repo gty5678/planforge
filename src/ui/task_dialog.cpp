@@ -329,6 +329,7 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
         distribute_=new QCheckBox("将以下总工期均分给末级任务");
         distribute_->setObjectName("distributeDuration");
         distribute_->setEnabled(options.summary.canDistribute);
+        if(!options.summary.canDistribute)distribute_->setToolTip("末级任务含实绩、基线或施工方式，不能均分");
         quick->addRow(distribute_);
         connect(distribute_,&QCheckBox::toggled,this,[this]{updateProduction();});
     }

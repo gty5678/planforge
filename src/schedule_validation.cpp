@@ -3,6 +3,7 @@
 #include "planforge/resource_allocation.h"
 #include "planforge/site_conditions.h"
 #include <algorithm>
+#include "constraint_math.h"
 
 namespace pf {
 namespace {
@@ -28,10 +29,12 @@ void checkCapacities(Loads &planned,const Loads &actual,const QMap<int,Resource>
             auto day=it.key();
             changes[civil(day,QTime(0,0))]+=0;changes[civil(day.addDays(1),QTime(0,0))]+=0;
         }
-        double used=0,recorded=0;bool past=false,future=false;
+        double used=0,recorded=0,usedScale=0,recordedScale=0;bool past=false,future=false;
         for(auto [time,delta]:changes.asKeyValueRange()){
             checkpoint();
-            used+=delta;recorded+=facts.value(time);
+            const double factDelta=facts.value(time);
+            used+=delta;recorded+=factDelta;
+            usedScale+=std::fabs(delta);recordedScale+=std::fabs(factDelta);
             double limit=resource.dailyCapacity.contains(time.date())?resource.dailyCapacity[time.date()]:resource.capacity;
             auto message=time.toString(Qt::ISODate)+" 超出容量："+resource.name;
             auto record=[&](CauseMap &issues,double demand,QString source){
@@ -39,11 +42,12 @@ void checkCapacities(Loads &planned,const Loads &actual,const QMap<int,Resource>
                 c.required=demand;c.available=limit;c.source=source;
                 issues[0].append(c);
             };
-            if(!past && recorded>limit+1e-9){
+            if(!past && constraint::above(recorded,limit,recordedScale)){
                 record(result.factIssues,recorded,"fact");
                 result.historicalConflicts[0]<<message;past=true;
             }
-            if(future || used<=1e-9 || used+recorded<=limit+1e-9)continue;
+            if(future || !constraint::positive(used,usedScale) ||
+               !constraint::above(used+recorded,limit,usedScale+recordedScale))continue;
             future=true;
             record(result.hardIssues,used+recorded,"forecast");
             if(options.resourceLevelingMode==ResourceLevelingMode::AllowOverload &&
@@ -174,7 +178,7 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
                 for(const auto &r:effectiveActivity(task,method,equipment).resources){
                     double cap=r.capacity;
                     for(int n:r.dailyCapacity)cap=std::max(cap,double(n));
-                    if(r.demand>cap+1e-9)gap=true;
+                    if(constraint::above(r.demand,cap))gap=true;
                 }
                 proof|=gap;alternative|=!gap;
             }
@@ -182,7 +186,7 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
         }
         for(const auto &r:taskResources(tasks.value(id))){
             double cap=r.capacity;for(int n:r.dailyCapacity)cap=std::max(cap,double(n));
-            if(r.demand>cap+1e-9)proof=true;
+            if(constraint::above(r.demand,cap))proof=true;
         }
         if(!proof || !result.pendingTaskIds.contains(id))violation(id,"PROOF_MISSING","缺少不可行证据");
     }
@@ -193,8 +197,7 @@ void SchedulingEngine::validate(const ScheduleModel &input,const ScheduleOptions
         const auto &task=tasks[link.successor];
         const auto actual=task.eventStatus==EventStatus::Occurred?task.eventTime:task.execution.actualStart;
         auto required=result.dates.value(link.predecessor).finish;
-        if(required.isValid())required=link.calendar==LagCalendar::Workday?
-            calendar.addMilliseconds(required,qRound64(link.lagDays*calendar.dailyMinutes()*60000)):required.addMSecs(qRound64(link.lagDays*86400000));
+        if(required.isValid())required=constraint::applyLag(link,required,calendar);
         if(actual.isValid() && (!required.isValid() || actual<required || result.forecast.contains(link.predecessor)))
         {
             ScheduleConflict c{"HISTORICAL_FS",0,{link.predecessor},{actual,required}};

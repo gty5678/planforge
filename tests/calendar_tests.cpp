@@ -1,4 +1,5 @@
 #include <QtTest>
+#include "../src/constraint_math.h"
 #include <limits>
 #include <algorithm>
 #include <climits>
@@ -156,6 +157,24 @@ private slots:
         QCOMPARE(c.previousWorkingDay(QDate(2026,9,7)),QDate(2026,9,3));
         QVERIFY(seen>=4);
     }
+    void zeroWorkdayLagIsIdentity(){
+        WorkCalendar calendar;
+        Dependency relation{1,2,0,LagCalendar::Workday};
+        const auto noon=civil(QDate(2026,12,28),QTime(12,0));
+        QCOMPARE(constraint::applyLag(relation,noon,calendar),noon);
+        // A tiny lag that rounds to zero milliseconds is also the identity.
+        relation.lagDays=1e-12;
+        QCOMPARE(constraint::applyLag(relation,noon,calendar),noon);
+        // Positive whole-day lags still count working minutes and skip weekends.
+        relation.lagDays=1;
+        const auto friday=civil(QDate(2026,12,25),QTime(17,0));
+        QCOMPARE(constraint::applyLag(relation,friday,calendar),civil(QDate(2026,12,28),QTime(17,0)));
+        relation.calendar=LagCalendar::CalendarDay;
+        QCOMPARE(constraint::applyLag(relation,friday,calendar),civil(QDate(2026,12,26),QTime(17,0)));
+        relation.lagDays=0;
+        QCOMPARE(constraint::applyLag(relation,noon,calendar),noon);
+    }
 };
+
 QTEST_GUILESS_MAIN(CalendarTests)
 #include "calendar_tests.moc"

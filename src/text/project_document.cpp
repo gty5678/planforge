@@ -444,7 +444,8 @@ ProjectDocument::SummaryInfo ProjectDocument::summaryInfo(int id) const {
         info.leaves<<a.id;
         info.minutes+=a.durationMinutes;
         if(a.production.mode!=DurationMode::Fixed || a.execution.status!=ExecutionStatus::Unknown ||
-           a.previousDates || a.previousCrewId || a.previousProductiveIntervals)info.canDistribute=false;
+           a.previousDates || a.previousCrewId || a.previousProductiveIntervals ||
+           !a.methods.isEmpty() || a.previousMethod)info.canDistribute=false;
     }
     info.canDistribute &= !info.leaves.empty() && info.minutes<=INT_MAX;
     return info;
@@ -534,7 +535,7 @@ QVector<Diagnostic> ProjectDocument::editTask(const Activity &task,const QVector
     const QSet<int> leavesToEdit(summary.leaves.begin(),summary.leaves.end());
     QMap<int,int> durations;
     if(splitTotal){
-        if(!summary.canDistribute)return fileError(path_,"均分要求末级任务均为无实绩、无基线的固定工期活动");
+        if(!summary.canDistribute)return fileError(path_,"均分要求末级任务均为无实绩、无基线、无施工方式的固定工期活动");
         auto leaves=summary.leaves;
         if(task.durationMinutes<5*leaves.size())
             return fileError(path_,"每项下级执行任务的工期至少为五分钟");

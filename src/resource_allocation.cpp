@@ -5,6 +5,7 @@
 #include "planforge/resource_allocation.h"
 #include <algorithm>
 #include <stdexcept>
+#include "constraint_math.h"
 
 namespace pf {
 QVector<Span> occupancyIntervals(const Resource &resource,Span span,const QVector<Span> &work,QDateTime retainedFrom){
@@ -80,7 +81,7 @@ QVector<Allocation> capacityBlockers(const QVector<Allocation> &allocations,cons
     }
     if(engine::profile)engine::profile->overlaps+=overlaps.size();
     if(overlaps.isEmpty())return {};
-    if(overlaps.size()==1)return overlaps.first().demand+demand>capacity+1e-9?overlaps:QVector<Allocation>{};
+    if(overlaps.size()==1)return constraint::above(overlaps.first().demand+demand,capacity)?overlaps:QVector<Allocation>{};
     struct Endpoint {QDateTime time;qsizetype index;bool begin;};
     QVector<Endpoint> events;
     events.reserve(2*overlaps.size());
@@ -94,14 +95,13 @@ QVector<Allocation> capacityBlockers(const QVector<Allocation> &allocations,cons
         events.append({std::max(a.start,span.start),i,true});
         events.append({std::min(a.finish,span.finish),i,false});
     }
-    const double threshold=capacity+1e-9;
     // Demands are nonnegative. Summing all overlaps in allocation order
     // bounds every active subset, including its sequential rounding.
-    if(magnitude<=threshold)return {};
+    if(!constraint::above(magnitude,capacity))return {};
     std::sort(events.begin(),events.end(),[](const Endpoint &a,const Endpoint &b){return a.time<b.time;});
     std::set<qsizetype> active;
     double total=demand;
-    // Only near the rounding boundary can delta order change the old decision.
+    // Only near the rounding boundary can delta order change the decision.
     // Positive integer sums below 2^53 are exact in any endpoint order.
     const double error=integral && magnitude<0x1p53?0:8*std::numeric_limits<double>::epsilon()*magnitude*events.size();
     for(qsizetype i=0;i<events.size();){
@@ -113,16 +113,17 @@ QVector<Allocation> capacityBlockers(const QVector<Allocation> &allocations,cons
             const double amount=overlaps[e.index].demand;
             total+=e.begin?amount:-amount;
         }while(i<events.size() && events[i].time==time);
-        if(i==events.size() || total<=threshold-error)continue;
+        if(i==events.size() || !constraint::above(total,capacity-error))continue;
         // Return every blocker in allocation order, including simultaneous starts.
         QVector<Allocation> blockers;
-        double exact=demand;
+        double exact=demand,scale=demand;
         for(auto j:active){
             if(control && blockers.size()%128==0)control->poll();
             exact+=overlaps[j].demand;
+            scale+=overlaps[j].demand;
             blockers.append(overlaps[j]);
         }
-        if(exact>threshold)return blockers;
+        if(constraint::above(exact,capacity,scale))return blockers;
     }
     return {};
 }
@@ -154,7 +155,7 @@ std::optional<CapacityConflict> dailyCapacityConflict(const Resource &resource,
         }
 
         const auto finish=boundary.isValid()?std::min(span.finish,boundary):span.finish;
-        if(resource.demand>capacity+1e-9)return CapacityConflict{boundary,{},{start,finish},capacity};
+        if(constraint::above(resource.demand,capacity))return CapacityConflict{boundary,{},{start,finish},capacity};
         const auto blockers=capacityBlockers(allocations,{start,finish},resource.demand,capacity,&calendar);
         if (!blockers.isEmpty()) {
             auto retry=boundary;
@@ -195,10 +196,10 @@ ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &t
     ResourceSlot result;
     if (task.durationMinutes>0) for (const auto &r:resources) {
         if(task.execution.actualStart.isValid() && r.occupancy==OccupancyMode::StartPhase)continue;
-        if(r.demand<=r.capacity+1e-9)continue;
+        if(!constraint::above(r.demand,r.capacity))continue;
         double maximum=r.capacity;
         for(int overrideCapacity:r.dailyCapacity)maximum=std::max(maximum,double(overrideCapacity));
-        if(r.demand<=maximum+1e-9)continue;
+        if(!constraint::above(r.demand,maximum))continue;
         if (diagnostic(r,options)) result.overloaded.insert(r.name);
         else {
             result.capacityExceeded.insert(r.name);
