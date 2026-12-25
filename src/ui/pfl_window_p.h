@@ -34,6 +34,8 @@
 #include <QPointer>
 
 namespace pf::ui {
+QString projectExamplesDirectory(const QString &applicationDirectory,const QString &portableData);
+
 class TaskItem final:public QTreeWidgetItem {
 public:
     using QTreeWidgetItem::QTreeWidgetItem;

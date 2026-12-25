@@ -4,6 +4,7 @@
 #include "planforge/text/pfl.h"
 #include "planforge/text/project_document.h"
 #include <QtTest>
+#include <QSaveFile>
 #include <tuple>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -18,6 +19,14 @@ QByteArray sample(QString file){
     return f.readAll();
 }
 QByteArray header="[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-10-01T08:00\n";
+QByteArray readRaw(const QString &path){QFile file(path);return file.open(QIODevice::ReadOnly)?file.readAll():QByteArray();}
+bool atomicWrite(const QString &path,const QByteArray &data){
+    QSaveFile out(path);out.setDirectWriteFallback(false);
+    return out.open(QIODevice::WriteOnly) && out.write(data)==data.size() && out.commit();
+}
+struct SaveHookReset {
+    ~SaveHookReset(){ProjectDocument::saveRaceHook={};ProjectDocument::saveCommitHook={};ProjectDocument::saveRecoveryHook={};}
+};
 }
 // Compare input fields independently of the writer and of whether a particular
 // scheduling candidate happens to exercise each option.
@@ -2379,6 +2388,442 @@ T2 status=completed start=2026-10-01T08:00 finish=2026-10-01T09:00
         std::atomic_bool cancel=true;
         i.options.cancelRequested=&cancel;
         QCOMPARE(exitCode(SchedulingEngine::calculate(i.model,i.options).status),14);
+    }
+
+    void exactDecimalDurations(){
+        auto duration=[&](QByteArray spec,bool natural=false){
+            QByteArray raw=header+"[TASKS]\nT1 name=\"工期\" duration="+spec+(natural?" calendar=elapsed":"")+" crew_required=false\n";
+            auto parsed=parse(raw);
+            if(!parsed.input)return -1;
+            return parsed.input->model.tasks.first().durationMinutes;
+        };
+        QCOMPARE(duration("2.05h"),123);
+        QCOMPARE(duration("4.10h"),246);
+        QCOMPARE(duration("4.15h"),249);
+        QCOMPARE(duration("8.05h"),483);
+        QCOMPARE(duration("2.05e0h"),123);
+        QCOMPARE(duration("2.05E+0h"),123);
+        QCOMPARE(duration("123min"),123);
+        QCOMPARE(duration("2147483647min"),2147483647);
+        QCOMPARE(duration("1d",true),1440);
+        for(auto spec:{"0.01h","2147483648min","1d","0min","1x","1e999999h","1e-999999h",
+                       "0.000000000000000000000000001h","99999999999999999999999999min","-1min"}){
+            QCOMPARE(duration(spec),-1);
+        }
+        // Canonical output keeps the business duration after round-tripping.
+        for(auto spec:{"2.05h","4.10h","8.05h"}){
+            auto parsed=parse(header+"[TASKS]\nT1 name=\"工期\" duration="+QByteArray(spec)+" crew_required=false\n");
+            QVERIFY(parsed.input);
+            auto again=parse(encode(*parsed.input));
+            QVERIFY(again.input);
+            QCOMPARE(again.input->model.tasks.first().durationMinutes,parsed.input->model.tasks.first().durationMinutes);
+        }
+        // Construction method durations share the exact parser.
+        QByteArray raw=header+"[TASKS]\nT1 name=\"浇筑\" crew_required=false independent_crew=false duration=8h\n"
+            "[EXECUTION_MODES]\nXM1 task=T1 name=\"泵送\" duration=2.05h\nXM2 task=T1 name=\"塔吊\" duration=4.10h\n";
+        auto modes=parse(raw);
+        QVERIFY2(modes.input,!modes.diagnostics.isEmpty()?qPrintable(modes.diagnostics.first().message):"");
+        const auto &methods=modes.input->model.tasks.first().methods;
+        QCOMPARE(methods.value(1).duration.value(),123);
+        QCOMPARE(methods.value(2).duration.value(),246);
+        auto again=parse(encode(*modes.input));
+        QVERIFY(again.input);
+        QCOMPARE(again.input->model.tasks.first().methods.value(1).duration.value(),123);
+        QCOMPARE(again.input->model.tasks.first().methods.value(2).duration.value(),246);
+        auto bad=parse(raw.replace("4.10h","0.01h"));
+        QVERIFY(!bad.input);
+    }
+    void inventoryOverflowRejectedAtParse(){
+        QByteArray raw=header+
+            "[TASKS]\nT1 name=\"甲\" duration=1h crew_required=false\nT2 name=\"乙\" duration=1h crew_required=false\n"
+            "[MATERIALS]\nM1 name=\"砂\" unit=t opening=0 opening_at=2026-10-01T08:00\n"
+            "[MATERIAL_DEMANDS]\nT1 M1 quantity=1e308 unit=t\nT2 M1 quantity=1e308 unit=t\n";
+        auto p=parse(raw);
+        QVERIFY(!p.input);
+        QVERIFY(!p.diagnostics.isEmpty());
+        QVERIFY(p.diagnostics.first().message.contains("累计"));
+        QByteArray deliveries=header+
+            "[TASKS]\nT1 name=\"甲\" duration=1h crew_required=false\n"
+            "[MATERIALS]\nM1 name=\"砂\" unit=t opening=0 opening_at=2026-10-01T08:00\n"
+            "[DELIVERIES]\nM1 quantity=1e308 unit=t status=received time=2026-10-01T08:00\n"
+            "M1 quantity=1e308 unit=t status=received time=2026-10-01T08:00\n";
+        auto d=parse(deliveries);
+        QVERIFY(!d.input);
+        QVERIFY(d.diagnostics.first().message.contains("累计"));
+        // Individually large but safely aggregating quantities still parse.
+        auto ok=parse(QByteArray(raw).replace("quantity=1e308","quantity=1e299"));
+        QVERIFY(ok.input);
+    }
+    void saveRacePreservesExternalVersion(){
+        QTemporaryDir dir;
+        const QString path=dir.filePath("race.pfl");
+        QByteArray original=header+"[TASKS]\nT1 name=\"甲\" duration=1h crew_required=false\n";
+        QVERIFY(ProjectDocument::writeNewFile(path,original).empty());
+        ProjectDocument first, second;
+        QVERIFY(first.open(path).empty());
+        QVERIFY(second.open(path).empty());
+        QVERIFY(first.addTask(2,"甲改").empty());
+        QVERIFY(second.addTask(3,"乙改").empty());
+        QVERIFY(second.save().empty());
+        const auto secondBytes=second.bytes();
+        const auto firstLocal=first.bytes();
+        auto conflict=first.save();
+        QVERIFY(!conflict.empty());
+        QVERIFY(conflict.first().message.contains("外部修改"));
+        QCOMPARE(QFileInfo(path).size(),qint64(secondBytes.size()));
+        QCOMPARE(first.bytes(),firstLocal);
+        QVERIFY(first.dirty());
+#ifndef Q_OS_WIN
+        // Simulate a non-cooperating editor writing in place after the final disk check.
+        ProjectDocument racing;
+        QVERIFY(racing.open(path).empty());
+        QVERIFY(racing.addTask(4,"本地修改").empty());
+        const auto local=racing.bytes();
+        const QByteArray external=header+"[TASKS]\nT1 name=\"外部版本\" duration=1h crew_required=false\n";
+        bool ran=false,written=false;
+        ProjectDocument::saveRaceHook=[&]{
+            ran=true;
+            QFile file(path);
+            if(file.open(QIODevice::WriteOnly|QIODevice::Truncate) && file.write(external)==external.size() && file.flush())
+                written=true;
+            file.close();
+        };
+        auto errors=racing.save();
+        ProjectDocument::saveRaceHook={};
+        QVERIFY(ran && written);
+        QVERIFY(!errors.empty());
+        QVERIFY(errors.first().message.contains("外部修改"));
+        QFile disk(path);QVERIFY(disk.open(QIODevice::ReadOnly));
+        QCOMPARE(disk.readAll(),external);
+        disk.close();
+        QCOMPARE(racing.bytes(),local);
+        QVERIFY(racing.dirty());
+        const QString other=dir.filePath("local-copy.pfl");
+        QVERIFY(racing.saveAs(other).empty());
+        QFile saved(other);QVERIFY(saved.open(QIODevice::ReadOnly));QCOMPARE(saved.readAll(),local);
+#endif
+    }
+    void saveDetectsAtomicExternalReplace(){
+        SaveHookReset reset;
+        QTemporaryDir dir;
+        const QString path=dir.filePath("race.pfl");
+        const QByteArray original=header+"[TASKS]\nT1 name=\"甲\" duration=1h crew_required=false\n";
+        QVERIFY(ProjectDocument::writeNewFile(path,original).empty());
+        ProjectDocument doc;
+        QVERIFY(doc.open(path).empty());
+        QVERIFY(doc.addTask(2,"本地修改").empty());
+        const auto local=doc.bytes();
+        const QByteArray external=header+"[TASKS]\nT1 name=\"外部版本\" duration=2h crew_required=false\n";
+        bool ran=false,written=false;
+        ProjectDocument::saveRaceHook=[&]{
+            ran=true;
+            QFile file(path);
+            if(file.open(QIODevice::WriteOnly|QIODevice::Truncate) && file.write(external)==external.size() && file.flush())written=true;
+            file.close();
+        };
+        auto errors=doc.save();
+        QVERIFY(ran && written);
+        QVERIFY(!errors.empty());
+        QVERIFY(errors.first().message.contains("外部修改"));
+        QCOMPARE(readRaw(path),external);
+        QCOMPARE(doc.bytes(),local);
+        QVERIFY(doc.dirty());
+        QCOMPARE(doc.savedBytes(),original);
+        QVERIFY(QDir(dir.path()).entryList(QStringList{"race.pfl.external-*.pfl"},QDir::Files).isEmpty());
+        ProjectDocument::saveRaceHook={};
+        // Atomic replacement with a new file that happens to have the old bytes must still abort.
+        QTemporaryDir second;
+        const QString identical=second.filePath("ident.pfl");
+        QVERIFY(ProjectDocument::writeNewFile(identical,original).empty());
+        ProjectDocument same;
+        QVERIFY(same.open(identical).empty());
+        QVERIFY(same.addTask(3,"本地二").empty());
+        const auto sameLocal=same.bytes();
+        bool replaced=false;
+        ProjectDocument::saveRaceHook=[&]{
+            QFile file(identical);
+            if(!file.open(QIODevice::ReadOnly))return;
+            const auto bytes=file.readAll();file.close();
+            QVERIFY(QFile::remove(identical));
+            replaced=atomicWrite(identical,bytes);
+        };
+        errors=same.save();
+        QVERIFY(replaced);
+        QVERIFY(!errors.empty());
+        QVERIFY(errors.first().message.contains("外部"));
+        QCOMPARE(readRaw(identical),original);
+        QCOMPARE(same.bytes(),sameLocal);
+        QVERIFY(same.dirty());
+    }
+#ifndef Q_OS_WIN
+    void saveRaceInPlacePreservesCapturedVersion(){
+        SaveHookReset reset;
+        QTemporaryDir dir;
+        const QString path=dir.filePath("race.pfl");
+        const QByteArray original=header+"[TASKS]\nT1 name=\"甲\" duration=1h crew_required=false\n";
+        QVERIFY(ProjectDocument::writeNewFile(path,original).empty());
+        ProjectDocument doc;
+        QVERIFY(doc.open(path).empty());
+        QVERIFY(doc.addTask(2,"本地修改").empty());
+        const auto local=doc.bytes();
+        const QByteArray external=header+"[TASKS]\nT1 name=\"外部原位\" duration=2h crew_required=false\n";
+        bool wrote=false;
+        ProjectDocument::saveCommitHook=[&]{
+            QFile file(path);
+            if(file.open(QIODevice::WriteOnly|QIODevice::Truncate) && file.write(external)==external.size() && file.flush())wrote=true;
+            file.close();
+        };
+        auto errors=doc.save();
+        QVERIFY(wrote);
+        QVERIFY(!errors.empty());
+        QVERIFY(errors.first().message.contains("外部修改"));
+        QVERIFY(errors.first().message.contains("独立副本"));
+        QCOMPARE(readRaw(path),local);
+        QCOMPARE(doc.bytes(),local);
+        QVERIFY(doc.dirty());
+        QCOMPARE(doc.savedBytes(),original);
+        const auto entries=QDir(dir.path()).entryList(QStringList{"race.pfl.external-*.pfl"},QDir::Files);
+        QCOMPARE(entries.size(),1);
+        QCOMPARE(readRaw(dir.filePath(entries.first())),external);
+        QVERIFY(errors.first().message.contains(entries.first()));
+    }
+    void saveRecoveryDoesNotOverwriteThirdVersion(){
+        SaveHookReset reset;
+        QTemporaryDir dir;
+        const QString path=dir.filePath("race.pfl");
+        const QByteArray original=header+"[TASKS]\nT1 name=\"甲\" duration=1h crew_required=false\n";
+        QVERIFY(ProjectDocument::writeNewFile(path,original).empty());
+        ProjectDocument doc;
+        QVERIFY(doc.open(path).empty());
+        QVERIFY(doc.addTask(2,"本地修改").empty());
+        const auto local=doc.bytes();
+        const QByteArray captured=header+"[TASKS]\nT1 name=\"捕获版本\" duration=2h crew_required=false\n";
+        const QByteArray third=header+"[TASKS]\nT1 name=\"第三版本\" duration=3h crew_required=false\n";
+        bool wrote=false,replaced=false;
+        ProjectDocument::saveCommitHook=[&]{
+            QFile file(path);
+            if(file.open(QIODevice::WriteOnly|QIODevice::Truncate) && file.write(captured)==captured.size() && file.flush())wrote=true;
+            file.close();
+        };
+        ProjectDocument::saveRecoveryHook=[&]{
+            replaced=atomicWrite(path,third);
+        };
+        auto errors=doc.save();
+        QVERIFY(wrote && replaced);
+        QVERIFY(!errors.empty());
+        QVERIFY(errors.first().message.contains("外部修改"));
+        QCOMPARE(readRaw(path),third);
+        QCOMPARE(doc.bytes(),local);
+        QVERIFY(doc.dirty());
+        QCOMPARE(doc.savedBytes(),original);
+        const auto entries=QDir(dir.path()).entryList(QStringList{"race.pfl.external-*.pfl"},QDir::Files);
+        QCOMPARE(entries.size(),1);
+        QCOMPARE(readRaw(dir.filePath(entries.first())),captured);
+    }
+    void saveRecoveryFailureKeepsDirty(){
+        SaveHookReset reset;
+        QTemporaryDir dir;
+        // Leave room for QSaveFile's short temp suffix but force the longer
+        // recovery-copy name past the filesystem component limit.
+        const QString path=dir.filePath(QString(220,'x')+".pfl");
+        const QByteArray original=header+"[TASKS]\nT1 name=\"甲\" duration=1h crew_required=false\n";
+        QVERIFY(ProjectDocument::writeNewFile(path,original).empty());
+        ProjectDocument doc;
+        QVERIFY(doc.open(path).empty());
+        QVERIFY(doc.addTask(2,"本地修改").empty());
+        const auto local=doc.bytes();
+        const QByteArray external=header+"[TASKS]\nT1 name=\"外部原位\" duration=2h crew_required=false\n";
+        bool wrote=false,attempted=false;
+        ProjectDocument::saveCommitHook=[&]{
+            QFile file(path);
+            if(file.open(QIODevice::WriteOnly|QIODevice::Truncate) && file.write(external)==external.size() && file.flush())wrote=true;
+            file.close();
+        };
+        ProjectDocument::saveRecoveryHook=[&]{attempted=true;};
+        auto errors=doc.save();
+        QVERIFY(wrote && attempted);
+        QVERIFY(!errors.empty());
+        QVERIFY(errors.first().message.contains("外部修改"));
+        QVERIFY(errors.first().message.contains("恢复副本写入失败"));
+        QCOMPARE(readRaw(path),local);
+        QCOMPARE(doc.bytes(),local);
+        QVERIFY(doc.dirty());
+        QCOMPARE(doc.savedBytes(),original);
+        QVERIFY(QDir(dir.path()).entryList(QDir::Files).size()==1);
+    }
+#endif
+    void saveTargetDeletedOrRecreated(){
+        SaveHookReset reset;
+        auto prepare=[&](const QString &path,const QByteArray &original,ProjectDocument &doc,QByteArray &local){
+            const bool ok=ProjectDocument::writeNewFile(path,original).empty() && doc.open(path).empty() && doc.addTask(2,"本地修改").empty();
+            local=doc.bytes();
+            return ok;
+        };
+        const QByteArray original=header+"[TASKS]\nT1 name=\"甲\" duration=1h crew_required=false\n";
+        const QByteArray external=header+"[TASKS]\nT1 name=\"外部重建\" duration=2h crew_required=false\n";
+        {
+            QTemporaryDir dir;ProjectDocument doc;QByteArray local;
+            const QString path=dir.filePath("delete.pfl");QVERIFY(prepare(path,original,doc,local));
+            ProjectDocument::saveRaceHook=[&]{QFile::remove(path);};
+            auto errors=doc.save();
+            QVERIFY(!errors.empty());
+            QVERIFY(errors.first().message.contains("外部"));
+            QVERIFY(!QFileInfo::exists(path));
+            QCOMPARE(doc.bytes(),local);QVERIFY(doc.dirty());QCOMPARE(doc.savedBytes(),original);
+            ProjectDocument::saveRaceHook={};
+        }
+        {
+            QTemporaryDir dir;ProjectDocument doc;QByteArray local;
+            const QString path=dir.filePath("recreate.pfl");QVERIFY(prepare(path,original,doc,local));
+            bool wrote=false;
+            ProjectDocument::saveRaceHook=[&]{
+                QFile::remove(path);
+                QFile file(path);
+                if(file.open(QIODevice::WriteOnly) && file.write(external)==external.size())wrote=true;
+                file.close();
+            };
+            auto errors=doc.save();
+            QVERIFY(wrote);
+            QVERIFY(!errors.empty());
+            QCOMPARE(readRaw(path),external);
+            QCOMPARE(doc.bytes(),local);QVERIFY(doc.dirty());
+            ProjectDocument::saveRaceHook={};
+        }
+        {
+            QTemporaryDir dir;ProjectDocument doc;QByteArray local;
+            const QString path=dir.filePath("same.pfl");QVERIFY(prepare(path,original,doc,local));
+            bool wrote=false;
+            ProjectDocument::saveRaceHook=[&]{
+                QFile::remove(path);
+                QFile file(path);
+                if(file.open(QIODevice::WriteOnly) && file.write(original)==original.size())wrote=true;
+                file.close();
+            };
+            auto errors=doc.save();
+            QVERIFY(wrote);
+            QVERIFY(!errors.empty());
+            QVERIFY(errors.first().message.contains("外部"));
+            QCOMPARE(readRaw(path),original);
+            QCOMPARE(doc.bytes(),local);QVERIFY(doc.dirty());
+            ProjectDocument::saveRaceHook={};
+        }
+#ifndef Q_OS_WIN
+        {
+            QTemporaryDir dir;ProjectDocument doc;QByteArray local;
+            const QString path=dir.filePath("readonly.pfl");QVERIFY(prepare(path,original,doc,local));
+            const auto originalPermissions=QFile::permissions(dir.path());
+            const bool locked=QFile::setPermissions(dir.path(),QFileDevice::ReadOwner|QFileDevice::ExeOwner);
+            auto errors=doc.save();
+            const bool restored=QFile::setPermissions(dir.path(),originalPermissions);
+            QVERIFY(locked && restored);
+            QVERIFY(!errors.empty());
+            QCOMPARE(readRaw(path),original);
+            QCOMPARE(doc.bytes(),local);QVERIFY(doc.dirty());QCOMPARE(doc.savedBytes(),original);
+        }
+#endif
+    }
+    void saveCooperatingWritersSerialize(){
+        SaveHookReset reset;
+        QTemporaryDir dir;
+        const QString path=dir.filePath("cooperate.pfl");
+        const QByteArray original=header+"[TASKS]\nT1 name=\"甲\" duration=1h crew_required=false\n";
+        QVERIFY(ProjectDocument::writeNewFile(path,original).empty());
+        ProjectDocument first,second;
+        QVERIFY(first.open(path).empty());
+        QVERIFY(second.open(path).empty());
+        QVERIFY(first.addTask(2,"甲改").empty());
+        QVERIFY(second.addTask(3,"乙改").empty());
+        const auto firstLocal=first.bytes(),secondLocal=second.bytes();
+        QLockFile lock(path+".lock");
+        QVERIFY(lock.tryLock());
+        auto blocked=first.save();
+        QVERIFY(!blocked.empty());
+        QVERIFY(blocked.first().message.contains("正在保存"));
+        QCOMPARE(readRaw(path),original);
+        QVERIFY(first.dirty());
+        lock.unlock();
+        QVERIFY(first.save().empty());
+        QVERIFY(!first.dirty());
+        QCOMPARE(readRaw(path),firstLocal);
+        auto conflict=second.save();
+        QVERIFY(!conflict.empty());
+        QVERIFY(conflict.first().message.contains("外部修改"));
+        QCOMPARE(readRaw(path),firstLocal);
+        QCOMPARE(second.bytes(),secondLocal);
+        QVERIFY(second.dirty());
+        const QString other=dir.filePath("second-copy.pfl");
+        QVERIFY(second.saveAs(other).empty());
+        QCOMPARE(readRaw(other),secondLocal);
+    }
+    void saveRacePlatformCoverage(){
+#ifdef Q_OS_WIN
+        QSKIP("Windows keeps no old-inode guard across QSaveFile replace; pre-commit content/identity checks are covered, commit-window residual is documented");
+#else
+        QVERIFY(true);
+#endif
+    }
+    void summarySplitRejectsMethodOverrides(){
+        QTemporaryDir dir;
+        const QByteArray base=
+            "[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+            "T1 name=\"汇总\" duration=8h crew_required=false\n"
+            "T2 name=\"子一\" parent=T1 duration=8h crew_required=false\n"
+            "T3 name=\"子二\" parent=T1 duration=8h crew_required=false\n"
+            "[EXECUTION_MODES]\nXM1 task=T2 name=\"泵送\" duration=6h\nXM2 task=T2 name=\"塔吊\"\n";
+        QVector<QByteArray> variants{"", "[MODE_SELECTION]\nT2 policy=prefer method=XM2\n",
+                                     "[MODE_SELECTION]\nT2 policy=locked method=XM1\n",
+                                     "[PREVIOUS_PLAN]\nT2 method=XM1\n"};
+        for(int i=0;i<variants.size();++i){
+            ProjectDocument doc;
+            const auto path=dir.filePath(QString("summary-methods-%1.pfl").arg(i));
+            QVERIFY(ProjectDocument::writeNewFile(path,base+variants[i]).empty());
+            QVERIFY(doc.open(path).empty());
+            const auto info=doc.summaryInfo(1);
+            QVERIFY(info.leaves.contains(2) && info.leaves.contains(3));
+            QCOMPARE(info.minutes,960);
+            QVERIFY(!info.canDistribute);
+            const auto revision=doc.revision();const auto bytes=doc.bytes();
+            const int depth=doc.undoDepth();
+            auto summary=doc.snapshot()->model.tasks.first();
+            summary.durationMinutes=360;
+            const auto errors=doc.editTask(summary,{},false,true);
+            QVERIFY(!errors.isEmpty());
+            QVERIFY(errors.first().message.contains("施工方式"));
+            QCOMPARE(doc.revision(),revision);QCOMPARE(doc.bytes(),bytes);QCOMPARE(doc.undoDepth(),depth);
+            const auto tasks=doc.snapshot()->model.tasks;
+            QCOMPARE(tasks[0].durationMinutes,480);
+            QCOMPARE(tasks[1].durationMinutes,480);QCOMPARE(tasks[2].durationMinutes,480);
+            QCOMPARE(tasks[1].methods.value(1).duration.value(),360);
+            const auto result=solve(*doc.snapshot());
+            QVERIFY(result.isComplete());
+            const int method=result.methods.value(2);
+            QVERIFY(method==1 || method==2);
+            QCOMPARE(result.effectiveMethods.value(2).minutes,method==1?360:480);
+            if(i==2){QCOMPARE(method,1);QCOMPARE(result.effectiveMethods.value(2).minutes,360);}
+        }
+        // Ordinary fixed-duration summaries still split with remainder and undo.
+        {
+            ProjectDocument doc;
+            const auto path=dir.filePath("summary-plain.pfl");
+            const QByteArray plain=
+                "[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n[TASKS]\n"
+                "T1 name=\"汇总\" duration=8h crew_required=false\n"
+                "T2 name=\"子一\" parent=T1 duration=8h crew_required=false\n"
+                "T3 name=\"子二\" parent=T1 duration=8h crew_required=false\n";
+            QVERIFY(ProjectDocument::writeNewFile(path,plain).empty());
+            QVERIFY(doc.open(path).empty());
+            QVERIFY(doc.summaryInfo(1).canDistribute);
+            auto summary=doc.snapshot()->model.tasks.first();
+            summary.durationMinutes=601;
+            const auto errors=doc.editTask(summary,{},false,true);
+            QVERIFY2(errors.isEmpty(),errors.isEmpty()?QByteArray():errors.first().message.toUtf8());
+            auto tasks=doc.snapshot()->model.tasks;
+            QCOMPARE(tasks[1].durationMinutes,301);QCOMPARE(tasks[2].durationMinutes,300);
+            QVERIFY(doc.undo());
+            QCOMPARE(doc.snapshot()->model.tasks[1].durationMinutes,480);
+            QVERIFY(doc.redo());
+            QCOMPARE(doc.snapshot()->model.tasks[1].durationMinutes,301);
+        }
     }
 };
 QTEST_GUILESS_MAIN(TextTests)

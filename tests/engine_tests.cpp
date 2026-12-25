@@ -7,7 +7,9 @@
 #include "planforge/paths.h"
 #include "planforge/templates.h"
 #include "planforge/result_codec.h"
+#include "planforge/site_conditions.h"
 #include <QtTest>
+#include <limits>
 
 using namespace pf;
 class EngineTests:public QObject {
@@ -768,13 +770,18 @@ private slots:
             QVector<Allocation> overlaps;
             if(window.finish<=window.start || demand<=0)return overlaps;
             QSet<QDateTime> points{window.start,window.finish};
+            // Tolerance covers only binary rounding of the compared values so
+            // a zero limit cannot absorb a tiny positive demand.
+            auto exceeds=[](double total,double limit){
+                return total-limit>16*std::numeric_limits<double>::epsilon()*std::max(total,limit);
+            };
             // Empty intervals never consume capacity, even for one row.
             for(const auto &a:rows)if(a.start<a.finish && a.start<window.finish && window.start<a.finish){
                 overlaps.append(a);
                 points.insert(std::max(a.start,window.start));
                 points.insert(std::min(a.finish,window.finish));
             }
-            if(overlaps.size()==1)return overlaps.first().demand+demand>cap+1e-9?overlaps:QVector<Allocation>{};
+            if(overlaps.size()==1)return exceeds(overlaps.first().demand+demand,cap)?overlaps:QVector<Allocation>{};
             auto sorted=points.values();
             std::sort(sorted.begin(),sorted.end());
             for(int i=1;i<sorted.size();++i){
@@ -783,7 +790,7 @@ private slots:
                 for(const auto &a:overlaps)if(a.start<sorted[i] && sorted[i-1]<a.finish){
                     total+=a.demand;active.append(a);
                 }
-                if(total>cap+1e-9)return active;
+                if(exceeds(total,cap))return active;
             }
             return QVector<Allocation>{};
         };
@@ -812,7 +819,9 @@ private slots:
         Span query{start,end};
         QVERIFY(capacityBlockers({{mid,mid,1,7}},query,1,1).isEmpty());
         QVector<Allocation> parts{{mid,end,.4,9},{start,mid,.5,3},{mid,end,.1,1}};
-        QVERIFY(capacityBlockers(parts,query,.5+5e-10,1).isEmpty());
+        // Only rounding-scale noise (a few ulps) is absorbed; a 5e-10 real overload is rejected.
+        QVERIFY(capacityBlockers(parts,query,.5+5e-16,1).isEmpty());
+        QVERIFY(!capacityBlockers(parts,query,.5+5e-10,1).isEmpty());
         parts[1].demand=.1;
         auto blockers=capacityBlockers(parts,query,.5+2e-9,1);
         QCOMPARE(blockers.size(),2);
@@ -1227,6 +1236,749 @@ private slots:
         QVERIFY(!grouped.objectives.locationProxy);
         QVERIFY(engine::better(grouped,serial,o.optimizationGoal));
         QVERIFY(m.dependencies.isEmpty());
+    }
+
+    void inventoryOverflowDiagnostics(){
+        auto a=task(1),b=task(2);
+        ScheduleModel model{{a,b},{},start};
+        Material material;material.id=1;material.name="砂";material.unit="t";material.openingAt=start;material.openingStock=0;
+        model.site.materials={material};
+        auto demand=[&](int taskId,double quantity){
+            StockEntry e;e.materialId=1;e.kind=StockKind::Demand;e.quantity=quantity;e.unit="t";e.taskId=taskId;return e;
+        };
+        model.site.stock={demand(1,1e308),demand(2,1e308)};
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,SchedulingEngine::normalize(model,{}));
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,validateStock(model,{}));
+        // Two receipts or a negative opening combined with large deliveries are rejected too.
+        model.site.stock={demand(1,10),demand(2,10)};
+        StockEntry received;received.materialId=1;received.kind=StockKind::Received;received.quantity=1e308;received.unit="t";received.time=start;
+        model.site.stock.append(received);model.site.stock.append(received);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,validateStock(model,{}));
+        model.site.stock={demand(1,1),demand(2,1)};
+        model.site.materials[0].openingStock=-1e308;
+        model.site.stock.append(received);
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,validateStock(model,{}));
+        // Large but safely representable quantities remain valid.
+        model.site.materials[0].openingStock=1e300;
+        model.site.stock={demand(1,1e299),demand(2,1e299)};
+        auto large=SchedulingEngine::calculate(model);
+        QVERIFY(large.isComplete());
+        QVERIFY(large.reservations[1][1]>0);
+        // Runtime accumulated overflow in a result must not be published.
+        model.site.materials[0].openingStock=10;
+        model.site.stock={demand(1,1),demand(2,1)};
+        auto result=SchedulingEngine::calculate(model);
+        QVERIFY(result.isComplete());
+        result.reservations[1][1]=1e308;
+        result.reservations[2][1]=1e308;
+        SchedulingEngine::validate(model,{},result);
+        QCOMPARE(result.status,ScheduleStatus::Invalid);
+        QVERIFY(!result.publishable());
+        QVERIFY(std::any_of(result.hardIssues[0].cbegin(),result.hardIssues[0].cend(),
+            [](const ScheduleConflict &c){return c.code=="NUMERIC_OVERFLOW" && c.materialId==1;}));
+        auto nonfinite=SchedulingEngine::calculate(model);
+        nonfinite.reservations[1][1]=std::numeric_limits<double>::quiet_NaN();
+        SchedulingEngine::validate(model,{},nonfinite);
+        QCOMPARE(nonfinite.status,ScheduleStatus::Invalid);
+        QVERIFY(!nonfinite.publishable());
+        QVERIFY(std::any_of(nonfinite.hardIssues[1].cbegin(),nonfinite.hardIssues[1].cend(),
+            [](const ScheduleConflict &c){return c.code=="NUMERIC_OVERFLOW";}));
+    }
+    void openHoldHonorsTemporaryDailyCapacity(){
+        Resource equipment;equipment.id=7;equipment.name="汽车吊";equipment.type=ResourceType::Equipment;equipment.capacity=1;
+        equipment.dailyCapacity[start.date()]=2;
+        auto held=equipment;held.occupancy=OccupancyMode::UntilReleaseEvent;held.releaseEventId=3;
+        Activity a=task(1,60);a.resources={held};
+        Activity b=task(2,360);b.resources={equipment};
+        Activity release=task(3,0);release.type=ActivityType::Milestone;
+        ScheduleModel m{{a,b,release},{{1,2},{2,3}},start,{},QVector<Resource>{equipment}};
+        auto result=SchedulingEngine::calculate(m);
+        QVERIFY2(result.isComplete(),qPrintable(result.reasons.value(2)));
+        QCOMPARE(result.dates[1].start,start);
+        QCOMPARE(result.dates[2].start,start.addSecs(3600));
+        QCOMPARE(result.dates[2].finish,civil(start.date(),QTime(16,0)));
+        QCOMPARE(result.dates[3].finish,result.dates[2].finish);
+        QCOMPARE(result.occupancy[1][7].size(),1);
+        QCOMPARE(result.occupancy[1][7].first().finish,result.dates[3].finish);
+        SchedulingEngine::validate(m,{},result);
+        QVERIFY2(result.violations.isEmpty(),qPrintable(result.violations.value(0).join(";")));
+        // Without the temporary capacity increase the unresolved hold stays conservative.
+        Resource plain=equipment;plain.dailyCapacity.clear();
+        auto heldPlain=plain;heldPlain.occupancy=OccupancyMode::UntilReleaseEvent;heldPlain.releaseEventId=3;
+        Activity tightA=task(1,60);tightA.resources={heldPlain};
+        Activity tightB=task(2,360);tightB.resources={plain};
+        ScheduleModel tight{{tightA,tightB,release},{{1,2},{2,3}},start,{},QVector<Resource>{plain}};
+        auto partial=SchedulingEngine::calculate(tight);
+        QCOMPARE(partial.status,ScheduleStatus::Partial);
+        QVERIFY(partial.pendingTaskIds.contains(2));
+        QVERIFY(partial.pendingTaskIds.contains(1));
+        QVERIFY(partial.reasons.value(1).contains("释放事件未解析"));
+        QVERIFY(partial.dates.isEmpty());
+        // A bounded hold still blocks work across the day capacity drops back to 1.
+        WorkCalendar calendar;
+        Resource crane;crane.id=8;crane.type=ResourceType::Equipment;crane.capacity=1;crane.dailyCapacity[start.date()]=2;
+        Allocations allocations;
+        allocations[8].append({start,civil(start.date().addDays(1),QTime(10,0)),1,90});
+        Activity next=task(4,600);next.resources={crane};
+        auto slot=earliestResourceSlot(calendar,next,start,{crane},allocations,{});
+        QCOMPARE(slot.dates.start,civil(start.date().addDays(1),QTime(10,0)));
+        QCOMPARE(slot.dates.finish,civil(start.date().addDays(2),QTime(12,0)));
+        // An open hold can use a capacity-2 day, but not a following normal day.
+        Allocations open;open[8].append({start,openHoldEnd(),1,91,{},true});
+        Activity oneDay=task(5,480);oneDay.resources={crane};
+        auto fits=earliestResourceSlot(calendar,oneDay,start,{crane},open,{});
+        QVERIFY(!fits.unavailable);
+        QCOMPARE(fits.dates.start,start);
+        QCOMPARE(fits.dates.finish,civil(start.date(),QTime(17,0)));
+        Activity twoDays=task(6,960);twoDays.resources={crane};
+        auto blocked=earliestResourceSlot(calendar,twoDays,start,{crane},open,{});
+        QVERIFY(!blocked.capacityExceeded.isEmpty());
+    }
+    void sameInstantSpaceFactConflicts(){
+        Resource face;face.id=2;face.name="作业面";face.type=ResourceType::Workface;
+        Activity a=task(1,60);
+        ScheduleModel m{{a},{},start,{},QVector<Resource>{face}};
+        SpaceRule closedTrue{2,SpaceFlag::Closed,true,0,start};
+        SpaceRule closedFalse{2,SpaceFlag::Closed,false,0,start};
+        m.site.spaceChanges={closedTrue,closedFalse};
+        auto result=SchedulingEngine::calculate(m);
+        QVERIFY(result.isComplete());
+        QVERIFY(std::any_of(result.factIssues[0].cbegin(),result.factIssues[0].cend(),[](const ScheduleConflict &c){
+            return c.code=="SPACE_FACT_CONFLICT" && c.spaceId==2 && c.flag==SpaceFlag::Closed && c.source=="fact";
+        }));
+        QVERIFY(std::any_of(result.historicalConflicts[0].cbegin(),result.historicalConflicts[0].cend(),
+            [](const QString &s){return s.contains("同刻矛盾事实");}));
+        // Duplicate identical facts are not a conflict.
+        m.site.spaceChanges={closedTrue,closedTrue};
+        auto same=SchedulingEngine::calculate(m);
+        QVERIFY(!std::any_of(same.factIssues[0].cbegin(),same.factIssues[0].cend(),
+            [](const ScheduleConflict &c){return c.code=="SPACE_FACT_CONFLICT";}));
+        QVERIFY(same.historicalConflicts.value(0).isEmpty());
+        // A task gated by that state is blocked at the conflict and can start after a later confirmation.
+        Activity gated=task(2,60);
+        gated.requirements={face.requirement()};
+        m.tasks={a,gated};
+        m.site.spaceChanges={closedTrue,closedFalse};
+        m.site.spaceRequirements={SpaceRule{2,SpaceFlag::Closed,false,2,{}}};
+        auto blocked=SchedulingEngine::calculate(m);
+        QCOMPARE(blocked.status,ScheduleStatus::Partial);
+        QVERIFY(blocked.pendingTaskIds.contains(2));
+        SpaceRule later{2,SpaceFlag::Closed,false,0,start.addSecs(3600)};
+        m.site.spaceChanges={closedTrue,closedFalse,later};
+        auto resolved=SchedulingEngine::calculate(m);
+        QVERIFY(resolved.isComplete());
+        QCOMPARE(resolved.dates[2].start,start.addSecs(3600));
+        QVERIFY(resolved.violations.isEmpty());
+    }
+    void zeroStockTinyDemand(){
+        auto entry=[&](int taskId,double quantity,StockKind kind=StockKind::Demand,QDateTime time={}){
+            StockEntry e;e.materialId=1;e.kind=kind;e.quantity=quantity;e.unit="t";e.taskId=taskId;e.time=time;return e;
+        };
+        auto modelFor=[&](double opening,const QVector<StockEntry> &stock){
+            Activity a=task(1,60);
+            ScheduleModel model{{a},{},start};
+            Material material;material.id=1;material.name="砂";material.unit="t";material.openingAt=start;material.openingStock=opening;
+            model.site.materials={material};model.site.stock=stock;return model;
+        };
+        // Zero stock cannot satisfy even a tiny positive demand.
+        {
+            auto model=modelFor(0,{entry(1,1e-10)});
+            auto result=SchedulingEngine::calculate(model);
+            QCOMPARE(result.status,ScheduleStatus::Partial);
+            QVERIFY(result.pendingTaskIds.contains(1));
+            QVERIFY(!result.forecast.contains(1));QVERIFY(!result.reservations.contains(1));
+            SchedulingEngine::validate(model,{},result);
+            QVERIFY(result.violations.isEmpty());
+        }
+        // Exact and insufficient micro-stock boundaries.
+        {
+            auto enough=SchedulingEngine::calculate(modelFor(2e-10,{entry(1,1e-10)}));
+            QVERIFY(enough.isComplete());QCOMPARE(enough.reservations[1][1],1e-10);
+            auto shortModel=modelFor(5e-11,{entry(1,1e-10)});
+            auto shortResult=SchedulingEngine::calculate(shortModel);
+            QVERIFY(shortResult.pendingTaskIds.contains(1));QVERIFY(!shortResult.reservations.contains(1));
+        }
+        // A micro delivery is the gate; historical consumption offsets demand.
+        {
+            auto deliver=modelFor(0,{entry(1,1e-10),entry(0,1e-10,StockKind::Expected,start.addDays(1))});
+            auto arrived=SchedulingEngine::calculate(deliver);
+            QVERIFY(arrived.isComplete());QCOMPARE(arrived.dates[1].start,start.addDays(1));
+            QCOMPARE(arrived.reservations[1][1],1e-10);
+            auto consumed=modelFor(0,{entry(1,1e-10),entry(1,1e-10,StockKind::Consumed,start)});
+            auto offset=SchedulingEngine::calculate(consumed);
+            QVERIFY(offset.isComplete());QVERIFY(!offset.reservations.contains(1));
+        }
+        // Common decimal sums must not create a phantom shortage or deficit.
+        {
+            auto model=modelFor(0.3,{entry(1,0.1),entry(1,0.2)});
+            auto result=SchedulingEngine::calculate(model);
+            QVERIFY(result.isComplete());QVERIFY(result.violations.isEmpty());
+            QCOMPARE(result.reservations[1][1],0.1+0.2);
+            auto ledger=modelFor(0.3,{entry(1,0.3),entry(1,0.1,StockKind::Consumed,start.addSecs(600)),
+                                      entry(1,0.2,StockKind::Consumed,start.addSecs(600))});
+            auto accumulated=SchedulingEngine::calculate(ledger);
+            QVERIFY(accumulated.isComplete());
+            QVERIFY(accumulated.historicalConflicts.value(0).isEmpty());
+            SchedulingEngine::validate(ledger,{},accumulated);
+            QVERIFY(accumulated.violations.isEmpty());
+        }
+        // Scaling all quantities keeps feasibility and dates unchanged.
+        for(double factor:{1e-6,1.0,1e6}){
+            auto enough=SchedulingEngine::calculate(modelFor(2e-10*factor,{entry(1,1e-10*factor)}));
+            QVERIFY(enough.isComplete());QCOMPARE(enough.dates[1].start,start);
+            auto shortResult=SchedulingEngine::calculate(modelFor(5e-11*factor,{entry(1,1e-10*factor)}));
+            QVERIFY(shortResult.pendingTaskIds.contains(1));
+        }
+        // The independent validator rejects an over-reservation.
+        {
+            auto model=modelFor(1e-10,{entry(1,1e-10)});
+            auto result=SchedulingEngine::calculate(model);
+            QVERIFY(result.isComplete());
+            auto forged=result;forged.reservations[1][1]=2e-10;
+            SchedulingEngine::validate(model,{},forged);
+            QCOMPARE(forged.status,ScheduleStatus::Invalid);QVERIFY(!forged.publishable());
+            bool reported=false;
+            for(auto &issues:forged.hardIssues)
+                for(const auto &c:issues)if(c.code=="RESERVATION_MISMATCH" || c.code=="STOCK_DEFICIT")reported=true;
+            QVERIFY(reported);
+        }
+        // Tiny historical negative stock remains an explicit fact diagnostic.
+        {
+            auto model=modelFor(0,{entry(1,1e-10),entry(1,1e-10,StockKind::Consumed,start.addSecs(600))});
+            auto result=SchedulingEngine::calculate(model);
+            QVERIFY(result.isComplete());
+            QVERIFY(!result.historicalConflicts.value(0).isEmpty());
+            QVERIFY(std::any_of(result.factIssues[0].cbegin(),result.factIssues[0].cend(),
+                [](const ScheduleConflict &c){return c.code=="NEGATIVE_STOCK";}));
+        }
+    }
+    void zeroCapacityTinyDemand(){
+        auto modelFor=[&](double capacity,double demand,int count=1,int minutes=60){
+            Resource equipment;equipment.id=7;equipment.name="设备";equipment.type=ResourceType::Equipment;equipment.capacity=capacity;
+            QVector<Activity> tasks;
+            for(int i=1;i<=count;++i){
+                auto a=task(i,minutes);a.resources={equipment};a.resources[0].demand=demand;tasks.append(a);
+            }
+            return ScheduleModel{tasks,{},start,{},QVector<Resource>{equipment}};
+        };
+        // Zero capacity cannot absorb a tiny positive demand.
+        {
+            auto model=modelFor(0,1e-10);
+            auto result=SchedulingEngine::calculate(model);
+            QCOMPARE(result.status,ScheduleStatus::Infeasible);
+            QVERIFY(!result.publishable());QVERIFY(result.pendingTaskIds.contains(1));
+            QVERIFY(result.forecast.isEmpty());QVERIFY(result.impossible.contains(1));
+        }
+        // A legitimate daily increase opens only the covered day.
+        {
+            Resource equipment;equipment.id=7;equipment.name="设备";equipment.type=ResourceType::Equipment;equipment.capacity=0;
+            equipment.dailyCapacity[start.addDays(1).date()]=1;
+            Activity a=task(1,60);a.resources={equipment};a.resources[0].demand=1e-10;
+            ScheduleModel model{{a},{},start,{},QVector<Resource>{equipment}};
+            auto result=SchedulingEngine::calculate(model);
+            QVERIFY(result.isComplete());
+            QCOMPARE(result.dates[1].start,start.addDays(1));
+            QCOMPARE(result.dates[1].finish,start.addDays(1).addSecs(3600));
+            SchedulingEngine::validate(model,{},result);
+            QVERIFY(result.violations.isEmpty());
+        }
+        // Micro capacity fit/exceed and overlapping micro demands.
+        QVERIFY(SchedulingEngine::calculate(modelFor(1e-10,1e-10)).isComplete());
+        QVERIFY(!SchedulingEngine::calculate(modelFor(5e-11,1e-10)).publishable());
+        {
+            auto model=modelFor(2e-10,1e-10,3,60);
+            auto result=SchedulingEngine::calculate(model);
+            QVERIFY(result.isComplete());
+            QCOMPARE(result.dates[1].start,start);QCOMPARE(result.dates[2].start,start);
+            QCOMPARE(result.dates[3].start,start.addSecs(3600));
+            SchedulingEngine::validate(model,{},result);
+            QVERIFY(result.violations.isEmpty());
+        }
+        // Allow-overload is diagnostic only and never publishable.
+        {
+            auto model=modelFor(0,1e-10);
+            ScheduleOptions options;options.resourceLevelingMode=ResourceLevelingMode::AllowOverload;
+            auto result=SchedulingEngine::calculate(model,options);
+            QCOMPARE(result.status,ScheduleStatus::Diagnostic);QVERIFY(!result.publishable());
+            QVERIFY(result.dates.contains(1));
+            SchedulingEngine::validate(model,options,result);
+            QCOMPARE(result.status,ScheduleStatus::Diagnostic);QVERIFY(!result.publishable());
+        }
+        // Workfaces cannot be relaxed and zero-demand access is legal.
+        {
+            Resource face;face.id=8;face.name="作业面";face.type=ResourceType::Workface;face.capacity=0;face.demand=1e-10;
+            Activity a=task(1,60);a.resources={face};
+            ScheduleModel model{{a},{},start,{},QVector<Resource>{face}};
+            ScheduleOptions options;options.resourceLevelingMode=ResourceLevelingMode::AllowOverload;
+            auto blocked=SchedulingEngine::calculate(model,options);
+            QCOMPARE(blocked.status,ScheduleStatus::Infeasible);QVERIFY(!blocked.publishable());
+            Resource road;road.id=9;road.name="通道";road.type=ResourceType::Access;road.capacity=0;
+            Activity passage=task(2,60);passage.spatialOccupancy=SpatialOccupancy::Normal;passage.resources={road};
+            ScheduleModel open{{passage},{},start,{},QVector<Resource>{road}};
+            auto allowed=SchedulingEngine::calculate(open);
+            QVERIFY(allowed.isComplete());
+            SchedulingEngine::validate(open,{},allowed);
+            QVERIFY(allowed.violations.isEmpty());
+        }
+        // The independent validator rejects a forged zero-capacity positive occupancy.
+        {
+            auto model=modelFor(1,1e-10);
+            auto result=SchedulingEngine::calculate(model);
+            QVERIFY(result.isComplete());
+            model.availableResources->first().capacity=0;
+            for(auto &resource:model.tasks[0].resources)if(resource.id==7)resource.capacity=0;
+            SchedulingEngine::validate(model,{},result);
+            QCOMPARE(result.status,ScheduleStatus::Invalid);QVERIFY(!result.publishable());
+            QVERIFY(std::any_of(result.hardIssues[0].cbegin(),result.hardIssues[0].cend(),
+                [](const ScheduleConflict &c){return c.code=="CAPACITY_EXCEEDED";}));
+        }
+        // Scaling all capacities and demands keeps the schedule unchanged.
+        for(double factor:{1e-6,1.0,1e6}){
+            auto model=modelFor(2e-10*factor,1e-10*factor,3,60);
+            auto result=SchedulingEngine::calculate(model);
+            QVERIFY(result.isComplete());
+            QCOMPARE(result.dates[1].start,start);QCOMPARE(result.dates[2].start,start);
+            QCOMPARE(result.dates[3].start,start.addSecs(3600));
+        }
+    }
+    void stockHistoryDoesNotHideShortage(){
+        Activity history=task(1,60),pending=task(2,60);
+        ScheduleModel model{{history,pending},{},start};
+        Material material;material.id=1;material.name="砂";material.unit="t";material.openingAt=start;material.openingStock=1e9;
+        model.site.materials={material};
+        auto entry=[&](int taskId,StockKind kind,double quantity,QDateTime time={}){
+            StockEntry e;e.materialId=1;e.kind=kind;e.quantity=quantity;e.unit="t";e.taskId=taskId;e.time=time;return e;
+        };
+        model.site.stock={entry(1,StockKind::Consumed,1e9,start.addSecs(600)),entry(2,StockKind::Demand,1)};
+        auto result=SchedulingEngine::calculate(model);
+        QCOMPARE(result.status,ScheduleStatus::Partial);
+        QVERIFY(result.pendingTaskIds.contains(2));
+        QVERIFY(!result.forecast.contains(2));
+        QVERIFY(!result.reservations.contains(2));
+        QVERIFY(result.forecast.contains(1));
+        SchedulingEngine::validate(model,{},result);
+        QVERIFY(result.violations.isEmpty());
+    }
+    void outstandingRetainsSmallRemainder(){
+        Activity a=task(1,60);
+        ScheduleModel model{{a},{},start};
+        Material material;material.id=1;material.name="砂";material.unit="t";material.openingAt=start;material.openingStock=1e9+1;
+        model.site.materials={material};
+        auto entry=[&](StockKind kind,double quantity,QDateTime time={}){
+            StockEntry e;e.materialId=1;e.kind=kind;e.quantity=quantity;e.unit="t";e.taskId=1;e.time=time;return e;
+        };
+        model.site.stock={entry(StockKind::Demand,1e9+1),entry(StockKind::Consumed,1e9,start.addSecs(600))};
+        auto result=SchedulingEngine::calculate(model);
+        QVERIFY2(result.isComplete(),qPrintable(result.violations.value(0).join(";")));
+        QCOMPARE(result.reservations.value(1).value(1),1.0);
+        SchedulingEngine::validate(model,{},result);
+        QVERIFY(result.violations.isEmpty());
+    }
+    void historicalDeficitAfterLargeFlow(){
+        Activity a=task(1,60);
+        ScheduleModel model{{a},{},start};
+        Material material;material.id=1;material.name="砂";material.unit="t";material.openingAt=start;material.openingStock=1e9;
+        model.site.materials={material};
+        StockEntry consumed;consumed.materialId=1;consumed.kind=StockKind::Consumed;consumed.quantity=1e9+1;
+        consumed.unit="t";consumed.taskId=1;consumed.time=start.addSecs(600);
+        model.site.stock={consumed};
+        const auto original=model.site.stock;
+        auto result=SchedulingEngine::calculate(model);
+        QVERIFY(result.isComplete());
+        QVERIFY(std::any_of(result.factIssues[0].cbegin(),result.factIssues[0].cend(),
+            [](const ScheduleConflict &c){return c.code=="NEGATIVE_STOCK" && c.materialId==1;}));
+        QVERIFY(!result.historicalConflicts.value(0).isEmpty());
+        QVERIFY(result.historicalConflicts.value(0).join(";").contains("实际负库存"));
+        QCOMPARE(model.site.stock.size(),original.size());
+        QCOMPARE(model.site.stock.first().quantity,original.first().quantity);
+        QCOMPARE(model.site.stock.first().kind,original.first().kind);
+    }
+    void forecastDeficitAfterLargeFlow(){
+        Activity history=task(1,60),needy=task(2,60);
+        ScheduleModel model{{history,needy},{},start};
+        Material material;material.id=1;material.name="砂";material.unit="t";material.openingAt=start;material.openingStock=1e9+1;
+        model.site.materials={material};
+        auto entry=[&](int taskId,StockKind kind,double quantity,QDateTime time={}){
+            StockEntry e;e.materialId=1;e.kind=kind;e.quantity=quantity;e.unit="t";e.taskId=taskId;e.time=time;return e;
+        };
+        model.site.stock={entry(1,StockKind::Consumed,1e9,start.addSecs(600)),entry(2,StockKind::Demand,1)};
+        auto result=SchedulingEngine::calculate(model);
+        QVERIFY2(result.isComplete(),qPrintable(result.violations.value(0).join(";")));
+        QCOMPARE(result.reservations.value(2).value(1),1.0);
+        auto forged=result;
+        forged.reservations[2][1]=2.0;
+        SchedulingEngine::validate(model,{},forged);
+        QCOMPARE(forged.status,ScheduleStatus::Invalid);
+        QVERIFY(!forged.publishable());
+        bool deficit=false;
+        for(const auto &issues:forged.hardIssues)
+            for(const auto &c:issues)if(c.code=="STOCK_DEFICIT" && c.materialId==1)deficit=true;
+        QVERIFY(deficit);
+    }
+    void mixedScaleStockWithDelivery(){
+        auto make=[&](double delivery,double opening=1e9){
+            Activity history=task(1,60),pending=task(2,60);
+            ScheduleModel model{{history,pending},{},start};
+            Material material;material.id=1;material.name="砂";material.unit="t";material.openingAt=start;material.openingStock=opening;
+            model.site.materials={material};
+            StockEntry consumed{1,StockKind::Consumed,1e9,"t",start.addSecs(600),1};
+            StockEntry demand{1,StockKind::Demand,1,"t",{},2};
+            StockEntry expected{1,StockKind::Expected,delivery,"t",start.addDays(1),0};
+            model.site.stock={consumed,demand,expected};
+            return model;
+        };
+        auto enough=make(1);
+        auto result=SchedulingEngine::calculate(enough);
+        QVERIFY2(result.isComplete(),qPrintable(result.violations.value(0).join(";")));
+        QCOMPARE(result.dates[2].start,start.addDays(1));
+        QCOMPARE(result.dates[2].finish,start.addDays(1).addSecs(3600));
+        QCOMPARE(result.reservations.value(2).value(1),1.0);
+        SchedulingEngine::validate(enough,{},result);
+        QVERIFY2(result.violations.isEmpty(),qPrintable(result.violations.value(0).join(";")));
+        auto shortModel=make(0.5);
+        auto shortResult=SchedulingEngine::calculate(shortModel);
+        QCOMPARE(shortResult.status,ScheduleStatus::Partial);
+        QVERIFY(shortResult.pendingTaskIds.contains(2));
+        QVERIFY(!shortResult.forecast.contains(2));
+        QVERIFY(!shortResult.reservations.contains(2));
+    }
+    void decimalCancellationDoesNotCreateFalseShortage(){
+        auto entry=[&](int taskId,StockKind kind,double quantity,QDateTime time={}){
+            StockEntry e;e.materialId=1;e.kind=kind;e.quantity=quantity;e.unit="t";e.taskId=taskId;e.time=time;return e;
+        };
+        auto modelFor=[&](double opening,const QVector<StockEntry> &stock){
+            Activity a=task(1,60);
+            ScheduleModel model{{a},{},start};
+            Material material;material.id=1;material.name="砂";material.unit="t";material.openingAt=start;material.openingStock=opening;
+            model.site.materials={material};model.site.stock=stock;return model;
+        };
+        // A fully consumed decimal demand cancels to rounding noise, not a new requirement.
+        {
+            auto model=modelFor(0.3,{entry(1,StockKind::Demand,0.1),entry(1,StockKind::Demand,0.2),
+                                      entry(1,StockKind::Consumed,0.3,start.addSecs(600))});
+            auto result=SchedulingEngine::calculate(model);
+            QVERIFY2(result.isComplete(),qPrintable(result.violations.value(0).join(";")));
+            QVERIFY(result.reservations.isEmpty());
+            QVERIFY(result.historicalConflicts.value(0).isEmpty());
+            SchedulingEngine::validate(model,{},result);
+            QVERIFY(result.violations.isEmpty());
+        }
+        // Common decimal sums do not create a phantom shortage.
+        {
+            auto model=modelFor(0.6,{entry(1,StockKind::Demand,0.1),entry(1,StockKind::Demand,0.2),
+                                      entry(1,StockKind::Demand,0.3)});
+            auto result=SchedulingEngine::calculate(model);
+            QVERIFY2(result.isComplete(),qPrintable(result.violations.value(0).join(";")));
+            QVERIFY(result.violations.isEmpty());
+        }
+    }
+    void stockMagnitudeAndOrderRegression(){
+        auto entry=[&](int taskId,StockKind kind,double quantity,QDateTime time={}){
+            StockEntry e;e.materialId=1;e.kind=kind;e.quantity=quantity;e.unit="t";e.taskId=taskId;e.time=time;return e;
+        };
+        // A unit remainder after a huge flow stays usable.
+        auto build=[&](const QVector<StockEntry> &stock){
+            Activity history=task(1,60),needy=task(2,60);
+            ScheduleModel model{{history,needy},{},start};
+            Material material;material.id=1;material.name="砂";material.unit="t";material.openingAt=start;material.openingStock=1e12+1;
+            model.site.materials={material};model.site.stock=stock;return model;
+        };
+        const QVector<StockEntry> forward={entry(1,StockKind::Consumed,1e12,start.addSecs(600)),entry(2,StockKind::Demand,1)};
+        const QVector<StockEntry> reversed={forward.last(),forward.first()};
+        auto first=SchedulingEngine::calculate(build(forward));
+        auto second=SchedulingEngine::calculate(build(reversed));
+        QVERIFY2(first.isComplete(),qPrintable(first.violations.value(0).join(";")));
+        QVERIFY2(second.isComplete(),qPrintable(second.violations.value(0).join(";")));
+        QCOMPARE(first.dates,second.dates);
+        QCOMPARE(first.reservations,second.reservations);
+        QCOMPARE(first.reservations.value(2).value(1),1.0);
+    }
+    void capacityHistoryDoesNotHideZeroLimit(){
+        const auto day1=start.date();
+        Resource equipment;equipment.id=7;equipment.name="设备";equipment.type=ResourceType::Equipment;equipment.capacity=1;
+        equipment.dailyCapacity[day1]=1000000000;
+        Activity big=task(1,60),small=task(2,60);
+        big.resources={equipment};big.resources[0].demand=1e9;
+        small.resources={equipment};small.resources[0].demand=1;
+        small.earliestStart=start.addDays(1);
+        ScheduleModel model{{big,small},{},start,{},QVector<Resource>{equipment}};
+        auto result=SchedulingEngine::calculate(model);
+        QVERIFY2(result.isComplete(),qPrintable(result.reasons.value(2)));
+        QCOMPARE(result.dates[1].start,start);QCOMPARE(result.dates[1].finish,start.addSecs(3600));
+        QCOMPARE(result.dates[2].start,start.addDays(1));
+        SchedulingEngine::validate(model,{},result);
+        QVERIFY2(result.violations.isEmpty(),qPrintable(result.violations.value(0).join(";")));
+        // Day one keeps its large override; day two falls to zero capacity in the validation model.
+        model.availableResources->first().capacity=0;
+        for(auto &t:model.tasks)for(auto &r:t.resources)if(r.id==7)r.capacity=0;
+        SchedulingEngine::validate(model,{},result);
+        QCOMPARE(result.status,ScheduleStatus::Invalid);
+        QVERIFY(!result.publishable());
+        bool flagged=false;
+        for(const auto &issues:result.hardIssues)
+            for(const auto &c:issues)if(c.code=="CAPACITY_EXCEEDED" && c.resourceId==7 && c.source=="forecast")flagged=true;
+        QVERIFY(flagged);
+    }
+    void capacityMixedActualAndForecast(){
+        const auto day1=start.date();
+        Resource equipment;equipment.id=7;equipment.name="设备";equipment.type=ResourceType::Equipment;equipment.capacity=1;
+        equipment.dailyCapacity[day1]=1000000000;
+        Activity fact=task(1,60),pending=task(2,60);
+        fact.resources={equipment};fact.resources[0].demand=1e9;
+        fact.execution.status=ExecutionStatus::Completed;
+        fact.execution.actualStart=start;fact.execution.actualFinish=start.addSecs(3600);
+        fact.execution.actualDemand[7]=1e9;
+        fact.execution.actualOccupancy[7]={{start,fact.execution.actualFinish}};
+        pending.resources={equipment};pending.resources[0].demand=1;
+        pending.earliestStart=start.addDays(1);
+        ScheduleModel model{{fact,pending},{},start,{},QVector<Resource>{equipment}};
+        auto result=SchedulingEngine::calculate(model);
+        QVERIFY2(result.isComplete(),qPrintable(result.reasons.value(2)));
+        QCOMPARE(result.dates[2].start,start.addDays(1));
+        SchedulingEngine::validate(model,{},result);
+        QVERIFY2(result.violations.isEmpty(),qPrintable(result.violations.value(0).join(";")));
+        model.availableResources->first().capacity=0;
+        for(auto &t:model.tasks)for(auto &r:t.resources)if(r.id==7)r.capacity=0;
+        SchedulingEngine::validate(model,{},result);
+        QCOMPARE(result.status,ScheduleStatus::Invalid);
+        bool factFlagged=false,forecastFlagged=false;
+        for(const auto &issues:result.factIssues)
+            for(const auto &c:issues)if(c.code=="CAPACITY_EXCEEDED")factFlagged=true;
+        for(const auto &issues:result.hardIssues)
+            for(const auto &c:issues)if(c.code=="CAPACITY_EXCEEDED" && c.source=="forecast" && c.window.start==start.addDays(1))forecastFlagged=true;
+        QVERIFY(!factFlagged);
+        QVERIFY(forecastFlagged);
+    }
+    void capacitySameInstantMixedMagnitude(){
+        const auto day1=start.date(),day2=day1.addDays(1);
+        Resource equipment;equipment.id=7;equipment.name="设备";equipment.type=ResourceType::Equipment;equipment.capacity=1;
+        equipment.dailyCapacity[day1]=1000000000;
+        Activity big=task(1,60),micro=task(2,60);
+        big.calendar=micro.calendar=CalendarType::Elapsed;
+        big.earliestStart=civil(day1,QTime(23,0));
+        micro.earliestStart=civil(day2,QTime(0,0));
+        big.resources={equipment};big.resources[0].demand=1e9;
+        micro.resources={equipment};micro.resources[0].demand=1e-10;
+        ScheduleModel model{{big,micro},{},start,{},QVector<Resource>{equipment}};
+        auto result=SchedulingEngine::calculate(model);
+        QVERIFY2(result.isComplete(),qPrintable(result.reasons.value(2)));
+        QCOMPARE(result.dates[1].finish,result.dates[2].start);
+        QCOMPARE(result.dates[2].start,civil(day2,QTime(0,0)));
+        SchedulingEngine::validate(model,{},result);
+        QVERIFY2(result.violations.isEmpty(),qPrintable(result.violations.value(0).join(";")));
+        model.availableResources->first().capacity=0;
+        for(auto &t:model.tasks)for(auto &r:t.resources)if(r.id==7)r.capacity=0;
+        SchedulingEngine::validate(model,{},result);
+        QCOMPARE(result.status,ScheduleStatus::Invalid);
+        bool flagged=false;
+        for(const auto &issues:result.hardIssues)
+            for(const auto &c:issues)if(c.code=="CAPACITY_EXCEEDED" && c.window.start==civil(day2,QTime(0,0)))flagged=true;
+        QVERIFY(flagged);
+    }
+    void capacityDailyDropAndRestore(){
+        const auto day1=start.date(),day2=day1.addDays(1),day3=day1.addDays(2);
+        Resource equipment;equipment.id=7;equipment.name="设备";equipment.type=ResourceType::Equipment;equipment.capacity=1;
+        equipment.dailyCapacity[day1]=4;
+        equipment.dailyCapacity[day3]=4;
+        Activity a=task(1,60),b=task(2,60),c=task(3,60);
+        a.resources={equipment};a.resources[0].demand=4;
+        b.resources={equipment};b.resources[0].demand=1;b.earliestStart=start.addDays(1);
+        c.resources={equipment};c.resources[0].demand=4;c.earliestStart=start.addDays(2);
+        ScheduleModel model{{a,b,c},{},start,{},QVector<Resource>{equipment}};
+        const auto originalModel=model;
+        auto result=SchedulingEngine::calculate(model);
+        QVERIFY2(result.isComplete(),qPrintable(result.reasons.value(2)));
+        QCOMPARE(result.dates[1].start,start);
+        QCOMPARE(result.dates[2].start,start.addDays(1));
+        QCOMPARE(result.dates[3].start,start.addDays(2));
+        SchedulingEngine::validate(model,{},result);
+        QVERIFY2(result.violations.isEmpty(),qPrintable(result.violations.value(0).join(";")));
+        model.availableResources->first().capacity=0;
+        for(auto &t:model.tasks)for(auto &r:t.resources)if(r.id==7)r.capacity=0;
+        auto flagged=result;
+        SchedulingEngine::validate(model,{},flagged);
+        QCOMPARE(flagged.status,ScheduleStatus::Invalid);
+        bool day2Flag=false,otherFlag=false;
+        for(const auto &issues:flagged.hardIssues)
+            for(const auto &c:issues)if(c.code=="CAPACITY_EXCEEDED"){
+                if(c.window.start==start.addDays(1))day2Flag=true;else otherFlag=true;
+            }
+        QVERIFY(day2Flag);QVERIFY(!otherFlag);
+        // Restoring the covered day returns to a clean valid schedule; day three is unaffected.
+        auto clean=result;
+        SchedulingEngine::validate(originalModel,{},clean);
+        QVERIFY(clean.violations.isEmpty());
+        QCOMPARE(clean.status,ScheduleStatus::Feasible);
+        Q_UNUSED(day2);
+    }
+    void capacityMixedMagnitudeOracle(){
+        std::mt19937_64 rng(20261225);
+        auto time=[&](int i){return start.addSecs(i*900);};
+        const QVector<long long> magnitudes{1,2,5,10,100,100000,10000000000LL};
+        struct Exact {
+            QDateTime start,finish;long long tenths;int id;
+        };
+        auto oracle=[&](const QVector<Exact> &rows,const Span &window,long long demand,long long cap){
+            QVector<Exact> overlaps;
+            for(const auto &a:rows)if(a.start<a.finish && a.start<window.finish && window.start<a.finish)overlaps.append(a);
+            if(overlaps.isEmpty())return QVector<int>{};
+            QVector<QDateTime> points;
+            points.append(window.start);points.append(window.finish);
+            for(const auto &a:overlaps){points.append(std::max(a.start,window.start));points.append(std::min(a.finish,window.finish));}
+            std::sort(points.begin(),points.end());points.erase(std::unique(points.begin(),points.end()),points.end());
+            for(qsizetype i=0;i+1<points.size();++i){
+                QVector<int> active;long long total=demand;
+                for(const auto &a:overlaps)if(a.start<points[i+1] && points[i]<a.finish){active.append(a.id);total+=a.tenths;}
+                // capacityBlockers only evaluates after an overlap endpoint, so
+                // an interval without any active allocation yields no blockers.
+                if(active.isEmpty())continue;
+                if(total>cap)return active;
+            }
+            return QVector<int>{};
+        };
+        for(int trial=0;trial<4000;++trial){
+            int count=int(rng()%12);
+            QVector<Exact> rows;QVector<Allocation> allocations;
+            for(int id=1;id<=count;++id){
+                int from=int(rng()%12);
+                int to=from+int(rng()%9);
+                long long tenths=magnitudes[size_t(rng()%magnitudes.size())];
+                rows.append({time(from),time(to),tenths,id});
+                allocations.append({time(from),time(to),double(tenths)/10.0,id});
+            }
+            int from=int(rng()%8);
+            Span window{time(from),time(from+int(rng()%12))};
+            long long demand=magnitudes[size_t(rng()%magnitudes.size())];
+            long long total=demand;for(const auto &a:rows)if(a.start<a.finish && a.start<window.finish && window.start<a.finish)total+=a.tenths;
+            long long cap;
+            switch(trial%4){
+                case 0:cap=total;break;
+                case 1:cap=std::max(0LL,total-1);break;
+                case 2:cap=total/2;break;
+                default:cap=total+50;break;
+            }
+            const double demandValue=double(demand)/10.0,capacityValue=double(cap)/10.0;
+            auto expectedIds=oracle(rows,window,demand,cap);
+            auto blockers=capacityBlockers(allocations,window,demandValue,capacityValue);
+            QCOMPARE(blockers.size(),expectedIds.size());
+            for(int i=0;i<blockers.size();++i)QCOMPARE(blockers[i].taskId,expectedIds[i]);
+            // Insertion order must not change the verdict.
+            QVector<int> order(rows.size());
+            for(int i=0;i<order.size();++i)order[i]=i;
+            std::shuffle(order.begin(),order.end(),rng);
+            QVector<Exact> shuffledRows;QVector<Allocation> shuffledAllocations;
+            for(int index:order){shuffledRows.append(rows[index]);shuffledAllocations.append(allocations[index]);}
+            auto shuffledExpected=oracle(shuffledRows,window,demand,cap);
+            auto shuffledBlockers=capacityBlockers(shuffledAllocations,window,demandValue,capacityValue);
+            QCOMPARE(shuffledBlockers.size(),shuffledExpected.size());
+            for(int i=0;i<shuffledBlockers.size();++i)QCOMPARE(shuffledBlockers[i].taskId,shuffledExpected[i]);
+        }
+    }
+    void capacityNoFalseOverload(){
+        Resource equipment;equipment.id=7;equipment.name="设备";equipment.type=ResourceType::Equipment;equipment.capacity=0.3;
+        Activity a=task(1,60),b=task(2,60);
+        a.resources={equipment};a.resources[0].demand=0.1;
+        b.resources={equipment};b.resources[0].demand=0.2;
+        ScheduleModel model{{a,b},{},start,{},QVector<Resource>{equipment}};
+        auto result=SchedulingEngine::calculate(model);
+        QVERIFY2(result.isComplete(),qPrintable(result.reasons.value(2)));
+        QCOMPARE(result.dates[1].start,start);QCOMPARE(result.dates[2].start,start);
+        QVERIFY(result.violations.isEmpty());
+        // Overload diagnostics remain explicitly non-publishable.
+        Activity heavy=task(3,60);heavy.resources={equipment};heavy.resources[0].demand=0.4;
+        ScheduleOptions options;options.resourceLevelingMode=ResourceLevelingMode::AllowOverload;
+        ScheduleModel diagnostic{{heavy},{},start,{},QVector<Resource>{equipment}};
+        auto flagged=SchedulingEngine::calculate(diagnostic,options);
+        QCOMPARE(flagged.status,ScheduleStatus::Diagnostic);
+        QVERIFY(!flagged.publishable());
+        SchedulingEngine::validate(diagnostic,options,flagged);
+        QCOMPARE(flagged.status,ScheduleStatus::Diagnostic);
+        QVERIFY(!flagged.publishable());
+    }
+    void zeroWorkdayLagBoundaries(){
+        auto prep=task(1,240);
+        auto natural=task(2,120);natural.type=ActivityType::Waiting;natural.calendar=CalendarType::Elapsed;
+        auto event=task(3,0);event.type=ActivityType::Milestone;event.eventStatus=EventStatus::Derived;event.calendar=CalendarType::Elapsed;
+        auto working=task(4,60);
+        const auto noon=civil(start.date(),QTime(12,0));
+        for(auto calendar:{LagCalendar::Workday,LagCalendar::CalendarDay}){
+            ScheduleModel model{{prep,natural,event,working},
+                {{1,2,0,calendar},{1,3,0,calendar},{1,4,0,calendar}},start};
+            auto result=SchedulingEngine::calculate(model);
+            QVERIFY(result.isComplete());
+            QCOMPARE(result.dates[1].finish,noon);
+            QCOMPARE(result.dates[2].start,noon);QCOMPARE(result.dates[2].finish,noon.addSecs(2*3600));
+            QCOMPARE(result.dates[3].start,noon);QCOMPARE(result.dates[3].finish,noon);
+            QCOMPARE(result.dates[4].start,noon.addSecs(3600));
+            SchedulingEngine::validate(model,{},result);
+            QVERIFY2(result.violations.isEmpty(),qPrintable(result.violations.value(4).join(";")));
+            bool control=false;
+            for(const auto &cause:result.causes.value(2))
+                if(cause.code=="FS" && cause.readyAt==noon && cause.binding && cause.blockers.contains(1))control=true;
+            QVERIFY2(control,"natural successor FS control bound must remain 12:00");
+            auto legacy=result;legacy.causes.clear();legacy.termination.clear();
+            auto chain=criticalPath(model.tasks,model.dependencies,legacy,model.calendar);
+            QVERIFY(chain.processLinks.contains({1,2}));
+            QVERIFY(chain.processLinks.contains({1,4}));
+            ScheduleModel eventModel{{prep,event},{{1,3,0,calendar}},start};
+            auto eventResult=SchedulingEngine::calculate(eventModel);
+            eventResult.causes.clear();eventResult.termination.clear();
+            auto eventChain=criticalPath(eventModel.tasks,eventModel.dependencies,eventResult,eventModel.calendar);
+            QVERIFY(eventChain.processLinks.contains({1,3}));
+            auto forged=result;
+            forged.dates[2].start=civil(start.date(),QTime(11,50));
+            forged.forecast[2]=forged.dates[2];
+            SchedulingEngine::validate(model,{},forged);
+            QVERIFY(std::any_of(forged.hardIssues[2].cbegin(),forged.hardIssues[2].cend(),
+                [](const ScheduleConflict &c){return c.code=="FS_VIOLATION";}));
+            QVERIFY(!forged.publishable());
+        }
+        // Positive working-day lag still accumulates calendar minutes and aligns working successors.
+        {
+            ScheduleModel model{{prep,natural,event,working},
+                {{1,2,0.5,LagCalendar::Workday},{1,3,0.5,LagCalendar::Workday},{1,4,0.5,LagCalendar::Workday}},start};
+            auto result=SchedulingEngine::calculate(model);
+            QVERIFY(result.isComplete());
+            const auto five=civil(start.date(),QTime(17,0));
+            QCOMPARE(result.dates[2].start,five);QCOMPARE(result.dates[2].finish,five.addSecs(2*3600));
+            QCOMPARE(result.dates[3].start,five);
+            QCOMPARE(result.dates[4].start,start.addDays(1));
+            SchedulingEngine::validate(model,{},result);
+            QVERIFY(result.violations.isEmpty());
+        }
+        // End-of-day and weekend boundaries keep elapsed work continuous and align working work.
+        {
+            const auto friday=civil(QDate(2026,12,25),QTime(13,0));
+            auto work=task(1,240);
+            auto wait=task(2,60);wait.type=ActivityType::Waiting;wait.calendar=CalendarType::Elapsed;
+            auto gate=task(3,0);gate.type=ActivityType::Milestone;gate.calendar=CalendarType::Elapsed;
+            auto next=task(4,60);
+            ScheduleModel model{{work,wait,gate,next},
+                {{1,2,0,LagCalendar::Workday},{1,3,0,LagCalendar::Workday},{1,4,0,LagCalendar::Workday}},friday};
+            auto result=SchedulingEngine::calculate(model);
+            QVERIFY(result.isComplete());
+            const auto close=civil(QDate(2026,12,25),QTime(17,0));
+            QCOMPARE(result.dates[1].finish,close);
+            QCOMPARE(result.dates[2].start,close);QCOMPARE(result.dates[2].finish,close.addSecs(3600));
+            QCOMPARE(result.dates[3].start,close);
+            QCOMPARE(result.dates[4].start,civil(QDate(2026,12,28),QTime(8,0)));
+            SchedulingEngine::validate(model,{},result);
+            QVERIFY(result.violations.isEmpty());
+        }
+        // A natural activity with a shared crew still fits the crew's continuous window.
+        {
+            Resource crewResource;crewResource.id=9;crewResource.name="综合班";crewResource.type=ResourceType::Crew;crewResource.skills={"杂工"};
+            auto crewWait=task(5,60);crewWait.type=ActivityType::Waiting;crewWait.calendar=CalendarType::Elapsed;
+            crewWait.crewRequired=true;crewWait.trade="杂工";
+            const auto afternoon=civil(start.date(),QTime(13,0));
+            ScheduleModel model{{prep,crewWait},{{1,5,0,LagCalendar::Workday}},start,{},QVector<Resource>{crewResource}};
+            auto result=SchedulingEngine::calculate(model);
+            QVERIFY(result.isComplete());
+            QCOMPARE(result.dates[5].start,afternoon);QCOMPARE(result.dates[5].finish,afternoon.addSecs(3600));
+            QCOMPARE(result.crewAssignments.value(5),9);
+            SchedulingEngine::validate(model,{},result);
+            QVERIFY(result.violations.isEmpty());
+        }
     }
 };
 QTEST_GUILESS_MAIN(EngineTests)

@@ -64,8 +64,9 @@ ScheduleModel SchedulingEngine::normalize(ScheduleModel m,const ScheduleOptions 
     if(!m.projectStart.isValid() || m.calendar.dailyMinutes()<=0)throw std::invalid_argument("项目开始或工作日历无效");
     for(auto day:m.calendar.exceptions.keys())if(!day.isValid())throw std::invalid_argument("无效日历日期");
     if(o.maxCandidates<1 || o.maxIterations<1 || o.repairDepth<0 || o.repairDepth>128 || o.horizonDays<1 || o.timeoutMs<0 ||
-        o.crewMaxConsecutiveDays<0 || (o.crewMaxDailyHours && (!std::isfinite(*o.crewMaxDailyHours) || *o.crewMaxDailyHours<=0 || *o.crewMaxDailyHours>24)))
+        o.crewMaxConsecutiveDays<0)
         throw std::invalid_argument("搜索预算或班组工时无效");
+    if(o.crewMaxDailyHours) WorkCalendar::dailyLimitSeconds(*o.crewMaxDailyHours);
     const auto boundary=civil(o.statusDate,m.calendar.sessions.first().first);
     QMap<int,std::optional<int>> parents;
     QSet<int> summaries,events;

@@ -61,6 +61,14 @@ public:
     QVector<Diagnostic> addEquipment(int id,const QString &name);
     QVector<Diagnostic> open(const QString &path);
     QVector<Diagnostic> save();
+    // Deterministic test synchronization points around the final save checks.
+    // saveRaceHook runs after staging and before the final content/identity scan,
+    // saveCommitHook runs after that scan immediately before atomic replacement,
+    // and saveRecoveryHook runs after a captured conflict before the external
+    // version is preserved as a side copy. Callers must clear them after tests.
+    inline static std::function<void()> saveRaceHook;
+    inline static std::function<void()> saveCommitHook;
+    inline static std::function<void()> saveRecoveryHook;
     ProjectDocument validationSnapshot() const;
     static QVector<Diagnostic> writeNewFile(const QString &path,const QByteArray &bytes);
     QVector<Diagnostic> saveAs(const QString &path);

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include "constraint_math.h"
 
 namespace pf {
 CriticalPathResult criticalPath(const ScheduleModel &model,const ScheduleResult &schedule,const ScheduleOptions &options){
@@ -124,8 +125,9 @@ CriticalPathResult criticalPath(const QVector<Activity> &tasks,const QVector<Dep
             if (!schedule.dates.contains(d.predecessor)) continue;
             auto pred=schedule.dates[d.predecessor];
             auto raw=pred.finish;
-            raw=d.calendar==LagCalendar::Workday?calendar.addMilliseconds(raw,qRound64(d.lagDays*calendar.dailyMinutes()*60000)):raw.addMSecs(qRound64(d.lagDays*86400000));
-            auto required=usesWorkCalendar(successor,calendar)?calendar.nextWorkTime(raw):raw;
+            raw=constraint::applyLag(d,raw,calendar);
+            auto required=usesWorkCalendar(successor,calendar) && successor.type!=ActivityType::Milestone?
+                calendar.nextWorkTime(raw):raw;
             if (std::abs(required.msecsTo(successorStart))>60000) continue;
             result.processLinks.insert({d.predecessor,succ});include(d.predecessor);
         }

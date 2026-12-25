@@ -5,6 +5,7 @@
 #include "planforge/resource_allocation.h"
 #include <algorithm>
 #include <stdexcept>
+#include "constraint_math.h"
 
 namespace pf {
 QVector<Span> occupancyIntervals(const Resource &resource,Span span,const QVector<Span> &work,QDateTime retainedFrom){
@@ -80,30 +81,27 @@ QVector<Allocation> capacityBlockers(const QVector<Allocation> &allocations,cons
     }
     if(engine::profile)engine::profile->overlaps+=overlaps.size();
     if(overlaps.isEmpty())return {};
-    if(overlaps.size()==1)return overlaps.first().demand+demand>capacity+1e-9?overlaps:QVector<Allocation>{};
+    if(overlaps.size()==1){
+        constraint::Sum single(demand);single.add(overlaps.first().demand);
+        return constraint::above(single.value(),capacity)?overlaps:QVector<Allocation>{};
+    }
     struct Endpoint {QDateTime time;qsizetype index;bool begin;};
     QVector<Endpoint> events;
     events.reserve(2*overlaps.size());
-    double magnitude=demand;
-    bool integral=std::trunc(demand)==demand;
+    constraint::Sum magnitude(demand);
     for(qsizetype i=0;i<overlaps.size();++i){
         if(control && i%128==0)control->poll();
         const auto &a=overlaps[i];
-        integral=integral && std::trunc(a.demand)==a.demand;
-        magnitude+=a.demand;
+        magnitude.add(a.demand);
         events.append({std::max(a.start,span.start),i,true});
         events.append({std::min(a.finish,span.finish),i,false});
     }
-    const double threshold=capacity+1e-9;
     // Demands are nonnegative. Summing all overlaps in allocation order
-    // bounds every active subset, including its sequential rounding.
-    if(magnitude<=threshold)return {};
+    // bounds every active subset.
+    if(!constraint::above(magnitude.value(),capacity))return {};
     std::sort(events.begin(),events.end(),[](const Endpoint &a,const Endpoint &b){return a.time<b.time;});
     std::set<qsizetype> active;
-    double total=demand;
-    // Only near the rounding boundary can delta order change the old decision.
-    // Positive integer sums below 2^53 are exact in any endpoint order.
-    const double error=integral && magnitude<0x1p53?0:8*std::numeric_limits<double>::epsilon()*magnitude*events.size();
+    constraint::Sum total(demand);
     for(qsizetype i=0;i<events.size();){
         const auto time=events[i].time;
         do {
@@ -111,18 +109,18 @@ QVector<Allocation> capacityBlockers(const QVector<Allocation> &allocations,cons
             const auto &e=events[i++];
             if(e.begin)active.insert(e.index);else active.erase(e.index);
             const double amount=overlaps[e.index].demand;
-            total+=e.begin?amount:-amount;
+            total.add(e.begin?amount:-amount);
         }while(i<events.size() && events[i].time==time);
-        if(i==events.size() || total<=threshold-error)continue;
+        if(i==events.size() || !constraint::above(total.value(),capacity))continue;
         // Return every blocker in allocation order, including simultaneous starts.
         QVector<Allocation> blockers;
-        double exact=demand;
+        constraint::Sum exact(demand);
         for(auto j:active){
             if(control && blockers.size()%128==0)control->poll();
-            exact+=overlaps[j].demand;
+            exact.add(overlaps[j].demand);
             blockers.append(overlaps[j]);
         }
-        if(exact>threshold)return blockers;
+        if(constraint::above(exact.value(),capacity))return blockers;
     }
     return {};
 }
@@ -154,19 +152,25 @@ std::optional<CapacityConflict> dailyCapacityConflict(const Resource &resource,
         }
 
         const auto finish=boundary.isValid()?std::min(span.finish,boundary):span.finish;
-        if(resource.demand>capacity+1e-9)return CapacityConflict{boundary,{},{start,finish},capacity};
+        if(constraint::above(resource.demand,capacity))return CapacityConflict{boundary,{},{start,finish},capacity};
         const auto blockers=capacityBlockers(allocations,{start,finish},resource.demand,capacity,&calendar);
         if (!blockers.isEmpty()) {
             auto retry=boundary;
             for (const auto &blocker:blockers) {
+                // An unresolved release holds the resource until an unknown time.
+                // Only a known future capacity boundary can make it usable again.
+                if (blocker.open) continue;
                 if (!retry.isValid() || blocker.finish<retry) retry=blocker.finish;
             }
             CapacityConflict conflict{retry,{},{start,std::min(retry,finish)},capacity};
+            constraint::Sum available(capacity);
             for(const auto &blocker:blockers){
-                conflict.available-=blocker.demand;
+                available.add(-blocker.demand);
                 conflict.blockers.append(blocker.taskId);
                 conflict.window.start=std::max(conflict.window.start,blocker.start);
             }
+            // Never expose a non-finite diagnostic 'available' value.
+            conflict.available=available.valid()?available.value():0.0;
             return conflict;
         }
         start=finish;
@@ -192,10 +196,10 @@ ResourceSlot earliestResourceSlot(const WorkCalendar &calendar,const Activity &t
     ResourceSlot result;
     if (task.durationMinutes>0) for (const auto &r:resources) {
         if(task.execution.actualStart.isValid() && r.occupancy==OccupancyMode::StartPhase)continue;
-        if(r.demand<=r.capacity+1e-9)continue;
+        if(!constraint::above(r.demand,r.capacity))continue;
         double maximum=r.capacity;
         for(int overrideCapacity:r.dailyCapacity)maximum=std::max(maximum,double(overrideCapacity));
-        if(r.demand<=maximum+1e-9)continue;
+        if(!constraint::above(r.demand,maximum))continue;
         if (diagnostic(r,options)) result.overloaded.insert(r.name);
         else {
             result.capacityExceeded.insert(r.name);

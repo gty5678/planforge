@@ -58,14 +58,26 @@ void auditSite(const ScheduleModel &model,ScheduleResult &result){
     result.siteTimeline.clear();
     const auto site=compiledSite(model);
     using Key=std::tuple<int,SpaceFlag,QDateTime>;
-    QMap<Key,bool> confirmed;
+    QMap<Key,int> confirmed;
     for(const auto &change:model.site.spaceChanges)if(!change.taskId)
-        confirmed[{change.spaceId,change.flag,change.confirmedAt}]=change.value;
+        confirmed[{change.spaceId,change.flag,change.confirmedAt}]|=1<<int(change.value);
+    for(auto it=confirmed.cbegin();it!=confirmed.cend();++it){
+        if(it.value()!=(1|2))continue;
+        const auto &[space,flag,time]=it.key();
+        ScheduleConflict c{"SPACE_FACT_CONFLICT",0,{}, {time,time}};
+        c.spaceId=space;c.flag=flag;c.source="fact";
+        result.factIssues[0].append(c);
+        result.historicalConflicts[0]<<QString("空间 %1 %2 在 %3 存在同刻矛盾事实")
+            .arg(space).arg(spaceLabels()[int(flag)],time.toString(Qt::ISODate));
+    }
     for(const auto &change:model.site.spaceChanges){
         auto time=change.taskId?result.dates.value(change.taskId).finish:change.confirmedAt;
-        auto fact=confirmed.constFind({change.spaceId,change.flag,time});
-        if(change.taskId && fact!=confirmed.cend() && fact.value()!=change.value)
+        const int fact=confirmed.value({change.spaceId,change.flag,time},0);
+        if(change.taskId && fact && (fact&(1<<int(change.value)))==0)
             result.historicalConflicts[change.taskId]<<QString("空间 %1 %2 在 %3 的预测效果与同刻确认冲突，按现场确认处理")
+                .arg(change.spaceId).arg(spaceLabels()[int(change.flag)],time.toString(Qt::ISODate));
+        else if(change.taskId && fact==(1|2))
+            result.historicalConflicts[change.taskId]<<QString("空间 %1 %2 在 %3 的预测效果与同刻矛盾事实并存，按现场事实处理")
                 .arg(change.spaceId).arg(spaceLabels()[int(change.flag)],time.toString(Qt::ISODate));
         result.siteTimeline<<QString("%1  空间 %2  %3=%4  %5").arg(time.isValid()?time.toString(Qt::ISODate):"待定").arg(change.spaceId)
             .arg(spaceLabels()[int(change.flag)],change.value?"是":"否",change.taskId?QString("预测 · 任务 %1 完成").arg(change.taskId):"事实");

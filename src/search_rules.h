@@ -88,8 +88,8 @@ struct SearchRules {
         if(route.isEmpty())route="single_pass";
         if(!continuous || order.isEmpty())return;
         // FS relaxation on elapsed time. Root earliestStart replaces the
-        // default project origin, matching SerialPass.
-        const auto origin=cal.nextWorkTime(m.projectStart);
+        // default raw project origin, matching SerialPass for natural work.
+        const auto origin=m.projectStart;
         QMap<int,QDateTime> starts,finish;
         for(int id:order){
             cal.poll();

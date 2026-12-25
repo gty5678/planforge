@@ -589,6 +589,17 @@ private slots:
         QCOMPARE(finish,civil(QDate(2026,11,3),QTime(8,0,24)));
         QCOMPARE(limited.subtractMinutes(finish,1),start);
     }
+    void microCapacityBoundary(){
+        const auto begin=civil(QDate(2026,11,2),QTime(8,0));
+        const Span window{begin,begin.addSecs(3600)};
+        const QVector<Allocation> rows{{begin,begin.addSecs(3600),1e-10,1}};
+        QVERIFY(capacityBlockers(rows,window,1e-10,2e-10).isEmpty());
+        QVERIFY(!capacityBlockers(rows,window,1e-10,1.5e-10).isEmpty());
+        // A zero-capacity limit never absorbs even a micro positive demand.
+        const QVector<Allocation> emptyLoad{{begin,begin.addSecs(3600),0.0,2}};
+        QVERIFY(!capacityBlockers(emptyLoad,window,1e-10,0).isEmpty());
+    }
 };
+
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core_tests.moc"

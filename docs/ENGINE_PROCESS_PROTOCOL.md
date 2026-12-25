@@ -15,7 +15,7 @@ if ($LASTEXITCODE -in 0,10) {
 }
 ```
 
-solve 只调用一次求解器。普通 solve 可省略 --view，传 --view 时要求 --json 和 --result。present 先核验 v1 或 v2 信封，完全跳过求解。solve 和 present 的写入目标须为新文件，包括 --output。QSaveFile 分别原子提交，不保证多文件事务。失败后丢弃整组输出。
+solve 只调用一次求解器。普通 solve 可省略 --view，传 --view 时要求 --json 和 --result。present 先核验 v1 或 v2 信封，完全跳过搜索，并在结果副本上执行不重新搜索的独立硬约束复验。通过当前规则校验的归档按原结果展示；发现违反 FS、工期、容量或资源/材料等硬约束时以退出码 12 返回 invalid 报告与诊断，不写 view、不改写归档文件。旧版 v1 归档通过当前校验时保持原有展示。solve 和 present 的写入目标须为新文件，包括 --output。QSaveFile 分别原子提交，不保证多文件事务。失败后丢弃整组输出。
 
 | 正常退出码 | 含义 | 客户端处理 |
 |---|---|---|

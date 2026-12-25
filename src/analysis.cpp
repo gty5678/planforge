@@ -2,6 +2,7 @@
 #include "engine_internal.h"
 #include "planforge/resource_allocation.h"
 #include <algorithm>
+#include "constraint_math.h"
 
 namespace pf::engine {
 namespace {
@@ -116,15 +117,15 @@ void analyze(const Compiled &g,const ScheduleOptions &options,ScheduleResult &r)
         };
         if(task.earliestStart.isValid())bound("EARLIEST_START",task.earliestStart);
         else if(!g.incoming.contains(id) && task.eventStatus!=EventStatus::Planned)
-            bound("PROJECT_START",calendar.nextWorkTime(g.model.projectStart));
+            bound("PROJECT_START",usesWorkCalendar(task,calendar) && task.type!=ActivityType::Milestone?
+                  calendar.nextWorkTime(g.model.projectStart):g.model.projectStart);
         if(options.statusDate.isValid())bound("DATA_DATE",civil(options.statusDate,calendar.sessions.first().first));
         bound("RESUME",task.execution.resumeAt);
         if(task.eventStatus==EventStatus::Planned)bound("PLANNED_EVENT",task.eventTime);
         for(const auto &d:g.incoming.value(id)){
             auto time=r.dates.value(d.predecessor).finish;
             if(!time.isValid())continue;
-            time=d.calendar==LagCalendar::Workday?calendar.addMilliseconds(time,qRound64(d.lagDays*calendar.dailyMinutes()*60000)):
-                                                  time.addMSecs(qRound64(d.lagDays*86400000));
+            time=constraint::applyLag(d,time,calendar);
             bound("FS",time,d.predecessor);
         }
         // Include event bounds that were already satisfied when the chosen
@@ -143,7 +144,8 @@ void analyze(const Compiled &g,const ScheduleOptions &options,ScheduleResult &r)
         }
         bool known=false;
         for(auto &c:causes){
-            if(c.readyAt.isValid() && usesWorkCalendar(task,calendar) && task.eventStatus!=EventStatus::Planned)
+            if(c.readyAt.isValid() && usesWorkCalendar(task,calendar) &&
+               task.type!=ActivityType::Milestone && task.eventStatus!=EventStatus::Planned)
                 c.readyAt=calendar.nextWorkTime(c.readyAt);
             c.binding=c.readyAt==span.start;
             known|=c.binding;
