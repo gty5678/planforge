@@ -1,5 +1,6 @@
 #include "planforge/result_codec.h"
 #include "ui/task_dialog.h"
+#include "ui/appearance.h"
 #include "ui/pfl_cli_process.h"
 #include "ui/pfl_compare_dialog.h"
 #include <QDialog>
@@ -1663,7 +1664,10 @@ T1 E1 demand=1 occupancy=productive
             form->findChild<QDoubleSpinBox *>("taskEfficiency")->setValue(0.8);
             QVERIFY(preview->text().contains("3000"));
             rate->setText("0");mode->setCurrentIndex(mode->findData("fixed"));
-            QCOMPARE(mode->currentData().toString(),"estimate");
+            QCOMPARE(mode->currentData().toString(),"fixed");
+            QCOMPARE(static_cast<TaskDialog *>(form)->task().durationMinutes,estimated?2400:480);
+            mode->setCurrentIndex(mode->findData("estimate"));
+            QCOMPARE(rate->text(),"0");
             rate->setText("40");mode->setCurrentIndex(mode->findData("fixed"));
             QVERIFY(preview->text().contains("3000"));
             if(!estimated){
@@ -2062,6 +2066,7 @@ T1 E4
         }
     }
     void initTestCase(){
+        configureApplicationAppearance(*qApp);
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     }
     void openProjectStartsInExamples(){

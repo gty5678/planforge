@@ -9,6 +9,7 @@
 #include "icons.h"
 #include "pfl_form_p.h"
 #include <QMenuBar>
+#include <QTabBar>
 #include <QPlainTextEdit>
 #include <QScrollBar>
 #include <QProgressBar>
@@ -35,6 +36,47 @@
 #include <QPainter>
 
 namespace {
+class WorkspaceRule final : public QWidget {
+public:
+    explicit WorkspaceRule(QWidget *parent) : QWidget(parent) { setFixedHeight(28); }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        const QColor ink("#514f44");
+        p.fillRect(1,6,5,16,ink);
+        p.fillRect(9,6,2,16,ink);
+        auto type=font();
+        type.setPixelSize(14);
+        type.setLetterSpacing(QFont::AbsoluteSpacing,3);
+        type.setWeight(QFont::DemiBold);
+        p.setFont(type);
+        p.setPen(ink);
+        const QString title=QStringLiteral("PLANFORGE");
+        p.drawText(20,19,title);
+        const int start=32+p.fontMetrics().horizontalAdvance(title);
+        p.fillRect(start,12,width()-start,1,ink);
+        p.fillRect(start,16,width()-start,1,QColor("#928e7b"));
+        for(int x=width()-10;x>start+10;x-=24){
+            p.fillRect(x-2,10,5,5,ink);
+            p.fillRect(x-1,16,3,3,ink);
+        }
+    }
+};
+
+QIcon workspaceMarker(){
+    QIcon icon;
+    for(auto state:{QIcon::Off,QIcon::On}){
+        QPixmap mark(14,14);
+        mark.fill(Qt::transparent);
+        QPainter p(&mark);
+        p.fillRect(4,4,10,10,QColor(58,56,47,64));
+        p.fillRect(1,1,10,10,state==QIcon::On ? QColor("#e4e0cb") : QColor("#565448"));
+        p.end();
+        icon.addPixmap(mark,QIcon::Normal,state);
+    }
+    return icon;
+}
+
 // Keeps the full mode/preview text available to accessibility and tests while
 // painting an elided string inside a fixed width. Otherwise long drag previews
 // resize the toolbar on every tick and make the whole control strip jump.
@@ -140,14 +182,7 @@ void PflWindow::showPage(QWidget *content){
 PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     solver.solveStarted=[this]{emit scheduleStarted();};
     setWindowIcon(applicationIcon());
-    setStyleSheet(pythonApplicationStyle()+QStringLiteral(
-        "QToolBar { background:#f4f6f8; border:none; spacing:3px; padding:2px; }"
-        "QToolButton { background:white; border:1px solid #c5d0d8; border-radius:4px; padding:3px 6px; font-size:13px; }"
-        "QToolButton:hover { background:#e2eff9; } QToolButton:checked { background:#cce5f7; }"
-        "QToolButton:disabled { background:#eceff1; color:#9aa5ab; }"
-        "QToolButton#primary { background:#2374ab; color:white; padding:4px 10px; font-weight:600; }"
-        "QToolBar QLineEdit, QToolBar QSpinBox { font-size:13px; padding:3px 5px; }"
-        "QTreeWidget::item { min-height:26px; }"));
+    setStyleSheet(pythonApplicationStyle());
     setContentsMargins(12,6,12,8);
     tabs->setObjectName("contentTabs");
     tabs->setDocumentMode(true);
@@ -172,6 +207,9 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     temporaryLayout->addWidget(temporaryReturnButton);
     temporaryBar->setVisible(false);
     centralLayout->addWidget(temporaryBar);
+    centralLayout->addWidget(new WorkspaceRule(central));
+    tabs->tabBar()->setObjectName("workspaceTabs");
+    tabs->setIconSize(QSize(14,14));
     centralLayout->addWidget(tabs,1);
     setCentralWidget(central);
     state->setObjectName("scheduleState");
@@ -190,6 +228,16 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     rows->setObjectName("taskTree");
     resourcesView->setObjectName("resourceTree");
     resourcesView->setHeaderLabels({"编号","名称","类别","容量","技能","启用","备注"});
+    // Tile the paper grid through the view palette so item highlights cover it.
+    QPixmap paper(12,12);
+    paper.fill(QColor("#e3e0cd"));
+    QPainter grid(&paper);
+    grid.fillRect(0,0,1,12,QColor("#dedbc8"));
+    grid.fillRect(0,0,12,1,QColor("#dedbc8"));
+    grid.end();
+    auto taskPalette=rows->palette();
+    taskPalette.setBrush(QPalette::Base,QBrush(paper));
+    rows->setPalette(taskPalette);
     rows->setAlternatingRowColors(true);
     rows->setUniformRowHeights(true);
     QStringList headers;
@@ -608,7 +656,7 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
     auto *stretch=new QWidget;
     stretch->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
     auto *stretchAction=projectBar->insertWidget(automatic,stretch);
-    auto *solveAction=projectBar->addAction(actionIcon("hammer","#ffffff"),"计算排程",this,[this]{
+    auto *solveAction=projectBar->addAction(actionIcon("hammer","#f4f1df"),"计算排程",this,[this]{
         QScopedValueRollback manual(manualSolve,true);
         if(resolveDraft())solve();
     });
@@ -857,6 +905,8 @@ PflWindow::PflWindow(QString program,int watchdogMs):solver(program,watchdogMs){
 
     sourcePage=buildSourceWorkspace();
     tabs->addTab(sourcePage,"PFL 源码");
+    const auto marker=workspaceMarker();
+    for(int i=0;i<tabs->count();++i)tabs->setTabIcon(i,marker);
     outerPages.insert("source",sourcePage);
     addRoute("source","editor",source);
     subpages.insert("source/editor",source);

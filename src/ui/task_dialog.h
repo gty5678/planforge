@@ -144,7 +144,6 @@ private:
     void rebuildDurationUnitModel();
     void rebuildTaskTypeVisibility();
     bool lastQuantityMode_=false;
-    bool productionApplyFailed_=false;
     int savedDurationMinutes_=0;
     QTime dayStart_;
     QSpinBox *priority_;

@@ -36,7 +36,7 @@ QIcon actionIcon(const QString &name,const QString &color) {
     else if(name=="overview"){rect(8,7,32,34,3);for(int y:{16,24,32}){circle(15,y,2);line(21,y,34,y);}}
     else if(name=="workface"){rect(7,8,34,32);line(24,8,24,40);line(7,24,41,24);circle(15,16,2);circle(33,32,2);}
     else if(name=="resources"){circle(17,15,6);circle(32,17,5);p.drawArc(QRectF(7,22,22,18),0,180*16);p.drawArc(QRectF(23,24,18,15),0,180*16);}
-    else if(name=="palette"){p.drawEllipse(QRectF(7,8,34,31));circle(17,17,2.5);circle(27,14,2.5);circle(35,21,2.5);circle(16,29,2.5);p.setBrush(QColor("#f4f6f8"));p.drawEllipse(QRectF(27,27,13,12));}
+    else if(name=="palette"){p.drawEllipse(QRectF(7,8,34,31));circle(17,17,2.5);circle(27,14,2.5);circle(35,21,2.5);circle(16,29,2.5);p.setBrush(QColor("#d3d0bd"));p.drawEllipse(QRectF(27,27,13,12));}
     else if(name=="calendar"){rect(7,9,34,32,3);line(7,18,41,18);line(15,6,15,13);line(33,6,33,13);for(int x:{15,24,33})for(int y:{25,33})circle(x,y,1.5);}
     else if(name=="settings"){line(9,14,39,14);line(9,24,39,24);line(9,34,39,34);circle(18,14);circle(31,24);circle(22,34);}
     else if(name=="expand"){line(10,17,24,31);line(24,31,38,17);}

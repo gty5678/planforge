@@ -278,7 +278,7 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     applyStatus_=new QLabel;applyStatus_->setObjectName("taskApplyNotice");applyStatus_->setTextFormat(Qt::PlainText);
     applyStatus_->setStyleSheet("color:#1b5e20;");
     usageSummary_=new QLabel;usageSummary_->setObjectName("taskUsageSummary");usageSummary_->setTextFormat(Qt::PlainText);
-    usageSummary_->setStyleSheet("color:#455a64;");
+    usageSummary_->setStyleSheet("color:#575446;");
     summaryBlock_=new QWidget;
     summaryBlock_->setObjectName("taskSummaryBlock");
     auto *summaryLayout=new QVBoxLayout(summaryBlock_);
@@ -295,7 +295,7 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
     summaryTempNotice_->setObjectName("summaryTempNotice");
     summaryTempNotice_->setTextFormat(Qt::PlainText);
     summaryTempNotice_->setWordWrap(true);
-    summaryTempNotice_->setStyleSheet("color:#0d47a1;");
+    summaryTempNotice_->setStyleSheet("color:#675022;");
     summaryTempNotice_->setVisible(false);
     summaryLayout->addWidget(summaryTempNotice_);
     headerLayout->addWidget(taskContext_,1);headerLayout->addWidget(summaryBlock_);
@@ -400,20 +400,11 @@ TaskDialog::TaskDialog(const Options &options,pf::Activity task,QWidget *parent,
             manualDuration_=qRound64(duration_->value()*durationFactor_);
         if(previous=="estimate" && next!="estimate"){
             int minutes=0;QString error;
-            if(!productionForecast(minutes,error)){
-                if(!productionApplyFailed_){
-                    modeSelection_=previous;
-                    rebuildProductionModeModel();
-                    updateProduction();
-                    return;
-                }
-                convertingEstimate_=false;
-            }else{
-                convertingEstimate_=true;
-                savedDurationMinutes_=minutes;
-            }
+            // An incomplete estimate can be abandoned. Keep the pre-estimate
+            // duration unless there is a valid forecast to carry over.
+            convertingEstimate_=productionForecast(minutes,error);
+            if(convertingEstimate_)savedDurationMinutes_=minutes;
         }
-        if(next=="estimate")productionApplyFailed_=false;
         modeSelection_=next;
         updateProduction();
     });
@@ -525,7 +516,7 @@ void TaskDialog::rebuildSummaryLinks(){
         button->setToolTip(item.inForm
             ? QStringLiteral("在原表单临时展开并聚焦：")+item.label
             : QStringLiteral("定位到：")+item.label);
-        button->setStyleSheet("QPushButton{border:none;background:transparent;color:#1565c0;text-decoration:underline;padding:0 2px;text-align:left;} QPushButton:focus{border:1px dotted #1565c0;}");
+        button->setStyleSheet("QPushButton{border:none;background:transparent;color:#665225;text-decoration:underline;padding:0 2px;text-align:left;} QPushButton:focus{border:1px dotted #665225;}");
         button->setAutoDefault(false);
         button->setFocusPolicy(Qt::StrongFocus);
         connect(button,&QPushButton::clicked,this,[this,item,button]{
@@ -3408,7 +3399,6 @@ bool TaskDialog::commitEdits(bool closeAfter){
     if(caps.production() && calculated){
         int minutes=0;QString message;
         if(!productionForecast(minutes,message)){
-            productionApplyFailed_=true;
             QString field;QString specific;
             productionValidation(field,specific);
             if(specific.isEmpty())specific=message;
@@ -3417,7 +3407,6 @@ bool TaskDialog::commitEdits(bool closeAfter){
             return false;
         }
     }
-    productionApplyFailed_=false;
     if((convertingEstimate_ || original_.production.mode==pf::DurationMode::Estimate) && effectiveMode!="estimate"){
         if(original_.execution.status!=pf::ExecutionStatus::Unknown || actualStatus_->currentData()!="unknown" || event){
             mode_->setCurrentIndex(mode_->findData("estimate"));

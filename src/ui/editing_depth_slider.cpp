@@ -253,15 +253,15 @@ void EditingDepthSlider::paintEvent(QPaintEvent *){
     painter.fillRect(rect(), background);
 
     const QColor accent = enabled
-        ? (customLook ? QColor("#67879c") : palette().color(QPalette::Highlight))
-        : QColor("#9aa5ab");
+        ? (customLook ? QColor("#806135") : palette().color(QPalette::Highlight))
+        : QColor("#898575");
     const QColor trackOff = enabled
-        ? QColor(customLook ? "#e1e8ed" : "#dbe4ea")
-        : QColor("#e6eaed");
-    const QColor tickOff = enabled ? QColor("#9db0bd") : QColor("#b8c2c9");
-    const QColor mutedText = enabled ? QColor("#66798a") : QColor("#a1abb2");
-    const QColor hoverText = enabled ? QColor("#17324d") : QColor("#8c979e");
-    const QColor activeText = enabled ? accent : QColor("#8c979e");
+        ? QColor(customLook ? "#b7b19a" : "#b6b29e")
+        : QColor("#c7c3b0");
+    const QColor tickOff = enabled ? QColor("#716e60") : QColor("#a7a491");
+    const QColor mutedText = enabled ? QColor("#59574b") : QColor("#8c897a");
+    const QColor hoverText = enabled ? QColor("#35342d") : QColor("#827f70");
+    const QColor activeText = enabled ? accent : QColor("#827f70");
 
     const int shown = previewing ? preview_ : applied_;
     const int clampedShown = std::clamp(shown, minimum(), maximum());
@@ -274,13 +274,13 @@ void EditingDepthSlider::paintEvent(QPaintEvent *){
     const QRectF track(firstX, centerY - TrackHeight / 2.0, lastX - firstX, TrackHeight);
     painter.setPen(Qt::NoPen);
     painter.setBrush(trackOff);
-    painter.drawRoundedRect(track, TrackHeight / 2.0, TrackHeight / 2.0);
+    painter.drawRect(track);
 
     // The fill follows the thumb even between preset ticks.
     if(shownX > firstX){
         const QRectF fill(firstX, track.top(), shownX - firstX, track.height());
         painter.setBrush(accent);
-        painter.drawRoundedRect(fill, TrackHeight / 2.0, TrackHeight / 2.0);
+        painter.drawRect(fill);
     }
 
     // Hover halos sit under the tick dots.
@@ -302,21 +302,18 @@ void EditingDepthSlider::paintEvent(QPaintEvent *){
         painter.drawEllipse(QPointF(x, centerY), 1.9, 1.9);
     }
 
-    // Thumb with a soft two-step shadow and optional focus halo.
-    const qreal radius = gesture_ ? ThumbRadius + 0.8 : (hoverValue_ >= 0 ? ThumbRadius + 0.4 : ThumbRadius);
-    if(gesture_ || hasFocus()){
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(withAlpha(accent, gesture_ ? 44 : 30));
-        painter.drawEllipse(QPointF(shownX, centerY), radius + 5.0, radius + 5.0);
-    }
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(15, 35, 50, 20));
-    painter.drawEllipse(QPointF(shownX, centerY + 1.6), radius + 2.4, radius + 2.4);
-    painter.setBrush(QColor(15, 35, 50, 26));
-    painter.drawEllipse(QPointF(shownX, centerY + 0.9), radius + 1.1, radius + 1.1);
-    painter.setBrush(enabled ? QColor("#ffffff") : QColor("#f0f3f5"));
-    painter.setPen(QPen(accent, gesture_ ? 2.4 : 2.0));
-    painter.drawEllipse(QPointF(shownX, centerY), radius, radius);
+    // Keep the diamond centered on the continuous drag position.
+    const qreal radius = ThumbRadius + (gesture_ || hoverValue_ >= 0 ? 0.8 : 0.0);
+    painter.save();
+    painter.translate(shownX,centerY);
+    painter.rotate(45);
+    const qreal half=radius*0.72;
+    const QRectF thumb(-half,-half,2*half,2*half);
+    if(gesture_ || hasFocus())
+        painter.fillRect(thumb.adjusted(-3,-3,3,3),withAlpha(accent,55));
+    painter.fillRect(thumb,accent);
+    painter.fillRect(thumb.adjusted(2,2,-2,-2),QColor("#efeada"));
+    painter.restore();
 
     // Preset labels under each tick. Active and hovered ticks use stronger type.
     QFont labelFont = font();
@@ -334,7 +331,7 @@ void EditingDepthSlider::paintEvent(QPaintEvent *){
         painter.setFont(fontForValue);
         QColor color = mutedText;
         if(customLook){
-            if(active) color = enabled ? QColor("#405a6b") : mutedText;
+            if(active) color = enabled ? QColor("#443f32") : mutedText;
             else if(hovered) color = hoverText;
         }else{
             if(active) color = activeText;
