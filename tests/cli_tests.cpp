@@ -661,6 +661,34 @@ EV42 name="gate" status=derived calendar=elapsed
         QCOMPARE(legacyDoc["tasks"].toArray().first().toObject()["forecast"].toObject()["finish"].toString(),
                  QString("2026-12-07T12:00"));
     }
+    void presentRejectsCapacityAfterLargeHistory(){
+        const QByteArray base=
+            "[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-28T08:00\n"
+            "[RESOURCES]\nE1 name=\"设备\" type=equipment capacity=%CAP%\n"
+            "[RESOURCE_CAPACITY]\nE1 2026-12-28 capacity=1000000000\n"
+            "[TASKS]\nT1 name=\"大占用\" duration=1h crew_required=false\n"
+            "T2 name=\"小占用\" duration=1h crew_required=false earliest=2026-12-29T08:00\n"
+            "[REQUIREMENTS]\nT1 E1 demand=1000000000\nT2 E1 demand=1\n";
+        const QString okPath=save(path("history-ok.pfl"),QByteArray(base).replace("%CAP%",QByteArray("1")));
+        const QString badPath=save(path("history-bad.pfl"),QByteArray(base).replace("%CAP%",QByteArray("0")));
+        auto okParsed=parse(bytes(okPath),okPath);
+        auto badParsed=parse(bytes(badPath),badPath);
+        QVERIFY(okParsed.input && badParsed.input);
+        auto result=solve(*okParsed.input);
+        QVERIFY(result.isComplete());
+        const auto source=QFileInfo(badPath).canonicalFilePath();
+        result.inputDigest=fingerprint(*badParsed.input);
+        const auto archive=path("history-bad.result.json");
+        QVERIFY(!save(archive,resultFile(result,source)).isEmpty());
+        const auto original=bytes(archive);
+        const auto view=path("history-bad.view.json");
+        const auto rejected=call({"present",badPath,"--result",archive,"--view",view},12);
+        QCOMPARE(rejected["status"].toString(),QString("invalid"));
+        QVERIFY(!rejected["violations"].toArray().isEmpty());
+        QVERIFY(rejected["diagnostics"].toArray().size()>0);
+        QVERIFY(!QFileInfo::exists(view));
+        QCOMPARE(bytes(archive),original);
+    }
     void decimalDurationAndCrewLimitCli(){
         const QString file=save(path("decimal.pfl"),QByteArray("[FORMAT]\nversion=1\n[PROJECT]\nstart=2026-12-07T08:00\n"
             "[TASKS]\nT1 name=\"甲\" duration=2.05h crew_required=false\n"));

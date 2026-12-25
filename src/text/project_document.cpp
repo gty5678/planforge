@@ -6,10 +6,87 @@
 #include <QLockFile>
 #include <QThread>
 #include <QTemporaryFile>
+#include <QDateTime>
+#include <QUuid>
+#include <QDir>
 #include <filesystem>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <io.h>
+#else
+#include <sys/stat.h>
+#endif
 
 namespace pf::text {
 namespace {
+struct FileIdentity {
+    bool valid=false;
+    quint64 device=0,inode=0;
+    bool operator==(const FileIdentity &) const=default;
+};
+// Platform file identity for conservative replacement detection. Returns an
+// invalid identity when the platform or filesystem cannot provide one; callers
+// then fall back to content comparison and document the degraded guarantee.
+FileIdentity identityOfFile(const QFile &file){
+    if(!file.isOpen())return {};
+#ifdef Q_OS_WIN
+    const HANDLE handle=reinterpret_cast<HANDLE>(_get_osfhandle(static_cast<int>(file.handle())));
+    if(handle==INVALID_HANDLE_VALUE || handle==nullptr)return {};
+    BY_HANDLE_FILE_INFORMATION info{};
+    if(!GetFileInformationByHandle(handle,&info))return {};
+    FileIdentity id;
+    id.valid=true;
+    id.device=quint64(info.dwVolumeSerialNumber);
+    id.inode=(quint64(info.nFileIndexHigh)<<32)|quint64(info.nFileIndexLow);
+    return id;
+#else
+    struct stat info{};
+    if(::fstat(static_cast<int>(file.handle()),&info)!=0)return {};
+    FileIdentity id;
+    id.valid=true;
+    id.device=quint64(info.st_dev);
+    id.inode=quint64(info.st_ino);
+    return id;
+#endif
+}
+struct TargetCheck {bool ok=false;QString message;};
+// Re-read the target path as close to commit as practical. Deleted, replaced,
+// recreated, unreadable or oversized targets abort conservatively.
+TargetCheck verifyTargetFile(const QString &path,const QByteArray &expected,const FileIdentity &expectedIdentity){
+    QFile current(path);
+    if(!current.open(QIODevice::ReadOnly))
+        return {false,"保存前目标文件已被删除、替换或无法读取（外部修改）："+current.errorString()+"；本地修改仍在窗口中，可另存或重新加载"};
+    const auto actualIdentity=identityOfFile(current);
+    const auto data=current.read(maxBytes+1);
+    if(current.error()!=QFile::NoError || data.size()>maxBytes)
+        return {false,"保存前读取目标文件失败（外部修改或文件过大）："+current.errorString()+"；本地修改仍在窗口中"};
+    if(data!=expected)
+        return {false,"保存前检测到外部修改，请重新加载或另存本地修改"};
+    if(expectedIdentity.valid && actualIdentity.valid && !(actualIdentity==expectedIdentity))
+        return {false,"保存前检测到目标文件已被外部替换（文件身份已变化），请重新加载或另存本地修改"};
+    return {true,{}};
+}
+// Write a uniquely named, non-overwriting recovery copy next to the project.
+// Existing paths are never replaced; temp file + hard link provides exclusive
+// publication and every failure is reported to the caller.
+bool createRecoveryCopy(const QByteArray &bytes,const QString &originalPath,QString &where,QString &error){
+    const QFileInfo info(originalPath);
+    const QString directory=info.absolutePath();
+    const QString base=info.fileName();
+    QString lastError;
+    for(int attempt=0;attempt<8;++attempt){
+        const QString name=QString("%1.external-%2-%3.pfl").arg(base)
+            .arg(QDateTime::currentDateTimeUtc().toString("yyyyMMdd-HHmmss"))
+            .arg(QUuid::createUuid().toString(QUuid::Id128).left(12));
+        const QString candidate=QDir(directory).filePath(name);
+        if(QFileInfo::exists(candidate))continue;
+        const auto errors=ProjectDocument::writeNewFile(candidate,bytes);
+        if(errors.isEmpty()){where=candidate;return true;}
+        lastError=errors.first().message;
+    }
+    error=lastError.isEmpty()?"无法生成唯一的恢复文件名":lastError;
+    return false;
+}
 // Imported route drafts may contain gaps. Block new gaps and refuse to generate
 // transport across an old gap without preventing unrelated repairs or undo.
 QMap<int,QSet<QPair<int,int>>> routeGaps(const Catalog &catalog){
@@ -1347,41 +1424,80 @@ QVector<Diagnostic> ProjectDocument::save(){
             if(retryAccess(attempt))continue;
             return fileError(path_,"读取工程失败："+existing.errorString());
         }
+        const auto baseIdentity=identityOfFile(existing);
         const auto disk=existing.read(maxBytes+1);
-        if(existing.error()!=QFile::NoError)return fileError(path_,existing.errorString());
-        if(disk!=saved_)return fileError(path_,"文件已被外部修改，请重新加载");
+        if(existing.error()!=QFile::NoError){existing.close();return fileError(path_,existing.errorString());}
+        if(disk!=saved_){existing.close();return fileError(path_,"文件已被外部修改，请重新加载");}
         existing.close();
         if(!dirty())return {};
         QSaveFile file(path_);
         file.setDirectWriteFallback(false);
         if(!file.open(QIODevice::WriteOnly) || file.write(bytes_)!=bytes_.size())
             return fileError(path_,"写入临时文件失败："+file.errorString());
-        if(changedOnDisk())return fileError(path_,"写入期间磁盘文件已更改");
 #ifndef Q_OS_WIN
-        // Keep the old inode readable across the replace so an in-place external
-        // write during the final window can be detected and restored.
+        // Keep the old inode readable across the final window so a detected
+        // in-place external write can be captured as a separate version. This
+        // handle is supplementary evidence, never proof that the path is
+        // unchanged; the path itself is rechecked below.
         QFile guard(path_);
         const bool guarded=guard.open(QIODevice::ReadOnly);
+        const auto guardIdentity=guarded?identityOfFile(guard):FileIdentity{};
+        if(guarded && baseIdentity.valid && guardIdentity.valid && !(guardIdentity==baseIdentity)){
+            guard.close();
+            return fileError(path_,"保存前目标文件已被外部替换（文件身份已变化），请重新加载或另存本地修改");
+        }
+#else
+        const bool guarded=false;
 #endif
+        if(changedOnDisk()){
+#ifndef Q_OS_WIN
+            if(guarded)guard.close();
+#endif
+            return fileError(path_,"写入期间检测到外部修改，请重新加载或另存本地修改");
+        }
         if(saveRaceHook)saveRaceHook();
+        // Final path content and identity verification as close to commit as practical.
+        const auto verified=verifyTargetFile(path_,saved_,baseIdentity);
+        if(!verified.ok){
+#ifndef Q_OS_WIN
+            if(guarded)guard.close();
+#endif
+            return fileError(path_,verified.message);
+        }
+        if(saveCommitHook)saveCommitHook();
         if(file.commit()){
 #ifndef Q_OS_WIN
             if(guarded){
-                const auto external=guard.readAll();
+                auto external=guard.read(maxBytes+1);
+                const bool readOk=guard.error()==QFileDevice::NoError;
                 guard.close();
-                if(guard.error()==QFileDevice::NoError && external!=saved_){
-                    QSaveFile restore(path_);
-                    restore.setDirectWriteFallback(false);
-                    const bool restored=restore.open(QIODevice::WriteOnly) &&
-                        restore.write(external)==external.size() && restore.commit();
-                    if(!restored)
-                        return fileError(path_,"保存期间检测到外部修改，且无法恢复外部版本；本地修改仍在窗口中");
-                    return fileError(path_,"保存期间检测到外部修改，已保留磁盘外部版本，本地修改可另存");
+                if(!readOk){
+                    return fileError(path_,"保存期间无法读取旧文件状态，无法确认外部修改；磁盘上为本次保存内容，本地修改仍保留在窗口中，请检查后另存");
+                }
+                if(external!=saved_){
+                    // Never blindly restore over the project path: a third
+                    // version may already be there. Keep the captured external
+                    // bytes as an independent non-overwriting side copy.
+                    if(saveRecoveryHook)saveRecoveryHook();
+                    if(external.size()>maxBytes){
+                        return fileError(path_,"保存期间检测到外部修改，但外部版本超过可保留大小上限；磁盘路径可能已变化，本地修改仍保留在窗口中，请立即另存");
+                    }
+                    QString where,recoveryError;
+                    if(!createRecoveryCopy(external,path_,where,recoveryError)){
+                        return fileError(path_,"保存期间检测到外部修改，但恢复副本写入失败："+recoveryError+"；磁盘路径可能已变化，本地修改仍保留在窗口中，请立即另存");
+                    }
+                    return fileError(path_,QString("保存期间检测到外部修改；外部版本已保留为独立副本：%1；本地修改仍保留在窗口中，可另存或重新加载").arg(where));
                 }
             }
 #endif
+            // On Windows the old inode guard is not kept across rename; the
+            // final content/identity scan bounds detection and the remaining
+            // commit-window race is documented as a platform residual risk.
             break;
         }
+#ifndef Q_OS_WIN
+        if(guarded)guard.close();
+#endif
         if((file.error()!=QFileDevice::RenameError && file.error()!=QFileDevice::PermissionsError) ||
            !retryAccess(attempt))return fileError(path_,"原子替换失败："+file.errorString());
     }

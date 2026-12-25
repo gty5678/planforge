@@ -486,15 +486,15 @@ class SerialPass {
                 result.conflicts[id].append({"RELEASE_PENDING",resource.id,unknownRelease.value(resource.id),{}});
                 waitingRelease=true;
             }
-            double open=resource.demand;
+            constraint::Sum open(resource.demand);
             QVector<int> owners;
             for(const auto &list:std::as_const(holds))for(auto h:list)if(h.resource==resource.id){
-                open+=h.demand;owners.append(h.owner);
+                open.add(h.demand);owners.append(h.owner);
             }
             double maximumCapacity=resource.capacity;
             for(int overrideCapacity:resource.dailyCapacity)
                 maximumCapacity=std::max(maximumCapacity,double(overrideCapacity));
-            if(!owners.isEmpty() && constraint::above(open,maximumCapacity)){
+            if(!owners.isEmpty() && constraint::above(open.value(),maximumCapacity)){
                 result.conflicts[id].append({"OPEN_HOLD",resource.id,owners,{}});
                 waitingRelease=true;
             }

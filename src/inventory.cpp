@@ -6,40 +6,37 @@
 
 namespace pf {
 QMap<int,double> outstanding(const SiteConditions &site,int taskId,const WorkCalendar *control){
-    QMap<int,double> needs,scales;
+    QMap<int,constraint::Sum> sums;
     for(const auto &entry:site.stock){
         if(control)control->poll();
         if(entry.taskId!=taskId)continue;
         if(entry.kind!=StockKind::Demand && entry.kind!=StockKind::Consumed)continue;
         const double amount=entry.kind==StockKind::Demand?entry.quantity:-entry.quantity;
-        needs[entry.materialId]+=amount;
-        scales[entry.materialId]+=entry.quantity;
+        sums[entry.materialId].add(amount);
     }
-    needs.removeIf([&](QMap<int,double>::iterator it){
+    QMap<int,double> needs;
+    for(auto [material,sum]:sums.asKeyValueRange()){
+        const double value=sum.value();
         // Keep non-finite demands visible so materialOpening reports overflow.
-        return std::isfinite(it.value()) &&
-               !constraint::positive(it.value(),scales.value(it.key()));
-    });
+        if(!std::isfinite(value) || constraint::positive(value,sum.scale()))needs.insert(material,value);
+    }
     return needs;
 }
 namespace {
-struct Delta {double received=0,consumed=0,expected=0,reserved=0;};
+struct Delta {constraint::Sum received,consumed,expected,reserved;};
 using Ledger=QMap<QDateTime,Delta>;
-bool safeAdd(double &target,double value){
-    const double next=target+value;
-    if(!std::isfinite(next))return false;
-    target=next;
-    return true;
-}
-bool safeDelta(Delta &delta,double value,double Delta::*field){
-    return safeAdd(delta.*field,value);
-}
 Ledger ledger(const SiteConditions &site,const Material &material,const ScheduleResult &result,QDateTime boundary,
               const WorkCalendar *control,bool *overflow){
     if(overflow)*overflow=false;
     Ledger changes;changes[material.openingAt];
-    auto add=[&](const QDateTime &time,double value,double Delta::*field) {
-        if(!std::isfinite(value) || !safeDelta(changes[time],value,field)){
+    auto add=[&](const QDateTime &time,double value,constraint::Sum Delta::*field) {
+        if(!std::isfinite(value)){
+            if(overflow)*overflow=true;
+            return false;
+        }
+        auto &sum=changes[time].*field;
+        sum.add(value);
+        if(!std::isfinite(sum.value())){
             if(overflow)*overflow=true;
             return false;
         }
@@ -76,21 +73,22 @@ QDateTime materialOpening(const SiteConditions &site,const ScheduleResult &resul
         if(!needs.contains(material.id))continue;
         const double demand=needs[material.id];
         bool overflow=!std::isfinite(demand);
-        auto changes=ledger(site,material,result,boundary,control,&overflow);double balance=material.openingStock;
-        if(!std::isfinite(balance))overflow=true;
+        auto changes=ledger(site,material,result,boundary,control,&overflow);
+        constraint::Sum balance(material.openingStock);
+        if(!std::isfinite(material.openingStock))overflow=true;
         QDateTime safe;double openingBalance=0;
-        double balanceScale=std::fabs(material.openingStock);
         for(auto it=changes.cbegin();it!=changes.cend() && !overflow;++it){
             if(control)control->poll();
-            overflow=!std::isfinite(it->received) || !std::isfinite(it->expected) ||
-                     !std::isfinite(it->consumed) || !std::isfinite(it->reserved) ||
-                     !safeAdd(balance,it->received) || !safeAdd(balance,it->expected) ||
-                     !safeAdd(balance,-it->consumed) || !safeAdd(balance,-it->reserved);
-            if(overflow)break;
-            balanceScale+=std::fabs(it->received)+std::fabs(it->expected)+
-                         std::fabs(it->consumed)+std::fabs(it->reserved);
-            if(constraint::below(balance,demand,balanceScale))safe={};
-            else if(!safe.isValid()){safe=it.key();openingBalance=balance;}
+            if(!it->received.valid() || !it->expected.valid() ||
+               !it->consumed.valid() || !it->reserved.valid()){overflow=true;break;}
+            // Add compensated field sums directly so same-instant mixed
+            // magnitudes (for example a huge consumption plus a tiny one)
+            // retain their small term.
+            balance.add(it->received);balance.add(it->expected);
+            balance.addNegated(it->consumed);balance.addNegated(it->reserved);
+            if(!std::isfinite(balance.value())){overflow=true;break;}
+            if(constraint::below(balance.value(),demand))safe={};
+            else if(!safe.isValid()){safe=it.key();openingBalance=balance.value();}
         }
         if(overflow){
             reason=QString("%1 数量累计超出可表示范围").arg(material.name);
@@ -103,7 +101,7 @@ QDateTime materialOpening(const SiteConditions &site,const ScheduleResult &resul
         if(trace){
             ScheduleConflict c{safe.isValid()?"MATERIAL_READY":"MATERIAL_SHORTAGE",0,{}, {},material.id};
             c.releaseAt=c.readyAt=safe;
-            c.required=demand;c.available=safe.isValid()?openingBalance:balance;
+            c.required=demand;c.available=safe.isValid()?openingBalance:balance.value();
             c.source=safe.isValid()?"fact":"unknown";
             for(const auto &e:site.stock){
                 if(control)control->poll();
@@ -117,7 +115,7 @@ QDateTime materialOpening(const SiteConditions &site,const ScheduleResult &resul
             trace->append(c);
         }
         if(!safe.isValid()){
-            reason=QString("%1 需 %2 %3，尚缺 %4 %3；等待确认到货或调整预留顺序").arg(material.name).arg(demand).arg(material.unit).arg(demand-balance);
+            reason=QString("%1 需 %2 %3，尚缺 %4 %3；等待确认到货或调整预留顺序").arg(material.name).arg(demand).arg(material.unit).arg(demand-balance.value());
             return {};
         }
         earliest=std::max(earliest,safe);
@@ -142,37 +140,36 @@ void auditStock(const ScheduleModel &model,const ScheduleOptions &options,Schedu
     for(const auto &material:model.site.materials){
         bool overflow=!std::isfinite(material.openingStock);
         auto changes=ledger(model.site,material,result,boundary,&model.calendar,&overflow);
-        double actual=material.openingStock,forecast=actual;
-        double actualScale=std::fabs(material.openingStock),forecastScale=actualScale;
+        constraint::Sum actual(material.openingStock),forecast(material.openingStock);
         for(auto it=changes.cbegin();it!=changes.cend() && !overflow;++it){
             model.calendar.poll();
-            if(it.key()<material.openingAt && it->reserved>0){
+            const double received=it->received.value(),expected=it->expected.value();
+            const double consumed=it->consumed.value(),reserved=it->reserved.value();
+            if(it.key()<material.openingAt && reserved>0){
                 result.hardIssues[0].append({"RESERVATION_BEFORE_OPENING",0,{}, {it.key(),material.openingAt},material.id});
                 result.violations[0]<<"预留早于期初盘点";
             }
-            overflow=!std::isfinite(it->received) || !std::isfinite(it->expected) ||
-                     !std::isfinite(it->consumed) || !std::isfinite(it->reserved) ||
-                     !safeAdd(actual,it->received) || !safeAdd(actual,-it->consumed) ||
-                     !safeAdd(forecast,it->received) || !safeAdd(forecast,it->expected) ||
-                     !safeAdd(forecast,-it->consumed) || !safeAdd(forecast,-it->reserved);
-            if(overflow)break;
-            actualScale+=std::fabs(it->received)+std::fabs(it->consumed);
-            forecastScale+=std::fabs(it->received)+std::fabs(it->expected)+
-                           std::fabs(it->consumed)+std::fabs(it->reserved);
+            if(!it->received.valid() || !it->expected.valid() ||
+               !it->consumed.valid() || !it->reserved.valid()){overflow=true;break;}
+            actual.add(it->received);actual.addNegated(it->consumed);
+            forecast.add(it->received);forecast.add(it->expected);
+            forecast.addNegated(it->consumed);forecast.addNegated(it->reserved);
+            const double actualValue=actual.value(),forecastValue=forecast.value();
+            if(!std::isfinite(actualValue) || !std::isfinite(forecastValue)){overflow=true;break;}
             const auto label=it.key().toString(Qt::ISODate)+"  "+material.name+" ("+material.unit+")";
-            if(constraint::negative(actual,actualScale)){
+            if(constraint::negative(actualValue,actual.scale())){
                 ScheduleConflict c{"NEGATIVE_STOCK",0,{}, {it.key(),{}},material.id};
-                c.source="fact";c.available=actual;result.factIssues[0].append(c);
+                c.source="fact";c.available=actualValue;result.factIssues[0].append(c);
                 result.historicalConflicts[0]<<label+" 实际负库存";
             }
-            if(constraint::negative(forecast,forecastScale) &&
-               (it->reserved>0 || constraint::below(forecast,actual,std::max(actualScale,forecastScale)))){
+            if(constraint::negative(forecastValue,forecast.scale()) &&
+               (reserved>0 || constraint::below(forecastValue,actualValue,forecast.scale()+actual.scale()))){
                 ScheduleConflict c{"STOCK_DEFICIT",0,{}, {it.key(),{}},material.id};
-                c.available=forecast;result.hardIssues[0].append(c);
+                c.available=forecastValue;result.hardIssues[0].append(c);
                 result.violations[0]<<label+" 预测库存不足";
             }
             result.siteTimeline<<label+QString("  实收 +%1 实耗 -%2 预计到货 +%3 预留 -%4  实际余额 %5 预测余额 %6%7")
-                .arg(it->received).arg(it->consumed).arg(it->expected).arg(it->reserved).arg(actual).arg(forecast).arg(actual<0?"（实际负库存）":"");
+                .arg(received).arg(consumed).arg(expected).arg(reserved).arg(actualValue).arg(forecastValue).arg(actualValue<0?"（实际负库存）":"");
         }
         if(overflow){
             ScheduleConflict c{"NUMERIC_OVERFLOW",0,{},{},material.id};
